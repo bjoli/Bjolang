@@ -1,5 +1,4 @@
-/// Which exception types are defects and which are conditions
-/// (`raises-design.org`, "Two kinds of exception").
+/// Which exception types are defects and which are conditions.
 ///
 /// - A *defect* is a mistake in the program: an index outside an array, an
 ///   argument that the function rejects, a state that must not occur. Nothing

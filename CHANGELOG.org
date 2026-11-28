@@ -67,7 +67,7 @@ What each change guarantees, and what it leaves open.
 
 * A failure from outside the program is raised as a condition
 
-The review of the library's ~raise~ forms (~raises-design.org~) found
+The review of the library's ~raise~ forms found
 failures of the world raised as defects, and the other way round. Each
 raises a type of the right kind now:
 
@@ -114,7 +114,7 @@ raises a type of the right kind now:
   ~ArgumentOutOfRangeException~ for a radix outside 2 to 36, in both forms:
   a radix is not read from outside the program.
 - *Why:* text from outside the program is the common argument, and a
-  failure a caller can rescue is a value (~raises-design.org~). The
+  failure a caller can rescue is a value. The
   library's callers that caught the exception (~(std argparse)~,
   ~(std bench)~, ~(std http client easy)~, ~(text bjodat)~'s decimals,
   ~(text csv-codec)~, ~bjo bench~, ~bjo publish --android~) now match on the

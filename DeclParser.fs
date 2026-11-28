@@ -79,7 +79,7 @@ type ForeignImportOptions =
       IsEventRemove: bool
       /// `#:defect` — on an `import/class` of an exception type only: the type
       /// is a defect, a mistake in the program, and not a condition that a
-      /// caller can rescue (`raises-design.org`). It adds to the compiler's
+      /// caller can rescue. It adds to the compiler's
       /// list (`Defects.builtIn`) and is published in the module's metadata.
       IsDefect: bool
       /// `#:raises (T ...)` or `#:no-raise`. See `Ast.RaisesDecl`.

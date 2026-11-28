@@ -553,7 +553,7 @@ let plainImport (path: ImportPath) = { Path = path; Modifiers = [] }
 /// has to unify with it, which is how a call site says *which* `WriteLine` it
 /// means. Omitted, the overload is chosen from the argument types at each call.
 /// What an import says its call can raise, for the check of which functions
-/// can raise a condition (`Defects`, `raises-design.org`).
+/// can raise a condition (`Defects`).
 ///
 /// - `Undeclared`: nothing is said. The call adds nothing to a set, and a
 ///   function that reaches it cannot promise to raise nothing.

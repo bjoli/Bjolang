@@ -24,10 +24,7 @@
     (if reads-input?
         (read-all (parameter-ref current-input-port))
         ""))
-  (def sink
-    (match (open-output-file "/dev/null")
-      ((Ok port) port)
-      ((Err e) (raise e))))
+  (def sink (raise-err (open-output-file "/dev/null")))
   (parameterize ((current-input-port (open-input-string input))
                  (current-output-port sink))
     (run args))
