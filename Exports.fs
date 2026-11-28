@@ -97,6 +97,14 @@ let signatureForm (env: TypedAST.Env) (name: string) : string option =
 
 /// Everything but `Deps`, which is the driver's to fill in: it knows what was
 /// linked, and this knows what was declared.
+/// `#:raises (T ...)` or `#:no-raise` as an import writes it, with a space
+/// before it, or nothing.
+let private raisesText (r: Ast.RaisesDecl) : string =
+    match r with
+    | Ast.Undeclared -> ""
+    | Ast.NoRaise -> " #:no-raise"
+    | Ast.Raises names -> " #:raises (" + String.concat " " names + ")"
+
 let metadata
     (env: TypedAST.Env)
     (typedAst: TypedAST.TDecl list)
@@ -813,7 +821,7 @@ let metadata
 
         let defect = if info.IsDefect then " #:defect" else ""
 
-        $"(import/class (%s{head} (: %s{info.ClrName}%s{ctor}%s{exceptions}%s{defect})))"
+        $"(import/class (%s{head} (: %s{info.ClrName}%s{ctor}%s{exceptions}%s{defect}%s{raisesText info.Raises})))"
 
     if isLibrary && not externsNamedByBodies.IsEmpty then
         Diagnostics.progress (
@@ -1078,7 +1086,11 @@ let metadata
                     | TypedAST.ExternEvent false -> " #:event-remove"
                     | TypedAST.ExternMethod -> ""
 
-                $"(import/extern (%s{info.Alias} (: %s{info.ClrType}.%s{info.MemberName}%s{typeStr}%s{exceptionStr}%s{asyncStr}%s{blockingStr}%s{usesTypeStr}%s{copyStr}%s{uncancellableStr}%s{cancellableStr}%s{accessorStr})))"
+                // Republished, so that the importer's sets see what the
+                // member raises through this alias.
+                let raisesStr = raisesText info.Raises
+
+                $"(import/extern (%s{info.Alias} (: %s{info.ClrType}.%s{info.MemberName}%s{typeStr}%s{exceptionStr}%s{asyncStr}%s{blockingStr}%s{usesTypeStr}%s{copyStr}%s{uncancellableStr}%s{cancellableStr}%s{accessorStr}%s{raisesStr})))"
 
             /// The module and the name of each qualified reference this
             /// module binds (`CheckDecl` binds each module's definitions

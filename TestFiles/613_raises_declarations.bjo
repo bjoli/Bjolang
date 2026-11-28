@@ -1,0 +1,31 @@
+;; #:raises and #:no-raise on imports: a promise of what the call can raise,
+;; for the check of which functions can raise a condition. They change nothing
+;; at run time.
+
+(import (std prelude))
+(import (std simpletest))
+
+(import/extern
+  (int-parse (: System.Int32.Parse (-> string int)
+                #:raises (System.FormatException System.OverflowException)))
+  (abs-int (: System.Math.Abs (-> int int) #:no-raise))
+  (string-length/clr (: System.String.Length (-> System.String int) #:get #:no-raise)))
+
+(import/class
+  (Uri (: System.Uri (-> string Uri) #:raises (System.UriFormatException))))
+
+(defun (main)
+  (expect "a #:raises import is called as before" (int-parse "42") 42)
+  (expect "it raises as before"
+          (match (try (int-parse "x") #:catch (System.FormatException))
+            ((Ok _) "returned")
+            ((Err _) "raised"))
+          "raised")
+  (expect "a #:no-raise import is called as before" (abs-int -3) 3)
+  (expect "a #:no-raise accessor" (string-length/clr (string->clr-string "abc")) 3)
+  (expect "a #:raises constructor"
+          (match (try (Uri. "not a uri") #:catch (System.UriFormatException))
+            ((Ok _) "returned")
+            ((Err _) "raised"))
+          "raised")
+  0)

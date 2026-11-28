@@ -2702,6 +2702,11 @@ and private checkImportExtern (env: Env) (sigs: Sigs) (specs: ExternImportSpec l
                         failwithf
                             $"Type Error at %s{where}: '%s{clrType.FullName}.%s{memberName}' is generic, so this import needs a declared signature — that is where its type arguments come from. Write one, as in (: %s{spec.ClrTarget} (-> (Set %%a) %%a (Set %%a)))."
 
+            match spec.Raises with
+            | Raises names -> checkRaisesTypes where names
+            | Undeclared
+            | NoRaise -> ()
+
             { Alias = spec.Alias
               // A generic definition by the name it was written with, which
               // is what `externTarget` and the published clause read back.
@@ -2725,7 +2730,8 @@ and private checkImportExtern (env: Env) (sigs: Sigs) (specs: ExternImportSpec l
               Cancellable = spec.Cancellable
               IsBlocking = spec.IsBlocking
               UsesType = spec.UsesType
-              IsCopy = spec.IsCopy }
+              IsCopy = spec.IsCopy
+              Raises = spec.Raises }
 
     // One clause's failure costs that clause, as one declaration's does in a
     // group: the others are bound, and the failed alias is a placeholder, so

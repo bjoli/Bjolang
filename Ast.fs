@@ -552,6 +552,22 @@ let plainImport (path: ImportPath) = { Path = path; Modifiers = [] }
 /// `ExplicitType` is optional. Given, it is enforced — the resolved overload
 /// has to unify with it, which is how a call site says *which* `WriteLine` it
 /// means. Omitted, the overload is chosen from the argument types at each call.
+/// What an import says its call can raise, for the check of which functions
+/// can raise a condition (`Defects`, `raises-design.org`).
+///
+/// - `Undeclared`: nothing is said. The call adds nothing to a set, and a
+///   function that reaches it cannot promise to raise nothing.
+/// - `NoRaise` (`#:no-raise`): the call raises no condition.
+/// - `Raises` (`#:raises (T ...)`): the call can raise these types, by their
+///   .NET names. Each counts as a condition at the call, whatever its kind.
+///
+/// A promise of the programmer: the compiler does not check it against the
+/// member.
+type RaisesDecl =
+    | Undeclared
+    | NoRaise
+    | Raises of string list
+
 type ExternImportSpec =
     { Alias: string
       /// The fully qualified target, e.g. `System.Console.WriteLine`.
@@ -561,6 +577,8 @@ type ExternImportSpec =
       /// return a `(Result System.Exception ...)`; anything not listed here
       /// keeps propagating.
       Exceptions: string list
+      /// What the member says it can raise.
+      Raises: RaisesDecl
       /// `#:async`: the target returns a task, calling it is a yield point, and
       /// the Bjolang type of the call is the task's *result*. §7.2.
       IsAsync: bool
@@ -613,6 +631,8 @@ type ClassImportSpec =
       /// `#:defect`: the class is an exception type that is a mistake in the
       /// program. See `Defects`.
       IsDefect: bool
+      /// What the constructor says it can raise.
+      Raises: RaisesDecl
       Range: Range }
 
 /// A trait constraint written in a `(where ...)`: of a trait *member* inside a

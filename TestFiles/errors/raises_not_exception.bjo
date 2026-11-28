@@ -1,0 +1,6 @@
+;; #:raises names exception types.
+;; EXPECT-ERROR: 'System.Text.StringBuilder' is named in #:raises but does not derive from System.Exception
+(import/extern
+  (int-parse (: System.Int32.Parse (-> string int) #:raises (System.Text.StringBuilder))))
+
+(defun (main args) 0)

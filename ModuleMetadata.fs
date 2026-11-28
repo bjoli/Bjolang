@@ -130,7 +130,9 @@ open System.Text
 /// list as the `defbjouble`s.
 /// 34: `DefectTypes`, the exception types the module marks `#:defect`, after
 /// `UnitDecls`. A reader of 33 would stop before it.
-let currentVersion = 34
+/// 35: a published `import/extern` or `import/class` clause can carry
+/// `#:raises (T ...)` or `#:no-raise`, which a reader of 34 rejects.
+let currentVersion = 35
 
 /// An exported binding: enough to bind its name and give it a type.
 type ExportedDef = {

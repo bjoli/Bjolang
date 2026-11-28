@@ -1,0 +1,6 @@
+;; #:raises and #:no-raise say the same thing two ways, so a clause has one.
+;; EXPECT-ERROR: #:raises and #:no-raise are written once, and not both
+(import/extern
+  (int-parse (: System.Int32.Parse (-> string int) #:no-raise #:raises (System.FormatException))))
+
+(defun (main args) 0)

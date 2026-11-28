@@ -798,7 +798,9 @@ type ClrClassInfo =
       CtorExceptions: string list
       /// `#:defect`: the class is an exception type that is a mistake in the
       /// program. Published in the module's `DefectTypes`; see `Defects`.
-      IsDefect: bool }
+      IsDefect: bool
+      /// What the constructor says it can raise. Published with the import.
+      Raises: RaisesDecl }
 
 /// What an `import/extern` alias names on the far side.
 ///
@@ -903,6 +905,9 @@ type ClrExternInfo =
       /// Bjolang value, because it can point into memory that a later call
       /// changes or frees.
       IsCopy: bool
+      /// What the member says it can raise (`#:raises`, `#:no-raise`).
+      /// Published with the import; nothing reads it yet.
+      Raises: RaisesDecl
       /// The target is a *generic* method, and these are its type arguments —
       /// one per parameter C# writes between the angle brackets, each a Bjolang
       /// type written in terms of `DeclaredType`'s own variables.

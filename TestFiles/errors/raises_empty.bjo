@@ -1,0 +1,6 @@
+;; An empty #:raises is #:no-raise, which says it plainly.
+;; EXPECT-ERROR: #:raises names no exception types. A call that raises none is written #:no-raise.
+(import/extern
+  (int-parse (: System.Int32.Parse (-> string int) #:raises ())))
+
+(defun (main args) 0)

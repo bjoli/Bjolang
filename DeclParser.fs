@@ -81,7 +81,9 @@ type ForeignImportOptions =
       /// is a defect, a mistake in the program, and not a condition that a
       /// caller can rescue (`raises-design.org`). It adds to the compiler's
       /// list (`Defects.builtIn`) and is published in the module's metadata.
-      IsDefect: bool }
+      IsDefect: bool
+      /// `#:raises (T ...)` or `#:no-raise`. See `Ast.RaisesDecl`.
+      Raises: RaisesDecl }
 
 /// One clause of `import/extern` or `import/class`.
 ///
@@ -97,7 +99,7 @@ let parseForeignImportClause
 
     let malformed () : 'a =
         failwithf
-            $"Syntax error in %s{formName} at %s{Lexer.formatPos r}: expected (alias (: Fully.Qualified.Target type)), the type optionally followed by #:exceptions (ExceptionType ...), #:async, #:blocking, #:uses-type, #:uncancellable, #:copy, #:get, #:set or, on a class, #:defect."
+            $"Syntax error in %s{formName} at %s{Lexer.formatPos r}: expected (alias (: Fully.Qualified.Target type)), the type optionally followed by #:exceptions (ExceptionType ...), #:async, #:blocking, #:uses-type, #:uncancellable, #:copy, #:get, #:set, #:raises (ExceptionType ...), #:no-raise or, on a class, #:defect."
 
     match s with
     // The alias may be written applied — `(Set %a)` — which is how a generic
@@ -153,6 +155,30 @@ let parseForeignImportClause
             | SAtom { Token = Keyword "event" } :: tail -> readOptions { opts with IsEvent = true } tail
             | SAtom { Token = Keyword "event-remove" } :: tail -> readOptions { opts with IsEventRemove = true } tail
             | SAtom { Token = Keyword "defect" } :: tail -> readOptions { opts with IsDefect = true } tail
+            | SAtom { Token = Keyword "raises" } :: SList(names, _) :: tail ->
+                if opts.Raises <> Undeclared then
+                    failwithf
+                        $"Syntax error in %s{formName} at %s{Lexer.formatPos r}: #:raises and #:no-raise are written once, and not both: one says what the call can raise."
+
+                if names.IsEmpty then
+                    failwithf
+                        $"Syntax error in %s{formName} at %s{Lexer.formatPos r}: #:raises names no exception types. A call that raises none is written #:no-raise."
+
+                let raised =
+                    names
+                    |> List.map (function
+                        | SAtom { Token = Symbol n } -> n
+                        | bad ->
+                            failwithf
+                                $"Syntax error in %s{formName} at %s{Lexer.formatPos (getRange bad)}: #:raises takes fully qualified .NET exception type names, as in System.IO.IOException.")
+
+                readOptions { opts with Raises = Raises raised } tail
+            | SAtom { Token = Keyword "no-raise" } :: tail ->
+                if opts.Raises <> Undeclared then
+                    failwithf
+                        $"Syntax error in %s{formName} at %s{Lexer.formatPos r}: #:raises and #:no-raise are written once, and not both: one says what the call can raise."
+
+                readOptions { opts with Raises = NoRaise } tail
             | _ -> malformed ()
 
         let options =
@@ -169,7 +195,8 @@ let parseForeignImportClause
                   IsSet = false
                   IsEvent = false
                   IsEventRemove = false
-                  IsDefect = false }
+                  IsDefect = false
+                  Raises = Undeclared }
                 optionForms
 
         alias, typeParams, clrTarget, options, r
@@ -606,6 +633,7 @@ let rec tryParseDecl (s: SExpr) : Decl option =
                   IsSet = opts.IsSet
                   IsEvent = opts.IsEvent
                   IsEventRemove = opts.IsEventRemove
+                  Raises = opts.Raises
                   Range = cr })
 
         Some(DImportExtern(specs, r))
@@ -656,6 +684,7 @@ let rec tryParseDecl (s: SExpr) : Decl option =
                   ConstructorType = opts.ExplicitType
                   Exceptions = opts.Exceptions
                   IsDefect = opts.IsDefect
+                  Raises = opts.Raises
                   Range = cr })
 
         Some(DImportClass(specs, r))

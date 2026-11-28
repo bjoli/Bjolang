@@ -3,6 +3,22 @@
 
 What each change guarantees, and what it leaves open.
 
+* ~#:raises~ and ~#:no-raise~ on imports
+
+- *~#:raises (T ...)~* on an ~import/extern~ clause or an ~import/class~
+  constructor names the exception types the call can raise. Each counts as
+  a condition at the call, whatever its kind. *~#:no-raise~* says the call
+  raises no condition.
+- One of the two at most on a clause, ~#:raises~ with at least one type,
+  and each type an exception: an error otherwise.
+- *Published:* a clause that crosses in the metadata carries its
+  declaration. Metadata version 35.
+- *No effect yet:* they are a promise of the programmer, not checked
+  against the member, and nothing reads them. They are for the check of
+  which functions can raise a condition.
+- Tests: ~613_raises_declarations~, and ~errors/raises_and_no_raise~,
+  ~errors/raises_empty~ and ~errors/raises_not_exception~.
+
 * ~#:defect~ on an exception type, and ~map-ref~ raises a defect
 
 - *~#:defect~* on an ~import/class~ clause says the exception type is a

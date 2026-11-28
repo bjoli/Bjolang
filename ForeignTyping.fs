@@ -54,6 +54,15 @@ let internal checkExceptionTypes (where: string) (exceptions: string list) : uni
             failwithf
                 $"Type Error at %s{where}: '%s{name}' is named in #:exceptions but does not derive from System.Exception."
 
+/// Checks that everything named by `#:raises` is an exception type.
+let internal checkRaisesTypes (where: string) (names: string list) : unit =
+    for name in names do
+        let t = DotNetInterop.resolveType $" at %s{where}" name
+
+        if not (typeof<System.Exception>.IsAssignableFrom t) then
+            failwithf
+                $"Type Error at %s{where}: '%s{name}' is named in #:raises but does not derive from System.Exception."
+
 /// What an `import/class` spec declares, validated: the alias, its parameters,
 /// and the .NET type it stands for.
 ///
@@ -133,6 +142,11 @@ let internal classInfoOfSpec (spec: ClassImportSpec) : ClrClassInfo =
 
     checkExceptionTypes where spec.Exceptions
 
+    match spec.Raises with
+    | Raises names -> checkRaisesTypes where names
+    | Undeclared
+    | NoRaise -> ()
+
     if spec.IsDefect && not (typeof<System.Exception>.IsAssignableFrom clrType) then
         failwithf
             $"Type Error at %s{where}: #:defect says an exception type is a mistake in the program, and '%s{spec.ClrClass}' does not derive from System.Exception."
@@ -145,7 +159,8 @@ let internal classInfoOfSpec (spec: ClassImportSpec) : ClrClassInfo =
       ClrName = DotNetInterop.clrTypeName clrType
       CtorType = None
       CtorExceptions = spec.Exceptions
-      IsDefect = spec.IsDefect }
+      IsDefect = spec.IsDefect
+      Raises = spec.Raises }
 
 /// The alias an imported class contributes to a registry: the name, and the
 /// .NET type it expands to.
