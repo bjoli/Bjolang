@@ -747,8 +747,10 @@
     """)
   (reference """
     A sign with no digits after it reads nothing, so @code{pint} needs no
-    @code{attempt} in a choice. A number too large for an @code{int}
-    throws, as @code{string->int/raise} does: it is not a parse error.
+    @code{attempt} in a choice. A number outside the range of an @code{int}
+    fails in the same way, where it starts, and expects an integer in the
+    range. The text is the parser's input, so it is a parse error, not an
+    exception.
     """))
 
 (:doc pdouble

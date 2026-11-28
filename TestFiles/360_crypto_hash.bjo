@@ -20,6 +20,13 @@
     ((Ok _) #f)
     ((Err _) #t)))
 
+;; A stored hash that is not one is a condition: `FormatException`.
+(: (-> (-> %a) bool))
+(defun (rejects-stored? thunk)
+  (match (try (thunk) #:catch (System.FormatException))
+    ((Ok _) #f)
+    ((Err _) #t)))
+
 ;; The non-bjoroutine versions, called from `main` through these.
 (: (-> string string bool))
 (defun (verify/sync password stored) (password-verify password stored))
@@ -174,12 +181,16 @@
           (raises? #(password-hash "x" #:algorithm Md5 #:iterations 1))
           #t)
   (expect "zero iterations are refused" (raises? #(password-hash "x" #:iterations 0)) #t)
-  (expect "a stored string that is not a hash" (raises? #(verify/sync "x" "hunter2")) #t)
-  (expect "an unknown algorithm" (raises? #(verify/sync "x" "$pbkdf2-md5$i=1$c2FsdA$AAAA")) #t)
-  (expect "a bad iteration count" (raises? #(verify/sync "x" "$pbkdf2-sha256$i=-1$c2FsdA$AAAA")) #t)
-  (expect "bad base64" (raises? #(verify/sync "x" "$pbkdf2-sha256$i=1$c2F*dA$AAAA")) #t)
+  (expect "a stored string that is not a hash" (rejects-stored? #(verify/sync "x" "hunter2")) #t)
+  (expect "an unknown algorithm"
+          (rejects-stored? #(verify/sync "x" "$pbkdf2-md5$i=1$c2FsdA$AAAA"))
+          #t)
+  (expect "a bad iteration count"
+          (rejects-stored? #(verify/sync "x" "$pbkdf2-sha256$i=-1$c2FsdA$AAAA"))
+          #t)
+  (expect "bad base64" (rejects-stored? #(verify/sync "x" "$pbkdf2-sha256$i=1$c2F*dA$AAAA")) #t)
   (expect "a malformed hash raises in a bjoroutine too"
-          (match (try (password-verify "x" "nonsense") #:catch (System.ArgumentException))
+          (match (try (password-verify "x" "nonsense") #:catch (System.FormatException))
             ((Ok _) "answered")
             ((Err _) "raised"))
           "raised")

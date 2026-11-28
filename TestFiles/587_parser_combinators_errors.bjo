@@ -98,6 +98,9 @@
     "Parse error at line 1, column 4:\nabc\n   ^\nExpecting: '!' or any character\nUnexpected: end of input")
    (Tuple "eof" "Parse error at line 1, column 1:\nab\n^\nExpecting: end of input\nUnexpected: 'a'")
    (Tuple "pint" "Parse error at line 1, column 1:\nx\n^\nExpecting: an integer\nUnexpected: 'x'")
+   (Tuple
+    "pint outside int"
+    "Parse error at line 1, column 1:\n99999999999\n^\nExpecting: an integer from -2147483648 to 2147483647\nUnexpected: '9'")
    (Tuple "pdouble" "Parse error at line 1, column 1:\nx\n^\nExpecting: a number\nUnexpected: 'x'")
    (Tuple "unexpected emoji"
           "Parse error at line 1, column 1:\n😀\n^\nExpecting: 'a'\nUnexpected: '😀'")
@@ -154,6 +157,7 @@
   (show "many-till" (err (many-till any-char (pchar #\!)) "abc"))
   (show "eof" (err eof "ab"))
   (show "pint" (err pint "x"))
+  (show "pint outside int" (err pint "99999999999"))
   (show "pdouble" (err pdouble "x"))
 
   (show "unexpected emoji" (err (pchar #\a) "😀"))

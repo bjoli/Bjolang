@@ -1066,6 +1066,9 @@
 (: pint-items ErrorItems)
 (def pint-items (expected-items "an integer"))
 
+(: pint-range-items ErrorItems)
+(def pint-range-items (expected-items "an integer from -2147483648 to 2147483647"))
+
 (: pint (Parser int))
 (def pint
   (fun (st)
@@ -1077,7 +1080,14 @@
       ((= 0 (skip-digits! st))
        (reset! st m)
        (Err (failure-at st pint-items)))
-      (else (Ok (string->int/raise (substring/slice text start (record-ref st pos))))))))
+      (else
+       ;; The digits are checked, so `None` is a number outside int. It fails
+       ;; where it starts and reads nothing, as a sign with no digits does.
+       (match (string->int (substring/slice text start (record-ref st pos)))
+         ((Some n) (Ok n))
+         (None
+          (reset! st m)
+          (Err (failure-at st pint-range-items))))))))
 
 (: pdouble-items ErrorItems)
 (def pdouble-items (expected-items "a number"))

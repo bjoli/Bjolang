@@ -54,7 +54,8 @@
 (import (std orderedmap))
 
 (import/class
-  (ArgumentException (: System.ArgumentException (-> string ArgumentException))))
+  (ArgumentException (: System.ArgumentException (-> string ArgumentException)))
+  (Discarded (: Bjolang.Runtime.Discarded (-> string Discarded))))
 
 (:doc #:file "gen.bjodoc")
 
@@ -112,13 +113,15 @@
 (defun (choices-discarded? c)
   (record-ref c discarded))
 
-;; Marks the run as discarded and leaves it. The exception is only the way
-;; out: whoever runs the generator looks at `choices-discarded?`, not at the
-;; exception.
+;; Marks the run as discarded and leaves it.
+;; - Raises `Bjolang.Runtime.Discarded`, which is only the way out: whoever
+;;   runs the generator looks at `choices-discarded?`, not at the exception.
+;; - A type of its own, so that a property that catches `ArgumentException`
+;;   does not take it.
 (: (-> Choices string %a))
 (defun (discard! c why)
   (record-set! c (discarded #t))
-  (raise (cast Exception (ArgumentException. (str "discarded: " why)))))
+  (raise (cast Exception (Discarded. why))))
 
 ;; A number in [0, bound). A bound of 0 means every ulong.
 (: (-> Choices ulong ulong))

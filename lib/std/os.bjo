@@ -227,7 +227,7 @@
   (SpecialFolder (: System.Environment+SpecialFolder))
   (SpecialFolderOption (: System.Environment+SpecialFolderOption))
   (ClrDirectoryInfo (: System.IO.DirectoryInfo))
-  (InvalidOperationException (: System.InvalidOperationException (-> string InvalidOperationException))))
+  (NoFolder (: System.IO.DirectoryNotFoundException (-> string NoFolder))))
 
 (import/extern
   (clr-folder-path       (: System.Environment.GetFolderPath (-> SpecialFolder SpecialFolderOption string)))
@@ -237,14 +237,15 @@
   (clr-create-temp       (: System.IO.Directory.CreateTempSubdirectory (-> string ClrDirectoryInfo)))
   (clr-full-name         (: System.IO.DirectoryInfo.FullName (-> ClrDirectoryInfo string) #:get)))
 
-;; The path of a special folder, whether or not it exists yet. Raises when
-;; the system has none, as when HOME is not set and the user has no home in
-;; the password database.
+;; The path of a special folder, whether or not it exists yet.
+;; - Raises `DirectoryNotFoundException` when the system has none, as when
+;;   HOME is not set and the user has no home in the password database.
+;; - That is the system, not the program, so it is a condition.
 (: (-> SpecialFolder string string))
 (defun (folder-path folder what)
   (def p (clr-folder-path folder SpecialFolderOption.DoNotVerify))
   (if (string-empty? p)
-      (raise (cast Exception (InvalidOperationException. (str "This system has no " what "."))))
+      (raise (cast Exception (NoFolder. (str "This system has no " what "."))))
       p))
 
 (: (-> string))

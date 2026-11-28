@@ -176,7 +176,7 @@
   (arg c "The choices to draw from.")
   (arg bound "The bound. 0 means every ulong.")
   (returns "A number in [0, bound). A replay answers the next number of its vector, put into the bound, or 0 when the vector is used up.")
-  (raises ArgumentException "When the run drew 10000 numbers before. The run is then discarded: see @code{discard!}.")
+  (raises Bjolang.Runtime.Discarded "When the run drew 10000 numbers before. The run is then discarded: see @code{discard!}.")
   (see choices-size discard!)
   (example """
     ;; A die. A draw of 0 gives 1, the simplest value.
@@ -223,7 +223,7 @@
   (arg c "The choices of the run.")
   (arg why "Why the run is discarded. It is the message of the exception, after @code{discarded: }.")
   (returns "Nothing: it always raises. The result type fits any position.")
-  (raises ArgumentException "Always.")
+  (raises Bjolang.Runtime.Discarded "Always. The property runner catches it.")
   (see choices-discarded? gen-such-that)
   (reference """
     Use it in a generator that can not make a good value from its draws.

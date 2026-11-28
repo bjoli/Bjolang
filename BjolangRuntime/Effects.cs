@@ -63,8 +63,13 @@ namespace Bjolang.Runtime {
     /// `#:catch` names .NET types, and a program that wants to answer for a
     /// missing handler has to be able to name one.
     /// </summary>
+    /// <remarks>
+    /// An `InvalidOperationException`: an operation performed with no handler
+    /// is a mistake in the program, a defect, not a failure of the world
+    /// outside it.
+    /// </remarks>
     [NonUserCode]
-    public sealed class Unhandled : System.Exception {
+    public sealed class Unhandled : System.InvalidOperationException {
 
         /// <summary>The operation's name, as it was written in `defeffect`.</summary>
         public readonly string Operation;
@@ -72,5 +77,18 @@ namespace Bjolang.Runtime {
         public Unhandled(string operation)
             : base($"no handler for the effect operation '{operation}'") =>
             Operation = operation;
+    }
+
+    /// <summary>
+    /// The way out of a generator of `(std test gen)` whose run is discarded
+    /// (`discard!`).
+    /// - The property runner catches it and reads `choices-discarded?`; it
+    ///   never reaches a test.
+    /// - A type of its own, so that a property that catches
+    ///   `ArgumentException` or `InvalidOperationException` does not take it.
+    /// </summary>
+    [NonUserCode]
+    public sealed class Discarded : System.Exception {
+        public Discarded(string why) : base($"discarded: {why}") { }
     }
 }

@@ -67,7 +67,9 @@
   (PipeLink (: PipeLink))
   (Win32Exception (: System.ComponentModel.Win32Exception))
   (InvalidOperationException
-   (: System.InvalidOperationException (-> string InvalidOperationException))))
+   (: System.InvalidOperationException (-> string InvalidOperationException)))
+  (ProgramNotFound (: System.IO.FileNotFoundException (-> string ProgramNotFound)))
+  (CommandFailed (: Bjolang.Runtime.CommandFailed (-> string CommandFailed))))
 
 (import/extern
   (settings-program!  (: System.Diagnostics.ProcessStartInfo.FileName
@@ -183,15 +185,20 @@
          ((Some text) #"${head}:\n${text}")
          (None head))))))
 
-;; The exception the error holds, or an `InvalidOperationException` with its
-;; message.
+;; The exception the error holds, or one made with its message:
+;; - `NotFound`: `FileNotFoundException`, a condition.
+;; - `Exited`: `Bjolang.Runtime.CommandFailed`, a condition.
+;; - `InvalidForm`: `InvalidOperationException`, a defect: the form is the
+;;   program's own.
 (impl (AsException RunError)
   (defun (as-exception e)
     (match e
       ((CannotStart _ x) x)
       ((Redirect _ x) (fs-error-exception x))
       ((FilterFailed x) x)
-      (_ (cast Exception (InvalidOperationException. (run-error-message e)))))))
+      ((NotFound _) (cast Exception (ProgramNotFound. (run-error-message e))))
+      ((Exited _ _ _) (cast Exception (CommandFailed. (run-error-message e))))
+      ((InvalidForm _) (cast Exception (InvalidOperationException. (run-error-message e)))))))
 
 ;; An exception from a fiber of the form, a filter or a copy, as `FilterFailed`.
 ;; A cancellation is raised.

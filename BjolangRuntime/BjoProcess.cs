@@ -274,3 +274,17 @@ public sealed class PipeLink {
 
     internal void MarkReaderGone() => readerGone = true;
 }
+
+namespace Bjolang.Runtime {
+    /// <summary>
+    /// A command of `(std run)` that exited with a code other than 0, raised
+    /// where a `RunError` of `Exited` has to be an exception (`as-exception`,
+    /// the loop of `run/stream`).
+    /// - A condition: a command that fails is the world outside the program.
+    /// - The message is `run-error-message` of the error.
+    /// </summary>
+    [NonUserCode]
+    public sealed class CommandFailed : System.Exception {
+        public CommandFailed(string message) : base(message) { }
+    }
+}

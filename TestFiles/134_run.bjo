@@ -239,6 +239,21 @@
             ((Err _) "raised"))
           "raised")
 
+  (expect "a command that fails raises CommandFailed in the loop"
+          (match (try
+                   {listing line (:for line (run/stream '("sh" "-c" "echo x; exit 3") read-line))}
+                   #:catch (Bjolang.Runtime.CommandFailed))
+            ((Ok _) "returned")
+            ((Err _) "raised"))
+          "raised")
+  (expect "a program that is not there raises FileNotFoundException in the loop"
+          (match (try
+                   {listing line (:for line (run/stream '(no-such-program-bjolang-134) read-line))}
+                   #:catch (System.IO.FileNotFoundException))
+            ((Ok _) "returned")
+            ((Err _) "raised"))
+          "raised")
+
   ;; `with-run` reaps on the way out, including out of a raise.
   (expect "with-run kills on the way out"
           (with-run (p '(cat))

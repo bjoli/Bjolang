@@ -3,6 +3,39 @@
 
 What each change guarantees, and what it leaves open.
 
+* A failure from outside the program is raised as a condition
+
+The review of the library's ~raise~ forms (~raises-design.org~) found
+failures of the world raised as defects, and the other way round. Each
+raises a type of the right kind now:
+
+- *~password-verify~ and ~password-needs-rehash?~* raise ~FormatException~
+  for a stored string that is not a PHC hash. It was ~ArgumentException~.
+  A bad ~#:algorithm~ or iteration count is still ~ArgumentException~.
+- *~home-directory~ and the other folders of ~(std os)~* raise
+  ~System.IO.DirectoryNotFoundException~ when the system has none. It was
+  ~InvalidOperationException~.
+- *~(std run)~'s ~as-exception~* and so the loop of ~run/stream~ and
+  ~raise-err~: a program that is not found is
+  ~System.IO.FileNotFoundException~, and a command that exits with a code
+  other than 0 is the new ~Bjolang.Runtime.CommandFailed~. Both were
+  ~InvalidOperationException~, which a form that cannot run as written
+  still raises.
+- *~pint~ of ~(text parser-combinators)~* fails, where the number starts,
+  for a number outside ~int~, expecting "an integer from -2147483648 to
+  2147483647". It raised ~OverflowException~.
+- *~Bjolang.Runtime.Unhandled~*, an effect operation with no handler, is an
+  ~InvalidOperationException~ now: a defect. A catch of ~Unhandled~ works as
+  before.
+- *~discard!~ of ~(std test gen)~* raises the new
+  ~Bjolang.Runtime.Discarded~ in place of ~ArgumentException~, so a
+  property that catches ~ArgumentException~ does not stop a discard.
+- Left as they are: ~handle-signals~ wraps a handler's failure in an
+  ~InvalidOperationException~, but it is a daemon, so nothing catches it.
+  The four ~PlatformNotSupportedException~ of the signals of ~(std os)~
+  are not decided.
+- Tests: ~134_run~, ~360_crypto_hash~ and ~587_parser_combinators_errors~.
+
 * The number parsers return an ~Option~
 
 - *Breaking:* ~string->int~, ~string->long~, ~string->double~,

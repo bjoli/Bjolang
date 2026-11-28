@@ -51,6 +51,7 @@
 (type (: HashAlgorithm (Union Md5 Sha1 Sha256 Sha384 Sha512 Sha3-256 Sha3-384 Sha3-512)))
 
 (import/class
+  (NotAHash (: System.FormatException (-> string NotAHash)))
   (Hasher (: System.Security.Cryptography.IncrementalHash))
   (HashAlgorithmName (: System.Security.Cryptography.HashAlgorithmName (-> string HashAlgorithmName)))
   (Stream (: System.IO.Stream))
@@ -238,6 +239,12 @@
 (defun (refuse message)
   (raise (cast Exception (ArgumentException. message))))
 
+;; Raises `FormatException`: a stored hash comes from outside the program, so
+;; one that is not a PHC string is a condition, not a mistake of the caller.
+(: (-> string %a))
+(defun (not-a-hash message)
+  (raise (cast Exception (NotAHash. message))))
+
 ;; The PHC id of a password algorithm. Raises `ArgumentException` for an
 ;; algorithm that is not SHA-256, SHA-384 or SHA-512.
 (: (-> HashAlgorithm string))
@@ -319,7 +326,7 @@
                      (: phc-salt (Array byte))
                      (: phc-hash (Array byte)))))
 
-;; Raises `ArgumentException` when `encoded` is not a PHC string of PBKDF2
+;; Raises `FormatException` when `encoded` is not a PHC string of PBKDF2
 ;; with SHA-256, SHA-384 or SHA-512, at least 1 iteration, and a salt and a
 ;; hash that are not empty.
 (: (-> string Phc))
@@ -328,7 +335,7 @@
   (def fail "Not a password hash: expected $pbkdf2-<sha256|sha384|sha512>$i=<n>$<salt>$<hash>.")
   ;; The leading `$` makes the first part empty.
   (if (not (and (= (vec-length parts) 5) (= (vec-ref parts 0) "")))
-      (refuse fail)
+      (not-a-hash fail)
       (let ((algorithm (algorithm-of-phc-id (vec-ref parts 1)))
             (count (if (string-starts-with? (vec-ref parts 2) "i=")
                        (positive-int (string-drop (vec-ref parts 2) 2))
@@ -338,9 +345,9 @@
         (match (Tuple algorithm count salt hash)
           ((Tuple (Some a) (Some n) (Some s) (Some h))
            (if (or (= (array-length s) 0) (= (array-length h) 0))
-               (refuse fail)
+               (not-a-hash fail)
                (Phc (phc-algorithm a) (phc-iterations n) (phc-salt s) (phc-hash h))))
-          (_ (refuse fail))))))
+          (_ (not-a-hash fail))))))
 
 ;; Raises `ArgumentException` for an algorithm that is not a password
 ;; algorithm, fewer than 1 iteration, or a salt shorter than 8 bytes.
@@ -395,7 +402,7 @@
   (#:sync (password-hash-now password algorithm iterations))
   (#:bjo (unwrap-thread (sync (spawn/thread #(password-hash-now password algorithm iterations))))))
 
-;; Raises `ArgumentException` when `stored` is not a hash from `password-hash`.
+;; Raises `FormatException` when `stored` is not a hash from `password-hash`.
 ;; This is an error in the stored data, not a wrong password.
 (: (-> string string bool))
 (defbjouble (password-verify password stored)

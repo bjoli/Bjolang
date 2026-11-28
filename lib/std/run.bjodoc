@@ -135,8 +135,12 @@
 
     @code{RunError} has an @code{AsException} instance, so
     @code{raise-err} takes a result of this module. It raises the exception
-    the error holds, or an @code{InvalidOperationException} with the
-    message.
+    the error holds, or one with the message: a
+    @code{System.IO.FileNotFoundException} for @code{NotFound}, a
+    @code{Bjolang.Runtime.CommandFailed} for @code{Exited}, and an
+    @code{InvalidOperationException} for @code{InvalidForm}. The first two
+    are the world outside the program; a form that cannot run as written is
+    a mistake in it.
     """))
 
 (:doc Stage
@@ -375,7 +379,9 @@
   (arg form "What to run.")
   (arg reader "Reads one item. A bjoroutine, such as @code{read-line}.")
   (returns "A @code{Stream}. Nothing runs until a loop over it starts.")
-  (raises System.InvalidOperationException "In the loop, when the form cannot run as written, or a command exits with a code other than 0 at the end of the output.")
+  (raises System.IO.FileNotFoundException "In the loop, when a program of the form is not found.")
+  (raises Bjolang.Runtime.CommandFailed "In the loop, when a command exits with a code other than 0 at the end of the output.")
+  (raises System.InvalidOperationException "In the loop, when the form cannot run as written.")
   (see run/channel Stream)
   (example """
     (loop (:for line (run/stream '(git log "--oneline") read-line))

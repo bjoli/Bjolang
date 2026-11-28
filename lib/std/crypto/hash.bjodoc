@@ -239,8 +239,9 @@
   (see password-hash password-needs-rehash?)
   (reference """
     A @code{stored} string that is not a PHC string from
-    @code{password-hash} raises @code{ArgumentException}. That is an error
-    in the stored data, not a wrong password.
+    @code{password-hash} raises @code{FormatException}. That is an error
+    in the stored data, not a wrong password, and it comes from outside the
+    program, so it is not an @code{ArgumentException}.
 
     In a bjoroutine, the hash is computed on a thread of its own.
     """))
@@ -250,7 +251,7 @@
   (arg stored "A string from @code{password-hash}.")
   (key #:algorithm "The algorithm that hashes must use now. The default is Sha256.")
   (key #:iterations "The iteration count that hashes must have now. The default is @code{default-password-iterations}.")
-  (returns "True when you must replace @code{stored} with a new hash. A @code{stored} string that is not a PHC string raises @code{ArgumentException}.")
+  (returns "True when you must replace @code{stored} with a new hash. A @code{stored} string that is not a PHC string raises @code{FormatException}.")
   (example """
     (when (password-verify password stored)
       (when (password-needs-rehash? stored)

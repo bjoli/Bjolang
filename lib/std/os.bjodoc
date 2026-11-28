@@ -329,9 +329,9 @@
   (returns "Its path: HOME on Unix, the user's profile on Windows.")
   (see config-directory data-directory cache-directory)
   (reference """
-    Raises when the system has none, as when HOME is not set and the user
-    has no home in the password database. The other folders raise in the
-    same way.
+    Raises @code{System.IO.DirectoryNotFoundException} when the system has
+    none, as when HOME is not set and the user has no home in the password
+    database. The other folders raise in the same way.
     """))
 
 (:doc config-directory
