@@ -7,7 +7,7 @@
   (example """
     (import (only (text encodings) utf-16be windows-1252 encoding-named))
 
-    (string->bytes "blåbär" #:encoding utf-16be)
+    (string->bytes/encoding "blåbär" utf-16be)
     (bytes->string bs #:encoding windows-1252)
     (match (encoding-named "Shift_JIS")
       ((Some e) (bytes->string bs #:encoding e))

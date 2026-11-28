@@ -80,13 +80,19 @@
   (see bytestring->bytes string->bytestring))
 
 (:doc string->bytestring
-  (summary "The bytes that encode a string.")
+  (summary "The UTF-8 bytes that encode a string.")
   (arg s "The string.")
-  (key #:encoding "What to encode it in: utf-8, the default, or any value from (text encodings).")
+  (returns "The byte string. Raises nothing: UTF-8 has bytes for each character.")
+  (see string->bytestring/encoding bytestring->string))
+
+(:doc string->bytestring/encoding
+  (summary "The bytes that encode a string in an encoding.")
+  (arg s "The string.")
+  (arg encoding "What to encode it in: utf-8, or any value from (text encodings).")
   (key #:replace "None, the default, to fail on a character the encoding lacks; (Some c) to encode c in its place.")
   (returns "The byte string, without a byte order mark.")
   (raises System.ArgumentException "When the encoding has no bytes for a character and replace is None.")
-  (see bytestring->string))
+  (see string->bytestring bytestring->string))
 
 (:doc bytestring->bytes
   (summary "A new array with the bytes of a byte string.")

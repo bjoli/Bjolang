@@ -785,16 +785,29 @@
     """))
 
 (:doc string->bytes
-  (summary "The bytes that encode a string.")
+  (summary "The UTF-8 bytes that encode a string.")
   (arg s "The string.")
-  (key #:encoding "What to encode it in: utf-8, the default, or any value from (text encodings).")
-  (key #:replace "None, the default, to fail on a character the encoding lacks; (Some c) to encode c in its place.")
-  (returns "A new array of the bytes, without a byte order mark.")
-  (see bytes->string Encoding)
+  (returns "A new array of the bytes: a copy of the string's own.")
+  (see string->bytes/encoding bytes->string)
   (example """
     (string->bytes "blåbär")                          ; 8 bytes of UTF-8
-    (string->bytes "blåbär" #:encoding iso-8859-1)    ; 6 bytes, with (text encodings)
-    (string->bytes "ok ✓" #:encoding us-ascii #:replace (Some #\\?))   ; "ok ?"
+    """)
+  (reference """
+    Raises nothing: UTF-8 has bytes for each character. For another
+    encoding, use @code{string->bytes/encoding}.
+    """))
+
+(:doc string->bytes/encoding
+  (summary "The bytes that encode a string in an encoding.")
+  (arg s "The string.")
+  (arg encoding "What to encode it in: utf-8, or any value from (text encodings).")
+  (key #:replace "None, the default, to fail on a character the encoding lacks; (Some c) to encode c in its place.")
+  (returns "A new array of the bytes, without a byte order mark.")
+  (raises System.ArgumentException "When the encoding has no bytes for a character and replace is None.")
+  (see string->bytes bytes->string Encoding)
+  (example """
+    (string->bytes/encoding "blåbär" iso-8859-1)                      ; 6 bytes, with (text encodings)
+    (string->bytes/encoding "ok ✓" us-ascii #:replace (Some #\\?))   ; "ok ?"
     """)
   (reference """
     Strict: a character the encoding has no bytes for throws an

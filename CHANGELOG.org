@@ -3,6 +3,25 @@
 
 What each change guarantees, and what it leaves open.
 
+* ~string->bytes~ is UTF-8 and raises nothing; ~/encoding~ forms beside it
+
+- *~string->bytes s~* and *~string->bytestring s~* encode UTF-8, which has
+  bytes for each character: a copy of the string's own bytes. They take no
+  keywords, and their imports are ~#:no-raise~.
+- *~string->bytes/encoding s encoding #:replace~* and
+  *~string->bytestring/encoding~* are what the keywords were. They raise
+  ~ArgumentException~ for a character the encoding has no bytes for, unless
+  ~#:replace (Some c)~ encodes ~c~ there.
+- *Breaking:* a call that passed ~#:encoding~ or ~#:replace~ is written
+  with the ~/encoding~ form: ~(string->bytes s #:encoding e)~ becomes
+  ~(string->bytes/encoding s e)~.
+- *Why:* with the strict encoder behind every call, ~bjo raises~ put
+  ~ArgumentException~ in the sets of 165 functions of the library, nearly
+  all of which encode UTF-8. Seven are left: the path functions, and the
+  ~/encoding~ forms.
+- The runtime has ~Encodings.EncodeUtf8~. Tests ~318_encodings~ and
+  ~319_import_named_like_namespace~ use the ~/encoding~ form.
+
 * ~bjo raises~: which functions can raise a condition
 
 - *~bjo raises FILE...~* checks each file and prints each definition that

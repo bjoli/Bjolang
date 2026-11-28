@@ -339,6 +339,12 @@ public static class Encodings {
     /// `string->bytes`: the string encoded strictly. A character the encoding
     /// has no bytes for is an error naming it and its offset.
     /// </summary>
+    /// <summary>
+    /// `string->bytes`: the string's UTF-8, which is a copy of its own bytes.
+    /// Raises nothing, since UTF-8 has bytes for each character.
+    /// </summary>
+    public static byte[] EncodeUtf8(Utf8String s) => s.AsSpan().ToArray();
+
     public static byte[] Encode(Utf8String s, Encoding encoding) {
         ArgumentNullException.ThrowIfNull(encoding);
         if (encoding.CodePage == Utf8CodePage) return s.AsSpan().ToArray();

@@ -164,7 +164,7 @@
   bigint->string string->bigint string->bigint/raise
   int128->string string->int128 string->int128/raise
   uint128->string string->uint128 string->uint128/raise
-  bytes->string bytes->string/lossy string->bytes bytes-utf-8?
+  bytes->string bytes->string/lossy string->bytes string->bytes/encoding bytes-utf-8?
   DecodeError decode-error-message
   Utf8Chunk bytes->utf8-chunk utf8-chunk-length utf8-chunk-valid-end utf8-chunk-substring
   ;; Math.
@@ -3188,8 +3188,10 @@
 ;;   decode, with their offset. Decoded bytes usually come from outside, so
 ;;   the caller handles the failure.
 ;; - `bytes->string/lossy` puts a replacement character there instead.
-;; - `string->bytes` raises for a character the encoding has no bytes for.
-;;   `#:replace (Some c)` encodes `c` there instead.
+;; - `string->bytes` encodes UTF-8, which has bytes for each character, so
+;;   it raises nothing. `string->bytes/encoding` raises for a character the
+;;   encoding has no bytes for; `#:replace (Some c)` encodes `c` there
+;;   instead.
 ;; - A port is lenient: it reads what does not decode as U+FFFD.
 
 (type (: Encoding System.Text.Encoding))
@@ -3211,6 +3213,7 @@
   (clr-outcome-offset (: Bjolang.Runtime.DecodeOutcome.Offset (-> DecodeOutcome int) #:get #:no-raise))
   (clr-outcome-unknown (: Bjolang.Runtime.DecodeOutcome.Unknown (-> DecodeOutcome (Array byte)) #:get #:no-raise))
   (clr-decode/replace (: Bjolang.Runtime.Encodings.Decode (-> (Array byte) int int Encoding char string) #:no-raise))
+  (clr-encode-utf-8   (: Bjolang.Runtime.Encodings.EncodeUtf8 (-> string (Array byte)) #:no-raise))
   (clr-encode         (: Bjolang.Runtime.Encodings.Encode (-> string Encoding (Array byte)) #:raises (System.ArgumentException)))
   (clr-encode/replace (: Bjolang.Runtime.Encodings.Encode (-> string Encoding char (Array byte)) #:no-raise))
   ;; Whether the bytes from `start` to `end` are UTF-8, which is what
@@ -3254,10 +3257,16 @@
                             #:replace #\xFFFD)
   (clr-decode/replace bytes start end encoding replace))
 
-;; The string's bytes in `#:encoding`, without a byte order mark. To UTF-8
-;; this is a copy of the string's own bytes.
-(: (-> string (#:encoding Encoding) (#:replace (Option char)) (Array byte)))
-(defun (string->bytes s #:encoding clr-utf-8 #:replace None)
+;; The string's UTF-8: a copy of its own bytes.
+(: (-> string (Array byte)))
+(defun (string->bytes s)
+  (clr-encode-utf-8 s))
+
+;; The string's bytes in `encoding`, without a byte order mark.
+;; - Raises `ArgumentException` for a character the encoding has no bytes
+;;   for, unless `#:replace (Some c)` encodes `c` in its place.
+(: (-> string Encoding (#:replace (Option char)) (Array byte)))
+(defun (string->bytes/encoding s encoding #:replace None)
   (match replace
     (None (clr-encode s encoding))
     ((Some c) (clr-encode/replace s encoding c))))

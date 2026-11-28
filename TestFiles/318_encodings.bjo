@@ -58,7 +58,7 @@
 
 (: (-> string Encoding string))
 (defun (round-trip s e)
-  (decoded (bytes->string (string->bytes s #:encoding e) #:encoding e)))
+  (decoded (bytes->string (string->bytes/encoding s e) #:encoding e)))
 
 (: string)
 (def replacement (list->string (list (int->char 65533))))
@@ -97,10 +97,10 @@
           65279)
 
   ;; --- The Unicode encodings ------------------------------------------------
-  (expect "utf-16le" (shown (string->bytes "hi" #:encoding utf-16le)) "104.0.105.0.")
-  (expect "utf-16be" (shown (string->bytes "hi" #:encoding utf-16be)) "0.104.0.105.")
-  (expect "utf-32be" (shown (string->bytes "a" #:encoding utf-32be)) "0.0.0.97.")
-  (expect "utf-32le, outside the BMP" (shown (string->bytes "😀" #:encoding utf-32le)) "0.246.1.0.")
+  (expect "utf-16le" (shown (string->bytes/encoding "hi" utf-16le)) "104.0.105.0.")
+  (expect "utf-16be" (shown (string->bytes/encoding "hi" utf-16be)) "0.104.0.105.")
+  (expect "utf-32be" (shown (string->bytes/encoding "a" utf-32be)) "0.0.0.97.")
+  (expect "utf-32le, outside the BMP" (shown (string->bytes/encoding "😀" utf-32le)) "0.246.1.0.")
   (expect "utf-16le and back" (round-trip text utf-16le) text)
   (expect "utf-16be and back" (round-trip text utf-16be) text)
   (expect "utf-32le and back" (round-trip text utf-32le) text)
@@ -110,9 +110,9 @@
           "Err: the bytes at offset 2 (0x69) are not valid utf-16le")
 
   ;; --- Code pages -----------------------------------------------------------
-  (expect "iso-8859-1" (shown (string->bytes "grüße" #:encoding iso-8859-1)) "103.114.252.223.101.")
+  (expect "iso-8859-1" (shown (string->bytes/encoding "grüße" iso-8859-1)) "103.114.252.223.101.")
   (expect "windows-1252" (bytes->string #[128 159] #:encoding windows-1252) (Ok "€Ÿ"))
-  (expect "dos-862" (shown (string->bytes "שלום" #:encoding dos-862)) "153.140.133.141.")
+  (expect "dos-862" (shown (string->bytes/encoding "שלום" dos-862)) "153.140.133.141.")
   (expect "dos-862 and back" (round-trip "שלום" dos-862) "שלום")
   (expect "shift_jis and back" (round-trip "日本語" shift_jis) "日本語")
   (expect "a byte us-ascii lacks fails"
@@ -122,13 +122,13 @@
           (bytes->string/lossy #[97 128] #:encoding us-ascii #:replace #\?)
           "a?")
   (expect "a character us-ascii lacks fails"
-          (failure (fun () (shown (string->bytes "aé" #:encoding us-ascii))))
+          (failure (fun () (shown (string->bytes/encoding "aé" us-ascii))))
           "string->bytes: U+00E9 (é) at offset 1 is not in us-ascii.")
   (expect "or is replaced, once per character"
-          (bytes->string (string->bytes "ok ✓😀" #:encoding us-ascii #:replace (Some #\?)))
+          (bytes->string (string->bytes/encoding "ok ✓😀" us-ascii #:replace (Some #\?)))
           (Ok "ok ??"))
   (expect "a replacement the encoding lacks fails"
-          (failure (fun () (shown (string->bytes "é" #:encoding us-ascii #:replace (Some #\ü)))))
+          (failure (fun () (shown (string->bytes/encoding "é" us-ascii #:replace (Some #\ü)))))
           "string->bytes: the replacement U+00FC (ü) is not in us-ascii either.")
 
   ;; --- Finding one ----------------------------------------------------------

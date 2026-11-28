@@ -31,7 +31,7 @@
 (export
   ByteString
   ;; Making one
-  bytestring-empty bytestring bytes->bytestring string->bytestring
+  bytestring-empty bytestring bytes->bytestring string->bytestring string->bytestring/encoding
   ;; Converting
   bytestring->bytes bytestring->string bytestring->string/lossy
   bytestring-utf-8? bytestring-utf-8-valid-end
@@ -174,9 +174,15 @@
   (copy-of (array->ro-span a #:from start #:to end)))
 
 ;; `string->bytes` returns a new array, so it is not copied again.
-(: (-> string (#:encoding Encoding) (#:replace (Option char)) ByteString))
-(defun (string->bytestring s #:encoding clr-utf-8 #:replace None)
-  (adopt (string->bytes s #:encoding encoding #:replace replace)))
+(: (-> string ByteString))
+(defun (string->bytestring s)
+  (adopt (string->bytes s)))
+
+;; As `string->bytestring`, in `encoding`. Raises as
+;; `string->bytes/encoding` does.
+(: (-> string Encoding (#:replace (Option char)) ByteString))
+(defun (string->bytestring/encoding s encoding #:replace None)
+  (adopt (string->bytes/encoding s encoding #:replace replace)))
 
 ;; ---------------------------------------------------------------------------
 ;; Converting
