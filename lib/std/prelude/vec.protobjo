@@ -23,48 +23,48 @@
 ;;     that node is a long way off.
 
 (import/class
-  ((RrbNode %a) (: Bjolang.Runtime.Rrb.Node))
-  (IndexOutOfRangeException (: System.IndexOutOfRangeException)))
+  ((RrbNode %a) (: Bjolang.Runtime.Rrb.Node #:no-raise))
+  (IndexOutOfRangeException (: System.IndexOutOfRangeException #:no-raise)))
 
 (import/extern
-  (rrb-no-tree       (: Bjolang.Runtime.Rrb.RrbNodes.NoTree       (-> (RrbNode %a))))
-  (rrb-no-tree?      (: Bjolang.Runtime.Rrb.RrbNodes.IsNoTree     (-> (RrbNode %a) bool)))
-  (rrb-root          (: Bjolang.Runtime.Rrb.RrbNodes.Root         (-> (Vec %a) (RrbNode %a))))
-  (rrb-shift         (: Bjolang.Runtime.Rrb.RrbNodes.Shift        (-> (Vec %a) int)))
-  (rrb-gap           (: Bjolang.Runtime.Rrb.RrbNodes.Gap          (-> (Vec %a) int)))
-  (rrb-head-len      (: Bjolang.Runtime.Rrb.RrbNodes.HeadLen      (-> (Vec %a) int)))
-  (rrb-tail-len      (: Bjolang.Runtime.Rrb.RrbNodes.TailLen      (-> (Vec %a) int)))
-  (rrb-head          (: Bjolang.Runtime.Rrb.RrbNodes.Head         (-> (Vec %a) (Array %a))))
-  (rrb-tail          (: Bjolang.Runtime.Rrb.RrbNodes.Tail         (-> (Vec %a) (Array %a))))
+  (rrb-no-tree       (: Bjolang.Runtime.Rrb.RrbNodes.NoTree       (-> (RrbNode %a)) #:no-raise))
+  (rrb-no-tree?      (: Bjolang.Runtime.Rrb.RrbNodes.IsNoTree     (-> (RrbNode %a) bool) #:no-raise))
+  (rrb-root          (: Bjolang.Runtime.Rrb.RrbNodes.Root         (-> (Vec %a) (RrbNode %a)) #:no-raise))
+  (rrb-shift         (: Bjolang.Runtime.Rrb.RrbNodes.Shift        (-> (Vec %a) int) #:no-raise))
+  (rrb-gap           (: Bjolang.Runtime.Rrb.RrbNodes.Gap          (-> (Vec %a) int) #:no-raise))
+  (rrb-head-len      (: Bjolang.Runtime.Rrb.RrbNodes.HeadLen      (-> (Vec %a) int) #:no-raise))
+  (rrb-tail-len      (: Bjolang.Runtime.Rrb.RrbNodes.TailLen      (-> (Vec %a) int) #:no-raise))
+  (rrb-head          (: Bjolang.Runtime.Rrb.RrbNodes.Head         (-> (Vec %a) (Array %a)) #:no-raise))
+  (rrb-tail          (: Bjolang.Runtime.Rrb.RrbNodes.Tail         (-> (Vec %a) (Array %a)) #:no-raise))
   (rrb-list          (: Bjolang.Runtime.Rrb.RrbNodes.List
-                        (-> (RrbNode %a) int int (Array %a) int (Array %a) int int (Vec %a))))
-  (rrb-materialized  (: Bjolang.Runtime.Rrb.RrbNodes.Materialized (-> (Vec %a) (Vec %a))))
-  (rrb-with-head     (: Bjolang.Runtime.Rrb.RrbNodes.WithHead     (-> (Array %a) int (Vec %a) (Vec %a))))
+                        (-> (RrbNode %a) int int (Array %a) int (Array %a) int int (Vec %a)) #:no-raise))
+  (rrb-materialized  (: Bjolang.Runtime.Rrb.RrbNodes.Materialized (-> (Vec %a) (Vec %a)) #:no-raise))
+  (rrb-with-head     (: Bjolang.Runtime.Rrb.RrbNodes.WithHead     (-> (Array %a) int (Vec %a) (Vec %a)) #:no-raise))
   (rrb-push-in-front (: Bjolang.Runtime.Rrb.RrbNodes.PushInFront
-                        (-> (RrbNode %a) int int (Array %a) int int (Tuple (RrbNode %a) int int))))
+                        (-> (RrbNode %a) int int (Array %a) int int (Tuple (RrbNode %a) int int)) #:no-raise))
   (rrb-append-leaf   (: Bjolang.Runtime.Rrb.RrbNodes.AppendLeaf
-                        (-> (RrbNode %a) (Array %a) int int int (Tuple (RrbNode %a) int int))))
-  (rrb-lower-root    (: Bjolang.Runtime.Rrb.RrbNodes.LowerRoot    (-> (RrbNode %a) int int (Tuple (RrbNode %a) int))))
-  (rrb-len           (: Bjolang.Runtime.Rrb.RrbNodes.Len          (-> (RrbNode %a) int)))
-  (rrb-relaxed?      (: Bjolang.Runtime.Rrb.RrbNodes.IsRelaxed    (-> (RrbNode %a) bool)))
-  (rrb-items         (: Bjolang.Runtime.Rrb.RrbNodes.Items        (-> (RrbNode %a) (Array %a))))
-  (rrb-children      (: Bjolang.Runtime.Rrb.RrbNodes.Children     (-> (RrbNode %a) (Array (RrbNode %a)))))
-  (rrb-child         (: Bjolang.Runtime.Rrb.RrbNodes.Child        (-> (RrbNode %a) int (RrbNode %a))))
-  (rrb-cumulative    (: Bjolang.Runtime.Rrb.RrbNodes.Cumulative   (-> (RrbNode %a) int (Array int))))
-  (rrb-child-size    (: Bjolang.Runtime.Rrb.RrbNodes.ChildSize    (-> (RrbNode %a) int int int)))
-  (rrb-count-tree    (: Bjolang.Runtime.Rrb.RrbNodes.CountTree    (-> (RrbNode %a) int int)))
-  (rrb-child-index   (: Bjolang.Runtime.Rrb.RrbNodes.ChildIndex   (-> (RrbNode %a) int int (Tuple int int))))
-  (rrb-leaf          (: Bjolang.Runtime.Rrb.RrbNodes.Leaf         (-> (Array %a) int (RrbNode %a))))
-  (rrb-relaxed       (: Bjolang.Runtime.Rrb.RrbNodes.Relaxed      (-> (Array (RrbNode %a)) (Array int) int (RrbNode %a))))
-  (rrb-dense         (: Bjolang.Runtime.Rrb.RrbNodes.Dense        (-> (Array (RrbNode %a)) int (RrbNode %a))))
-  (rrb-allowed-children (: Bjolang.Runtime.Rrb.RrbNodes.AllowedChildren (-> int int)))
-  (rrb-slots-of-children (: Bjolang.Runtime.Rrb.RrbNodes.SlotsOfChildren (-> (Array (RrbNode %a)) int int)))
+                        (-> (RrbNode %a) (Array %a) int int int (Tuple (RrbNode %a) int int)) #:no-raise))
+  (rrb-lower-root    (: Bjolang.Runtime.Rrb.RrbNodes.LowerRoot    (-> (RrbNode %a) int int (Tuple (RrbNode %a) int)) #:no-raise))
+  (rrb-len           (: Bjolang.Runtime.Rrb.RrbNodes.Len          (-> (RrbNode %a) int) #:no-raise))
+  (rrb-relaxed?      (: Bjolang.Runtime.Rrb.RrbNodes.IsRelaxed    (-> (RrbNode %a) bool) #:no-raise))
+  (rrb-items         (: Bjolang.Runtime.Rrb.RrbNodes.Items        (-> (RrbNode %a) (Array %a)) #:no-raise))
+  (rrb-children      (: Bjolang.Runtime.Rrb.RrbNodes.Children     (-> (RrbNode %a) (Array (RrbNode %a))) #:no-raise))
+  (rrb-child         (: Bjolang.Runtime.Rrb.RrbNodes.Child        (-> (RrbNode %a) int (RrbNode %a)) #:no-raise))
+  (rrb-cumulative    (: Bjolang.Runtime.Rrb.RrbNodes.Cumulative   (-> (RrbNode %a) int (Array int)) #:no-raise))
+  (rrb-child-size    (: Bjolang.Runtime.Rrb.RrbNodes.ChildSize    (-> (RrbNode %a) int int int) #:no-raise))
+  (rrb-count-tree    (: Bjolang.Runtime.Rrb.RrbNodes.CountTree    (-> (RrbNode %a) int int) #:no-raise))
+  (rrb-child-index   (: Bjolang.Runtime.Rrb.RrbNodes.ChildIndex   (-> (RrbNode %a) int int (Tuple int int)) #:no-raise))
+  (rrb-leaf          (: Bjolang.Runtime.Rrb.RrbNodes.Leaf         (-> (Array %a) int (RrbNode %a)) #:no-raise))
+  (rrb-relaxed       (: Bjolang.Runtime.Rrb.RrbNodes.Relaxed      (-> (Array (RrbNode %a)) (Array int) int (RrbNode %a)) #:no-raise))
+  (rrb-dense         (: Bjolang.Runtime.Rrb.RrbNodes.Dense        (-> (Array (RrbNode %a)) int (RrbNode %a)) #:no-raise))
+  (rrb-allowed-children (: Bjolang.Runtime.Rrb.RrbNodes.AllowedChildren (-> int int) #:no-raise))
+  (rrb-slots-of-children (: Bjolang.Runtime.Rrb.RrbNodes.SlotsOfChildren (-> (Array (RrbNode %a)) int int) #:no-raise))
   (rrb-build-checked (: Bjolang.Runtime.Rrb.RrbNodes.BuildChecked
-                        (-> (Array (RrbNode %a)) (Array int) int int (Tuple (RrbNode %a) (RrbNode %a)))))
+                        (-> (Array (RrbNode %a)) (Array int) int int (Tuple (RrbNode %a) (RrbNode %a))) #:no-raise))
   (rrb-repack        (: Bjolang.Runtime.Rrb.RrbNodes.Repack
-                        (-> (Array (RrbNode %a)) (Array int) int int (Array int) int (RrbNode %a))))
+                        (-> (Array (RrbNode %a)) (Array int) int int (Array int) int (RrbNode %a)) #:no-raise))
   ;; `int-max` is defined later in the core.
-  (rrb-int-max       (: System.Int32.MaxValue #:get)))
+  (rrb-int-max       (: System.Int32.MaxValue #:get #:no-raise)))
 
 ;; Items in a full node, and the bits of an index each level takes.
 (def rrb-branching 32)
@@ -540,25 +540,25 @@
 ;; ---------------------------------------------------------------------------
 
 (import/class
-  (ArgumentOutOfRangeException (: System.ArgumentOutOfRangeException)))
+  (ArgumentOutOfRangeException (: System.ArgumentOutOfRangeException #:no-raise)))
 
 (import/extern
   (rrb-tree          (: Bjolang.Runtime.Rrb.RrbNodes.Tree
-                        (-> (RrbNode %a) int int (Array %a) int int (Vec %a))))
-  (rrb-headless      (: Bjolang.Runtime.Rrb.RrbNodes.Headless     (-> (Vec %a) (Vec %a))))
-  (rrb-drop-tree-front (: Bjolang.Runtime.Rrb.RrbNodes.DropTreeFront (-> (Vec %a) int (Vec %a))))
-  (rrb-promote-first-leaf (: Bjolang.Runtime.Rrb.RrbNodes.PromoteFirstLeaf (-> (Vec %a) int (Vec %a))))
-  (rrb-slice-dense   (: Bjolang.Runtime.Rrb.RrbNodes.SliceDense   (-> (Vec %a) int int (Vec %a))))
-  (rrb-split-dense   (: Bjolang.Runtime.Rrb.RrbNodes.SplitDense   (-> (Vec %a) int (Tuple (Vec %a) (Vec %a)))))
+                        (-> (RrbNode %a) int int (Array %a) int int (Vec %a)) #:no-raise))
+  (rrb-headless      (: Bjolang.Runtime.Rrb.RrbNodes.Headless     (-> (Vec %a) (Vec %a)) #:no-raise))
+  (rrb-drop-tree-front (: Bjolang.Runtime.Rrb.RrbNodes.DropTreeFront (-> (Vec %a) int (Vec %a)) #:no-raise))
+  (rrb-promote-first-leaf (: Bjolang.Runtime.Rrb.RrbNodes.PromoteFirstLeaf (-> (Vec %a) int (Vec %a)) #:no-raise))
+  (rrb-slice-dense   (: Bjolang.Runtime.Rrb.RrbNodes.SliceDense   (-> (Vec %a) int int (Vec %a)) #:no-raise))
+  (rrb-split-dense   (: Bjolang.Runtime.Rrb.RrbNodes.SplitDense   (-> (Vec %a) int (Tuple (Vec %a) (Vec %a))) #:no-raise))
   (rrb-normalize-gap (: Bjolang.Runtime.Rrb.RrbNodes.NormalizeGap
-                        (-> (RrbNode %a) int int int (Tuple (RrbNode %a) int int))))
-  (rrb-slice-left    (: Bjolang.Runtime.Rrb.RrbNodes.SliceLeft    (-> (RrbNode %a) int int (RrbNode %a))))
-  (rrb-first-leaf-len (: Bjolang.Runtime.Rrb.RrbNodes.FirstLeafLen (-> (RrbNode %a) int int)))
-  (rrb-copied        (: Bjolang.Runtime.Rrb.RrbNodes.Copied       (-> (Vec %a) int int (Vec %a))))
-  (rrb-take-front    (: Bjolang.Runtime.Rrb.RrbNodes.TakeFront    (-> (Vec %a) int (Vec %a))))
-  (rrb-checked       (: Bjolang.Runtime.Rrb.RrbNodes.Checked      (-> (RrbNode %a) int (RrbNode %a))))
+                        (-> (RrbNode %a) int int int (Tuple (RrbNode %a) int int)) #:no-raise))
+  (rrb-slice-left    (: Bjolang.Runtime.Rrb.RrbNodes.SliceLeft    (-> (RrbNode %a) int int (RrbNode %a)) #:no-raise))
+  (rrb-first-leaf-len (: Bjolang.Runtime.Rrb.RrbNodes.FirstLeafLen (-> (RrbNode %a) int int) #:no-raise))
+  (rrb-copied        (: Bjolang.Runtime.Rrb.RrbNodes.Copied       (-> (Vec %a) int int (Vec %a)) #:no-raise))
+  (rrb-take-front    (: Bjolang.Runtime.Rrb.RrbNodes.TakeFront    (-> (Vec %a) int (Vec %a)) #:no-raise))
+  (rrb-checked       (: Bjolang.Runtime.Rrb.RrbNodes.Checked      (-> (RrbNode %a) int (RrbNode %a)) #:no-raise))
   (rrb-slice-right   (: Bjolang.Runtime.Rrb.RrbNodes.SliceRight
-                        (-> (RrbNode %a) int int (Tuple (RrbNode %a) (Array %a) int)))))
+                        (-> (RrbNode %a) int int (Tuple (RrbNode %a) (Array %a) int)) #:no-raise)))
 
 (: (-> (Array %a)))
 (defun (rrb-no-items)

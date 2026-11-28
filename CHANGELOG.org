@@ -3,6 +3,28 @@
 
 What each change guarantees, and what it leaves open.
 
+* The prelude's imports declare what they raise
+
+- *Each import of the prelude* has ~#:raises~ or ~#:no-raise~, but for
+  12 class imports used only as types: 279 ~#:no-raise~, 51 ~#:raises~.
+- *~#:raises~:*
+  - the number parsers: ~FormatException~, and ~OverflowException~ but for
+    ~bigint~;
+  - the reads, writes, flushes and closes of ports and streams:
+    ~IOException~;
+  - ~Path.GetFullPath~ and the ~DirectoryInfo~ and ~FileInfo~
+    constructors: ~ArgumentException~ and ~PathTooLongException~;
+  - the current directory: ~IOException~ and
+    ~UnauthorizedAccessException~, and ~ArgumentException~ to set it;
+  - a strict ~Encode~: ~ArgumentException~.
+- *Defects are left out:* a type named in ~#:raises~ counts as a condition
+  at the call, so the index errors of a vector are not named.
+- *A clause with ~#:exceptions~* has ~#:no-raise~: its conditions are
+  returned as an ~Err~.
+- *No effect yet,* as before: nothing reads the declarations.
+- Not declared yet: the imports outside the prelude, among them
+  ~mutablemap-ref~ of ~(std mutable map)~.
+
 * ~#:raises~ and ~#:no-raise~ on imports
 
 - *~#:raises (T ...)~* on an ~import/extern~ clause or an ~import/class~

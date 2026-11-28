@@ -113,10 +113,10 @@
   ((VecBackCursor %a) (: Bjolang.Runtime.VecBackCursor)))
 
 (import/extern
-  (vec-back-cursor         (: Bjolang.Runtime.VecWalk.Backward        (-> (Vec %a) int int (VecBackCursor %a))))
-  (vec-back-cursor-done?   (: Bjolang.Runtime.VecWalk.BackwardDone    (-> (VecBackCursor %a) bool)))
-  (vec-back-cursor-current (: Bjolang.Runtime.VecWalk.BackwardCurrent (-> (VecBackCursor %a) %a)))
-  (vec-back-cursor-next    (: Bjolang.Runtime.VecWalk.BackwardNext    (-> (VecBackCursor %a) (VecBackCursor %a)))))
+  (vec-back-cursor         (: Bjolang.Runtime.VecWalk.Backward        (-> (Vec %a) int int (VecBackCursor %a)) #:no-raise))
+  (vec-back-cursor-done?   (: Bjolang.Runtime.VecWalk.BackwardDone    (-> (VecBackCursor %a) bool) #:no-raise))
+  (vec-back-cursor-current (: Bjolang.Runtime.VecWalk.BackwardCurrent (-> (VecBackCursor %a) %a) #:no-raise))
+  (vec-back-cursor-next    (: Bjolang.Runtime.VecWalk.BackwardNext    (-> (VecBackCursor %a) (VecBackCursor %a)) #:no-raise)))
 
 (type (: (VecSlice %a) (Struct (: items (Vec %a))
                                (: from int)
@@ -249,8 +249,8 @@
 ;; evaluated where the call is written, so these are exported for the same
 ;; reason `current-random` is.
 (import/extern
-  (int-max (: System.Int32.MaxValue #:get))
-  (int-min (: System.Int32.MinValue #:get)))
+  (int-max (: System.Int32.MaxValue #:get #:no-raise))
+  (int-min (: System.Int32.MinValue #:get #:no-raise)))
 
 ;; The ends of any number type, which is what a walk with no `#:to` runs to:
 ;; `int-max` for an int, as before, and an infinity for a double. A bigint has
@@ -258,8 +258,8 @@
 ;; once per type, so the loop compares against a constant, as it did when the
 ;; end was always `int-max`.
 (import/extern
-  (num-top    (: Bjolang.Runtime.BjoNum.Top    (-> %n)))
-  (num-bottom (: Bjolang.Runtime.BjoNum.Bottom (-> %n))))
+  (num-top    (: Bjolang.Runtime.BjoNum.Top    (-> %n) #:no-raise))
+  (num-bottom (: Bjolang.Runtime.BjoNum.Bottom (-> %n) #:no-raise)))
 
 (type (: (UpFrom %n) (Struct (: from %n)
                              (: to %n)

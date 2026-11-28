@@ -239,10 +239,10 @@
 ;; Path strings.
 
 (import/extern
-  (clr-full-path      (: System.IO.Path.GetFullPath))
-  (clr-path-combine   (: System.IO.Path.Combine))
-  (clr-file-name      (: System.IO.Path.GetFileName))
-  (clr-file-extension (: System.IO.Path.GetExtension)))
+  (clr-full-path      (: System.IO.Path.GetFullPath #:raises (System.ArgumentException System.IO.PathTooLongException)))
+  (clr-path-combine   (: System.IO.Path.Combine #:no-raise))
+  (clr-file-name      (: System.IO.Path.GetFileName #:no-raise))
+  (clr-file-extension (: System.IO.Path.GetExtension #:no-raise)))
 
 (: (-> %p string) (where (AsPath %p)))
 (defun (path-absolute path)
@@ -360,11 +360,11 @@
 ;; --- The environment ---
 
 (import/extern
-  (clr-get-env      (: System.Environment.GetEnvironmentVariable))
-  (clr-set-env      (: System.Environment.SetEnvironmentVariable))
-  (clr-empty?       (: System.String.IsNullOrEmpty))
-  (clr-cwd          (: System.Environment.CurrentDirectory #:get))
-  (clr-set-cwd      (: System.Environment.CurrentDirectory #:set)))
+  (clr-get-env      (: System.Environment.GetEnvironmentVariable #:no-raise))
+  (clr-set-env      (: System.Environment.SetEnvironmentVariable #:no-raise))
+  (clr-empty?       (: System.String.IsNullOrEmpty #:no-raise))
+  (clr-cwd          (: System.Environment.CurrentDirectory #:get #:raises (System.IO.IOException System.UnauthorizedAccessException)))
+  (clr-set-cwd      (: System.Environment.CurrentDirectory #:set #:raises (System.IO.IOException System.UnauthorizedAccessException System.ArgumentException))))
 
 (: (-> string (Option string)))
 (defun (get-environment-variable name)
@@ -399,7 +399,7 @@
   (FileStream (: System.IO.FileStream (-> string FileMode FileAccess FileShare FileStream)
                  #:exceptions (System.IO.IOException
                                System.UnauthorizedAccessException
-                               System.ArgumentException)))
+                               System.ArgumentException) #:no-raise))
   (FileMode (: System.IO.FileMode))
   (FileAccess (: System.IO.FileAccess))
   (FileShare (: System.IO.FileShare)))
@@ -421,14 +421,14 @@
 
 (import/extern
   ;; A port over a stream, registered on the ambient scope.
-  (owned-port-over (: Bjolang.Runtime.BytePorts.FromStream (-> ClrStream InputPort)))
-  (string-port  (: Bjolang.Runtime.InputPorts.FromString (-> string InputPort)))
-  (owned-port-out (: Bjolang.Runtime.OutputPorts.FromStream (-> ClrStream OutputPort)))
-  (string-port-out (: Bjolang.Runtime.OutputPorts.OpenString (-> OutputPort)))
-  (output-bytes (: Bjolang.Runtime.OutputPorts.GetBytes (-> OutputPort (Array byte))))
-  (close-in     (: BjolangRuntime.CloseInput  (-> InputPort void)))
-  (close-out    (: BjolangRuntime.CloseOutput (-> OutputPort void)))
-  (close-out-await (: BjolangRuntime.CloseOutputAsync (-> OutputPort void) #:async)))
+  (owned-port-over (: Bjolang.Runtime.BytePorts.FromStream (-> ClrStream InputPort) #:no-raise))
+  (string-port  (: Bjolang.Runtime.InputPorts.FromString (-> string InputPort) #:no-raise))
+  (owned-port-out (: Bjolang.Runtime.OutputPorts.FromStream (-> ClrStream OutputPort) #:no-raise))
+  (string-port-out (: Bjolang.Runtime.OutputPorts.OpenString (-> OutputPort) #:no-raise))
+  (output-bytes (: Bjolang.Runtime.OutputPorts.GetBytes (-> OutputPort (Array byte)) #:no-raise))
+  (close-in     (: BjolangRuntime.CloseInput  (-> InputPort void) #:no-raise))
+  (close-out    (: BjolangRuntime.CloseOutput (-> OutputPort void) #:raises (System.IO.IOException)))
+  (close-out-await (: BjolangRuntime.CloseOutputAsync (-> OutputPort void) #:async #:raises (System.IO.IOException))))
 
 ;; An input port over a stream an opener answered, registered on the ambient
 ;; scope. Whatever the stream is - a file, or a `MemoryStream` a fake
@@ -504,36 +504,36 @@
 (type (: FsListed Bjolang.Runtime.FsListed))
 
 (import/class
-  (DirectoryInfo (: System.IO.DirectoryInfo (-> string DirectoryInfo)))
-  (FileInfo (: System.IO.FileInfo (-> string FileInfo))))
+  (DirectoryInfo (: System.IO.DirectoryInfo (-> string DirectoryInfo) #:raises (System.ArgumentException System.IO.PathTooLongException)))
+  (FileInfo (: System.IO.FileInfo (-> string FileInfo) #:raises (System.ArgumentException System.IO.PathTooLongException))))
 
 (import/extern
-  (clr-dir-exists  (: System.IO.Directory.Exists (-> string bool)))
-  (clr-file-exists (: System.IO.File.Exists (-> string bool)))
+  (clr-dir-exists  (: System.IO.Directory.Exists (-> string bool) #:no-raise))
+  (clr-file-exists (: System.IO.File.Exists (-> string bool) #:no-raise))
   (clr-list        (: Bjolang.Runtime.FsListing.List (-> (Array byte) (Array FsListed))
                       #:exceptions (System.IO.IOException System.UnauthorizedAccessException
-                                   System.ArgumentException)))
-  (clr-listed-name (: Bjolang.Runtime.FsListed.Name (-> FsListed (Array byte)) #:get))
-  (clr-listed-kind (: Bjolang.Runtime.FsListed.Kind (-> FsListed int) #:get))
-  (clr-classify    (: Bjolang.Runtime.FsListing.Classify (-> FileInfo int)))
+                                   System.ArgumentException) #:no-raise))
+  (clr-listed-name (: Bjolang.Runtime.FsListed.Name (-> FsListed (Array byte)) #:get #:no-raise))
+  (clr-listed-kind (: Bjolang.Runtime.FsListed.Kind (-> FsListed int) #:get #:no-raise))
+  (clr-classify    (: Bjolang.Runtime.FsListing.Classify (-> FileInfo int) #:raises (System.IO.IOException)))
   (clr-dir-create  (: System.IO.Directory.CreateDirectory (-> string DirectoryInfo)
                       #:exceptions (System.IO.IOException System.UnauthorizedAccessException
-                                   System.ArgumentException)))
+                                   System.ArgumentException) #:no-raise))
   (clr-file-delete (: System.IO.File.Delete (-> string void)
                       #:exceptions (System.IO.IOException System.UnauthorizedAccessException
-                                   System.ArgumentException)))
+                                   System.ArgumentException) #:no-raise))
   (clr-dir-delete  (: System.IO.Directory.Delete (-> string void)
                       #:exceptions (System.IO.IOException System.UnauthorizedAccessException
-                                   System.ArgumentException)))
+                                   System.ArgumentException) #:no-raise))
   (clr-file-move   (: System.IO.File.Move (-> string string bool void)
                       #:exceptions (System.IO.IOException System.UnauthorizedAccessException
-                                   System.ArgumentException)))
+                                   System.ArgumentException) #:no-raise))
   (clr-dir-move    (: System.IO.Directory.Move (-> string string void)
                       #:exceptions (System.IO.IOException System.UnauthorizedAccessException
-                                   System.ArgumentException))))
+                                   System.ArgumentException) #:no-raise)))
 
 (import/class
-  (ArgumentException (: System.ArgumentException (-> string ArgumentException))))
+  (ArgumentException (: System.ArgumentException (-> string ArgumentException) #:no-raise)))
 
 ;; The `FsError` for exception `e` of an operation on `path`.
 ;;
@@ -945,16 +945,16 @@
 ;; asynchronously rather than blocking during synchronous disposal.
 
 (import/class
-  (MemoryStream (: System.IO.MemoryStream (-> MemoryStream)))
-  (IOException (: System.IO.IOException (-> string IOException))))
+  (MemoryStream (: System.IO.MemoryStream (-> MemoryStream) #:no-raise))
+  (IOException (: System.IO.IOException (-> string IOException) #:no-raise)))
 
 (import/extern
-  (clr-copy-to            (: System.IO.Stream.CopyTo      (-> ClrStream ClrStream void) #:blocking))
-  (clr-copy-to-await      (: System.IO.Stream.CopyToAsync (-> ClrStream ClrStream void) #:async))
-  (clr-stream-write       (: System.IO.Stream.Write       (-> ClrStream (Array byte) int int void) #:blocking))
-  (clr-stream-write-await (: System.IO.Stream.WriteAsync  (-> ClrStream (Array byte) int int void) #:async))
-  (clr-stream-flush       (: System.IO.Stream.Flush       (-> ClrStream void) #:blocking))
-  (clr-stream-flush-await (: System.IO.Stream.FlushAsync  (-> ClrStream void) #:async)))
+  (clr-copy-to            (: System.IO.Stream.CopyTo      (-> ClrStream ClrStream void) #:blocking #:raises (System.IO.IOException)))
+  (clr-copy-to-await      (: System.IO.Stream.CopyToAsync (-> ClrStream ClrStream void) #:async #:raises (System.IO.IOException)))
+  (clr-stream-write       (: System.IO.Stream.Write       (-> ClrStream (Array byte) int int void) #:blocking #:raises (System.IO.IOException)))
+  (clr-stream-write-await (: System.IO.Stream.WriteAsync  (-> ClrStream (Array byte) int int void) #:async #:raises (System.IO.IOException)))
+  (clr-stream-flush       (: System.IO.Stream.Flush       (-> ClrStream void) #:blocking #:raises (System.IO.IOException)))
+  (clr-stream-flush-await (: System.IO.Stream.FlushAsync  (-> ClrStream void) #:async #:raises (System.IO.IOException))))
 
 (: (-> ClrStream ClrStream void))
 (defbjouble (stream-copy! from to)
@@ -972,11 +972,11 @@
   (#:bjo (clr-stream-flush-await s)))
 
 (import/extern
-  (clr-stream-read       (: System.IO.Stream.Read      (-> ClrStream (Array byte) int int int) #:blocking))
-  (clr-stream-read-await (: System.IO.Stream.ReadAsync (-> ClrStream (Array byte) int int int) #:async))
-  (clr-stream-length     (: System.IO.Stream.Length (-> ClrStream long) #:get))
-  (clr-new-guid          (: System.Guid.NewGuid (-> System.Guid)))
-  (clr-guid-text         (: System.Guid.ToString (-> System.Guid string string))))
+  (clr-stream-read       (: System.IO.Stream.Read      (-> ClrStream (Array byte) int int int) #:blocking #:raises (System.IO.IOException)))
+  (clr-stream-read-await (: System.IO.Stream.ReadAsync (-> ClrStream (Array byte) int int int) #:async #:raises (System.IO.IOException)))
+  (clr-stream-length     (: System.IO.Stream.Length (-> ClrStream long) #:get #:raises (System.IO.IOException)))
+  (clr-new-guid          (: System.Guid.NewGuid (-> System.Guid) #:no-raise))
+  (clr-guid-text         (: System.Guid.ToString (-> System.Guid string string) #:no-raise)))
 
 ;; Up to `n` bytes into the start of `buffer`; the number read, 0 at the end.
 (: (-> ClrStream (Array byte) int int))
@@ -1226,8 +1226,8 @@
 
 ;; Flush.
 (import/extern
-  (clr-flush       (: Bjolang.Runtime.BjoOutputPort.Flush           (-> OutputPort void) #:blocking))
-  (clr-flush-await (: Bjolang.Runtime.BjoOutputPort.FlushValueAsync (-> OutputPort void) #:async)))
+  (clr-flush       (: Bjolang.Runtime.BjoOutputPort.Flush           (-> OutputPort void) #:blocking #:raises (System.IO.IOException)))
+  (clr-flush-await (: Bjolang.Runtime.BjoOutputPort.FlushValueAsync (-> OutputPort void) #:async #:raises (System.IO.IOException))))
 
 (: (-> OutputPort void))
 (defbjouble (flush-port p)
@@ -1237,22 +1237,22 @@
 ;; --- Input ---
 ;; These are the leaves of our IO. The bottom calls, so to say.
 (import/extern
-  (clr-eof        (: Bjolang.Runtime.BjoInputPort.Eof                 (-> InputPort bool)   #:blocking))
-  (clr-eof-await  (: Bjolang.Runtime.BjoInputPort.EofAsync            (-> InputPort bool)   #:async))
-  (clr-line       (: Bjolang.Runtime.InputPorts.ReadLineOrThrow    (-> InputPort int string) #:blocking))
-  (clr-line-await (: Bjolang.Runtime.InputPorts.ReadLineOrThrowAsync (-> InputPort int string) #:async))
-  (clr-char       (: Bjolang.Runtime.InputPorts.ReadCharOrThrow    (-> InputPort char)   #:blocking))
-  (clr-char-await (: Bjolang.Runtime.InputPorts.ReadCharOrThrowAsync (-> InputPort char) #:async))
-  (clr-rest       (: Bjolang.Runtime.BjoInputPort.ReadToEndUtf8       (-> InputPort string) #:blocking))
-  (clr-rest-await (: Bjolang.Runtime.BjoInputPort.ReadToEndUtf8Async  (-> InputPort string) #:async))
-  (clr-line-opt       (: Bjolang.Runtime.InputPorts.ReadLineOpt      (-> InputPort int (Option string)) #:blocking))
-  (clr-line-opt-await (: Bjolang.Runtime.InputPorts.ReadLineOptAsync (-> InputPort int (Option string)) #:async))
-  (clr-char-opt       (: Bjolang.Runtime.InputPorts.ReadCharOpt      (-> InputPort (Option char)) #:blocking))
-  (clr-char-opt-await (: Bjolang.Runtime.InputPorts.ReadCharOptAsync (-> InputPort (Option char)) #:async))
-  (clr-peek-char       (: Bjolang.Runtime.InputPorts.PeekCharOrThrow      (-> InputPort char) #:blocking))
-  (clr-peek-char-await (: Bjolang.Runtime.InputPorts.PeekCharOrThrowAsync (-> InputPort char) #:async))
-  (clr-peek-char-opt       (: Bjolang.Runtime.InputPorts.PeekCharOpt      (-> InputPort (Option char)) #:blocking))
-  (clr-peek-char-opt-await (: Bjolang.Runtime.InputPorts.PeekCharOptAsync (-> InputPort (Option char)) #:async)))
+  (clr-eof        (: Bjolang.Runtime.BjoInputPort.Eof                 (-> InputPort bool)   #:blocking #:raises (System.IO.IOException)))
+  (clr-eof-await  (: Bjolang.Runtime.BjoInputPort.EofAsync            (-> InputPort bool)   #:async #:raises (System.IO.IOException)))
+  (clr-line       (: Bjolang.Runtime.InputPorts.ReadLineOrThrow    (-> InputPort int string) #:blocking #:raises (System.IO.IOException)))
+  (clr-line-await (: Bjolang.Runtime.InputPorts.ReadLineOrThrowAsync (-> InputPort int string) #:async #:raises (System.IO.IOException)))
+  (clr-char       (: Bjolang.Runtime.InputPorts.ReadCharOrThrow    (-> InputPort char)   #:blocking #:raises (System.IO.IOException)))
+  (clr-char-await (: Bjolang.Runtime.InputPorts.ReadCharOrThrowAsync (-> InputPort char) #:async #:raises (System.IO.IOException)))
+  (clr-rest       (: Bjolang.Runtime.BjoInputPort.ReadToEndUtf8       (-> InputPort string) #:blocking #:raises (System.IO.IOException)))
+  (clr-rest-await (: Bjolang.Runtime.BjoInputPort.ReadToEndUtf8Async  (-> InputPort string) #:async #:raises (System.IO.IOException)))
+  (clr-line-opt       (: Bjolang.Runtime.InputPorts.ReadLineOpt      (-> InputPort int (Option string)) #:blocking #:raises (System.IO.IOException)))
+  (clr-line-opt-await (: Bjolang.Runtime.InputPorts.ReadLineOptAsync (-> InputPort int (Option string)) #:async #:raises (System.IO.IOException)))
+  (clr-char-opt       (: Bjolang.Runtime.InputPorts.ReadCharOpt      (-> InputPort (Option char)) #:blocking #:raises (System.IO.IOException)))
+  (clr-char-opt-await (: Bjolang.Runtime.InputPorts.ReadCharOptAsync (-> InputPort (Option char)) #:async #:raises (System.IO.IOException)))
+  (clr-peek-char       (: Bjolang.Runtime.InputPorts.PeekCharOrThrow      (-> InputPort char) #:blocking #:raises (System.IO.IOException)))
+  (clr-peek-char-await (: Bjolang.Runtime.InputPorts.PeekCharOrThrowAsync (-> InputPort char) #:async #:raises (System.IO.IOException)))
+  (clr-peek-char-opt       (: Bjolang.Runtime.InputPorts.PeekCharOpt      (-> InputPort (Option char)) #:blocking #:raises (System.IO.IOException)))
+  (clr-peek-char-opt-await (: Bjolang.Runtime.InputPorts.PeekCharOptAsync (-> InputPort (Option char)) #:async #:raises (System.IO.IOException))))
 
 ;; Port eof.
 (: (-> InputPort bool))
@@ -1335,12 +1335,12 @@
 ;; In contrast, pure string formatters (`written` and `displayed`) output to a
 ;; thread-local `StringBuilder`, remaining strictly synchronous and side-effect free.
 (import/extern
-  (clr-write         (: Bjolang.Runtime.BjoOutputPort.WriteText          (-> OutputPort string void) #:blocking))
-  (clr-write-await   (: Bjolang.Runtime.BjoOutputPort.WriteTextAsync     (-> OutputPort string void) #:async))
-  (clr-writec        (: Bjolang.Runtime.BjoOutputPort.WriteScalar        (-> OutputPort char void)   #:blocking))
-  (clr-writec-await  (: Bjolang.Runtime.BjoOutputPort.WriteScalarAsync   (-> OutputPort char void)   #:async))
-  (clr-writeln       (: Bjolang.Runtime.BjoOutputPort.WriteTextLine      (-> OutputPort string void) #:blocking))
-  (clr-writeln-await (: Bjolang.Runtime.BjoOutputPort.WriteTextLineAsync (-> OutputPort string void) #:async)))
+  (clr-write         (: Bjolang.Runtime.BjoOutputPort.WriteText          (-> OutputPort string void) #:blocking #:raises (System.IO.IOException)))
+  (clr-write-await   (: Bjolang.Runtime.BjoOutputPort.WriteTextAsync     (-> OutputPort string void) #:async #:raises (System.IO.IOException)))
+  (clr-writec        (: Bjolang.Runtime.BjoOutputPort.WriteScalar        (-> OutputPort char void)   #:blocking #:raises (System.IO.IOException)))
+  (clr-writec-await  (: Bjolang.Runtime.BjoOutputPort.WriteScalarAsync   (-> OutputPort char void)   #:async #:raises (System.IO.IOException)))
+  (clr-writeln       (: Bjolang.Runtime.BjoOutputPort.WriteTextLine      (-> OutputPort string void) #:blocking #:raises (System.IO.IOException)))
+  (clr-writeln-await (: Bjolang.Runtime.BjoOutputPort.WriteTextLineAsync (-> OutputPort string void) #:async #:raises (System.IO.IOException))))
 
 (: (-> OutputPort string void))
 (defbjouble (write-string p s)
@@ -1442,10 +1442,10 @@
                        (: advance-ticks (Option (-> long void))))))
 
 (import/extern
-  (clock-ms (: BjolangRuntime.ClockMs (-> long)))
-  (clock-ns (: BjolangRuntime.ClockNs (-> long)))
-  (clr-utc-now (: System.DateTime.UtcNow #:get))
-  (clr-local-zone (: System.TimeZoneInfo.Local #:get)))
+  (clock-ms (: BjolangRuntime.ClockMs (-> long) #:no-raise))
+  (clock-ns (: BjolangRuntime.ClockNs (-> long) #:no-raise))
+  (clr-utc-now (: System.DateTime.UtcNow #:get #:no-raise))
+  (clr-local-zone (: System.TimeZoneInfo.Local #:get #:no-raise)))
 
 (: (-> long))
 (defun (system-utc-ticks)
@@ -1620,8 +1620,8 @@
   (DynamicEnvironment (: Bjolang.Runtime.DynamicEnvironment)))
 
 (import/extern
-  (current-dynamic-environment (: Bjolang.Runtime.DynamicEnvironments.Current (-> DynamicEnvironment)))
-  (call-with-dynamic-environment (: Bjolang.Runtime.DynamicEnvironments.Call (-> DynamicEnvironment (-> %a) %a))))
+  (current-dynamic-environment (: Bjolang.Runtime.DynamicEnvironments.Current (-> DynamicEnvironment) #:no-raise))
+  (call-with-dynamic-environment (: Bjolang.Runtime.DynamicEnvironments.Call (-> DynamicEnvironment (-> %a) %a) #:no-raise)))
 
 ;; `(with-shield body ...)` and `(with-shield #:within ms body ...)` — a scope
 ;; whose token is *not* linked to its parent's.
@@ -1749,11 +1749,11 @@
 ;; reads back. (std datetime) adds the arithmetic, the calendar and the text.
 
 (import/class
-  (DurationSpan (: System.TimeSpan (-> long DurationSpan)))
-  (DurationOverflow (: System.OverflowException (-> string DurationOverflow))))
+  (DurationSpan (: System.TimeSpan (-> long DurationSpan) #:no-raise))
+  (DurationOverflow (: System.OverflowException (-> string DurationOverflow) #:no-raise)))
 
 (import/extern
-  (clr-duration-span-ticks (: System.TimeSpan.Ticks (-> DurationSpan long) #:get)))
+  (clr-duration-span-ticks (: System.TimeSpan.Ticks (-> DurationSpan long) #:get #:no-raise)))
 
 (type (: Duration #:opaque (Struct (: v DurationSpan))))
 
@@ -1862,7 +1862,7 @@
       (+ (/ (- t 1L) 10000L) 1L)))
 
 (import/extern
-  (clr-timeout-ms (: BjolangRuntime.timeout (-> long (Event Unit)))))
+  (clr-timeout-ms (: BjolangRuntime.timeout (-> long (Event Unit)) #:no-raise)))
 
 ;; An event that is ready `d` after each sync of it. Zero or less is ready at
 ;; once.

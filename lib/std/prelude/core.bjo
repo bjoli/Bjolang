@@ -174,9 +174,9 @@
   ;; What a grammar's checked literal calls. See (def/grammar ...).
   grammar-checked)
 
-(import/extern (clr-panic (: BjolangRuntime.Panic (-> string int %a))))
+(import/extern (clr-panic (: BjolangRuntime.Panic (-> string int %a) #:no-raise)))
 
-(import/class (Exception (: System.Exception)))
+(import/class (Exception (: System.Exception #:no-raise)))
 
 (: (-> string (#:exit-code int) %a))
 (defun (panic! msg #:exit-code 1)
@@ -198,7 +198,7 @@
 ;; machine. Generic, because a union case that is `null` at run time is named
 ;; by the type the value has, and the value alone does not say it.
 (import/extern
-  (clr-show (: Bjolang.Runtime.BjoNum.Show (-> %a string))))
+  (clr-show (: Bjolang.Runtime.BjoNum.Show (-> %a string) #:no-raise)))
 
 (:doc #:file "core.bjodoc")
 (:doc #:file "base.bjodoc")
@@ -253,12 +253,12 @@
 ;; and a builder the thread keeps. A type whose text it has at hand, such as
 ;; a number, gives `written` too, and no builder is used.
 (import/extern
-  (clr-builder-rent   (: Bjolang.Runtime.BjoShow.Rent))
-  (clr-builder-finish (: Bjolang.Runtime.BjoShow.Finish))
-  (clr-write-string-into (: Bjolang.Runtime.BjoShow.WriteStringInto))
-  (clr-written-char   (: Bjolang.Runtime.BjoShow.WrittenChar))
-  (clr-written-double (: Bjolang.Runtime.BjoShow.WrittenDouble))
-  (clr-written-number (: Bjolang.Runtime.BjoShow.WrittenNumber (-> %a string string))))
+  (clr-builder-rent   (: Bjolang.Runtime.BjoShow.Rent #:no-raise))
+  (clr-builder-finish (: Bjolang.Runtime.BjoShow.Finish #:no-raise))
+  (clr-write-string-into (: Bjolang.Runtime.BjoShow.WriteStringInto #:no-raise))
+  (clr-written-char   (: Bjolang.Runtime.BjoShow.WrittenChar #:no-raise))
+  (clr-written-double (: Bjolang.Runtime.BjoShow.WrittenDouble #:no-raise))
+  (clr-written-number (: Bjolang.Runtime.BjoShow.WrittenNumber (-> %a string string) #:no-raise)))
 
 (def/trait (Written %a)
   (: write-into (-> %a StringBuilder void))
@@ -412,7 +412,7 @@
 ;; A float, an int128 and a uint128 have no suffix, so each is written with
 ;; its type, as a value with its type written is read: `(: 2.5 float)`.
 (import/extern
-  (clr-written-single (: Bjolang.Runtime.BjoShow.WrittenSingle)))
+  (clr-written-single (: Bjolang.Runtime.BjoShow.WrittenSingle #:no-raise)))
 
 (impl (Written float)
   (defun (written n)
@@ -427,7 +427,7 @@
     (stringbuilder-add-string! b (clr-show n))))
 
 (import/extern
-  (clr-written-rational (: Bjolang.Runtime.BjoRational.Written (-> rational string))))
+  (clr-written-rational (: Bjolang.Runtime.BjoRational.Written (-> rational string) #:no-raise)))
 
 (impl (Written rational)
   (defun (written n)
@@ -1013,21 +1013,21 @@
 ;; The builder a `VecBuilder` is, under its own name, with the ends a builder
 ;; has no use for.
 (import/class
-  ((TransientVec %a) (: Bjolang.Runtime.Rrb.RrbTransient)))
+  ((TransientVec %a) (: Bjolang.Runtime.Rrb.RrbTransient #:no-raise)))
 
 (import/extern
-  (transientvec-empty      (: Bjolang.Runtime.Rrb.TransientVecModule.Empty    (-> (TransientVec %a))))
-  (vec->transientvec       (: Bjolang.Runtime.Rrb.TransientVecModule.FromList (-> (Vec %a) (TransientVec %a))))
-  (transientvec->vec       (: Bjolang.Runtime.Rrb.TransientVecModule.ToList   (-> (TransientVec %a) (Vec %a))))
-  (transientvec-length     (: Bjolang.Runtime.Rrb.TransientVecModule.Count    (-> (TransientVec %a) int)))
-  (transientvec-empty?     (: Bjolang.Runtime.Rrb.TransientVecModule.IsEmpty  (-> (TransientVec %a) bool)))
-  (transientvec-ref        (: Bjolang.Runtime.Rrb.TransientVecModule.Ref      (-> (TransientVec %a) int %a)))
-  (transientvec-set!       (: Bjolang.Runtime.Rrb.TransientVecModule.Set      (-> (TransientVec %a) int %a void)))
-  (transientvec-add!       (: Bjolang.Runtime.Rrb.TransientVecModule.Add      (-> (TransientVec %a) %a void)))
-  (transientvec-add-all!   (: Bjolang.Runtime.Rrb.TransientVecModule.AddRange (-> (TransientVec %a) (Seq %a) void)))
-  (transientvec-add-first! (: Bjolang.Runtime.Rrb.TransientVecModule.Prepend  (-> (TransientVec %a) %a void)))
-  (transientvec-pop!       (: Bjolang.Runtime.Rrb.TransientVecModule.Pop      (-> (TransientVec %a) %a)))
-  (transientvec-pop-first! (: Bjolang.Runtime.Rrb.TransientVecModule.PopFirst (-> (TransientVec %a) %a))))
+  (transientvec-empty      (: Bjolang.Runtime.Rrb.TransientVecModule.Empty    (-> (TransientVec %a)) #:no-raise))
+  (vec->transientvec       (: Bjolang.Runtime.Rrb.TransientVecModule.FromList (-> (Vec %a) (TransientVec %a)) #:no-raise))
+  (transientvec->vec       (: Bjolang.Runtime.Rrb.TransientVecModule.ToList   (-> (TransientVec %a) (Vec %a)) #:no-raise))
+  (transientvec-length     (: Bjolang.Runtime.Rrb.TransientVecModule.Count    (-> (TransientVec %a) int) #:no-raise))
+  (transientvec-empty?     (: Bjolang.Runtime.Rrb.TransientVecModule.IsEmpty  (-> (TransientVec %a) bool) #:no-raise))
+  (transientvec-ref        (: Bjolang.Runtime.Rrb.TransientVecModule.Ref      (-> (TransientVec %a) int %a) #:no-raise))
+  (transientvec-set!       (: Bjolang.Runtime.Rrb.TransientVecModule.Set      (-> (TransientVec %a) int %a void) #:no-raise))
+  (transientvec-add!       (: Bjolang.Runtime.Rrb.TransientVecModule.Add      (-> (TransientVec %a) %a void) #:no-raise))
+  (transientvec-add-all!   (: Bjolang.Runtime.Rrb.TransientVecModule.AddRange (-> (TransientVec %a) (Seq %a) void) #:no-raise))
+  (transientvec-add-first! (: Bjolang.Runtime.Rrb.TransientVecModule.Prepend  (-> (TransientVec %a) %a void) #:no-raise))
+  (transientvec-pop!       (: Bjolang.Runtime.Rrb.TransientVecModule.Pop      (-> (TransientVec %a) %a) #:no-raise))
+  (transientvec-pop-first! (: Bjolang.Runtime.Rrb.TransientVecModule.PopFirst (-> (TransientVec %a) %a) #:no-raise)))
 
 ;; The last element, removed, or `None` when the transient is empty. `None`
 ;; leaves the transient as it was.
@@ -1057,24 +1057,24 @@
   ((IArray %a) (: Bjolang.Runtime.IArray)))
 
 (import/extern
-  (iarray-empty     (: Bjolang.Runtime.IArrayModule.Empty          (-> (IArray %a))))
-  (iarray-length    (: Bjolang.Runtime.IArrayModule.Count          (-> (IArray %a) int)))
-  (iarray-empty?    (: Bjolang.Runtime.IArrayModule.IsEmpty        (-> (IArray %a) bool)))
+  (iarray-empty     (: Bjolang.Runtime.IArrayModule.Empty          (-> (IArray %a)) #:no-raise))
+  (iarray-length    (: Bjolang.Runtime.IArrayModule.Count          (-> (IArray %a) int) #:no-raise))
+  (iarray-empty?    (: Bjolang.Runtime.IArrayModule.IsEmpty        (-> (IArray %a) bool) #:no-raise))
   ;; Throws when the index is out of range. `iarray-try-ref` is the checked one.
-  (iarray-ref       (: Bjolang.Runtime.IArrayModule.Get            (-> (IArray %a) int %a)))
-  (iarray-try-ref   (: Bjolang.Runtime.IArrayModule.TryGet         (-> (IArray %a) int (out %a) (Option %a))))
+  (iarray-ref       (: Bjolang.Runtime.IArrayModule.Get            (-> (IArray %a) int %a) #:no-raise))
+  (iarray-try-ref   (: Bjolang.Runtime.IArrayModule.TryGet         (-> (IArray %a) int (out %a) (Option %a)) #:no-raise))
   ;; A copy with one element replaced, or one added at the end.
-  (iarray-set       (: Bjolang.Runtime.IArrayModule.SetItem        (-> (IArray %a) int %a (IArray %a))))
-  (iarray-add       (: Bjolang.Runtime.IArrayModule.Add            (-> (IArray %a) %a (IArray %a))))
-  (iarray-map       (: Bjolang.Runtime.IArrayModule.Map            (-> (-> %a %b) (IArray %a) (IArray %b))))
+  (iarray-set       (: Bjolang.Runtime.IArrayModule.SetItem        (-> (IArray %a) int %a (IArray %a)) #:no-raise))
+  (iarray-add       (: Bjolang.Runtime.IArrayModule.Add            (-> (IArray %a) %a (IArray %a)) #:no-raise))
+  (iarray-map       (: Bjolang.Runtime.IArrayModule.Map            (-> (-> %a %b) (IArray %a) (IArray %b)) #:no-raise))
   ;; The array, start and count, as `subarray->vec` takes them. The elements
   ;; are copied, so the array can be written again.
-  (subarray->iarray (: Bjolang.Runtime.IArrayModule.FromSubarray   (-> (Array %a) int int (IArray %a))))
-  (array->iarray    (: Bjolang.Runtime.IArrayModule.FromArray      (-> (Array %a) (IArray %a))))
+  (subarray->iarray (: Bjolang.Runtime.IArrayModule.FromSubarray   (-> (Array %a) int int (IArray %a)) #:no-raise))
+  (array->iarray    (: Bjolang.Runtime.IArrayModule.FromArray      (-> (Array %a) (IArray %a)) #:no-raise))
   ;; A new array, which the caller can write.
-  (iarray->array    (: Bjolang.Runtime.IArrayModule.ToArray        (-> (IArray %a) (Array %a))))
-  (seq->iarray      (: Bjolang.Runtime.IArrayModule.FromEnumerable (-> (Seq %a) (IArray %a))))
-  (iarray->seq      (: Bjolang.Runtime.IArrayModule.AsEnumerable   (-> (IArray %a) (Seq %a)))))
+  (iarray->array    (: Bjolang.Runtime.IArrayModule.ToArray        (-> (IArray %a) (Array %a)) #:no-raise))
+  (seq->iarray      (: Bjolang.Runtime.IArrayModule.FromEnumerable (-> (Seq %a) (IArray %a)) #:no-raise))
+  (iarray->seq      (: Bjolang.Runtime.IArrayModule.AsEnumerable   (-> (IArray %a) (Seq %a)) #:no-raise)))
 
 (: (-> (Vec %a) (IArray %a)))
 (defun (vec->iarray v)
@@ -1090,7 +1090,7 @@
 ;; The other array operations (`make-array`, `array-ref`, `array-resize` ...)
 ;; are compiler builtins.
 (import/extern
-  (array-copy! (: Bjolang.Runtime.BjoArray.Copy (-> (Array %a) int (Array %a) int int void))))
+  (array-copy! (: Bjolang.Runtime.BjoArray.Copy (-> (Array %a) int (Array %a) int int void) #:no-raise)))
 
 ;; ---------------------------------------------------------------------------
 ;; Spans
@@ -1104,20 +1104,20 @@
   ((RoSpan %a) (: System.ReadOnlySpan)))
 
 (import/extern
-  (clr-array->span    (: Bjolang.Runtime.Spans.FromArray         (-> (Array %a) int int (Span %a))))
-  (clr-array->ro-span (: Bjolang.Runtime.Spans.ReadOnlyFromArray (-> (Array %a) int int (RoSpan %a))))
-  (clr-span-slice     (: Bjolang.Runtime.Spans.Slice             (-> (Span %a) int int (Span %a))))
-  (clr-ro-span-slice  (: Bjolang.Runtime.Spans.Slice             (-> (RoSpan %a) int int (RoSpan %a))))
-  (span-length        (: Bjolang.Runtime.Spans.Length            (-> (Span %a) int)))
-  (span-ref           (: Bjolang.Runtime.Spans.Ref               (-> (Span %a) int %a)))
-  (span-set!          (: Bjolang.Runtime.Spans.Set               (-> (Span %a) int %a void)))
-  (span->array        (: Bjolang.Runtime.Spans.ToArray           (-> (Span %a) (Array %a))))
-  (span->ro-span      (: Bjolang.Runtime.Spans.ReadOnly          (-> (Span %a) (RoSpan %a))))
-  (ro-span-length     (: Bjolang.Runtime.Spans.Length            (-> (RoSpan %a) int)))
-  (ro-span-ref        (: Bjolang.Runtime.Spans.Ref               (-> (RoSpan %a) int %a)))
-  (ro-span->array     (: Bjolang.Runtime.Spans.ToArray           (-> (RoSpan %a) (Array %a))))
-  (clr-span->         (: Bjolang.Runtime.Spans.As                (-> (Span %a) (Span %b))))
-  (clr-ro-span->      (: Bjolang.Runtime.Spans.As                (-> (RoSpan %a) (RoSpan %b)))))
+  (clr-array->span    (: Bjolang.Runtime.Spans.FromArray         (-> (Array %a) int int (Span %a)) #:no-raise))
+  (clr-array->ro-span (: Bjolang.Runtime.Spans.ReadOnlyFromArray (-> (Array %a) int int (RoSpan %a)) #:no-raise))
+  (clr-span-slice     (: Bjolang.Runtime.Spans.Slice             (-> (Span %a) int int (Span %a)) #:no-raise))
+  (clr-ro-span-slice  (: Bjolang.Runtime.Spans.Slice             (-> (RoSpan %a) int int (RoSpan %a)) #:no-raise))
+  (span-length        (: Bjolang.Runtime.Spans.Length            (-> (Span %a) int) #:no-raise))
+  (span-ref           (: Bjolang.Runtime.Spans.Ref               (-> (Span %a) int %a) #:no-raise))
+  (span-set!          (: Bjolang.Runtime.Spans.Set               (-> (Span %a) int %a void) #:no-raise))
+  (span->array        (: Bjolang.Runtime.Spans.ToArray           (-> (Span %a) (Array %a)) #:no-raise))
+  (span->ro-span      (: Bjolang.Runtime.Spans.ReadOnly          (-> (Span %a) (RoSpan %a)) #:no-raise))
+  (ro-span-length     (: Bjolang.Runtime.Spans.Length            (-> (RoSpan %a) int) #:no-raise))
+  (ro-span-ref        (: Bjolang.Runtime.Spans.Ref               (-> (RoSpan %a) int %a) #:no-raise))
+  (ro-span->array     (: Bjolang.Runtime.Spans.ToArray           (-> (RoSpan %a) (Array %a)) #:no-raise))
+  (clr-span->         (: Bjolang.Runtime.Spans.As                (-> (Span %a) (Span %b)) #:no-raise))
+  (clr-ro-span->      (: Bjolang.Runtime.Spans.As                (-> (RoSpan %a) (RoSpan %b)) #:no-raise)))
 
 ;; The same memory as numbers of another type, as a (Span byte) as a
 ;; (Span long). The use gives the type. Nothing is copied: a write through
@@ -1319,13 +1319,13 @@
   ((ArrayBuilder %a) (: Bjolang.Runtime.ArrayBuilder)))
 
 (import/extern
-  (arraybuilder-empty     (: Bjolang.Runtime.ArrayBuilderModule.Empty   (-> (ArrayBuilder %a))))
-  (arraybuilder-add       (: Bjolang.Runtime.ArrayBuilderModule.Add     (-> (ArrayBuilder %a) %a (ArrayBuilder %a))))
-  (arraybuilder-count     (: Bjolang.Runtime.ArrayBuilderModule.Count   (-> (ArrayBuilder %a) int)))
-  (arraybuilder-grow      (: Bjolang.Runtime.ArrayBuilderModule.Grow    (-> (ArrayBuilder %a) int (ArrayBuilder %a))))
-  (arraybuilder-span      (: Bjolang.Runtime.ArrayBuilderModule.Span    (-> (ArrayBuilder %a) int int (Span %a))))
-  (arraybuilder->array    (: Bjolang.Runtime.ArrayBuilderModule.ToArray (-> (ArrayBuilder %a) (Array %a))))
-  (arraybuilder-no-none!  (: Bjolang.Runtime.ArrayBuilderModule.NoNone  (-> (ArrayBuilder %a) int void))))
+  (arraybuilder-empty     (: Bjolang.Runtime.ArrayBuilderModule.Empty   (-> (ArrayBuilder %a)) #:no-raise))
+  (arraybuilder-add       (: Bjolang.Runtime.ArrayBuilderModule.Add     (-> (ArrayBuilder %a) %a (ArrayBuilder %a)) #:no-raise))
+  (arraybuilder-count     (: Bjolang.Runtime.ArrayBuilderModule.Count   (-> (ArrayBuilder %a) int) #:no-raise))
+  (arraybuilder-grow      (: Bjolang.Runtime.ArrayBuilderModule.Grow    (-> (ArrayBuilder %a) int (ArrayBuilder %a)) #:no-raise))
+  (arraybuilder-span      (: Bjolang.Runtime.ArrayBuilderModule.Span    (-> (ArrayBuilder %a) int int (Span %a)) #:no-raise))
+  (arraybuilder->array    (: Bjolang.Runtime.ArrayBuilderModule.ToArray (-> (ArrayBuilder %a) (Array %a)) #:no-raise))
+  (arraybuilder-no-none!  (: Bjolang.Runtime.ArrayBuilderModule.NoNone  (-> (ArrayBuilder %a) int void) #:no-raise)))
 
 (impl (Collector (Arraying %a))
   (type %elem %a)
@@ -1891,10 +1891,10 @@
   (StringWalk (: Bjolang.Runtime.StringWalk)))
 
 (import/extern
-  (string-walk         (: Bjolang.Runtime.StringWalks.Start   (-> string StringWalk)))
-  (string-walk-done?   (: Bjolang.Runtime.StringWalks.Done    (-> StringWalk bool)))
-  (string-walk-current (: Bjolang.Runtime.StringWalks.Current (-> StringWalk char)))
-  (string-walk-next    (: Bjolang.Runtime.StringWalks.Next    (-> StringWalk StringWalk))))
+  (string-walk         (: Bjolang.Runtime.StringWalks.Start   (-> string StringWalk) #:no-raise))
+  (string-walk-done?   (: Bjolang.Runtime.StringWalks.Done    (-> StringWalk bool) #:no-raise))
+  (string-walk-current (: Bjolang.Runtime.StringWalks.Current (-> StringWalk char) #:no-raise))
+  (string-walk-next    (: Bjolang.Runtime.StringWalks.Next    (-> StringWalk StringWalk) #:no-raise)))
 
 (impl (Iterable string)
   (type %elem char)
@@ -2241,26 +2241,26 @@
 ;; Vec functions.
 
 (import/extern
-  (clr-vec-map            (: BjolangRuntime.RrbMap          (-> (-> %a %b) (Vec %a) (Vec %b))))
+  (clr-vec-map            (: BjolangRuntime.RrbMap          (-> (-> %a %b) (Vec %a) (Vec %b)) #:no-raise))
   ;; A vec of the same shape as the first, holding the array's items in
   ;; order: what `clr-vec-map` makes, for items made by a function that may
   ;; suspend, which no extern can call.
-  (clr-vec-map-shape      (: Bjolang.Runtime.Rrb.RrbFun.MapShape    (-> (Vec %a) (Array %b) (Vec %b))))
-  (clr-vec-filter         (: BjolangRuntime.RrbFilter       (-> (-> %a bool) (Vec %a) (Vec %a))))
-  (clr-vec-fold           (: BjolangRuntime.RrbFold         (-> (-> %a %b %b) %b (Vec %a) %b)))
-  (clr-vec-reduce         (: BjolangRuntime.RrbReduce       (-> (-> %a %a %a) (Vec %a) %a)))
-  (clr-vec-for-each       (: BjolangRuntime.RrbForEach      (-> (-> %a Unit) (Vec %a) int int Unit)))
-  (clr-vec-iter           (: BjolangRuntime.RrbIter         (-> (-> %a bool) (Vec %a) bool)))
+  (clr-vec-map-shape      (: Bjolang.Runtime.Rrb.RrbFun.MapShape    (-> (Vec %a) (Array %b) (Vec %b)) #:no-raise))
+  (clr-vec-filter         (: BjolangRuntime.RrbFilter       (-> (-> %a bool) (Vec %a) (Vec %a)) #:no-raise))
+  (clr-vec-fold           (: BjolangRuntime.RrbFold         (-> (-> %a %b %b) %b (Vec %a) %b) #:no-raise))
+  (clr-vec-reduce         (: BjolangRuntime.RrbReduce       (-> (-> %a %a %a) (Vec %a) %a) #:no-raise))
+  (clr-vec-for-each       (: BjolangRuntime.RrbForEach      (-> (-> %a Unit) (Vec %a) int int Unit) #:no-raise))
+  (clr-vec-iter           (: BjolangRuntime.RrbIter         (-> (-> %a bool) (Vec %a) bool) #:no-raise))
   ;; The checks the ordinary copies make, for the suspending copies to make
   ;; too, so that both raise the same thing.
-  (clr-vec-check-reduce   (: BjolangRuntime.RrbCheckReduce  (-> (Vec %a) Unit)))
-  (clr-vec-check-range    (: BjolangRuntime.RrbCheckRange   (-> (Vec %a) int int Unit)))
+  (clr-vec-check-reduce   (: BjolangRuntime.RrbCheckReduce  (-> (Vec %a) Unit) #:no-raise))
+  (clr-vec-check-range    (: BjolangRuntime.RrbCheckRange   (-> (Vec %a) int int Unit) #:no-raise))
   ;; Append one element at the end — the persistent counterpart of
   ;; `vecbuilder-add!`, and what `Addable`'s impl for Vec delegates to.
-  (vec-add                (: Bjolang.Runtime.Rrb.RrbFun.Add         (-> (Vec %a) %a (Vec %a))))
+  (vec-add                (: Bjolang.Runtime.Rrb.RrbFun.Add         (-> (Vec %a) %a (Vec %a)) #:no-raise))
   ;; Add one element at the front — the persistent counterpart of
   ;; `transientvec-add-first!`, as `vec-pop-first` is of `transientvec-pop-first!`.
-  (vec-add-first          (: Bjolang.Runtime.Rrb.RrbFun.Prepend     (-> (Vec %a) %a (Vec %a)))))
+  (vec-add-first          (: Bjolang.Runtime.Rrb.RrbFun.Prepend     (-> (Vec %a) %a (Vec %a)) #:no-raise)))
 
 ;; Vec map.
 (: (-> (-?-> %a %b) (Vec %a) (Vec %b)) #:no-inline)
@@ -2457,7 +2457,7 @@
     ((Err e) (Err (f e)))))
 
 (import/class
-  (ResultRefError (: System.InvalidOperationException (-> string ResultRefError))))
+  (ResultRefError (: System.InvalidOperationException (-> string ResultRefError) #:no-raise)))
 
 ;; The `Ok` value. An `Err` raises InvalidOperationException, as
 ;; `option-ref` does for `None`.
@@ -2756,7 +2756,7 @@
 
 ;; Square root. The root of a number in m^2 is in m.
 (import/extern
-  (clr-sqrt (: System.Math.Sqrt (-> double double))))
+  (clr-sqrt (: System.Math.Sqrt (-> double double) #:no-raise)))
 
 (: sqrt (-> (double %u^2) (double %u)))
 (defun (sqrt x)
@@ -2774,40 +2774,40 @@
 ;; U+2212 where sv-SE does, so a number written by one machine is unreadable on
 ;; the next.
 (import/extern
-  (clr-concat        (: BjoString.Utf8String.Concat))
-  (clr-concat-all    (: BjolangRuntime.StringConcat))
-  (clr-parse-int     (: BjoString.Utf8Number.ParseInt (-> string int)))
-  (clr-parse-long    (: Bjolang.Runtime.BjoNum.ParseLong))
-  (clr-parse-double  (: BjoString.Utf8Number.ParseDouble (-> string double)))
-  (clr-double-string (: BjoString.Utf8Number.Format (-> double string)))
-  (clr-int-string    (: BjoString.Utf8Number.Format (-> int string)))
-  (clr-long-string   (: BjoString.Utf8Number.Format (-> long string)))
-  (clr-byte-string   (: BjoString.Utf8Number.Format (-> byte string)))
-  (clr-parse-decimal (: Bjolang.Runtime.BjoNum.ParseDecimal))
-  (clr-parse-bigint  (: Bjolang.Runtime.BjoNum.ParseInteger (-> string bigint)))
-  (clr-parse-int128  (: Bjolang.Runtime.BjoNum.ParseInteger (-> string int128)))
-  (clr-parse-uint128 (: Bjolang.Runtime.BjoNum.ParseInteger (-> string uint128)))
-  (clr-format-number (: Bjolang.Runtime.BjoNum.FormatNumber (-> %a string)))
-  (clr-int-radix     (: Bjolang.Runtime.BjoNum.FormatRadix (-> int int bool string)))
-  (clr-long-radix    (: Bjolang.Runtime.BjoNum.FormatRadix (-> long int bool string)))
-  (clr-parse-int-radix  (: Bjolang.Runtime.BjoNum.ParseRadixInt (-> string int int)))
-  (clr-parse-long-radix (: Bjolang.Runtime.BjoNum.ParseRadixLong (-> string int long)))
-  (clr-try-parse-int    (: Bjolang.Runtime.BjoNum.TryParseInt (-> string (out int) (Option int))))
+  (clr-concat        (: BjoString.Utf8String.Concat #:no-raise))
+  (clr-concat-all    (: BjolangRuntime.StringConcat #:no-raise))
+  (clr-parse-int     (: BjoString.Utf8Number.ParseInt (-> string int) #:raises (System.FormatException System.OverflowException)))
+  (clr-parse-long    (: Bjolang.Runtime.BjoNum.ParseLong #:raises (System.FormatException System.OverflowException)))
+  (clr-parse-double  (: BjoString.Utf8Number.ParseDouble (-> string double) #:raises (System.FormatException)))
+  (clr-double-string (: BjoString.Utf8Number.Format (-> double string) #:no-raise))
+  (clr-int-string    (: BjoString.Utf8Number.Format (-> int string) #:no-raise))
+  (clr-long-string   (: BjoString.Utf8Number.Format (-> long string) #:no-raise))
+  (clr-byte-string   (: BjoString.Utf8Number.Format (-> byte string) #:no-raise))
+  (clr-parse-decimal (: Bjolang.Runtime.BjoNum.ParseDecimal #:raises (System.FormatException System.OverflowException)))
+  (clr-parse-bigint  (: Bjolang.Runtime.BjoNum.ParseInteger (-> string bigint) #:raises (System.FormatException)))
+  (clr-parse-int128  (: Bjolang.Runtime.BjoNum.ParseInteger (-> string int128) #:raises (System.FormatException System.OverflowException)))
+  (clr-parse-uint128 (: Bjolang.Runtime.BjoNum.ParseInteger (-> string uint128) #:raises (System.FormatException System.OverflowException)))
+  (clr-format-number (: Bjolang.Runtime.BjoNum.FormatNumber (-> %a string) #:no-raise))
+  (clr-int-radix     (: Bjolang.Runtime.BjoNum.FormatRadix (-> int int bool string) #:no-raise))
+  (clr-long-radix    (: Bjolang.Runtime.BjoNum.FormatRadix (-> long int bool string) #:no-raise))
+  (clr-parse-int-radix  (: Bjolang.Runtime.BjoNum.ParseRadixInt (-> string int int) #:raises (System.FormatException System.OverflowException)))
+  (clr-parse-long-radix (: Bjolang.Runtime.BjoNum.ParseRadixLong (-> string int long) #:raises (System.FormatException System.OverflowException)))
+  (clr-try-parse-int    (: Bjolang.Runtime.BjoNum.TryParseInt (-> string (out int) (Option int)) #:no-raise))
   (clr-try-parse-int-radix
-   (: Bjolang.Runtime.BjoNum.TryParseRadixInt (-> string int (out int) (Option int))))
-  (clr-try-parse-long   (: Bjolang.Runtime.BjoNum.TryParseLong (-> string (out long) (Option long))))
+   (: Bjolang.Runtime.BjoNum.TryParseRadixInt (-> string int (out int) (Option int)) #:no-raise))
+  (clr-try-parse-long   (: Bjolang.Runtime.BjoNum.TryParseLong (-> string (out long) (Option long)) #:no-raise))
   (clr-try-parse-long-radix
-   (: Bjolang.Runtime.BjoNum.TryParseRadixLong (-> string int (out long) (Option long))))
+   (: Bjolang.Runtime.BjoNum.TryParseRadixLong (-> string int (out long) (Option long)) #:no-raise))
   (clr-try-parse-double
-   (: BjoString.Utf8Number.TryParseDouble (-> string (out double) (Option double))))
+   (: BjoString.Utf8Number.TryParseDouble (-> string (out double) (Option double)) #:no-raise))
   (clr-try-parse-decimal
-   (: Bjolang.Runtime.BjoNum.TryParseDecimal (-> string (out decimal) (Option decimal))))
+   (: Bjolang.Runtime.BjoNum.TryParseDecimal (-> string (out decimal) (Option decimal)) #:no-raise))
   (clr-try-parse-bigint
-   (: Bjolang.Runtime.BjoNum.TryParseInteger (-> string (out bigint) (Option bigint))))
+   (: Bjolang.Runtime.BjoNum.TryParseInteger (-> string (out bigint) (Option bigint)) #:no-raise))
   (clr-try-parse-int128
-   (: Bjolang.Runtime.BjoNum.TryParseInteger (-> string (out int128) (Option int128))))
+   (: Bjolang.Runtime.BjoNum.TryParseInteger (-> string (out int128) (Option int128)) #:no-raise))
   (clr-try-parse-uint128
-   (: Bjolang.Runtime.BjoNum.TryParseInteger (-> string (out uint128) (Option uint128)))))
+   (: Bjolang.Runtime.BjoNum.TryParseInteger (-> string (out uint128) (Option uint128)) #:no-raise)))
 
 (: (-> string string string))
 (defun (string-append a b)
@@ -2827,10 +2827,10 @@
 ;; Ordinal: bytes of UTF-8 compared as they are.
 
 (import/extern
-  (clr-contains    (: BjolangRuntime.StringContains))
-  (clr-starts-with (: BjolangRuntime.StringStartsWith))
-  (clr-ends-with   (: BjolangRuntime.StringEndsWith))
-  (clr-replace     (: BjolangRuntime.StringReplace)))
+  (clr-contains    (: BjolangRuntime.StringContains #:no-raise))
+  (clr-starts-with (: BjolangRuntime.StringStartsWith #:no-raise))
+  (clr-ends-with   (: BjolangRuntime.StringEndsWith #:no-raise))
+  (clr-replace     (: BjolangRuntime.StringReplace #:no-raise)))
 
 (: (-> string string bool))
 (defun (string-contains? s needle)
@@ -3030,8 +3030,8 @@
 ;; String split, empty fields kept. The runtime gives the array the split
 ;; makes to the vec without copying it, which only it can do safely.
 (import/extern
-  (clr-split        (: BjolangRuntime.SplitToVec (-> string string (Vec string))))
-  (clr-split/slices (: BjolangRuntime.SplitSlicesToVec (-> string string (Vec string)))))
+  (clr-split        (: BjolangRuntime.SplitToVec (-> string string (Vec string)) #:no-raise))
+  (clr-split/slices (: BjolangRuntime.SplitSlicesToVec (-> string string (Vec string)) #:no-raise)))
 
 (: (-> string string (Vec string)))
 (defun (string-split s sep)
@@ -3202,21 +3202,21 @@
                              (: encoding string))))
 
 (import/extern
-  (clr-utf-8          (: Bjolang.Runtime.Encodings.Cp65001 #:get))
-  (clr-try-decode     (: Bjolang.Runtime.Encodings.TryDecode (-> (Array byte) int int Encoding DecodeOutcome)))
-  (clr-encoding-name  (: Bjolang.Runtime.Encodings.NameOf (-> Encoding string)))
-  (clr-hex            (: System.Convert.ToHexString (-> (Array byte) string)))
-  (clr-outcome-failed? (: Bjolang.Runtime.DecodeOutcome.Failed (-> DecodeOutcome bool) #:get))
-  (clr-outcome-text   (: Bjolang.Runtime.DecodeOutcome.Text (-> DecodeOutcome string) #:get))
-  (clr-outcome-offset (: Bjolang.Runtime.DecodeOutcome.Offset (-> DecodeOutcome int) #:get))
-  (clr-outcome-unknown (: Bjolang.Runtime.DecodeOutcome.Unknown (-> DecodeOutcome (Array byte)) #:get))
-  (clr-decode/replace (: Bjolang.Runtime.Encodings.Decode (-> (Array byte) int int Encoding char string)))
-  (clr-encode         (: Bjolang.Runtime.Encodings.Encode (-> string Encoding (Array byte))))
-  (clr-encode/replace (: Bjolang.Runtime.Encodings.Encode (-> string Encoding char (Array byte))))
+  (clr-utf-8          (: Bjolang.Runtime.Encodings.Cp65001 #:get #:no-raise))
+  (clr-try-decode     (: Bjolang.Runtime.Encodings.TryDecode (-> (Array byte) int int Encoding DecodeOutcome) #:no-raise))
+  (clr-encoding-name  (: Bjolang.Runtime.Encodings.NameOf (-> Encoding string) #:no-raise))
+  (clr-hex            (: System.Convert.ToHexString (-> (Array byte) string) #:no-raise))
+  (clr-outcome-failed? (: Bjolang.Runtime.DecodeOutcome.Failed (-> DecodeOutcome bool) #:get #:no-raise))
+  (clr-outcome-text   (: Bjolang.Runtime.DecodeOutcome.Text (-> DecodeOutcome string) #:get #:no-raise))
+  (clr-outcome-offset (: Bjolang.Runtime.DecodeOutcome.Offset (-> DecodeOutcome int) #:get #:no-raise))
+  (clr-outcome-unknown (: Bjolang.Runtime.DecodeOutcome.Unknown (-> DecodeOutcome (Array byte)) #:get #:no-raise))
+  (clr-decode/replace (: Bjolang.Runtime.Encodings.Decode (-> (Array byte) int int Encoding char string) #:no-raise))
+  (clr-encode         (: Bjolang.Runtime.Encodings.Encode (-> string Encoding (Array byte)) #:raises (System.ArgumentException)))
+  (clr-encode/replace (: Bjolang.Runtime.Encodings.Encode (-> string Encoding char (Array byte)) #:no-raise))
   ;; Whether the bytes from `start` to `end` are UTF-8, which is what
   ;; `bytes->string` would accept. Vectorized: a reader that copies runs of
   ;; bytes checks a run with it in one call.
-  (bytes-utf-8?       (: Bjolang.Runtime.Encodings.IsUtf8 (-> (Array byte) int int bool))))
+  (bytes-utf-8?       (: Bjolang.Runtime.Encodings.IsUtf8 (-> (Array byte) int int bool) #:no-raise)))
 
 ;; Two hex digits in upper case: "C3".
 (: (-> byte string))
@@ -3270,10 +3270,10 @@
 (type (: Utf8Chunk Bjolang.Runtime.Utf8Chunk))
 
 (import/extern
-  (clr-utf8-chunk       (: Bjolang.Runtime.Utf8Chunk.FromBytes (-> (Array byte) int int Utf8Chunk)))
-  (utf8-chunk-length    (: Bjolang.Runtime.Utf8Chunk.Length (-> Utf8Chunk int) #:get))
-  (utf8-chunk-valid-end (: Bjolang.Runtime.Utf8Chunk.ValidEnd (-> Utf8Chunk int) #:get))
-  (utf8-chunk-substring (: Bjolang.Runtime.Utf8Chunk.Substring (-> Utf8Chunk int int string))))
+  (clr-utf8-chunk       (: Bjolang.Runtime.Utf8Chunk.FromBytes (-> (Array byte) int int Utf8Chunk) #:no-raise))
+  (utf8-chunk-length    (: Bjolang.Runtime.Utf8Chunk.Length (-> Utf8Chunk int) #:get #:no-raise))
+  (utf8-chunk-valid-end (: Bjolang.Runtime.Utf8Chunk.ValidEnd (-> Utf8Chunk int) #:get #:no-raise))
+  (utf8-chunk-substring (: Bjolang.Runtime.Utf8Chunk.Substring (-> Utf8Chunk int int string) #:no-raise)))
 
 (: (-> (Array byte) (#:start int) (#:end int) Utf8Chunk))
 (defun (bytes->utf8-chunk bytes #:start 0 #:end (array-length bytes))
@@ -4724,4 +4724,4 @@
 ;; The elements in a new array, which the vec does not share. The runtime's,
 ;; which copies the leaves in one pass.
 (import/extern
-  (vec->array (: BjolangRuntime.vecsubgtarray (-> (Vec %a) (Array %a)))))
+  (vec->array (: BjolangRuntime.vecsubgtarray (-> (Vec %a) (Array %a)) #:no-raise)))

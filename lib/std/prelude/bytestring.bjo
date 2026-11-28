@@ -68,21 +68,21 @@
 (:doc #:file "bytestring.bjodoc")
 
 (import/class
-  (Exception (: System.Exception))
-  (ArgumentOutOfRangeException (: System.ArgumentOutOfRangeException)))
+  (Exception (: System.Exception #:no-raise))
+  (ArgumentOutOfRangeException (: System.ArgumentOutOfRangeException #:no-raise)))
 
 (import/extern
-  (clr-utf-8        (: Bjolang.Runtime.Encodings.Cp65001 #:get))
-  (clr-equal?       (: System.MemoryExtensions.SequenceEqual (-> (RoSpan byte) (RoSpan byte) bool)))
-  (clr-compare      (: System.MemoryExtensions.SequenceCompareTo (-> (RoSpan byte) (RoSpan byte) int)))
-  (clr-index-of     (: System.MemoryExtensions.IndexOf (-> (RoSpan byte) (RoSpan byte) int)))
-  (clr-last-index-of (: System.MemoryExtensions.LastIndexOf (-> (RoSpan byte) (RoSpan byte) int)))
-  (clr-index-of-byte (: System.MemoryExtensions.IndexOf (-> (RoSpan byte) byte int)))
-  (clr-last-index-of-byte (: System.MemoryExtensions.LastIndexOf (-> (RoSpan byte) byte int)))
-  (clr-starts-with? (: System.MemoryExtensions.StartsWith (-> (RoSpan byte) (RoSpan byte) bool)))
-  (clr-ends-with?   (: System.MemoryExtensions.EndsWith (-> (RoSpan byte) (RoSpan byte) bool)))
-  (clr-utf-8?       (: System.Text.Unicode.Utf8.IsValid (-> (RoSpan byte) bool)))
-  (clr-count        (: System.MemoryExtensions.Count (-> (RoSpan byte) byte int))))
+  (clr-utf-8        (: Bjolang.Runtime.Encodings.Cp65001 #:get #:no-raise))
+  (clr-equal?       (: System.MemoryExtensions.SequenceEqual (-> (RoSpan byte) (RoSpan byte) bool) #:no-raise))
+  (clr-compare      (: System.MemoryExtensions.SequenceCompareTo (-> (RoSpan byte) (RoSpan byte) int) #:no-raise))
+  (clr-index-of     (: System.MemoryExtensions.IndexOf (-> (RoSpan byte) (RoSpan byte) int) #:no-raise))
+  (clr-last-index-of (: System.MemoryExtensions.LastIndexOf (-> (RoSpan byte) (RoSpan byte) int) #:no-raise))
+  (clr-index-of-byte (: System.MemoryExtensions.IndexOf (-> (RoSpan byte) byte int) #:no-raise))
+  (clr-last-index-of-byte (: System.MemoryExtensions.LastIndexOf (-> (RoSpan byte) byte int) #:no-raise))
+  (clr-starts-with? (: System.MemoryExtensions.StartsWith (-> (RoSpan byte) (RoSpan byte) bool) #:no-raise))
+  (clr-ends-with?   (: System.MemoryExtensions.EndsWith (-> (RoSpan byte) (RoSpan byte) bool) #:no-raise))
+  (clr-utf-8?       (: System.Text.Unicode.Utf8.IsValid (-> (RoSpan byte) bool) #:no-raise))
+  (clr-count        (: System.MemoryExtensions.Count (-> (RoSpan byte) byte int) #:no-raise)))
 
 (type (: ByteString #:opaque
          (Struct (: bytes (Array byte))
@@ -96,23 +96,23 @@
 ;; BjolangRuntime/ByteStringBuilder.cs. The constructor takes whether the
 ;; order is big-endian.
 (import/class
-  (ByteStringBuilder (: Bjolang.Runtime.ByteStringBuilder (-> bool ByteStringBuilder))))
+  (ByteStringBuilder (: Bjolang.Runtime.ByteStringBuilder (-> bool ByteStringBuilder) #:no-raise)))
 
 (import/extern
-  (clr-builder-big?    (: Bjolang.Runtime.ByteStringBuilder.BigEndian (-> ByteStringBuilder bool) #:get))
-  (clr-builder-length  (: Bjolang.Runtime.ByteStringBuilder.Length (-> ByteStringBuilder int) #:get))
-  (clr-builder-array   (: Bjolang.Runtime.ByteStringBuilder.ToArray (-> ByteStringBuilder (Array byte))))
-  (clr-builder-clear   (: Bjolang.Runtime.ByteStringBuilder.Clear (-> ByteStringBuilder void)))
-  (clr-builder-add-byte (: Bjolang.Runtime.ByteStringBuilder.AddByte (-> ByteStringBuilder byte void)))
-  (clr-builder-add-span (: Bjolang.Runtime.ByteStringBuilder.AddBytes (-> ByteStringBuilder (RoSpan byte) void)))
-  (clr-builder-add-short (: Bjolang.Runtime.ByteStringBuilder.AddShort (-> ByteStringBuilder short bool void)))
-  (clr-builder-add-ushort (: Bjolang.Runtime.ByteStringBuilder.AddUShort (-> ByteStringBuilder ushort bool void)))
-  (clr-builder-add-int (: Bjolang.Runtime.ByteStringBuilder.AddInt (-> ByteStringBuilder int bool void)))
-  (clr-builder-add-uint (: Bjolang.Runtime.ByteStringBuilder.AddUInt (-> ByteStringBuilder uint bool void)))
-  (clr-builder-add-long (: Bjolang.Runtime.ByteStringBuilder.AddLong (-> ByteStringBuilder long bool void)))
-  (clr-builder-add-ulong (: Bjolang.Runtime.ByteStringBuilder.AddULong (-> ByteStringBuilder ulong bool void)))
-  (clr-builder-add-float (: Bjolang.Runtime.ByteStringBuilder.AddFloat (-> ByteStringBuilder float bool void)))
-  (clr-builder-add-double (: Bjolang.Runtime.ByteStringBuilder.AddDouble (-> ByteStringBuilder double bool void))))
+  (clr-builder-big?    (: Bjolang.Runtime.ByteStringBuilder.BigEndian (-> ByteStringBuilder bool) #:get #:no-raise))
+  (clr-builder-length  (: Bjolang.Runtime.ByteStringBuilder.Length (-> ByteStringBuilder int) #:get #:no-raise))
+  (clr-builder-array   (: Bjolang.Runtime.ByteStringBuilder.ToArray (-> ByteStringBuilder (Array byte)) #:no-raise))
+  (clr-builder-clear   (: Bjolang.Runtime.ByteStringBuilder.Clear (-> ByteStringBuilder void) #:no-raise))
+  (clr-builder-add-byte (: Bjolang.Runtime.ByteStringBuilder.AddByte (-> ByteStringBuilder byte void) #:no-raise))
+  (clr-builder-add-span (: Bjolang.Runtime.ByteStringBuilder.AddBytes (-> ByteStringBuilder (RoSpan byte) void) #:no-raise))
+  (clr-builder-add-short (: Bjolang.Runtime.ByteStringBuilder.AddShort (-> ByteStringBuilder short bool void) #:no-raise))
+  (clr-builder-add-ushort (: Bjolang.Runtime.ByteStringBuilder.AddUShort (-> ByteStringBuilder ushort bool void) #:no-raise))
+  (clr-builder-add-int (: Bjolang.Runtime.ByteStringBuilder.AddInt (-> ByteStringBuilder int bool void) #:no-raise))
+  (clr-builder-add-uint (: Bjolang.Runtime.ByteStringBuilder.AddUInt (-> ByteStringBuilder uint bool void) #:no-raise))
+  (clr-builder-add-long (: Bjolang.Runtime.ByteStringBuilder.AddLong (-> ByteStringBuilder long bool void) #:no-raise))
+  (clr-builder-add-ulong (: Bjolang.Runtime.ByteStringBuilder.AddULong (-> ByteStringBuilder ulong bool void) #:no-raise))
+  (clr-builder-add-float (: Bjolang.Runtime.ByteStringBuilder.AddFloat (-> ByteStringBuilder float bool void) #:no-raise))
+  (clr-builder-add-double (: Bjolang.Runtime.ByteStringBuilder.AddDouble (-> ByteStringBuilder double bool void) #:no-raise)))
 
 ;; ---------------------------------------------------------------------------
 ;; Inside
