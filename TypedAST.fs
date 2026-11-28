@@ -795,7 +795,10 @@ type ClrClassInfo =
       /// describe. An instance method is never wrapped — nothing has said what
       /// it may raise, and inventing an answer would swallow exceptions the
       /// author never listed.
-      CtorExceptions: string list }
+      CtorExceptions: string list
+      /// `#:defect`: the class is an exception type that is a mistake in the
+      /// program. Published in the module's `DefectTypes`; see `Defects`.
+      IsDefect: bool }
 
 /// What an `import/extern` alias names on the far side.
 ///

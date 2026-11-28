@@ -128,7 +128,9 @@ open System.Text
 /// 33: `ElsewhereParams`, the parameters that each exported function runs on
 /// another thread, after `RunTimeTypeParams`. A reader of 32 would read the
 /// list as the `defbjouble`s.
-let currentVersion = 33
+/// 34: `DefectTypes`, the exception types the module marks `#:defect`, after
+/// `UnitDecls`. A reader of 33 would stop before it.
+let currentVersion = 34
 
 /// An exported binding: enough to bind its name and give it a type.
 type ExportedDef = {
@@ -359,6 +361,14 @@ type Metadata = {
     /// The module's `def/dimension`, `def/unit` and `def/prefix`, as source,
     /// in the order written. An importer checks them as its own.
     UnitDecls: string list
+    /// The exception types that the module's `import/class` clauses mark
+    /// `#:defect`, by their .NET names (`DotNetInterop.clrTypeName`).
+    ///
+    /// A list of its own rather than a mark on the class import, because a
+    /// class import crosses only when its alias is exported, and the kind of
+    /// a type matters to an importer whatever the alias: an exported function
+    /// can raise a type whose alias stays in the module. See `Defects`.
+    DefectTypes: string list
 }
 
 let empty = {
@@ -387,6 +397,7 @@ let empty = {
     ConstrainedBodies = []
     Frameworks = []
     UnitDecls = []
+    DefectTypes = []
 }
 
 /// Nothing worth writing: an executable, or a library that exports nothing.
@@ -614,6 +625,7 @@ let serialize (m: Metadata) : string =
     putList sb putConstrainedBody m.ConstrainedBodies
     putList sb putStr m.Frameworks
     putList sb putStr m.UnitDecls
+    putList sb putStr m.DefectTypes
     sb.ToString()
 
 /// `assemblyPath` names the dependency in the error, because the fix is to
@@ -656,6 +668,7 @@ let deserialize (assemblyPath: string) (text: string) : Metadata =
     let constrainedBodies = getList getConstrainedBody c
     let frameworks = getList getStr c
     let unitDecls = getList getStr c
+    let defectTypes = getList getStr c
 
     { Version = version
       Deps = deps
@@ -681,4 +694,5 @@ let deserialize (assemblyPath: string) (text: string) : Metadata =
       DoubleDefs = doubleDefs
       ConstrainedBodies = constrainedBodies
       Frameworks = frameworks
-      UnitDecls = unitDecls }
+      UnitDecls = unitDecls
+      DefectTypes = defectTypes }

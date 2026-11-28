@@ -3,6 +3,30 @@
 
 What each change guarantees, and what it leaves open.
 
+* ~#:defect~ on an exception type, and ~map-ref~ raises a defect
+
+- *~#:defect~* on an ~import/class~ clause says the exception type is a
+  defect, a mistake in the program, as against a condition of the world
+  outside it. It is accepted on a type that derives from ~System.Exception~,
+  and an error on ~import/extern~ and on any other class.
+- *The compiler's list* (~Defects.fs~): ~ArgumentException~,
+  ~InvalidOperationException~, ~IndexOutOfRangeException~,
+  ~NullReferenceException~, ~InvalidCastException~, ~NotSupportedException~,
+  ~NotImplementedException~, ~ArithmeticException~, ~StackOverflowException~,
+  ~OutOfMemoryException~, and each type under one. ~Defects.kindOf~ adds the
+  types marked ~#:defect~.
+- *Published:* the module's metadata has ~DefectTypes~, the .NET names of
+  the types it marks, whether or not their aliases are exported. Metadata
+  version 34, so every library is rebuilt.
+- *No effect yet:* nothing reads the kinds. They are for the check of
+  which functions can raise a condition.
+- *~map-ref~, ~orderedmap-ref~ and ~tmap-ref~* raise the new
+  ~Bjolang.Runtime.MissingKey~ for a key that is not there, marked
+  ~#:defect~: to call one is to say that the key is there. It derives from
+  ~KeyNotFoundException~, so a catch of that type takes it as before.
+- Tests: ~612_defect_marker~, and ~errors/defect_on_import_extern~ and
+  ~errors/defect_on_non_exception~.
+
 * A failure from outside the program is raised as a condition
 
 The review of the library's ~raise~ forms (~raises-design.org~) found

@@ -610,6 +610,9 @@ type ClassImportSpec =
       ClrClass: string
       ConstructorType: FType option
       Exceptions: string list
+      /// `#:defect`: the class is an exception type that is a mistake in the
+      /// program. See `Defects`.
+      IsDefect: bool
       Range: Range }
 
 /// A trait constraint written in a `(where ...)`: of a trait *member* inside a

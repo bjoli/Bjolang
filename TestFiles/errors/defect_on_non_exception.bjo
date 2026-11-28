@@ -1,0 +1,6 @@
+;; #:defect is for an exception type, and a StringBuilder is none.
+;; EXPECT-ERROR: does not derive from System.Exception
+(import/class
+  (Builder (: System.Text.StringBuilder (-> Builder) #:defect)))
+
+(defun (main args) 0)

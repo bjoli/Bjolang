@@ -70,7 +70,8 @@
 
 (import/class
   (Exception (: System.Exception))
-  (KeyNotFoundException (: System.Collections.Generic.KeyNotFoundException))
+  ;; A defect: `orderedmap-ref` is for a key that is there.
+  (MissingKey (: Bjolang.Runtime.MissingKey (-> string MissingKey) #:defect))
   (ArgumentException (: System.ArgumentException))
   (InvalidOperationException (: System.InvalidOperationException))
   ((Node %k) (: Bjolang.Runtime.OrderedTrees.MapNodes.Node))
@@ -111,7 +112,7 @@
 ;; still catches them.
 (: (-> %a))
 (defun (key-not-found)
-  (raise (cast Exception (KeyNotFoundException. "The key is not in the map."))))
+  (raise (cast Exception (MissingKey. "The key is not in the map."))))
 
 (: (-> string %a))
 (defun (bad-argument why)

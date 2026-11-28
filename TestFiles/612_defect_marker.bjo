@@ -1,0 +1,31 @@
+;; #:defect on an import/class of an exception type: the type is a defect,
+;; a mistake in the program. It changes nothing at run time, and a catch of the
+;; type, or of a type it derives from, takes it as before.
+
+(import (std prelude))
+(import (std simpletest))
+
+(import/class
+  (Broken (: System.Collections.Generic.KeyNotFoundException (-> string Broken) #:defect)))
+
+(defun (main)
+  (expect "a type marked #:defect is raised and caught as before"
+          (match (try
+                   (raise (cast Exception (Broken. "x")))
+                   #:catch (System.Collections.Generic.KeyNotFoundException))
+            ((Ok _) "returned")
+            ((Err e) (.-Message e)))
+          "x")
+  (expect "map-ref raises MissingKey, which is a KeyNotFoundException"
+          (match (try (map-ref (map-empty) "absent") #:catch (Bjolang.Runtime.MissingKey))
+            ((Ok _) "returned")
+            ((Err _) "raised"))
+          "raised")
+  (expect "a catch of KeyNotFoundException takes it"
+          (match (try
+                   (map-ref (map-empty) "absent")
+                   #:catch (System.Collections.Generic.KeyNotFoundException))
+            ((Ok _) "returned")
+            ((Err _) "raised"))
+          "raised")
+  0)

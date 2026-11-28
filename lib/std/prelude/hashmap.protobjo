@@ -35,7 +35,8 @@
   ((TrieNode %a) (: Bjolang.Runtime.HashTries.Node))
   ;; What a map compares its keys with. See `eq-comparer`.
   ((EqualityComparer %a) (: System.Collections.Generic.IEqualityComparer))
-  (KeyNotFoundException (: System.Collections.Generic.KeyNotFoundException))
+  ;; A defect: `map-ref` is for a key that is there.
+  (MissingKey (: Bjolang.Runtime.MissingKey (-> string MissingKey) #:defect))
   (ArgumentException (: System.ArgumentException)))
 
 (import/extern
@@ -136,7 +137,7 @@
 ;; still catches them.
 (: (-> %a))
 (defun (hm-key-not-found)
-  (raise (cast Exception (KeyNotFoundException. "The key is not in the map."))))
+  (raise (cast Exception (MissingKey. "The key is not in the map."))))
 
 (: (-> %a))
 (defun (hm-key-present)

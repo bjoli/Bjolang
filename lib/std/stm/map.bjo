@@ -52,8 +52,8 @@
   (popcount (: System.Int32.PopCount (-> int int))))
 
 (import/class
-  (KeyNotFound (: System.Collections.Generic.KeyNotFoundException
-                  (-> string KeyNotFound))))
+  ;; A defect: `tmap-ref` is for a key that is there.
+  (MissingKey (: Bjolang.Runtime.MissingKey (-> string MissingKey) #:defect)))
 
 (type-rec
   (: (TMapSlot %k %v)
@@ -278,7 +278,7 @@
 ;; class `KeyNotFound` is not known.
 (: (-> %v))
 (defun (key-not-found)
-  (raise (cast Exception (KeyNotFound. "tmap-ref: the key is not in the map"))))
+  (raise (cast Exception (MissingKey. "tmap-ref: the key is not in the map"))))
 
 (: (-> Tx (TMap %k %v) %k %v) (where (Eq %k)))
 (defun (tmap-ref tx m k)

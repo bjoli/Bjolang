@@ -76,7 +76,12 @@ type ForeignImportOptions =
       IsEvent: bool
       /// `#:event-remove` — the target names an event, and the alias removes
       /// a handler that a `#:event` alias answered: `target.Event -= handler`.
-      IsEventRemove: bool }
+      IsEventRemove: bool
+      /// `#:defect` — on an `import/class` of an exception type only: the type
+      /// is a defect, a mistake in the program, and not a condition that a
+      /// caller can rescue (`raises-design.org`). It adds to the compiler's
+      /// list (`Defects.builtIn`) and is published in the module's metadata.
+      IsDefect: bool }
 
 /// One clause of `import/extern` or `import/class`.
 ///
@@ -92,7 +97,7 @@ let parseForeignImportClause
 
     let malformed () : 'a =
         failwithf
-            $"Syntax error in %s{formName} at %s{Lexer.formatPos r}: expected (alias (: Fully.Qualified.Target type)), the type optionally followed by #:exceptions (ExceptionType ...), #:async, #:blocking, #:uses-type, #:uncancellable, #:copy, #:get or #:set."
+            $"Syntax error in %s{formName} at %s{Lexer.formatPos r}: expected (alias (: Fully.Qualified.Target type)), the type optionally followed by #:exceptions (ExceptionType ...), #:async, #:blocking, #:uses-type, #:uncancellable, #:copy, #:get, #:set or, on a class, #:defect."
 
     match s with
     // The alias may be written applied — `(Set %a)` — which is how a generic
@@ -147,6 +152,7 @@ let parseForeignImportClause
             | SAtom { Token = Keyword "set" } :: tail -> readOptions { opts with IsSet = true } tail
             | SAtom { Token = Keyword "event" } :: tail -> readOptions { opts with IsEvent = true } tail
             | SAtom { Token = Keyword "event-remove" } :: tail -> readOptions { opts with IsEventRemove = true } tail
+            | SAtom { Token = Keyword "defect" } :: tail -> readOptions { opts with IsDefect = true } tail
             | _ -> malformed ()
 
         let options =
@@ -162,7 +168,8 @@ let parseForeignImportClause
                   IsGet = false
                   IsSet = false
                   IsEvent = false
-                  IsEventRemove = false }
+                  IsEventRemove = false
+                  IsDefect = false }
                 optionForms
 
         alias, typeParams, clrTarget, options, r
@@ -579,6 +586,12 @@ let rec tryParseDecl (s: SExpr) : Decl option =
                     failwithf
                         $"Syntax error in import/extern at %s{Lexer.formatPos cr}: '%s{alias}' is written applied to type parameters, and an extern alias is a function rather than a type. A generic method's type arguments come from its declared signature — write them there, as in (-> (Set %%a) %%a (Set %%a))."
 
+                // A defect is a kind of exception *type*, and a member is not a
+                // type.
+                if opts.IsDefect then
+                    failwithf
+                        $"Syntax error in import/extern at %s{Lexer.formatPos cr}: #:defect says an exception type is a mistake in the program, and this form imports a member. Put it on the import/class clause of the exception type."
+
                 { Alias = alias
                   ClrTarget = target
                   ExplicitType = opts.ExplicitType
@@ -642,6 +655,7 @@ let rec tryParseDecl (s: SExpr) : Decl option =
                   ClrClass = target
                   ConstructorType = opts.ExplicitType
                   Exceptions = opts.Exceptions
+                  IsDefect = opts.IsDefect
                   Range = cr })
 
         Some(DImportClass(specs, r))

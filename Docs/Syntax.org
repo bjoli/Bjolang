@@ -1305,6 +1305,13 @@ A call with ~#:exceptions~ returns ~(Result System.Exception %a)~. Listed types 
 #+END_SRC
 Unlisted exceptions propagate. This only decorates constructors on ~import/class~; for instance methods, use ~try~.
 
+*** ~#:defect~ — an exception type that is a mistake
+#+BEGIN_SRC scheme
+(import/class
+  (BrokenLedger (: Accounts.BrokenLedgerException (-> string BrokenLedger) #:defect)))
+#+END_SRC
+Says that an exception type is a *defect*: a mistake in the program, which a caller does not rescue, as against a *condition* of the world outside it, such as a file that is not there. ~ArgumentException~, ~InvalidOperationException~, ~ArithmeticException~ and the other usage errors of .NET are defects already, and so is each type under one; every other exception type is a condition. The mark is on ~import/class~ only, and on a type that derives from ~System.Exception~. It is published with the module, whether or not the alias is exported, and changes nothing at run time: a ~try~ catches the type as before. It is for a check of which functions can raise a condition, which is not built yet.
+
 *** Generic types and generic methods
 Generic types are applied aliases:
 #+BEGIN_SRC scheme

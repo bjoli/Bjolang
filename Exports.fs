@@ -811,7 +811,9 @@ let metadata
             | [] -> ""
             | es -> " #:exceptions (" + String.concat " " es + ")"
 
-        $"(import/class (%s{head} (: %s{info.ClrName}%s{ctor}%s{exceptions})))"
+        let defect = if info.IsDefect then " #:defect" else ""
+
+        $"(import/class (%s{head} (: %s{info.ClrName}%s{ctor}%s{exceptions}%s{defect})))"
 
     if isLibrary && not externsNamedByBodies.IsEmpty then
         Diagnostics.progress (
@@ -1829,6 +1831,18 @@ let metadata
         |> List.map fst
         |> List.filter (fun n -> Set.contains n exportedNames)
 
+    // The exception types this module marks `#:defect`, whether or not their
+    // aliases are exported: an exported function can raise one.
+    let defectTypes =
+        ownModuleDecls
+        |> TypedAST.collectDecls (function
+            | TypedAST.TImportClass(infos, _) -> infos
+            | _ -> [])
+        |> List.filter (fun info -> info.IsDefect)
+        |> List.map (fun info -> info.ClrName)
+        |> List.distinct
+        |> List.sort
+
     { Version = ModuleMetadata.currentVersion
       Deps = []
       TypeDecls = typeDecls
@@ -1877,4 +1891,5 @@ let metadata
       // resolved from is a fact about the compilation rather than about the
       // declarations this module exports.
       Frameworks = []
-      UnitDecls = UnitTable.sourcesOf env.Registry.UnitTable (Naming.moduleKeyOfPath inputFilePath) }
+      UnitDecls = UnitTable.sourcesOf env.Registry.UnitTable (Naming.moduleKeyOfPath inputFilePath)
+      DefectTypes = defectTypes }

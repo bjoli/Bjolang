@@ -133,6 +133,10 @@ let internal classInfoOfSpec (spec: ClassImportSpec) : ClrClassInfo =
 
     checkExceptionTypes where spec.Exceptions
 
+    if spec.IsDefect && not (typeof<System.Exception>.IsAssignableFrom clrType) then
+        failwithf
+            $"Type Error at %s{where}: #:defect says an exception type is a mistake in the program, and '%s{spec.ClrClass}' does not derive from System.Exception."
+
     { Alias = spec.Alias
       TypeParams = spec.TypeParams
       // Without the arity mark, which is what a Bjolang type constructor
@@ -140,7 +144,8 @@ let internal classInfoOfSpec (spec: ClassImportSpec) : ClrClassInfo =
       // generator emits before its angle brackets.
       ClrName = DotNetInterop.clrTypeName clrType
       CtorType = None
-      CtorExceptions = spec.Exceptions }
+      CtorExceptions = spec.Exceptions
+      IsDefect = spec.IsDefect }
 
 /// The alias an imported class contributes to a registry: the name, and the
 /// .NET type it expands to.

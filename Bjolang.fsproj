@@ -67,6 +67,7 @@
         <Compile Include="UnitTable.fs" />
         <Compile Include="TypedAST.fs" />
         <Compile Include="DotNetInterop.fs" />
+        <Compile Include="Defects.fs" />
         <Compile Include="TypeVisitor.fs" />
         <Compile Include="AlphaRename.fs" />
         <!-- After AlphaRename, for its untyped `freeNames` and `renameFree`:

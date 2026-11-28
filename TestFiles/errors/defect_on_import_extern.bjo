@@ -1,0 +1,7 @@
+;; #:defect marks an exception type, and an import/extern clause imports a
+;; member.
+;; EXPECT-ERROR: #:defect says an exception type is a mistake in the program, and this form imports a member
+(import/extern
+  (int-parse (: System.Int32.Parse (-> string int) #:defect)))
+
+(defun (main args) 0)
