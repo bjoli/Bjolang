@@ -306,17 +306,17 @@ types have no wrapper of their own, so use ~displayed~.
 prints as ~6~, infinity prints as ~Infinity~, and a minus is a minus wherever the
 program runs. ~written~ is invariant too. Reach for ~(std fmt)~ when the shape of the output matters.
 
-~string->int~ returns an ~Option~: ~None~ for text that is not a number, or one
-outside ~int~. ~string->int/raise~ returns the ~int~ and raises
-~System.FormatException~ or ~System.OverflowException~ instead, for text the
-program has already checked.
-
-~string->long~ and ~string->double~ *throw* ~System.FormatException~ on input
-that is not a number. Wrap them wherever the input is not yours:
+Each ~string->~ parser returns an ~Option~: ~None~ for text that is not such a
+number, or one outside the type. Beside each is a ~/raise~ one
+(~string->int/raise~, ~string->double/raise~, ...) that returns the number and
+raises ~System.FormatException~, or ~System.OverflowException~ for one that does
+not fit. It is for text the program has already checked, and saves the match on
+the ~Option~ in a loop that parses a lot:
 
 #+BEGIN_SRC scheme
-(: parse (-> string (Result System.Exception long)))
-(defun (parse s) (try (string->long s) #:catch (System.FormatException)))
+(option->result (string->int text) "not a number")   ;; (Result string int)
+
+{summing (string->double/raise x) (:for x fields)}   ;; fields a scanner matched
 #+END_SRC
 
 ** Converting between numeric types

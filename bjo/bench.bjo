@@ -444,12 +444,7 @@
 
 (: (-> string (Option double)))
 (defun (parse-number s)
-  (match (try (string->double s) #:catch (System.Exception))
-    ((Ok x)
-     (if (> x 0.0)
-         (Some x)
-         None))
-    (_ None)))
+  (option-filter (fun (x) (> x 0.0)) (string->double s)))
 
 ;; The A/B flags read, and the arguments without them, which go on to the
 ;; programs and to `(std bench)`'s own reading of `--alpha` and the rest.
@@ -479,7 +474,7 @@
       ((Cons "--processes" (Cons v after))
        (number-flag "--processes" v after (fun (n) (record-set a (processes n)))))
       ((Cons "--seed" (Cons v after))
-       (match (try (cast System.UInt64 (string->bigint v)) #:catch (System.Exception))
+       (match (try (cast System.UInt64 (string->bigint/raise v)) #:catch (System.Exception))
          ((Ok s) (go after (record-set a (seed s)) rest))
          (_ (Err #"bjo bench: --seed takes a whole number: ${v}"))))
       ((Cons "--against-warmup" (Cons v after))

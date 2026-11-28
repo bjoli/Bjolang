@@ -75,28 +75,26 @@
   (defun (->csv-field b)
     (if b "true" "false")))
 
-;; `parse` raises on text that is not a number, as the prelude's string->long
-;; does. The text is quoted in the error: "12,5" is not a decimal.
-(: (-> string string (-> string %a) (Result string %a)))
+;; The text is quoted in the error: "12,5" is not a decimal.
+(: (-> string string (Option %a) (Result string %a)))
 (defun (parsed s what parse)
-  (result-map-err (fun (_) (str (written s) " is not " what))
-                  (try (parse s) #:catch (System.FormatException System.OverflowException))))
+  (option->result parse (str (written s) " is not " what)))
 
 (impl (csv-field-> string)
   (defun (csv-field-> s)
     (Ok s)))
 (impl (csv-field-> int)
   (defun (csv-field-> s)
-    (option->result (string->int s) (str (written s) " is not an int"))))
+    (parsed s "an int" (string->int s))))
 (impl (csv-field-> long)
   (defun (csv-field-> s)
-    (parsed s "a long" string->long)))
+    (parsed s "a long" (string->long s))))
 (impl (csv-field-> double)
   (defun (csv-field-> s)
-    (parsed s "a number" string->double)))
+    (parsed s "a number" (string->double s))))
 (impl (csv-field-> decimal)
   (defun (csv-field-> s)
-    (parsed s "a decimal" string->decimal)))
+    (parsed s "a decimal" (string->decimal s))))
 
 ;; true or false, in any case, with space around it or not.
 (impl (csv-field-> bool)

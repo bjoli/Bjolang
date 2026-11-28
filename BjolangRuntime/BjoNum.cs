@@ -216,6 +216,25 @@ public static class BjoNum {
         return read;
     }
 
+    /// `string->long`: as `TryParseInt`, for 64 bits.
+    public static bool TryParseLong(Utf8String s, out long value) =>
+        long.TryParse(s.AsSpan(), NumberStyles.Integer, CultureInfo.InvariantCulture, out value);
+
+    /// `string->long` with `#:radix`: as `TryParseRadixInt`, for 64 bits.
+    public static bool TryParseRadixLong(Utf8String s, int radix, out long value) =>
+        ReadRadix(s, radix, long.MinValue, long.MaxValue, out value) == Read.Number;
+
+    /// `string->bigint`, `string->int128` and `string->uint128`: as
+    /// `ParseInteger`. Returns false for text that is not such a number, or
+    /// one outside `T`.
+    public static bool TryParseInteger<T>(Utf8String s, out T value) where T : System.Numerics.IBinaryInteger<T> =>
+        T.TryParse(s.ToString(), NumberStyles.Integer, CultureInfo.InvariantCulture, out value!);
+
+    /// `string->decimal`: as `ParseDecimal`. Returns false for text that is
+    /// not a number, or one outside decimal.
+    public static bool TryParseDecimal(Utf8String s, out decimal value) =>
+        decimal.TryParse(s.ToString(), NumberStyles.Float, CultureInfo.InvariantCulture, out value);
+
     static void CheckRadix(int radix) {
         if (radix < 2 || radix > 36)
             throw new ArgumentOutOfRangeException(nameof(radix), radix, "a radix is from 2 to 36");

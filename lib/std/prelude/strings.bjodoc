@@ -495,80 +495,205 @@
     """))
 
 (:doc string->long
-  (summary "Parses a string into a long, in decimal or another base.")
+  (summary "Parses a string into a long, in decimal or another base, or returns None.")
   (arg s "Digits, with an optional sign.")
   (key #:radix "The base, from 2 to 36. 10 when not given. See @code{string->int}.")
-  (returns "The parsed integer value.")
-  (see string->int long->string)
+  (returns "@code{(Some n)}, or @code{None} when s is not such a number or the number does not fit in a long.")
+  (see string->long/raise string->int long->string)
   (example """
-    (string->long "-9000000000")   ; -9000000000
+    (string->long "-9000000000")   ; (Some -9000000000)
+    (string->long "12a")           ; None
     """)
   (reference """
     As @code{string->int}, for 64 bits. Invariant culture, so it reads what
     @code{long->string} writes on any machine. Whitespace at either end is
-    allowed. Text that is not such a number throws a
-    @code{FormatException}, and a number that does not fit throws an
-    @code{OverflowException}.
+    allowed.
+
+    For text from outside the program. @code{string->long/raise} returns
+    the number itself, with no @code{Option} to match on.
+    """))
+
+(:doc string->long/raise
+  (summary "Parses a string into a long, in decimal or another base, and raises for text that is not one.")
+  (arg s "Digits, with an optional sign.")
+  (key #:radix "The base, from 2 to 36. 10 when not given. See @code{string->int}.")
+  (returns "The parsed integer value.")
+  (raises System.FormatException "When s is not a number in the radix.")
+  (raises System.OverflowException "When the number does not fit in a long.")
+  (raises System.ArgumentOutOfRangeException "When the radix is not from 2 to 36.")
+  (see string->long)
+  (example """
+    (string->long/raise "-9000000000")   ; -9000000000
+    """)
+  (reference """
+    Reads what @code{string->long} reads. For text that the program has
+    already checked, or in a loop where the match on an @code{Option} costs too
+    much. Text
+    from outside the program goes to @code{string->long}.
     """))
 
 (:doc string->double
-  (summary "Parses a string into a double.")
+  (summary "Parses a string into a double, or returns None.")
   (arg s "A sign, digits, a decimal point and an exponent.")
-  (returns "The parsed double value.")
-  (see string->int double->string)
+  (returns "@code{(Some n)}, or @code{None} when s is not such a number.")
+  (see string->double/raise string->int double->string)
   (example """
-    (string->double "1.5e3")   ; 1500
+    (string->double "1.5e3")   ; (Some 1500)
+    (string->double "1,5")     ; None
     """)
   (reference """
     Invariant culture, so the decimal point is always @code{.} and it reads
     what @code{double->string} writes on any machine. There are no thousands
-    separators. Text that is not such a number throws, as .NET's
-    @code{double.Parse} does.
+    separators. A number too large is infinity and one too small is zero,
+    as for .NET's @code{double.Parse}.
+
+    For text from outside the program. @code{string->double/raise} returns
+    the number itself, with no @code{Option} to match on.
+    """))
+
+(:doc string->double/raise
+  (summary "Parses a string into a double, and raises for text that is not one.")
+  (arg s "A sign, digits, a decimal point and an exponent.")
+  (returns "The parsed double value.")
+  (raises System.FormatException "When s is not such a number.")
+  (see string->double)
+  (example """
+    (string->double/raise "1.5e3")   ; 1500
+    """)
+  (reference """
+    Reads what @code{string->double} reads. For text that the program has
+    already checked, or in a loop where the match on an @code{Option} costs too
+    much. Text
+    from outside the program goes to @code{string->double}.
     """))
 
 (:doc string->decimal
-  (summary "Parses a string into a decimal.")
+  (summary "Parses a string into a decimal, or returns None.")
   (arg s "A sign, digits, a decimal point and an exponent.")
-  (returns "The parsed decimal value, with the scale the text has.")
-  (see string->double decimal->string)
+  (returns "@code{(Some n)}, or @code{None} when s is not such a number or the number does not fit in a decimal.")
+  (see string->decimal/raise string->double decimal->string)
   (example """
-    (string->decimal "1.50")   ; 1.50M
+    (string->decimal "1.50")   ; (Some 1.50M)
     """)
   (reference """
-    Invariant culture, as @code{string->double}. Text that is not such a
-    number, or that is too large for a decimal, throws.
+    Invariant culture, as @code{string->double}. The value keeps the scale
+    the text has.
+
+    For text from outside the program. @code{string->decimal/raise} returns
+    the number itself, with no @code{Option} to match on.
+    """))
+
+(:doc string->decimal/raise
+  (summary "Parses a string into a decimal, and raises for text that is not one.")
+  (arg s "A sign, digits, a decimal point and an exponent.")
+  (returns "The parsed decimal value, with the scale the text has.")
+  (raises System.FormatException "When s is not such a number.")
+  (raises System.OverflowException "When the number is too large for a decimal.")
+  (see string->decimal)
+  (example """
+    (string->decimal/raise "1.50")   ; 1.50M
+    """)
+  (reference """
+    Reads what @code{string->decimal} reads. For text that the program has
+    already checked, or in a loop where the match on an @code{Option} costs too
+    much. Text
+    from outside the program goes to @code{string->decimal}.
     """))
 
 (:doc string->bigint
-  (summary "Parses a string into a bigint.")
+  (summary "Parses a string into a bigint, or returns None.")
   (arg s "A sign and digits, as many as there are.")
-  (returns "The parsed bigint value.")
-  (see string->int bigint->string)
+  (returns "@code{(Some n)}, or @code{None} when s is not such a number.")
+  (see string->bigint/raise string->int bigint->string)
   (example """
-    (string->bigint "123456789012345678901234567890")
+    (string->bigint "123456789012345678901234567890")   ; (Some 123456789012345678901234567890I)
     """)
   (reference """
-    Invariant culture. Text that is not such a number throws.
+    Invariant culture.
+
+    For text from outside the program. @code{string->bigint/raise} returns
+    the number itself, with no @code{Option} to match on.
+    """))
+
+(:doc string->bigint/raise
+  (summary "Parses a string into a bigint, and raises for text that is not one.")
+  (arg s "A sign and digits, as many as there are.")
+  (returns "The parsed bigint value.")
+  (raises System.FormatException "When s is not such a number.")
+  (see string->bigint)
+  (example """
+    (string->bigint/raise "-12")   ; -12I
+    """)
+  (reference """
+    Reads what @code{string->bigint} reads. For text that the program has
+    already checked, or in a loop where the match on an @code{Option} costs too
+    much. Text
+    from outside the program goes to @code{string->bigint}.
     """))
 
 (:doc string->int128
-  (summary "Parses a string into an int128.")
+  (summary "Parses a string into an int128, or returns None.")
+  (arg s "A sign and digits.")
+  (returns "@code{(Some n)}, or @code{None} when s is not such a number or the number does not fit in an int128.")
+  (see string->int128/raise string->bigint int128->string)
+  (example """
+    (string->int128 "-1")   ; (Some -1)
+    """)
+  (reference """
+    Invariant culture.
+
+    For text from outside the program. @code{string->int128/raise} returns
+    the number itself, with no @code{Option} to match on.
+    """))
+
+(:doc string->int128/raise
+  (summary "Parses a string into an int128, and raises for text that is not one.")
   (arg s "A sign and digits.")
   (returns "The parsed int128 value.")
-  (see string->bigint int128->string)
+  (raises System.FormatException "When s is not such a number.")
+  (raises System.OverflowException "When the number is outside the range of an int128.")
+  (see string->int128)
+  (example """
+    (string->int128/raise "-1")   ; -1
+    """)
   (reference """
-    Invariant culture. Text that is not such a number, or one outside the
-    range of an int128, throws.
+    Reads what @code{string->int128} reads. For text that the program has
+    already checked, or in a loop where the match on an @code{Option} costs too
+    much. Text
+    from outside the program goes to @code{string->int128}.
     """))
 
 (:doc string->uint128
-  (summary "Parses a string into a uint128.")
+  (summary "Parses a string into a uint128, or returns None.")
+  (arg s "Digits.")
+  (returns "@code{(Some n)}, or @code{None} when s is not such a number or the number does not fit in a uint128.")
+  (see string->uint128/raise string->int128 uint128->string)
+  (example """
+    (string->uint128 "1")    ; (Some 1)
+    (string->uint128 "-1")   ; None
+    """)
+  (reference """
+    Invariant culture.
+
+    For text from outside the program. @code{string->uint128/raise} returns
+    the number itself, with no @code{Option} to match on.
+    """))
+
+(:doc string->uint128/raise
+  (summary "Parses a string into a uint128, and raises for text that is not one.")
   (arg s "Digits.")
   (returns "The parsed uint128 value.")
-  (see string->int128 uint128->string)
+  (raises System.FormatException "When s is not such a number.")
+  (raises System.OverflowException "When the number is outside the range of a uint128.")
+  (see string->uint128)
+  (example """
+    (string->uint128/raise "1")   ; 1
+    """)
   (reference """
-    Invariant culture. Text that is not such a number, or one outside the
-    range of a uint128, throws.
+    Reads what @code{string->uint128} reads. For text that the program has
+    already checked, or in a loop where the match on an @code{Option} costs too
+    much. Text
+    from outside the program goes to @code{string->uint128}.
     """))
 
 ;; ---------------------------------------------------------------------------

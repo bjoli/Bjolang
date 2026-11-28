@@ -13,9 +13,9 @@
 
 (: (-> string string))
 (defun (parse s)
-  (match (try (string->long s) #:catch (System.FormatException System.OverflowException))
-    ((Ok n) (long->string n))
-    ((Err e) "throws")))
+  (match (string->long s)
+    ((Some n) (long->string n))
+    (None "none")))
 
 (defun (main args)
   (if (and (check "beyond int" (parse "-9000000000") "-9000000000")
@@ -23,7 +23,15 @@
            (check "white space" (parse " 42 ") "42")
            (check "a plus sign" (parse "+7") "7")
            (check "round trip" (parse (long->string -9223372036854775808L)) "-9223372036854775808")
-           (check "too large" (parse "9223372036854775808") "throws")
-           (check "not a number" (parse "12a") "throws"))
+           (check "too large" (parse "9223372036854775808") "none")
+           (check "not a number" (parse "12a") "none")
+           (check "/raise returns the long"
+                  (long->string (string->long/raise "-9000000000"))
+                  "-9000000000")
+           (check "/raise raises"
+                  (match (try (string->long/raise "12a") #:catch (System.FormatException))
+                    ((Ok _) "returned")
+                    ((Err _) "raised"))
+                  "raised"))
       0
       1))

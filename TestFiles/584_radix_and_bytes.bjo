@@ -47,11 +47,15 @@
   (expect "the largest int" (string->int "7fffffff" #:radix 16) (Some 2147483647))
   (expect "one past the largest int is None" (string->int "80000000" #:radix 16) None)
   (expect "one past the smallest int is None" (string->int "-80000001" #:radix 16) None)
-  (expect "the smallest long" (string->long "-8000000000000000" #:radix 16) -9223372036854775808L)
-  (expect "one past the largest long raises"
-          (raises? (fun () (string->long "8000000000000000" #:radix 16)))
+  (expect "the smallest long"
+          (string->long "-8000000000000000" #:radix 16)
+          (Some -9223372036854775808L))
+  (expect "one past the largest long is None" (string->long "8000000000000000" #:radix 16) None)
+  (expect "/raise, one past the largest long raises"
+          (raises? (fun () (string->long/raise "8000000000000000" #:radix 16)))
           #t)
-  (expect "a long in base 36" (string->long "zzzzzz" #:radix 36) 2176782335L)
+  (expect "/raise, a long in base 16" (string->long/raise "-ff" #:radix 16) -255L)
+  (expect "a long in base 36" (string->long "zzzzzz" #:radix 36) (Some 2176782335L))
   (expect "a 0x prefix is not read" (string->int "0xff" #:radix 16) None)
   (expect "a digit too large is None" (string->int "12" #:radix 2) None)
   (expect "no digits is None" (string->int "-" #:radix 16) None)

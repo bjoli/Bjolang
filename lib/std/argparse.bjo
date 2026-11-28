@@ -156,17 +156,13 @@
 (impl (ArgValue long)
   (defun (parse-arg-value w)
     (if (integer-word? w)
-        (match (try (string->long w) #:catch (System.Exception))
-          ((Ok n) (Ok n))
-          (_ (Err "a long")))
+        (option->result (string->long w) "a long")
         (Err "a long"))))
 
 ;; The parse is culture-invariant: 0.5, never 0,5.
 (impl (ArgValue double)
   (defun (parse-arg-value w)
-    (match (try (string->double w) #:catch (System.Exception))
-      ((Ok d) (Ok d))
-      (_ (Err "a number")))))
+    (option->result (string->double w) "a number")))
 
 (impl (ArgValue char)
   (defun (parse-arg-value w)

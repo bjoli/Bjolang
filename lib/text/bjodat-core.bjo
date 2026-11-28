@@ -1258,14 +1258,14 @@
      (step! rd)
      (if exp?
          (Err (at rd "a decimal is written without an exponent"))
-         (match (try (string->decimal (stringbuilder->string sb)) #:catch (System.OverflowException))
-           ((Ok d) (Ok (BjoDecimal d)))
-           ((Err _) (Err (at rd "this number does not fit in a decimal"))))))
+         (match (string->decimal (stringbuilder->string sb))
+           ((Some d) (Ok (BjoDecimal d)))
+           (None (Err (at rd "this number does not fit in a decimal"))))))
     ((= (held-code rd) 73)
      (step! rd)
      (if (or frac? exp?)
          (Err (at rd "a bigint is a whole number: it has no decimal point and no exponent"))
-         (Ok (BjoBigInt (string->bigint (stringbuilder->string sb))))))
+         (Ok (BjoBigInt (string->bigint/raise (stringbuilder->string sb))))))
     ((ulong-suffix? rd)
      (cond
        ((or frac? exp?)

@@ -62,7 +62,7 @@
   (def digits (if (string-starts-with? s "-") (string-drop s 1) s))
   (if (and (not (string-empty? digits))
            (not (any? (fun (c) (not (char-numeric? c))) (string->list digits))))
-      (Some (string->long s))
+      (string->long s)
       None))
 
 ;; A line of the record as an entry, or `None` for a line that is not one.

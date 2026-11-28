@@ -1096,7 +1096,7 @@
       (else
        (skip-fraction! st)
        (skip-exponent! st)
-       (Ok (string->double (substring/slice text start (record-ref st pos))))))))
+       (Ok (string->double/raise (substring/slice text start (record-ref st pos))))))))
 
 ;; A dot with no digit after it belongs to whatever comes next, not to the
 ;; number, so it is given back.

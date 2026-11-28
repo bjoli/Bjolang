@@ -13,7 +13,9 @@
 
   ;; Conversions string ->
   (def parsed-int (string->int "42"))
-  (def parsed-double (string->double "3.14159"))
+  (def parsed-double (string->double/raise "3.14159"))
+  (expect "string->double" (string->double "3.14159") (Some 3.14159))
+  (expect "string->double of text that is not a number" (string->double "3,14") None)
 
   (expect "string->int" parsed-int (Some 42))
   (expect "string->int of text that is not a number" (string->int "4.2") None)

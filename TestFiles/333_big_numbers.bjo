@@ -45,13 +45,22 @@
           "340282366920938463463374607431768211456")
   (expect "a bare literal at bigint" (fact 3) 6I)
   (expect "int128 past a long"
-          (int128->string (* (string->int128 "9223372036854775807") 4))
+          (int128->string (* (string->int128/raise "9223372036854775807") 4))
           "36893488147419103228")
   (expect "uint128 round trip"
-          (uint128->string (string->uint128 "340282366920938463463374607431768211455"))
+          (uint128->string (string->uint128/raise "340282366920938463463374607431768211455"))
           "340282366920938463463374607431768211455")
-  (expect "string->decimal" (string->decimal "2.5") 2.5M)
-  (expect "string->bigint" (string->bigint "-12345678901234567890123") -12345678901234567890123I)
+  (expect "string->decimal" (string->decimal "2.5") (Some 2.5M))
+  (expect "string->decimal/raise" (string->decimal/raise "2.5") 2.5M)
+  (expect "string->decimal of text that is not one" (string->decimal "2,5") None)
+  (expect "string->bigint"
+          (string->bigint "-12345678901234567890123")
+          (Some -12345678901234567890123I))
+  (expect "string->bigint of a fraction" (string->bigint "1.5") None)
+  (expect "string->int128 outside int128"
+          (string->int128 "170141183460469231731687303715884105728")
+          None)
+  (expect "string->uint128 of a negative" (string->uint128 "-1") None)
   (expect "compare bigints" (compare 3I 4I) -1)
   (expect "sort bigints"
           (list-sort (list 3I 100000000000000000000000I 2I))

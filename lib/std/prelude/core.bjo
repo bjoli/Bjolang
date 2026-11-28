@@ -158,9 +158,12 @@
   string->list list->string string->vec string-reverse
   ;; Conversions
   int->string long->string double->string byte->string number->string
-  string->int string->int/raise string->long string->double
-  decimal->string string->decimal bigint->string string->bigint
-  int128->string string->int128 uint128->string string->uint128
+  string->int string->int/raise string->long string->long/raise
+  string->double string->double/raise
+  decimal->string string->decimal string->decimal/raise
+  bigint->string string->bigint string->bigint/raise
+  int128->string string->int128 string->int128/raise
+  uint128->string string->uint128 string->uint128/raise
   bytes->string bytes->string/lossy string->bytes bytes-utf-8?
   DecodeError decode-error-message
   Utf8Chunk bytes->utf8-chunk utf8-chunk-length utf8-chunk-valid-end utf8-chunk-substring
@@ -2791,7 +2794,20 @@
   (clr-parse-long-radix (: Bjolang.Runtime.BjoNum.ParseRadixLong (-> string int long)))
   (clr-try-parse-int    (: Bjolang.Runtime.BjoNum.TryParseInt (-> string (out int) (Option int))))
   (clr-try-parse-int-radix
-   (: Bjolang.Runtime.BjoNum.TryParseRadixInt (-> string int (out int) (Option int)))))
+   (: Bjolang.Runtime.BjoNum.TryParseRadixInt (-> string int (out int) (Option int))))
+  (clr-try-parse-long   (: Bjolang.Runtime.BjoNum.TryParseLong (-> string (out long) (Option long))))
+  (clr-try-parse-long-radix
+   (: Bjolang.Runtime.BjoNum.TryParseRadixLong (-> string int (out long) (Option long))))
+  (clr-try-parse-double
+   (: BjoString.Utf8Number.TryParseDouble (-> string (out double) (Option double))))
+  (clr-try-parse-decimal
+   (: Bjolang.Runtime.BjoNum.TryParseDecimal (-> string (out decimal) (Option decimal))))
+  (clr-try-parse-bigint
+   (: Bjolang.Runtime.BjoNum.TryParseInteger (-> string (out bigint) (Option bigint))))
+  (clr-try-parse-int128
+   (: Bjolang.Runtime.BjoNum.TryParseInteger (-> string (out int128) (Option int128))))
+  (clr-try-parse-uint128
+   (: Bjolang.Runtime.BjoNum.TryParseInteger (-> string (out uint128) (Option uint128)))))
 
 (: (-> string string string))
 (defun (string-append a b)
@@ -3086,14 +3102,28 @@
       (clr-parse-int s)
       (clr-parse-int-radix s radix)))
 
-(: (-> string (#:radix int) long))
+;; The other parsers are as `string->int`: one returns an `Option`, and the
+;; `/raise` one returns the number and raises `FormatException` or
+;; `OverflowException`. `Option` is a struct, so the `/raise` ones save
+;; only the match on it.
+(: (-> string (#:radix int) (Option long)))
 (defun (string->long s #:radix 10)
+  (if (= radix 10)
+      (clr-try-parse-long s)
+      (clr-try-parse-long-radix s radix)))
+
+(: (-> string (#:radix int) long))
+(defun (string->long/raise s #:radix 10)
   (if (= radix 10)
       (clr-parse-long s)
       (clr-parse-long-radix s radix)))
 
-(: (-> string double))
+(: (-> string (Option double)))
 (defun (string->double s)
+  (clr-try-parse-double s))
+
+(: (-> string double))
+(defun (string->double/raise s)
   (clr-parse-double s))
 
 ;; The four numbers past the eight. A decimal is written and read with a point
@@ -3103,32 +3133,48 @@
 (defun (decimal->string n)
   (clr-format-number n))
 
-(: (-> string decimal))
+(: (-> string (Option decimal)))
 (defun (string->decimal s)
+  (clr-try-parse-decimal s))
+
+(: (-> string decimal))
+(defun (string->decimal/raise s)
   (clr-parse-decimal s))
 
 (: (-> bigint string))
 (defun (bigint->string n)
   (clr-format-number n))
 
-(: (-> string bigint))
+(: (-> string (Option bigint)))
 (defun (string->bigint s)
+  (clr-try-parse-bigint s))
+
+(: (-> string bigint))
+(defun (string->bigint/raise s)
   (clr-parse-bigint s))
 
 (: (-> int128 string))
 (defun (int128->string n)
   (clr-format-number n))
 
-(: (-> string int128))
+(: (-> string (Option int128)))
 (defun (string->int128 s)
+  (clr-try-parse-int128 s))
+
+(: (-> string int128))
+(defun (string->int128/raise s)
   (clr-parse-int128 s))
 
 (: (-> uint128 string))
 (defun (uint128->string n)
   (clr-format-number n))
 
-(: (-> string uint128))
+(: (-> string (Option uint128)))
 (defun (string->uint128 s)
+  (clr-try-parse-uint128 s))
+
+(: (-> string uint128))
+(defun (string->uint128/raise s)
   (clr-parse-uint128 s))
 
 ;; --- Bytes and strings ---

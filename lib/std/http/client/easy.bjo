@@ -105,9 +105,9 @@
   (match (response-header r "content-length")
     (None #f)
     ((Some text)
-     (match (try (string->long (string-trim text)) #:catch (System.FormatException))
-       ((Ok n) (> n max))
-       ((Err e) #f)))))
+     (match (string->long (string-trim text))
+       ((Some n) (> n max))
+       (None #f)))))
 
 ;; Reads the rest of `port`. Returns `TooLarge` as soon as more than `max`
 ;; bytes have arrived.

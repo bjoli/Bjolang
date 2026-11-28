@@ -89,15 +89,11 @@
 
 (: (-> string (Option long)))
 (defun (parse-long s)
-  (match (try (cast System.Int64 (string->bigint s)) #:catch (System.Exception))
-    ((Ok n) (Some n))
-    (_ None)))
+  (string->long s))
 
 (: (-> string (Option double)))
 (defun (parse-double s)
-  (match (try (string->double s) #:catch (System.Exception))
-    ((Ok n) (Some n))
-    (_ None)))
+  (string->double s))
 
 ;; The text before and after the first `sep`, when it is there and has text
 ;; before it.

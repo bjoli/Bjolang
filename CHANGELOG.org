@@ -3,29 +3,34 @@
 
 What each change guarantees, and what it leaves open.
 
-* ~string->int~ returns an ~Option~
+* The number parsers return an ~Option~
 
-- *Breaking:* ~(string->int s #:radix 10)~ returns ~(Some n)~, or ~None~
-  for text that is not a number in the radix or one outside ~int~. It
-  raised ~FormatException~ or ~OverflowException~ before.
-- *~string->int/raise~* is the old function: it returns the ~int~ and
-  raises. It is for text the program has already checked, such as digits
-  that a scanner matched.
-- Both raise ~ArgumentOutOfRangeException~ for a radix outside 2 to 36: a
-  radix is not read from outside the program.
+- *Breaking:* ~string->int~, ~string->long~, ~string->double~,
+  ~string->decimal~, ~string->bigint~, ~string->int128~ and
+  ~string->uint128~ return ~(Some n)~, or ~None~ for text that is not such a
+  number or one outside the type. They raised ~FormatException~ or
+  ~OverflowException~ before.
+- *A ~/raise~ form beside each* (~string->int/raise~, ~string->double/raise~,
+  ...) is the old function: it returns the number and raises. It is for text
+  the program has already checked, such as digits that a scanner matched,
+  and saves the match on the ~Option~ in a loop. ~Option~ is a struct, so
+  neither form allocates for it.
+- ~string->int~ and ~string->long~ with ~#:radix~ raise
+  ~ArgumentOutOfRangeException~ for a radix outside 2 to 36, in both forms:
+  a radix is not read from outside the program.
 - *Why:* text from outside the program is the common argument, and a
   failure a caller can rescue is a value (~raises-design.org~). The
   library's callers that caught the exception (~(std argparse)~,
-  ~(std bench)~, ~bjo bench~, ~bjo publish --android~, and the ~int~ field
-  of ~(text csv-codec)~) now match on the ~Option~. The others had checked their digits and call
-  ~string->int/raise~.
-- *How:* ~BjoNum.TryParseInt~ and ~BjoNum.TryParseRadixInt~ parse without
-  raising, so a ~None~ costs no exception. The radix parser is one reader
-  for both.
-- *Left open:* ~string->long~, ~string->double~ and the other parsers still
-  raise.
-- Tests: ~005_numerics~ and ~584_radix_and_bytes~ check both functions, in
-  decimal and in another base.
+  ~(std bench)~, ~(std http client easy)~, ~(text bjodat)~'s decimals,
+  ~(text csv-codec)~, ~bjo bench~, ~bjo publish --android~) now match on the
+  ~Option~. The others had checked their text and call the ~/raise~ form.
+- *How:* ~BjoNum.TryParseInt~, ~TryParseLong~, their radix forms,
+  ~TryParseDecimal~ and ~TryParseInteger~, and ~Utf8Number.TryParseDouble~
+  parse without raising, so a ~None~ costs no exception.
+  ~TryParseDouble~ takes the fast paths ~ParseDouble~ takes. The radix
+  parser is one reader for both forms.
+- Tests: ~005_numerics~, ~333_big_numbers~, ~391_string_to_long~,
+  ~489_parse_double~ and ~584_radix_and_bytes~ check both forms.
 
 * A sync on the ambient token's own event returns
 

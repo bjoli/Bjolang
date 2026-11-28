@@ -15,7 +15,7 @@
 
 (: (-> (Vec string) int double))
 (defun (arg-double args i)
-  (string->double (vec-ref args i)))
+  (string->double/raise (vec-ref args i)))
 
 ;; Scheme's `vector->list`.
 (: (-> (Array %a) (List %a)))

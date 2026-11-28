@@ -19,4 +19,4 @@
 ;; A decimal long, with an optional sign.
 (: (-> string long))
 (defun (parse-long s)
-  (string->long s))
+  (string->long/raise s))
