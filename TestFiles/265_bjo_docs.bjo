@@ -7,7 +7,7 @@
 (import (bjo modules))
 (import (bjo docs))
 
-(export twice Pair)
+(export twice count-of Pair)
 
 (:doc #:module (summary "Reads docs back.")
   (see twice))
@@ -21,6 +21,15 @@
   (example "(twice 2) ; 4"))
 (: (-> int (#:by int) int))
 (defun (twice n #:by 2) (* n by))
+
+(:doc count-of
+  (summary "The count a text says.")
+  (arg s "Digits.")
+  (returns "The count.")
+  (raises System.FormatException "When s is not digits.")
+  (raises System.OverflowException "When s is too large for an int."))
+(: (-> string int))
+(defun (count-of s) (string->int/raise s))
 
 (:doc Pair
   (summary "Two ints.")
@@ -73,7 +82,7 @@
   (match (assembly-docs (location-of (entry-assembly)))
     ((Err why) (expect "this program's docs read" why ""))
     ((Ok docs)
-     (expect "every doc" (vec-length docs) 4)
+     (expect "every doc" (vec-length docs) 5)
      (match (module-doc docs)
        (None (expect "the module doc" #f #t))
        ((Some d)
@@ -86,6 +95,7 @@
         (expect "its signature" (record-ref d signature) (Some "(-> int (#:by int) int)"))
         (expect "its definition" (record-ref d definition) (Some "(twice n #:by 2)"))
         (expect "its subject" (doc-subject->string (record-ref d subject)) "twice")
+        (expect "a function that raises nothing" (record-ref d raised) Nil)
         (expect "its clauses, in order, without what the compiler added"
                 (list-map (fun (c)
                             (match c
@@ -105,6 +115,12 @@
                       "returns n times by."
                       "see Pair"
                       "example (twice 2) ; 4"))))
+     (match (doc-named docs "count-of")
+       (None (expect "count-of is documented" #f #t))
+       ((Some d)
+        (expect "what it can raise, as the compiler found it"
+                (record-ref d raised)
+                (list "System.FormatException" "System.OverflowException"))))
      (match (doc-named docs "Pair")
        (None (expect "Pair is documented" #f #t))
        ((Some d)

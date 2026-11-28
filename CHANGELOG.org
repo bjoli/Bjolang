@@ -3,6 +3,28 @@
 
 What each change guarantees, and what it leaves open.
 
+* A function's doc is checked against what it can raise, and publishes it
+
+- *A warning for each condition* a documented function can raise with no
+  ~(raises T ...)~ for it or for a type it is under, with the calls it
+  comes through: ~parse-count can raise System.FormatException, by
+  parse-count -> string->int/raise (doc_raises.bjo:24:24), and (:doc
+  parse-count) ... has no (raises System.FormatException ...)~.
+- *A warning for each ~(raises T ...)~* for a condition the function cannot
+  raise. One for a defect is not checked. ~System.Exception~ in a set, a
+  ~raise~ the compiler could not narrow, is covered by any condition clause.
+- *Published:* a function's doc gets ~(raised "T" ...)~ with its set.
+  ~(bjo docs)~ reads it into the new ~raised~ field of ~Doc~, and
+  ~(samizdat apidocs)~ shows it as a /Raises:/ line.
+- *Defects:* ~Bjolang.Runtime.MissingKey~ and ~Bjolang.Runtime.ScopeEnded~
+  are defects everywhere, as the .NET defects are, not only where a module
+  marks them. The docs of the library's maps say ~(raises
+  Bjolang.Runtime.MissingKey ...)~ for what they raise, not
+  ~KeyNotFoundException~.
+- *Left:* the library builds with 392 of the first warning, in 222
+  functions: its docs do not yet say what their functions raise.
+- Tests: ~warnings/doc_raises~, ~265_bjo_docs~, ~595_samizdat_apidocs~.
+
 * The library's imports declare what they raise
 
 - *Each import of the library* outside the prelude, and of ~bjo~, has

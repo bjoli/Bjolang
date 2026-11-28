@@ -306,7 +306,8 @@
                                                                            (vec-add out (Str ", ")))
                                                                        (see-inline cx m n doc)))))))))
 
-;; The body of a doc: summary, terms, examples, the long text, related names.
+;; The body of a doc: summary, terms, the conditions it can raise, examples,
+;; the long text, related names.
 (: doc-blocks (-> Ctx Call ApiModule Doc (Vec Block)))
 (defun (doc-blocks cx c m d)
   (def clauses (record-ref d clauses))
@@ -323,6 +324,18 @@
                                ((Some (Tuple term text))
                                 (vec-add out (Tuple term [(markup-blocks cx c text)])))
                                (None out))))))
+  (def raised
+    (match (record-ref d raised)
+      (Nil [])
+      (types
+       [(Para (vec-append [(Str "Raises: ")]
+                          (loop (:with first #t #f)
+                                (:for t types)
+                                (:acc out (folding (vec-empty)
+                                                   (vec-add (if first
+                                                                out
+                                                                (vec-add out (Str ", ")))
+                                                            (Code t)))))))])))
   (def literals
     (loop (:for cl clauses)
           (:acc out (folding (vec-empty)
@@ -349,7 +362,7 @@
                                       (if (vec-empty? terms)
                                           []
                                           [(DefinitionList terms)]))
-                          (vec-append literals rest))
+                          (vec-append (vec-append raised literals) rest))
               see))
 
 (: items->see (-> Ctx ApiModule (List Symbol) Block))

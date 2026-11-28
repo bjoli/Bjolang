@@ -523,3 +523,33 @@ let report (registry: TraitRegistry) (decls: TDecl list) : string =
                 first <- false
 
     sb.ToString()
+
+/// Whether the exception type `t` is `catcher` or a type under it.
+let isUnderType (t: string) (catcher: string) = isUnder t catcher
+
+/// Whether `t` is not counted: a defect, by the compiler's list and the
+/// `#:defect` types, or the cancellation of a scope.
+let isUncounted (registry: TraitRegistry) (t: string) =
+    isCancellation t || not (isCondition (markedDefects registry) t)
+
+/// `raisingDefinitions`, under the names the source writes: a definition and
+/// its copies are one, with the first witness of each type.
+let bySourceName (registry: TraitRegistry) (decls: TDecl list) : Map<string, Map<string, Witness>> =
+    raisingDefinitions registry decls
+    |> Map.toList
+    |> List.fold
+        (fun acc (name, set) ->
+            let key = sourceName name
+
+            let merged =
+                match Map.tryFind key acc with
+                | Some old -> Map.fold (fun m t w -> if Map.containsKey t m then m else Map.add t w m) old set
+                | None -> set
+
+            Map.add key merged acc)
+        Map.empty
+
+/// A witness as the report writes it: `f -> g -> raise (file.bjo:3:5)`.
+let pathText (w: Witness) =
+    let path = w.Path |> List.map sourceName |> String.concat " -> "
+    $"%s{path} (%s{Lexer.formatPos w.Where})"

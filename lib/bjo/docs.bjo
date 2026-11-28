@@ -42,7 +42,8 @@
     Each (:doc ...) form a module was compiled with is a Doc. Its clauses are
     as written, in the order written, with what the compiler added taken out
     into the record: the kind of definition, and for a function or a value its
-    signature, and for a defun its head as written.
+    signature, and for a defun its head as written, and for a function the
+    conditions it can raise.
     """))
 
 ;; ---------------------------------------------------------------------------
@@ -112,11 +113,15 @@
   (field kind "What kind of definition that is.")
   (field signature "A function's or a value's type, as source writes it, when it has one.")
   (field definition "A defun's head as written, defaults and all: (random-int lo hi #:rng r).")
+  (field
+   raised
+   "The conditions a function can raise, as the compiler found them, by their CLR names. Empty for any other kind, and for a function that raises none.")
   (field clauses "Every other clause, in the order written."))
 (type (: Doc (Record (: subject DocSubject)
                      (: kind DocKind)
                      (: signature (Option string))
                      (: definition (Option string))
+                     (: raised (List string))
                      (: clauses (List DocClause)))))
 
 ;; ---------------------------------------------------------------------------
@@ -147,6 +152,13 @@
   (match xs
     (Nil (Some Nil))
     ((Cons (BjoSym s) rest) (option-map (fun (more) (Cons s more)) (symbol-list rest)))
+    (_ None)))
+
+(: (-> (List Bjodat) (Option (List string))))
+(defun (string-list xs)
+  (match xs
+    (Nil (Some Nil))
+    ((Cons (BjoStr s) rest) (option-map (fun (more) (Cons s more)) (string-list rest)))
     (_ None)))
 
 ;; A clause by its head. `#:rng` and `rng` are the same key.
@@ -190,6 +202,7 @@
 (type (: Partial (Record (: kind DocKind)
                          (: signature (Option string))
                          (: definition (Option string))
+                         (: raised (List string))
                          (: clauses (List DocClause)))))
 
 ;; The symbol a list is headed by, or "" for anything else.
@@ -212,6 +225,10 @@
         (read-clauses (record-set p (signature (Some s))) rest))
        ((Tuple "definition" (BjoList (Cons _ (Cons (BjoStr s) Nil))))
         (read-clauses (record-set p (definition (Some s))) rest))
+       ((Tuple "raised" (BjoList (Cons _ types)))
+        (match (string-list types)
+          ((Some ts) (read-clauses (record-set p (raised ts)) rest))
+          (None (malformed "a raised clause names strings" c))))
        (_
         (def (Ok clause) (read-clause c) :propagate)
         (read-clauses (record-set p (clauses (Cons clause (record-ref p clauses)))) rest))))))
@@ -223,6 +240,7 @@
     (Partial (kind (KindOther (string->symbol "unknown")))
              (signature None)
              (definition None)
+             (raised Nil)
              (clauses Nil)))
   (def subject+clauses
     (match form
@@ -249,6 +267,7 @@
               (kind (record-ref p kind))
               (signature (record-ref p signature))
               (definition (record-ref p definition))
+              (raised (record-ref p raised))
               (clauses (list-reverse (record-ref p clauses))))))))
 
 (: (-> (List Bjodat) (Result string (List Doc))))

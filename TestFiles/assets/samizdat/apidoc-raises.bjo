@@ -1,0 +1,17 @@
+;; A module with a function that raises conditions, for
+;; TestFiles/595_samizdat_apidocs.bjo: its doc shows the line the compiler adds.
+
+(import (std prelude))
+
+(export count-of)
+
+(:doc #:module (summary "Counts read from text."))
+
+(:doc count-of
+  (summary "The count a text says.")
+  (arg s "Digits.")
+  (returns "The count.")
+  (raises System.FormatException "When s is not digits.")
+  (raises System.OverflowException "When s is too large for an int."))
+(: count-of (-> string int))
+(defun (count-of s) (string->int/raise s))

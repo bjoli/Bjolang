@@ -1337,6 +1337,8 @@ opens         System.IO.FileNotFoundException
 
 Each module publishes the sets of its exports, so a function of an importer counts what it calls in another module.
 
+A function's doc is checked against its set, and the set is published with it: see Documentation.org, "What a function raises".
+
 *** Generic types and generic methods
 Generic types are applied aliases:
 #+BEGIN_SRC scheme

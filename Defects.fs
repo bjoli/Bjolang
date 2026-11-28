@@ -32,7 +32,12 @@ let builtIn: Set<string> =
           "System.NotImplementedException"
           "System.ArithmeticException" // and DivideByZeroException, OverflowException
           "System.StackOverflowException"
-          "System.OutOfMemoryException" ]
+          "System.OutOfMemoryException"
+          // The runtime's own: `map-ref` and its kin for an absent key, and
+          // `own!` or a port opened with no scope to own it, or one that has
+          // released what it held.
+          "Bjolang.Runtime.MissingKey"
+          "Bjolang.Runtime.ScopeEnded" ]
 
 type Kind =
     | Defect

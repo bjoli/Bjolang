@@ -509,6 +509,70 @@ let private exceptionProblem (env: Env) (moduleKey: string) (name: string) : str
     | Some t when typeof<Exception>.IsAssignableFrom t -> None
     | Some _ -> Some $"(raises %s{name} ...) names a type that does not derive from System.Exception."
 
+/// The .NET name of the type `(raises name ...)` names: an `import/class`
+/// alias's class, or the name as written.
+let private clrNameOf (env: Env) (moduleKey: string) (name: string) =
+    candidateKeys env moduleKey name
+    |> List.tryPick (fun k -> Map.tryFind k env.Registry.ClrClasses)
+    |> Option.map (fun info -> info.ClrName)
+    |> Option.defaultValue name
+
+/// The `(raises ...)` clauses of a function's doc against what the function
+/// can raise (`RaiseGraph`). Each is a warning:
+///
+/// - a condition in the set with no clause for it or for a type above it;
+/// - a clause for a condition that nothing in the set is, or is under.
+///
+/// A clause for a defect or for the cancellation of a scope is not checked,
+/// since neither is counted, unless the function's set has it: a declared
+/// `#:raises` type counts whatever its kind, such as `OverflowException`
+/// under the defect `ArithmeticException`.
+/// `System.Exception` in the set is a `raise` the pass could not narrow, and
+/// any clause for a condition covers it.
+let private checkRaises
+    (env: Env)
+    (moduleKey: string)
+    (kinds: Map<string, Kind>)
+    (raised: Map<string, Map<string, RaiseGraph.Witness>>)
+    (entries: Entry list)
+    =
+    for entry in entries do
+        match entry.Subject with
+        | Named n when
+            (match Map.tryFind n kinds with
+             | Some(KFunction _) -> true
+             | _ -> false)
+            ->
+            let set = Map.tryFind n raised |> Option.defaultValue Map.empty
+
+            let conditions =
+                entry.Clauses
+                |> List.choose (function
+                    | Raises(t, _), r -> Some(clrNameOf env moduleKey t, t, r)
+                    | _ -> None)
+                |> List.filter (fun (c, _, _) ->
+                    not (RaiseGraph.isUncounted env.Registry c)
+                    || set |> Map.exists (fun t _ -> RaiseGraph.isUnderType t c || RaiseGraph.isUnderType c t))
+
+            for KeyValue(t, w) in set do
+                let covered =
+                    conditions
+                    |> List.exists (fun (c, _, _) -> t = "System.Exception" || RaiseGraph.isUnderType t c)
+
+                if not covered then
+                    Diagnostics.warn
+                        $"%s{n} can raise %s{t}, by %s{RaiseGraph.pathText w}, and (:doc %s{n}) at %s{formatPos entry.Range} has no (raises %s{t} ...). Say when it does, or rescue it in %s{n}."
+
+            for (c, written, r) in conditions do
+                let reached =
+                    set
+                    |> Map.exists (fun t _ -> RaiseGraph.isUnderType t c || RaiseGraph.isUnderType c t)
+
+                if not reached then
+                    Diagnostics.warn
+                        $"(:doc %s{n}) has (raises %s{written} ...) at %s{formatPos r}, and nothing %s{n} calls raises it. Remove the clause, or, when it comes through a function %s{n} is given, say so in the text of the function's argument."
+        | _ -> ()
+
 /// The names a macro's forms use as variables: those followed by `...`, which
 /// are documented with `rest`, and the others, documented with `arg`. A
 /// symbol listed in `literal` is syntax, not a variable.
@@ -1006,7 +1070,7 @@ let private definitionHead (name: string) (r: Range) : string option =
 /// and the `(definition ...)` head with its parameters' names and defaults.
 /// The added clauses are none that a doc may be written with, so a published
 /// form can be read by the same rules as a written one.
-let publish (decls: Decl list) (entries: Entry list) : string =
+let publish (decls: Decl list) (entries: Entry list) (raised: Map<string, Map<string, RaiseGraph.Witness>>) : string =
     if entries.IsEmpty then
         ""
     else
@@ -1074,7 +1138,16 @@ let publish (decls: Decl list) (entries: Entry list) : string =
                         |> Option.map (fun head -> $"(definition %s{quoted head})")
                         |> Option.toList
 
-                    [ $"(kind %s{kind})" ] @ signature @ definition
+                    // What the function can raise, as the compiler works it
+                    // out: the "Raises:" line of the rendered doc.
+                    let raisedClause =
+                        match Map.tryFind n raised, kind with
+                        | Some set, "function" when not set.IsEmpty ->
+                            let types = set |> Map.toList |> List.map (fst >> quoted) |> String.concat " "
+                            [ $"(raised %s{types})" ]
+                        | _ -> []
+
+                    [ $"(kind %s{kind})" ] @ signature @ definition @ raisedClause
 
             // A form is source, which bjodat is not a reader of: `(: name
             // Type)`, `'x` and `#'x` are not data. It is published as a
@@ -1099,8 +1172,15 @@ let published = Compilation.Per((fun () -> ""))
 
 /// Checks every doc of the module being compiled, and warns about the exports
 /// of a documented module that have none.
-let check (env: Env) (moduleKey: string) (decls: Decl list) (entries: Entry list) : unit =
+let check
+    (env: Env)
+    (moduleKey: string)
+    (decls: Decl list)
+    (entries: Entry list)
+    (raised: Map<string, Map<string, RaiseGraph.Witness>>)
+    : unit =
     let kinds, readers = kindsOf decls
+    checkRaises env moduleKey kinds raised entries
     let localNames = kinds |> Map.toSeq |> Seq.map fst |> Set.ofSeq
     let seen = Collections.Generic.Dictionary<Subject, Range>()
 

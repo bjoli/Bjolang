@@ -4,8 +4,9 @@
 
 ;; 595_samizdat_apidocs.bjo — Bjolang modules' docs in a document.
 ;;
-;; The module shown is TestFiles/assets/samizdat/apidoc-lib.bjo, which this file imports
-;; so that building the test builds its dll. A module by name is (bjo
+;; The modules shown are TestFiles/assets/samizdat/apidoc-lib.bjo, and
+;; apidoc-raises.bjo beside it for the conditions a function can raise. This
+;; file imports them so that building the test builds their dlls. A module by name is (bjo
 ;; docs), which every installation has.
 
 (import (std prelude))
@@ -14,6 +15,7 @@
 (import (samizdat expand))
 (import (samizdat commands))
 (import "assets/samizdat/apidoc-lib.bjo")
+(import "assets/samizdat/apidoc-raises.bjo")
 
 ;; Read as if it were TestFiles/post.sz, so that a path is relative to TestFiles/.
 (: tree (-> string string))
@@ -73,6 +75,19 @@
     all
     "(para \"See also: \" (link \"#apidoc-lib-point\" (code \"Point\")) \", \" (link \"#apidoc-lib-with-twice\" (code \"with-twice\")))")
    #t)
+  (expect
+   "a function's conditions, as the compiler found them, after its terms"
+   (vec-ref
+    (string-split (tree "@defmodule[\"assets/samizdat/apidoc-raises.bjo\"]\n@defdoc[count-of]") "\n")
+    1)
+   (str "(div \"doc-entry\" (heading 4 \"apidoc-raises-count-of\" (code \"count-of\")) (para (span \"doc-kind\" \"function\"))"
+        " (codeblock \"bjolang\" \"(: count-of (-> string int))\\n(count-of s)\")"
+        " (para \"The count a text says.\")"
+        " (deflist (entry (term (code \"s\")) (def (para \"Digits.\")))"
+        " (entry (term (em \"returns\")) (def (para \"The count.\")))"
+        " (entry (term (em \"raises\") \" \" (code \"System.FormatException\")) (def (para \"When s is not digits.\")))"
+        " (entry (term (em \"raises\") \" \" (code \"System.OverflowException\")) (def (para \"When s is too large for an int.\"))))"
+        " (para \"Raises: \" (code \"System.FormatException\") \", \" (code \"System.OverflowException\")))"))
   (expect
    "a record: its fields, and no code"
    (string-contains?

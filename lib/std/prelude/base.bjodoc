@@ -328,7 +328,7 @@
   (arg i "The lookup key or zero-based integer index.")
   (returns "The element associated with i.")
   (raises System.IndexOutOfRangeException "When coll is an Array or Vec and i is out of bounds.")
-  (raises System.Collections.Generic.KeyNotFoundException "When coll is a Map and i is not present.")
+  (raises Bjolang.Runtime.MissingKey "When coll is a Map and i is not present.")
   (see try-ref ref-set get vec-ref map-ref)
   (example """
     (ref [10 20 30] 1)          ; 20

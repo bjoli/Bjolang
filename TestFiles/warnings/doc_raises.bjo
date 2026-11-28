@@ -1,0 +1,47 @@
+;; A function's doc against what it can raise: a condition it can raise with
+;; no (raises ...) for it warns, with the calls it comes through, and so does a
+;; (raises ...) for a condition it cannot raise. A (raises ...) for a defect is
+;; not checked.
+
+;; EXPECT-WARNING: parse-count can raise System.FormatException, by parse-count -> string->int/raise (doc_raises.bjo:
+;; EXPECT-WARNING: checked-count can raise System.OverflowException, by checked-count -> parse-count -> string->int/raise
+;; EXPECT-WARNING: (:doc halve) has (raises System.IO.IOException ...) at doc_raises.bjo:
+;; EXPECT-NO-WARNING: checked-count can raise System.FormatException
+;; EXPECT-NO-WARNING: System.ArgumentException
+
+(import (std prelude))
+(import (std simpletest))
+
+(export parse-count checked-count halve)
+
+(:doc #:module (summary "Doc clauses against raised conditions."))
+
+(:doc parse-count
+  (summary "The count a text says.")
+  (arg s "Digits.")
+  (returns "The count."))
+(: (-> string int))
+(defun (parse-count s) (string->int/raise s))
+
+(:doc checked-count
+  (summary "The count a text says, which a doc says it can raise.")
+  (arg s "Digits.")
+  (returns "The count.")
+  (raises System.FormatException "When s is not digits."))
+(: (-> string int))
+(defun (checked-count s) (parse-count s))
+
+(:doc halve
+  (summary "Half of n.")
+  (arg n "A number.")
+  (returns "n halved, rounded toward zero.")
+  (raises System.IO.IOException "Never.")
+  (raises System.ArgumentException "A defect, which is not checked."))
+(: (-> int int))
+(defun (halve n) (/ n 2))
+
+(defun (main)
+  (expect "parse-count" (parse-count "12") 12)
+  (expect "checked-count" (checked-count "3") 3)
+  (expect "halve" (halve 8) 4)
+  0)

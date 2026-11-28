@@ -3880,8 +3880,13 @@ let runFrontend (codegen: bool) (mainFilePath: string) =
         // a program's docs are its own and go into its assembly too.
         match List.tryLast parsedModuleDecls with
         | Some(DModule(moduleKey, mainDecls, _)) ->
-            Docs.check env moduleKey mainDecls docEntries
-            Docs.published.Value <- Docs.publish mainDecls docEntries
+            // What each function can raise: checked against the doc's
+            // `(raises ...)` clauses, and published as its "Raises:" line.
+            let raised =
+                if docEntries.IsEmpty then Map.empty else RaiseGraph.bySourceName env.Registry typedAst
+
+            Docs.check env moduleKey mainDecls docEntries raised
+            Docs.published.Value <- Docs.publish mainDecls docEntries raised
         | _ -> Docs.published.Value <- ""
 
         // The type-check gate. Everything from here down rewrites the checked

@@ -172,11 +172,11 @@
   (see orderedmap-clear seq->orderedmap list->orderedmap))
 
 (:doc orderedmap-ref
-  (summary "Returns the value associated with a key, raising KeyNotFoundException if missing.")
+  (summary "Returns the value associated with a key, raising MissingKey if missing.")
   (arg m "The map.")
   (arg k "The key to look up.")
   (returns "The value associated with k.")
-  (raises System.Collections.Generic.KeyNotFoundException "When k is not in the map.")
+  (raises Bjolang.Runtime.MissingKey "When k is not in the map.")
   (see orderedmap-ref-or orderedmap-try-ref ref))
 
 (:doc orderedmap-ref-or
@@ -238,7 +238,7 @@
   (arg f "Called once with the value of k, or with the default. Its result is the new value.")
   (key #:default "(Some d) gives the value f is applied to when k is not there. The default is None.")
   (returns "The map with k set to the value f returns.")
-  (raises System.Collections.Generic.KeyNotFoundException "When k is not there and no #:default is given.")
+  (raises Bjolang.Runtime.MissingKey "When k is not there and no #:default is given.")
   (see orderedmap-alter map-update update)
   (example """
     (orderedmap-update m 3 (fun (n) (+ n 1)) #:default (Some 0))   ; a count
@@ -664,7 +664,7 @@
   (arg k "The key.")
   (arg f "Called once with the value of k, or with the default. Its result is the new value.")
   (key #:default "(Some d) gives the value f is applied to when k is not there. The default is None.")
-  (raises System.Collections.Generic.KeyNotFoundException "When k is not there and no #:default is given.")
+  (raises Bjolang.Runtime.MissingKey "When k is not there and no #:default is given.")
   (see transientorderedmap-alter! orderedmap-update))
 
 (:doc transientorderedmap-remove-all!
@@ -703,7 +703,7 @@
   (arg t "The transient map.")
   (arg k "The key to look up.")
   (returns "The value associated with k.")
-  (raises System.Collections.Generic.KeyNotFoundException "When k is not in the transient map.")
+  (raises Bjolang.Runtime.MissingKey "When k is not in the transient map.")
   (see transientorderedmap-ref-or transientorderedmap-try-ref orderedmap-ref))
 
 (:doc transientorderedmap-ref-or

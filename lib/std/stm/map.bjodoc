@@ -89,7 +89,7 @@
   (arg m "The map.")
   (arg k "The key to look up.")
   (returns "The value associated with k.")
-  (raises System.Collections.Generic.KeyNotFoundException "When k is not in the map."))
+  (raises Bjolang.Runtime.MissingKey "When k is not in the map."))
 
 (:doc tmap-ref-or
   (summary "Returns the value for key k within a transaction, or a fallback default.")

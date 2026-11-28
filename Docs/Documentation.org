@@ -202,6 +202,25 @@ that has none, and each macro and reader extension that has none, since every
 one of those is published. A module with no module doc gets no warnings: documenting one
 function in a scratch file is not a promise to document the rest.
 
+** What a function raises
+
+A function's doc is checked against the conditions the compiler finds it can
+raise, the set ~bjo raises~ prints (see Syntax.org). Each is a warning:
+
+- *A condition in the set with no ~(raises T ...)~ for it,* or for a type it
+  is under. The warning gives the calls it comes through. Say when it raises
+  it, or rescue it in the function.
+- *A ~(raises T ...)~ for a condition the function cannot raise.* When it
+  comes through a function the function is given, which the set does not
+  follow, say so in that argument's text instead.
+
+A ~(raises ...)~ for a defect is not checked: a defect is not in any set.
+~System.Exception~ in a set is a ~raise~ of a value whose type the compiler
+could not narrow, and any ~(raises ...)~ for a condition covers it.
+
+The set is published with the doc, as ~(raised ...)~, and ~(samizdat
+apidocs)~ shows it as a /Raises:/ line under the clauses.
+
 ** At the prompt
 
 Each REPL entry is compiled as a module of its own, so a doc documents what
@@ -221,6 +240,7 @@ and comments included, with clauses the compiler adds after the name:
 | ~(kind k)~             | ~function~, ~value~, ~record~, ~union~, ~alias~, ~trait~, ~macro~, ~reader~ or ~module~ |
 | ~(signature "type")~   | a function's or a value's type, as source writes it |
 | ~(definition "head")~  | a ~defun~'s head as written: ~"(random-int lo hi #:rng (parameter-ref current-random))"~ |
+| ~(raised "T" ...)~     | the conditions a function can raise, by their .NET names, as ~bjo raises~ finds them; left out when it can raise none |
 
 None of these is a clause a doc may be written with, so a published form reads
 by the same rules as a written one. ~TestFiles/264_docs.bjo~ reads its own back.

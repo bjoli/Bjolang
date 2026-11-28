@@ -138,7 +138,7 @@
   (arg m "The map.")
   (arg k "The key.")
   (returns "The value under k.")
-  (raises System.Collections.Generic.KeyNotFoundException "When k is not in the map.")
+  (raises Bjolang.Runtime.MissingKey "When k is not in the map.")
   (see map-ref-or map-try-ref ref))
 
 (:doc map-ref-or
@@ -288,7 +288,7 @@
   (arg f "Called once with the value of k, or with the default. Its result is the new value.")
   (key #:default "(Some d) gives the value f is applied to when k is not there. The default is None.")
   (returns "The map with k set to the value f returns.")
-  (raises System.Collections.Generic.KeyNotFoundException "When k is not there and no #:default is given.")
+  (raises Bjolang.Runtime.MissingKey "When k is not there and no #:default is given.")
   (see map-alter update map-set transientmap-update!)
   (example """
     (map-update m "k" (fun (n) (+ n 1)) #:default (Some 0))   ; a count
@@ -653,7 +653,7 @@
   (arg k "The key.")
   (arg f "Called once with the value of k, or with the default. Its result is the new value.")
   (key #:default "(Some d) gives the value f is applied to when k is not there. The default is None.")
-  (raises System.Collections.Generic.KeyNotFoundException "When k is not there and no #:default is given.")
+  (raises Bjolang.Runtime.MissingKey "When k is not there and no #:default is given.")
   (see transientmap-alter! map-update))
 
 (:doc transientmap-remove-all!
@@ -677,7 +677,7 @@
   (arg t "The transient.")
   (arg k "The key.")
   (returns "The value under k.")
-  (raises System.Collections.Generic.KeyNotFoundException "When k is not in the transient.")
+  (raises Bjolang.Runtime.MissingKey "When k is not in the transient.")
   (see transientmap-ref-or transientmap-try-ref map-ref))
 
 (:doc transientmap-ref-or

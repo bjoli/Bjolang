@@ -37,7 +37,7 @@
     keys to them raises @code{System.ArgumentNullException}.
 
     @strong{Missing keys.} @code{mutablemap-ref} raises
-    @code{System.Collections.Generic.KeyNotFoundException} if a key is absent.
+    @code{Bjolang.Runtime.MissingKey}, a defect, if a key is absent.
     Use @code{mutablemap-try-ref} or @code{mutablemap-ref-or} to avoid
     exceptions.
 
@@ -113,11 +113,11 @@
   (see mutablemap-length))
 
 (:doc mutablemap-ref
-  (summary "Returns the value associated with a key, raising KeyNotFoundException if missing.")
+  (summary "Returns the value associated with a key, raising MissingKey if missing.")
   (arg m "The map.")
   (arg k "The key to look up.")
   (returns "The value associated with k.")
-  (raises System.Collections.Generic.KeyNotFoundException "When k is not in the map.")
+  (raises Bjolang.Runtime.MissingKey "When k is not in the map.")
   (see mutablemap-try-ref mutablemap-ref-or ref))
 
 (:doc mutablemap-try-ref
@@ -188,7 +188,7 @@
   (arg k "The key.")
   (arg f "Called once with the value of k, or with the default. Its result is the new value.")
   (key #:default "(Some d) gives the value f is applied to when k is not there. The default is None.")
-  (raises System.Collections.Generic.KeyNotFoundException "When k is not there and no #:default is given.")
+  (raises Bjolang.Runtime.MissingKey "When k is not there and no #:default is given.")
   (see mutablemap-alter! map-update)
   (example """
     (mutablemap-update! counts word (fun (n) (+ n 1)) #:default (Some 0))
