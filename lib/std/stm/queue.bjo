@@ -40,7 +40,7 @@
   queue-send queue-recv queue-put queue-get)
 
 (import/class
-  (ArgumentException (: System.ArgumentException (-> string ArgumentException))))
+  (ArgumentException (: System.ArgumentException (-> string ArgumentException) #:no-raise)))
 
 (type (: (Side %a) (Struct (: count int)
                            (: items (List %a)))))

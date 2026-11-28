@@ -338,7 +338,7 @@
      (Some (Tuple (record-ref c item) (record-ref c priority) (priorityqueue-remove-min q))))))
 
 (import/class
-  (EmptyQueue (: System.InvalidOperationException (-> string EmptyQueue))))
+  (EmptyQueue (: System.InvalidOperationException (-> string EmptyQueue) #:no-raise)))
 
 ;; The entry that comes out first, and the queue without it.
 ;; Raises InvalidOperationException when the queue is empty.

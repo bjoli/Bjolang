@@ -53,7 +53,7 @@
 (import (text bjodat))
 
 (import/extern
-  (string->long (: System.Int64.TryParse (-> string (out long) (Option long)))))
+  (string->long (: System.Int64.TryParse (-> string (out long) (Option long)) #:no-raise)))
 
 ;; ---------------------------------------------------------------------------
 ;; A module name

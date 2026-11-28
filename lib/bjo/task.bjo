@@ -23,23 +23,23 @@
 
 (import/class
   (Process (: System.Diagnostics.Process))
-  (ProcessStartInfo (: System.Diagnostics.ProcessStartInfo (-> ProcessStartInfo))))
+  (ProcessStartInfo (: System.Diagnostics.ProcessStartInfo (-> ProcessStartInfo) #:no-raise)))
 
 (import/extern
   (info-program!   (: System.Diagnostics.ProcessStartInfo.FileName
-                      (-> ProcessStartInfo string void) #:set))
+                      (-> ProcessStartInfo string void) #:set #:no-raise))
   (info-use-shell! (: System.Diagnostics.ProcessStartInfo.UseShellExecute
-                      (-> ProcessStartInfo bool void) #:set))
+                      (-> ProcessStartInfo bool void) #:set #:no-raise))
   (info-directory! (: System.Diagnostics.ProcessStartInfo.WorkingDirectory
-                      (-> ProcessStartInfo string void) #:set))
-  (info-argument   (: BjoProc.AddArgument (-> ProcessStartInfo string ProcessStartInfo)))
+                      (-> ProcessStartInfo string void) #:set #:no-raise))
+  (info-argument   (: BjoProc.AddArgument (-> ProcessStartInfo string ProcessStartInfo) #:no-raise))
   (process-start   (: System.Diagnostics.Process.Start
                       (-> ProcessStartInfo Process)
                       #:exceptions (System.ComponentModel.Win32Exception
-                                    System.InvalidOperationException)))
-  (process-wait    (: System.Diagnostics.Process.WaitForExit (-> Process void)))
-  (process-code    (: System.Diagnostics.Process.ExitCode (-> Process int) #:get))
-  (error-message   (: System.Exception.Message (-> Exception string) #:get)))
+                                    System.InvalidOperationException) #:no-raise))
+  (process-wait    (: System.Diagnostics.Process.WaitForExit (-> Process void) #:no-raise))
+  (process-code    (: System.Diagnostics.Process.ExitCode (-> Process int) #:get #:no-raise))
+  (error-message   (: System.Exception.Message (-> Exception string) #:get #:no-raise)))
 
 (:doc #:file "task.bjodoc")
 

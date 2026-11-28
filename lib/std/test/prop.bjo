@@ -36,7 +36,7 @@
 (import (text bjodat-core))
 
 (import/class
-  (InvalidOperationException (: System.InvalidOperationException (-> string InvalidOperationException))))
+  (InvalidOperationException (: System.InvalidOperationException (-> string InvalidOperationException) #:no-raise)))
 
 (:doc #:file "prop.bjodoc")
 

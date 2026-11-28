@@ -33,11 +33,11 @@
 (import (std syntax-match))
 
 (import/extern
-  (str-concat (: System.String.Concat)))
+  (str-concat (: System.String.Concat #:no-raise)))
 
 (import/class
-  (Exception (: System.Exception))
-  (Unhandled (: Bjolang.Runtime.Unhandled (-> string Unhandled))))
+  (Exception (: System.Exception #:no-raise))
+  (Unhandled (: Bjolang.Runtime.Unhandled (-> string Unhandled) #:no-raise)))
 
 (:doc #:file "effect.bjodoc")
 

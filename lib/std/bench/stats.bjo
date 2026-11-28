@@ -37,9 +37,9 @@
 (import (std random))
 
 (import/extern
-  (sort-doubles! (: Bjolang.Runtime.BjoBench.SortDoubles (-> (Array double) void)))
-  (arg-sort      (: Bjolang.Runtime.BjoBench.ArgSort (-> (Array double) (Array int))))
-  (clr-vec->array (: BjolangRuntime.vecsubgtarray (-> (Vec double) (Array double)))))
+  (sort-doubles! (: Bjolang.Runtime.BjoBench.SortDoubles (-> (Array double) void) #:no-raise))
+  (arg-sort      (: Bjolang.Runtime.BjoBench.ArgSort (-> (Array double) (Array int)) #:no-raise))
+  (clr-vec->array (: BjolangRuntime.vecsubgtarray (-> (Vec double) (Array double)) #:no-raise)))
 
 ;; ---------------------------------------------------------------------------
 ;; One set of samples

@@ -3,6 +3,26 @@
 
 What each change guarantees, and what it leaves open.
 
+* The library's imports declare what they raise
+
+- *Each import of the library* outside the prelude, and of ~bjo~, has
+  ~#:raises~ or ~#:no-raise~, but for 119 class imports used only as
+  types: 1142 ~#:no-raise~, 51 ~#:raises~.
+- *~#:raises~:* the reads, writes and shutdowns of ports, streams and
+  processes (~IOException~); the parsers of ~(text json)~ and
+  ~(text bjodat)~ and ~Convert.FromBase64String~ (~FormatException~, and
+  ~OverflowException~ for an integer); the file and directory members of
+  ~bjo~ and ~(std os)~ (~IOException~, ~UnauthorizedAccessException~);
+  ~HttpClient.SendAsync~ (~HttpRequestException~); ~XmlReader.Read~
+  (~XmlException~); ~Assembly.LoadFile~ (~BadImageFormatException~).
+- *A clause with ~#:exceptions~* has ~#:no-raise~: what it lists comes back
+  as an ~Err~.
+- *~mutablemap-ref~ raises ~MissingKey~,* a defect, as ~map-ref~ does, not
+  .NET's ~KeyNotFoundException~. ~MissingKey~ is under
+  ~KeyNotFoundException~, so a catch of that still takes it.
+- *Left:* 155 dot calls in 24 modules, which have no import to declare.
+  ~bjo raises~ lists them.
+
 * ~string->bytes~ is UTF-8 and raises nothing; ~/encoding~ forms beside it
 
 - *~string->bytes s~* and *~string->bytestring s~* encode UTF-8, which has

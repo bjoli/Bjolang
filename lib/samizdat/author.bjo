@@ -481,7 +481,7 @@
                             (: why string))))
 
 (import/extern
-  (unescape-url (: System.Uri.UnescapeDataString (-> string string))))
+  (unescape-url (: System.Uri.UnescapeDataString (-> string string) #:no-raise)))
 
 ;; Why `ids`, the ids of the document `where`, have no `fragment`, or `None`
 ;; when they have it. An empty fragment is no id, and is always there.

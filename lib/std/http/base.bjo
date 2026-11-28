@@ -47,14 +47,14 @@
 (:doc #:file "base.bjodoc")
 
 (import/class
-  (Failure (: System.Net.Http.HttpRequestException (-> string Failure)))
+  (Failure (: System.Net.Http.HttpRequestException (-> string Failure) #:no-raise))
   ;; A port over a stream, registered on no scope: the response owns the
   ;; stream and frees it in `response-close`.
-  (StreamPort (: Bjolang.Runtime.BjoInputPort (-> ClrStream StreamPort))))
+  (StreamPort (: Bjolang.Runtime.BjoInputPort (-> ClrStream StreamPort) #:no-raise)))
 
 (import/extern
   ;; Bytes in a declared encoding as a text input port.
-  (text-port-over (: Bjolang.Runtime.InputPorts.Over (-> ClrStream Encoding InputPort))))
+  (text-port-over (: Bjolang.Runtime.InputPorts.Over (-> ClrStream Encoding InputPort) #:no-raise)))
 
 ;; ===========================================================================
 ;; Requests

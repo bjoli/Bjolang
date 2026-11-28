@@ -51,46 +51,46 @@
 (type (: HashAlgorithm (Union Md5 Sha1 Sha256 Sha384 Sha512 Sha3-256 Sha3-384 Sha3-512)))
 
 (import/class
-  (NotAHash (: System.FormatException (-> string NotAHash)))
+  (NotAHash (: System.FormatException (-> string NotAHash) #:no-raise))
   (Hasher (: System.Security.Cryptography.IncrementalHash))
-  (HashAlgorithmName (: System.Security.Cryptography.HashAlgorithmName (-> string HashAlgorithmName)))
+  (HashAlgorithmName (: System.Security.Cryptography.HashAlgorithmName (-> string HashAlgorithmName) #:no-raise))
   (Stream (: System.IO.Stream))
   ;; Path, mode, access, share, buffer size, and whether reads are async.
-  (FileStream (: System.IO.FileStream (-> string FileMode FileAccess FileShare int bool FileStream)))
+  (FileStream (: System.IO.FileStream (-> string FileMode FileAccess FileShare int bool FileStream) #:raises (System.IO.IOException System.UnauthorizedAccessException)))
   (FileMode (: System.IO.FileMode))
   (FileAccess (: System.IO.FileAccess))
   (FileShare (: System.IO.FileShare))
-  (ArgumentException (: System.ArgumentException (-> string ArgumentException))))
+  (ArgumentException (: System.ArgumentException (-> string ArgumentException) #:no-raise)))
 
 (import/extern
-  (clr-sha3-256?       (: System.Security.Cryptography.SHA3_256.IsSupported #:get))
-  (clr-sha3-384?       (: System.Security.Cryptography.SHA3_384.IsSupported #:get))
-  (clr-sha3-512?       (: System.Security.Cryptography.SHA3_512.IsSupported #:get))
+  (clr-sha3-256?       (: System.Security.Cryptography.SHA3_256.IsSupported #:get #:no-raise))
+  (clr-sha3-384?       (: System.Security.Cryptography.SHA3_384.IsSupported #:get #:no-raise))
+  (clr-sha3-512?       (: System.Security.Cryptography.SHA3_512.IsSupported #:get #:no-raise))
   (clr-hash            (: System.Security.Cryptography.CryptographicOperations.HashData
-                          (-> HashAlgorithmName (Array byte) (Array byte))))
+                          (-> HashAlgorithmName (Array byte) (Array byte)) #:no-raise))
   (clr-hash-stream     (: System.Security.Cryptography.CryptographicOperations.HashData
-                          (-> HashAlgorithmName Stream (Array byte)) #:blocking))
+                          (-> HashAlgorithmName Stream (Array byte)) #:blocking #:no-raise))
   (clr-hash-stream-await (: System.Security.Cryptography.CryptographicOperations.HashDataAsync
-                            (-> HashAlgorithmName Stream (Array byte)) #:async))
+                            (-> HashAlgorithmName Stream (Array byte)) #:async #:raises (System.IO.IOException)))
   (clr-hmac            (: System.Security.Cryptography.CryptographicOperations.HmacData
-                          (-> HashAlgorithmName (Array byte) (Array byte) (Array byte))))
+                          (-> HashAlgorithmName (Array byte) (Array byte) (Array byte)) #:no-raise))
   (clr-make-hasher     (: System.Security.Cryptography.IncrementalHash.CreateHash
-                          (-> HashAlgorithmName Hasher)))
+                          (-> HashAlgorithmName Hasher) #:no-raise))
   (clr-make-hmac       (: System.Security.Cryptography.IncrementalHash.CreateHMAC
-                          (-> HashAlgorithmName (Array byte) Hasher)))
-  (clr-hasher-add      (: System.Security.Cryptography.IncrementalHash.AppendData (-> Hasher (Array byte) void)))
+                          (-> HashAlgorithmName (Array byte) Hasher) #:no-raise))
+  (clr-hasher-add      (: System.Security.Cryptography.IncrementalHash.AppendData (-> Hasher (Array byte) void) #:no-raise))
   ;; The digest; the hasher is reset, and an HMAC hasher keeps its key.
-  (clr-hasher-finish   (: System.Security.Cryptography.IncrementalHash.GetHashAndReset (-> Hasher (Array byte))))
+  (clr-hasher-finish   (: System.Security.Cryptography.IncrementalHash.GetHashAndReset (-> Hasher (Array byte)) #:no-raise))
   (clr-fixed-equal     (: System.Security.Cryptography.CryptographicOperations.FixedTimeEquals
-                          (-> (RoSpan byte) (RoSpan byte) bool)))
+                          (-> (RoSpan byte) (RoSpan byte) bool) #:no-raise))
   (clr-pbkdf2          (: System.Security.Cryptography.Rfc2898DeriveBytes.Pbkdf2
-                          (-> (Array byte) (Array byte) int HashAlgorithmName int (Array byte))))
-  (clr-to-hex          (: System.Convert.ToHexStringLower (-> (Array byte) string)))
+                          (-> (Array byte) (Array byte) int HashAlgorithmName int (Array byte)) #:no-raise))
+  (clr-to-hex          (: System.Convert.ToHexStringLower (-> (Array byte) string) #:no-raise))
   ;; Raises `FormatException` for an odd length or a character that is not a hex digit.
-  (clr-from-hex        (: System.Convert.FromHexString (-> string (Array byte))))
-  (clr-to-base64       (: System.Convert.ToBase64String (-> (Array byte) string)))
+  (clr-from-hex        (: System.Convert.FromHexString (-> string (Array byte)) #:raises (System.FormatException)))
+  (clr-to-base64       (: System.Convert.ToBase64String (-> (Array byte) string) #:no-raise))
   ;; Raises `FormatException` for text that is not base64.
-  (clr-from-base64     (: System.Convert.FromBase64String (-> string (Array byte)))))
+  (clr-from-base64     (: System.Convert.FromBase64String (-> string (Array byte)) #:raises (System.FormatException))))
 
 ;; .net algorithm names.
 (: (-> HashAlgorithm string))

@@ -27,7 +27,7 @@
 (:doc #:file "combine.bjodoc")
 
 (import/extern
-  (iarray-adopt (: Bjolang.Runtime.IArrayModule.Adopt (-> (Array %a) (IArray %a)))))
+  (iarray-adopt (: Bjolang.Runtime.IArrayModule.Adopt (-> (Array %a) (IArray %a)) #:no-raise)))
 
 (export Combinable combine combine-all)
 

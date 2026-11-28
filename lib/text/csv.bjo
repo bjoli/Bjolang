@@ -66,7 +66,7 @@
 (import (std simd))
 
 (import/class
-  (ArgumentException (: System.ArgumentException (-> string ArgumentException))))
+  (ArgumentException (: System.ArgumentException (-> string ArgumentException) #:no-raise)))
 
 ;; Every export is documented there; the module doc is too.
 (:doc #:file "csv.bjodoc")
@@ -797,9 +797,9 @@
 ;; target to the next line feed are looked at one by one.
 
 (import/extern
-  (count-byte (: System.MemoryExtensions.Count (-> (RoSpan byte) byte int)))
-  (index-of-byte (: System.MemoryExtensions.IndexOf (-> (RoSpan byte) byte int)))
-  (index-of-either (: System.MemoryExtensions.IndexOfAny (-> (RoSpan byte) byte byte int))))
+  (count-byte (: System.MemoryExtensions.Count (-> (RoSpan byte) byte int) #:no-raise))
+  (index-of-byte (: System.MemoryExtensions.IndexOf (-> (RoSpan byte) byte int) #:no-raise))
+  (index-of-either (: System.MemoryExtensions.IndexOfAny (-> (RoSpan byte) byte byte int) #:no-raise)))
 
 ;; The quote's byte, or -1 without quoting.
 (: (-> (Option char) int))

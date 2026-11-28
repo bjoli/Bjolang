@@ -52,16 +52,16 @@
 
 (import/class
   (XName (: System.Xml.Linq.XName))
-  (ArgumentException (: System.ArgumentException (-> string ArgumentException))))
+  (ArgumentException (: System.ArgumentException (-> string ArgumentException) #:no-raise)))
 
 (import/extern
-  (clr-xname (: System.Xml.Linq.XName.Get (-> string string XName)))
-  (clr-xname-local (: System.Xml.Linq.XName.LocalName (-> XName string) #:get))
-  (clr-xname-ns (: System.Xml.Linq.XName.NamespaceName (-> XName string) #:get))
-  (clr-xname-hash (: System.Xml.Linq.XName.GetHashCode (-> XName int)))
-  (clr-xname-clark (: System.Xml.Linq.XName.ToString (-> XName string)))
+  (clr-xname (: System.Xml.Linq.XName.Get (-> string string XName) #:no-raise))
+  (clr-xname-local (: System.Xml.Linq.XName.LocalName (-> XName string) #:get #:no-raise))
+  (clr-xname-ns (: System.Xml.Linq.XName.NamespaceName (-> XName string) #:get #:no-raise))
+  (clr-xname-hash (: System.Xml.Linq.XName.GetHashCode (-> XName int) #:no-raise))
+  (clr-xname-clark (: System.Xml.Linq.XName.ToString (-> XName string) #:no-raise))
   (clr-verify-ncname (: System.Xml.XmlConvert.VerifyNCName (-> string string)
-                        #:exceptions (System.Xml.XmlException System.ArgumentNullException))))
+                        #:exceptions (System.Xml.XmlException System.ArgumentNullException) #:no-raise)))
 
 ;; Every export is documented there; the module doc is too.
 (:doc #:file "xml.bjodoc")

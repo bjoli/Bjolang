@@ -39,7 +39,7 @@
 (:doc #:file "easy.bjodoc")
 
 (import/class
-  (ArgumentException (: System.ArgumentException (-> string ArgumentException))))
+  (ArgumentException (: System.ArgumentException (-> string ArgumentException) #:no-raise)))
 
 ;; ===========================================================================
 ;; Errors

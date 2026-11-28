@@ -22,16 +22,16 @@
 (import "project.bjo")
 
 (import/extern
-  (clr-file-name (: System.IO.Path.GetFileName (-> string string)))
-  (clr-temp-path (: System.IO.Path.GetTempPath (-> string)))
-  (clr-full-path (: System.IO.Path.GetFullPath (-> string string)))
-  (clr-relative-path (: System.IO.Path.GetRelativePath (-> string string string)))
-  (clr-change-extension (: System.IO.Path.ChangeExtension (-> string string string)))
-  (clr-tick-count (: System.Environment.TickCount64 (-> long) #:get))
-  (clr-process-id (: System.Environment.ProcessId (-> int) #:get))
-  (console-input-redirected?  (: System.Console.IsInputRedirected (-> bool) #:get))
-  (console-output-redirected? (: System.Console.IsOutputRedirected (-> bool) #:get))
-  (error-message (: System.Exception.Message (-> Exception string) #:get)))
+  (clr-file-name (: System.IO.Path.GetFileName (-> string string) #:no-raise))
+  (clr-temp-path (: System.IO.Path.GetTempPath (-> string) #:no-raise))
+  (clr-full-path (: System.IO.Path.GetFullPath (-> string string) #:raises (System.ArgumentException System.IO.PathTooLongException)))
+  (clr-relative-path (: System.IO.Path.GetRelativePath (-> string string string) #:no-raise))
+  (clr-change-extension (: System.IO.Path.ChangeExtension (-> string string string) #:no-raise))
+  (clr-tick-count (: System.Environment.TickCount64 (-> long) #:get #:no-raise))
+  (clr-process-id (: System.Environment.ProcessId (-> int) #:get #:no-raise))
+  (console-input-redirected?  (: System.Console.IsInputRedirected (-> bool) #:get #:no-raise))
+  (console-output-redirected? (: System.Console.IsOutputRedirected (-> bool) #:get #:no-raise))
+  (error-message (: System.Exception.Message (-> Exception string) #:get #:no-raise)))
 
 ;; A benchmark file built, ready to run.
 (type (: BenchProgram (Record (: source string)
@@ -497,7 +497,7 @@
     ((Err e) (Err (str "could not run git: " (run-error-message e))))))
 
 (import/extern
-  (clr-directory-name (: System.IO.Path.GetDirectoryName (-> string string))))
+  (clr-directory-name (: System.IO.Path.GetDirectoryName (-> string string) #:no-raise)))
 
 (: (-> string string))
 (defun (file-directory file)

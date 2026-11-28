@@ -66,23 +66,23 @@
 
 ;; `PriorityQueue<T,P>`'s own members.
 (import/extern
-  (mutableheap-length   (: System.Collections.Generic.PriorityQueue.Count        (-> (MutableHeap %a %p) int) #:get))
-  (mutableheap-add!     (: System.Collections.Generic.PriorityQueue.Enqueue      (-> (MutableHeap %a %p) %a %p void)))
-  (mutableheap-add-all! (: System.Collections.Generic.PriorityQueue.EnqueueRange (-> (MutableHeap %a %p) (Seq (Tuple %a %p)) void)))
+  (mutableheap-length   (: System.Collections.Generic.PriorityQueue.Count        (-> (MutableHeap %a %p) int) #:get #:no-raise))
+  (mutableheap-add!     (: System.Collections.Generic.PriorityQueue.Enqueue      (-> (MutableHeap %a %p) %a %p void) #:no-raise))
+  (mutableheap-add-all! (: System.Collections.Generic.PriorityQueue.EnqueueRange (-> (MutableHeap %a %p) (Seq (Tuple %a %p)) void) #:no-raise))
   ;; Pushes and pops as one rebalance, answering what came off — which may be
   ;; the element just pushed. This is how a heap is held to a bound.
-  (mutableheap-add-pop! (: System.Collections.Generic.PriorityQueue.EnqueueDequeue (-> (MutableHeap %a %p) %a %p %a)))
-  (mutableheap-clear!   (: System.Collections.Generic.PriorityQueue.Clear        (-> (MutableHeap %a %p) void)))
+  (mutableheap-add-pop! (: System.Collections.Generic.PriorityQueue.EnqueueDequeue (-> (MutableHeap %a %p) %a %p %a) #:no-raise))
+  (mutableheap-clear!   (: System.Collections.Generic.PriorityQueue.Clear        (-> (MutableHeap %a %p) void) #:no-raise))
   ;; The least element and its priority, left where they are.
   (mutableheap-peek (: System.Collections.Generic.PriorityQueue.TryPeek
-                       (-> (MutableHeap %a %p) (out %a) (out %p) (Option (Tuple %a %p)))))
+                       (-> (MutableHeap %a %p) (out %a) (out %p) (Option (Tuple %a %p))) #:no-raise))
   ;; The least element and its priority, removed. `None` leaves the heap as it
   ;; was, so a drain can pop until it stops.
   (mutableheap-try-pop! (: System.Collections.Generic.PriorityQueue.TryDequeue
-                           (-> (MutableHeap %a %p) (out %a) (out %p) (Option (Tuple %a %p)))))
-  (clr-items    (: System.Collections.Generic.PriorityQueue.UnorderedItems (-> (MutableHeap %a %p) (UnorderedItems %a %p)) #:get))
-  (clr-comparer (: System.Collections.Generic.PriorityQueue.Comparer (-> (MutableHeap %a %p) (IComparer %p)) #:get))
-  (clr-comparer-of (: System.Collections.Generic.Comparer.Create (-> (Comparison %p) (Comparer %p)))))
+                           (-> (MutableHeap %a %p) (out %a) (out %p) (Option (Tuple %a %p))) #:no-raise))
+  (clr-items    (: System.Collections.Generic.PriorityQueue.UnorderedItems (-> (MutableHeap %a %p) (UnorderedItems %a %p)) #:get #:no-raise))
+  (clr-comparer (: System.Collections.Generic.PriorityQueue.Comparer (-> (MutableHeap %a %p) (IComparer %p)) #:get #:no-raise))
+  (clr-comparer-of (: System.Collections.Generic.Comparer.Create (-> (Comparison %p) (Comparer %p)) #:no-raise)))
 
 ;; Ordered by `Comparer<P>.Default`, least priority first.
 (: (-> (MutableHeap %a %p)))
@@ -90,7 +90,7 @@
   (MutableHeap.))
 
 (import/class
-  (EmptyHeap (: System.InvalidOperationException (-> string EmptyHeap))))
+  (EmptyHeap (: System.InvalidOperationException (-> string EmptyHeap) #:no-raise)))
 
 ;; The least element and its priority, removed.
 ;; Raises InvalidOperationException when the heap is empty.

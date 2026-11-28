@@ -49,11 +49,11 @@
   tmap-length tmap-empty? tmap-fold tmap->list)
 
 (import/extern
-  (popcount (: System.Int32.PopCount (-> int int))))
+  (popcount (: System.Int32.PopCount (-> int int) #:no-raise)))
 
 (import/class
   ;; A defect: `tmap-ref` is for a key that is there.
-  (MissingKey (: Bjolang.Runtime.MissingKey (-> string MissingKey) #:defect)))
+  (MissingKey (: Bjolang.Runtime.MissingKey (-> string MissingKey) #:defect #:no-raise)))
 
 (type-rec
   (: (TMapSlot %k %v)

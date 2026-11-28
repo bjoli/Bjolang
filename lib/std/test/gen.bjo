@@ -54,8 +54,8 @@
 (import (std orderedmap))
 
 (import/class
-  (ArgumentException (: System.ArgumentException (-> string ArgumentException)))
-  (Discarded (: Bjolang.Runtime.Discarded (-> string Discarded))))
+  (ArgumentException (: System.ArgumentException (-> string ArgumentException) #:no-raise))
+  (Discarded (: Bjolang.Runtime.Discarded (-> string Discarded) #:no-raise)))
 
 (:doc #:file "gen.bjodoc")
 

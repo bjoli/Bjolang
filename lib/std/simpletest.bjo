@@ -31,7 +31,7 @@
 ;; A failure makes the program exit 1 even when `main` answers 0, so that a
 ;; test run is a command a shell or CI can check.
 (import/extern
-  (set-exit-code! (: System.Environment.ExitCode (-> int void) #:set)))
+  (set-exit-code! (: System.Environment.ExitCode (-> int void) #:set #:no-raise)))
 
 (: (-> string void))
 (defun (failed! message)
@@ -203,16 +203,16 @@
 
 (import/class
   (ClrStream (: System.IO.Stream))
-  (MemoryStream (: System.IO.MemoryStream (-> MemoryStream)))
+  (MemoryStream (: System.IO.MemoryStream (-> MemoryStream) #:no-raise))
   (Encoding (: System.Text.Encoding))
-  (FileNotFound (: System.IO.FileNotFoundException (-> string FileNotFound)))
-  (DirectoryNotFound (: System.IO.DirectoryNotFoundException (-> string DirectoryNotFound)))
-  (IOException (: System.IO.IOException (-> string IOException)))
-  (AccessDenied (: System.UnauthorizedAccessException (-> string AccessDenied))))
+  (FileNotFound (: System.IO.FileNotFoundException (-> string FileNotFound) #:no-raise))
+  (DirectoryNotFound (: System.IO.DirectoryNotFoundException (-> string DirectoryNotFound) #:no-raise))
+  (IOException (: System.IO.IOException (-> string IOException) #:no-raise))
+  (AccessDenied (: System.UnauthorizedAccessException (-> string AccessDenied) #:no-raise)))
 
 (import/extern
-  (clr-utf8 (: System.Text.Encoding.UTF8 #:get))
-  (stream-position! (: System.IO.Stream.Position (-> ClrStream long void) #:set)))
+  (clr-utf8 (: System.Text.Encoding.UTF8 #:get #:no-raise))
+  (stream-position! (: System.IO.Stream.Position (-> ClrStream long void) #:set #:raises (System.IO.IOException))))
 
 ;; A seeded file holds its text. A written one holds the stream it was written
 ;; through, which is read when the file is: the writer may still be open, and a

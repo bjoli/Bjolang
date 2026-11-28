@@ -68,8 +68,8 @@
   ;; Opaque, and deliberately not exported: a connection *is* its two ports, and
   ;; a third value to pass around would be the thing this module exists not to
   ;; have. It appears below only between the runtime and the tuple.
-  (Connection (: Bjolang.Runtime.BjoConnection (-> ClrStream string Connection)))
-  (Exception  (: System.Exception)))
+  (Connection (: Bjolang.Runtime.BjoConnection (-> ClrStream string Connection) #:no-raise))
+  (Exception  (: System.Exception #:no-raise)))
 
 (import/extern
   ;; Connecting. `#:async`, so the ambient cancellation token is filled in at
@@ -78,29 +78,29 @@
   ;; deadline is a raise, not a `Result`.
   (clr-connect (: Bjolang.Runtime.Net.Connect (-> string int Connection) #:async
                   #:exceptions (System.Net.Sockets.SocketException
-                                System.ArgumentOutOfRangeException)))
+                                System.ArgumentOutOfRangeException) #:no-raise))
 
   ;; Listening.
   (clr-listen (: Bjolang.Runtime.Net.Listen (-> string int int Listener)
                  #:exceptions (System.Net.Sockets.SocketException
-                               System.ArgumentOutOfRangeException)))
+                               System.ArgumentOutOfRangeException) #:no-raise))
   (clr-accept-evt     (: Bjolang.Runtime.Net.AcceptEvent
-                         (-> Listener (Event (Result Exception Connection)))))
-  (clr-closed-evt     (: Bjolang.Runtime.Net.ClosedEvent    (-> Listener (Event Unit))))
-  (clr-listener-port  (: Bjolang.Runtime.Net.ListenerPort   (-> Listener int)))
-  (clr-close-listener (: Bjolang.Runtime.Net.CloseListener  (-> Listener void)))
+                         (-> Listener (Event (Result Exception Connection))) #:no-raise))
+  (clr-closed-evt     (: Bjolang.Runtime.Net.ClosedEvent    (-> Listener (Event Unit)) #:no-raise))
+  (clr-listener-port  (: Bjolang.Runtime.Net.ListenerPort   (-> Listener int) #:no-raise))
+  (clr-close-listener (: Bjolang.Runtime.Net.CloseListener  (-> Listener void) #:no-raise))
 
   ;; A connection's two halves, and who is behind them.
-  (clr-conn-in  (: Bjolang.Runtime.Net.ConnectionInput  (-> Connection InputPort)))
-  (clr-conn-out (: Bjolang.Runtime.Net.ConnectionOutput (-> Connection OutputPort)))
-  (clr-peer     (: Bjolang.Runtime.Net.PeerAddress (-> InputPort (Option string))))
+  (clr-conn-in  (: Bjolang.Runtime.Net.ConnectionInput  (-> Connection InputPort) #:no-raise))
+  (clr-conn-out (: Bjolang.Runtime.Net.ConnectionOutput (-> Connection OutputPort) #:no-raise))
+  (clr-peer     (: Bjolang.Runtime.Net.PeerAddress (-> InputPort (Option string)) #:no-raise))
 
   ;; Ownership. Called from here, on the fiber, and never from inside the
   ;; awaited connect: after an await the continuation is on a pool thread, where
   ;; the ambient scope is not this fiber's and there would be nothing to
   ;; register on.
-  (clr-own-connection (: BjolangRuntime.OwnConnection (-> Connection Connection)))
-  (clr-own-listener   (: BjolangRuntime.OwnListener   (-> Listener Listener))))
+  (clr-own-connection (: BjolangRuntime.OwnConnection (-> Connection Connection) #:no-raise))
+  (clr-own-listener   (: BjolangRuntime.OwnListener   (-> Listener Listener) #:no-raise)))
 
 ;; ---------------------------------------------------------------------------
 ;; A connection is its two ports

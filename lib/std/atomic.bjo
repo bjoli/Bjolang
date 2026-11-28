@@ -39,12 +39,12 @@
 ;; ---------------------------------------------------------------------------
 
 (import/extern
-  (make-atomic              (: Bjolang.Runtime.AtomicModule.Make           (-> %a (Atomic %a))))
-  (atomic-ref               (: Bjolang.Runtime.AtomicModule.Ref            (-> (Atomic %a) %a)))
-  (atomic-set!              (: Bjolang.Runtime.AtomicModule.Set            (-> (Atomic %a) %a void)))
-  (atomic-swap!             (: Bjolang.Runtime.AtomicModule.Swap           (-> (Atomic %a) %a %a)))
-  (atomic-compare-and-swap! (: Bjolang.Runtime.AtomicModule.CompareAndSwap (-> (Atomic %a) %a %a %a)))
-  (atomic-update!           (: Bjolang.Runtime.AtomicModule.Update         (-> (Atomic %a) (-> %a %a) %a))))
+  (make-atomic              (: Bjolang.Runtime.AtomicModule.Make           (-> %a (Atomic %a)) #:no-raise))
+  (atomic-ref               (: Bjolang.Runtime.AtomicModule.Ref            (-> (Atomic %a) %a) #:no-raise))
+  (atomic-set!              (: Bjolang.Runtime.AtomicModule.Set            (-> (Atomic %a) %a void) #:no-raise))
+  (atomic-swap!             (: Bjolang.Runtime.AtomicModule.Swap           (-> (Atomic %a) %a %a) #:no-raise))
+  (atomic-compare-and-swap! (: Bjolang.Runtime.AtomicModule.CompareAndSwap (-> (Atomic %a) %a %a %a) #:no-raise))
+  (atomic-update!           (: Bjolang.Runtime.AtomicModule.Update         (-> (Atomic %a) (-> %a %a) %a) #:no-raise)))
 
 ;; ---------------------------------------------------------------------------
 ;; Integers
@@ -58,22 +58,22 @@
   (: atomic-sub! (-> (Atomic %a) %a %a)))
 
 (import/extern
-  (int-increment!   (: Bjolang.Runtime.AtomicModule.Increment (-> (Atomic int) int)))
-  (int-decrement!   (: Bjolang.Runtime.AtomicModule.Decrement (-> (Atomic int) int)))
-  (int-add!         (: Bjolang.Runtime.AtomicModule.Add       (-> (Atomic int) int int)))
-  (int-sub!         (: Bjolang.Runtime.AtomicModule.Sub       (-> (Atomic int) int int)))
-  (uint-increment!  (: Bjolang.Runtime.AtomicModule.Increment (-> (Atomic uint) uint)))
-  (uint-decrement!  (: Bjolang.Runtime.AtomicModule.Decrement (-> (Atomic uint) uint)))
-  (uint-add!        (: Bjolang.Runtime.AtomicModule.Add       (-> (Atomic uint) uint uint)))
-  (uint-sub!        (: Bjolang.Runtime.AtomicModule.Sub       (-> (Atomic uint) uint uint)))
-  (long-increment!  (: Bjolang.Runtime.AtomicModule.Increment (-> (Atomic long) long)))
-  (long-decrement!  (: Bjolang.Runtime.AtomicModule.Decrement (-> (Atomic long) long)))
-  (long-add!        (: Bjolang.Runtime.AtomicModule.Add       (-> (Atomic long) long long)))
-  (long-sub!        (: Bjolang.Runtime.AtomicModule.Sub       (-> (Atomic long) long long)))
-  (ulong-increment! (: Bjolang.Runtime.AtomicModule.Increment (-> (Atomic ulong) ulong)))
-  (ulong-decrement! (: Bjolang.Runtime.AtomicModule.Decrement (-> (Atomic ulong) ulong)))
-  (ulong-add!       (: Bjolang.Runtime.AtomicModule.Add       (-> (Atomic ulong) ulong ulong)))
-  (ulong-sub!       (: Bjolang.Runtime.AtomicModule.Sub       (-> (Atomic ulong) ulong ulong))))
+  (int-increment!   (: Bjolang.Runtime.AtomicModule.Increment (-> (Atomic int) int) #:no-raise))
+  (int-decrement!   (: Bjolang.Runtime.AtomicModule.Decrement (-> (Atomic int) int) #:no-raise))
+  (int-add!         (: Bjolang.Runtime.AtomicModule.Add       (-> (Atomic int) int int) #:no-raise))
+  (int-sub!         (: Bjolang.Runtime.AtomicModule.Sub       (-> (Atomic int) int int) #:no-raise))
+  (uint-increment!  (: Bjolang.Runtime.AtomicModule.Increment (-> (Atomic uint) uint) #:no-raise))
+  (uint-decrement!  (: Bjolang.Runtime.AtomicModule.Decrement (-> (Atomic uint) uint) #:no-raise))
+  (uint-add!        (: Bjolang.Runtime.AtomicModule.Add       (-> (Atomic uint) uint uint) #:no-raise))
+  (uint-sub!        (: Bjolang.Runtime.AtomicModule.Sub       (-> (Atomic uint) uint uint) #:no-raise))
+  (long-increment!  (: Bjolang.Runtime.AtomicModule.Increment (-> (Atomic long) long) #:no-raise))
+  (long-decrement!  (: Bjolang.Runtime.AtomicModule.Decrement (-> (Atomic long) long) #:no-raise))
+  (long-add!        (: Bjolang.Runtime.AtomicModule.Add       (-> (Atomic long) long long) #:no-raise))
+  (long-sub!        (: Bjolang.Runtime.AtomicModule.Sub       (-> (Atomic long) long long) #:no-raise))
+  (ulong-increment! (: Bjolang.Runtime.AtomicModule.Increment (-> (Atomic ulong) ulong) #:no-raise))
+  (ulong-decrement! (: Bjolang.Runtime.AtomicModule.Decrement (-> (Atomic ulong) ulong) #:no-raise))
+  (ulong-add!       (: Bjolang.Runtime.AtomicModule.Add       (-> (Atomic ulong) ulong ulong) #:no-raise))
+  (ulong-sub!       (: Bjolang.Runtime.AtomicModule.Sub       (-> (Atomic ulong) ulong ulong) #:no-raise)))
 
 (impl (AtomicInteger int)
   (defun (atomic-increment! a)
@@ -122,4 +122,4 @@
 ;; Element `i` of the array plus 1, as one atomic step; the new value. For
 ;; counts kept in an array that several threads add to.
 (import/extern
-  (atomic-array-increment! (: Bjolang.Runtime.AtomicModule.IncrementAt (-> (Array int) int int))))
+  (atomic-array-increment! (: Bjolang.Runtime.AtomicModule.IncrementAt (-> (Array int) int int) #:no-raise)))

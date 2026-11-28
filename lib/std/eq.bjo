@@ -92,9 +92,9 @@
   ((Comparer %a) (: System.Collections.Generic.IComparer)))
 
 (import/extern
-  (clr-sort-unstable! (: Bjolang.Runtime.SortModule.SortUnstable (-> (Array %a) (Comparer %a) void)))
-  (clr-vec->array     (: BjolangRuntime.vecsubgtarray (-> (Vec %a) (Array %a))))
-  (clr-list->array    (: BjolangRuntime.listsubgtarray (-> (List %a) (Array %a)))))
+  (clr-sort-unstable! (: Bjolang.Runtime.SortModule.SortUnstable (-> (Array %a) (Comparer %a) void) #:no-raise))
+  (clr-vec->array     (: BjolangRuntime.vecsubgtarray (-> (Vec %a) (Array %a)) #:no-raise))
+  (clr-list->array    (: BjolangRuntime.listsubgtarray (-> (List %a) (Array %a)) #:no-raise)))
 
 ;; Sorts `arr` in place, in the order of the elements' Ord. Stable.
 ;;

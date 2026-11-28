@@ -42,21 +42,21 @@
 (:doc #:file "parallel.bjodoc")
 
 (import/extern
-  (processor-count (: System.Environment.ProcessorCount #:get))
-  (parse-int (: System.Int32.TryParse (-> string (out int) (Option int))))
-  (make-jobs-inbox (: Bjoml.InboxModule.MakeNewestFirst (-> int bool (Inbox %a))))
-  (spin-before-parking (: BjolangRuntime.SpinBeforeParking (-> int void)))
-  (iarray-adopt (: Bjolang.Runtime.IArrayModule.Adopt (-> (Array %a) (IArray %a)))))
+  (processor-count (: System.Environment.ProcessorCount #:get #:no-raise))
+  (parse-int (: System.Int32.TryParse (-> string (out int) (Option int)) #:no-raise))
+  (make-jobs-inbox (: Bjoml.InboxModule.MakeNewestFirst (-> int bool (Inbox %a)) #:no-raise))
+  (spin-before-parking (: BjolangRuntime.SpinBeforeParking (-> int void) #:no-raise))
+  (iarray-adopt (: Bjolang.Runtime.IArrayModule.Adopt (-> (Array %a) (IArray %a)) #:no-raise)))
 
 (import/class
   ;; The accumulator of `arraying`, which the prelude does not export.
   ((ArrayBuilder %a) (: Bjolang.Runtime.ArrayBuilder)))
 
 (import/extern
-  (arraybuilder-empty (: Bjolang.Runtime.ArrayBuilderModule.Empty (-> (ArrayBuilder %a))))
-  (arraybuilder-add   (: Bjolang.Runtime.ArrayBuilderModule.Add   (-> (ArrayBuilder %a) %a (ArrayBuilder %a))))
-  (arraybuilder-count (: Bjolang.Runtime.ArrayBuilderModule.Count (-> (ArrayBuilder %a) int)))
-  (arraybuilder-span  (: Bjolang.Runtime.ArrayBuilderModule.Span  (-> (ArrayBuilder %a) int int (Span %a)))))
+  (arraybuilder-empty (: Bjolang.Runtime.ArrayBuilderModule.Empty (-> (ArrayBuilder %a)) #:no-raise))
+  (arraybuilder-add   (: Bjolang.Runtime.ArrayBuilderModule.Add   (-> (ArrayBuilder %a) %a (ArrayBuilder %a)) #:no-raise))
+  (arraybuilder-count (: Bjolang.Runtime.ArrayBuilderModule.Count (-> (ArrayBuilder %a) int) #:no-raise))
+  (arraybuilder-span  (: Bjolang.Runtime.ArrayBuilderModule.Span  (-> (ArrayBuilder %a) int int (Span %a)) #:no-raise)))
 
 (re-export combine combine-all)
 

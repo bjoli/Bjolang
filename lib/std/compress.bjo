@@ -44,15 +44,15 @@
   (CompressionLevel (: System.IO.Compression.CompressionLevel))
   ;; Each format's stream, once for each constructor: to decompress (Brotli
   ;; only), and to compress at a level. The bool is leaveOpen.
-  (GZipOut (: System.IO.Compression.GZipStream (-> ClrStream CompressionLevel bool GZipOut)))
-  (ZLibOut (: System.IO.Compression.ZLibStream (-> ClrStream CompressionLevel bool ZLibOut)))
-  (DeflateOut (: System.IO.Compression.DeflateStream (-> ClrStream CompressionLevel bool DeflateOut)))
-  (BrotliIn (: System.IO.Compression.BrotliStream (-> ClrStream CompressionMode bool BrotliIn)))
-  (BrotliOut (: System.IO.Compression.BrotliStream (-> ClrStream CompressionLevel bool BrotliOut))))
+  (GZipOut (: System.IO.Compression.GZipStream (-> ClrStream CompressionLevel bool GZipOut) #:no-raise))
+  (ZLibOut (: System.IO.Compression.ZLibStream (-> ClrStream CompressionLevel bool ZLibOut) #:no-raise))
+  (DeflateOut (: System.IO.Compression.DeflateStream (-> ClrStream CompressionLevel bool DeflateOut) #:no-raise))
+  (BrotliIn (: System.IO.Compression.BrotliStream (-> ClrStream CompressionMode bool BrotliIn) #:no-raise))
+  (BrotliOut (: System.IO.Compression.BrotliStream (-> ClrStream CompressionLevel bool BrotliOut) #:no-raise)))
 
 (import/extern
-  (input-view (: Bjolang.Runtime.BjoInputPort.AsStream (-> InputPort ClrStream)))
-  (output-view (: Bjolang.Runtime.BjoOutputPort.AsStream (-> OutputPort ClrStream))))
+  (input-view (: Bjolang.Runtime.BjoInputPort.AsStream (-> InputPort ClrStream) #:no-raise))
+  (output-view (: Bjolang.Runtime.BjoOutputPort.AsStream (-> OutputPort ClrStream) #:no-raise)))
 
 (: (-> CompressLevel CompressionLevel))
 (defun (clr-level level)

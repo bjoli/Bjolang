@@ -34,7 +34,7 @@
   (clr-read-metadata (: Bjolang.Runtime.BjoAssemblyMetadata.Read (-> string string string)
                         #:exceptions (System.IO.IOException
                                       System.UnauthorizedAccessException
-                                      System.BadImageFormatException))))
+                                      System.BadImageFormatException) #:no-raise)))
 
 (:doc #:module (summary "A module's published docs, read back as records.")
   (see module-docs assembly-docs Doc)

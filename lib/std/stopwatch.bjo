@@ -15,9 +15,9 @@
 (import (std bench))
 
 (import/class
-  (ArgumentException (: System.ArgumentException (-> string ArgumentException))))
+  (ArgumentException (: System.ArgumentException (-> string ArgumentException) #:no-raise)))
 
-(import/extern (get-memory-usage (: System.GC.GetAllocatedBytesForCurrentThread)))
+(import/extern (get-memory-usage (: System.GC.GetAllocatedBytesForCurrentThread #:no-raise)))
 
 (:doc #:file "stopwatch.bjodoc")
 

@@ -59,7 +59,7 @@
   ((MutableSetEnumerator %a) (: Bjolang.Runtime.MutableSetEnumerator))
   ((Predicate %a) (: System.Predicate))
   (ClrObject (: System.Object))
-  (ArgumentException (: System.ArgumentException (-> string string ArgumentException))))
+  (ArgumentException (: System.ArgumentException (-> string string ArgumentException) #:no-raise)))
 
 ;; ---------------------------------------------------------------------------
 ;; The set
@@ -68,26 +68,26 @@
 ;; `HashSet<T>`'s own members. The ones that take another collection take a
 ;; `Seq`, so a set is given to them as one.
 (import/extern
-  (mutableset-length     (: System.Collections.Generic.HashSet.Count        (-> (MutableSet %a) int) #:get))
-  (clr-add               (: System.Collections.Generic.HashSet.Add          (-> (MutableSet %a) %a bool)))
-  (clr-try-get           (: System.Collections.Generic.HashSet.TryGetValue  (-> (MutableSet %a) %a (out %a) (Option %a))))
-  (mutableset-add-all!   (: System.Collections.Generic.HashSet.UnionWith    (-> (MutableSet %a) (Seq %a) void)))
-  (mutableset-remove!    (: System.Collections.Generic.HashSet.Remove       (-> (MutableSet %a) %a bool)))
-  (mutableset-remove-all! (: System.Collections.Generic.HashSet.ExceptWith  (-> (MutableSet %a) (Seq %a) void)))
-  (clr-remove-where      (: System.Collections.Generic.HashSet.RemoveWhere  (-> (MutableSet %a) (Predicate %a) int)))
-  (mutableset-clear!     (: System.Collections.Generic.HashSet.Clear        (-> (MutableSet %a) void)))
-  (mutableset-contains?  (: System.Collections.Generic.HashSet.Contains     (-> (MutableSet %a) %a bool)))
-  (clr-intersect         (: System.Collections.Generic.HashSet.IntersectWith (-> (MutableSet %a) (Seq %a) void)))
-  (clr-symmetric-except  (: System.Collections.Generic.HashSet.SymmetricExceptWith (-> (MutableSet %a) (Seq %a) void)))
-  (clr-subset?           (: System.Collections.Generic.HashSet.IsSubsetOf   (-> (MutableSet %a) (Seq %a) bool)))
-  (clr-superset?         (: System.Collections.Generic.HashSet.IsSupersetOf (-> (MutableSet %a) (Seq %a) bool)))
-  (clr-overlaps?         (: System.Collections.Generic.HashSet.Overlaps     (-> (MutableSet %a) (Seq %a) bool)))
-  (clr-text              (: System.Object.ToString                          (-> ClrObject string)))
+  (mutableset-length     (: System.Collections.Generic.HashSet.Count        (-> (MutableSet %a) int) #:get #:no-raise))
+  (clr-add               (: System.Collections.Generic.HashSet.Add          (-> (MutableSet %a) %a bool) #:no-raise))
+  (clr-try-get           (: System.Collections.Generic.HashSet.TryGetValue  (-> (MutableSet %a) %a (out %a) (Option %a)) #:no-raise))
+  (mutableset-add-all!   (: System.Collections.Generic.HashSet.UnionWith    (-> (MutableSet %a) (Seq %a) void) #:no-raise))
+  (mutableset-remove!    (: System.Collections.Generic.HashSet.Remove       (-> (MutableSet %a) %a bool) #:no-raise))
+  (mutableset-remove-all! (: System.Collections.Generic.HashSet.ExceptWith  (-> (MutableSet %a) (Seq %a) void) #:no-raise))
+  (clr-remove-where      (: System.Collections.Generic.HashSet.RemoveWhere  (-> (MutableSet %a) (Predicate %a) int) #:no-raise))
+  (mutableset-clear!     (: System.Collections.Generic.HashSet.Clear        (-> (MutableSet %a) void) #:no-raise))
+  (mutableset-contains?  (: System.Collections.Generic.HashSet.Contains     (-> (MutableSet %a) %a bool) #:no-raise))
+  (clr-intersect         (: System.Collections.Generic.HashSet.IntersectWith (-> (MutableSet %a) (Seq %a) void) #:no-raise))
+  (clr-symmetric-except  (: System.Collections.Generic.HashSet.SymmetricExceptWith (-> (MutableSet %a) (Seq %a) void) #:no-raise))
+  (clr-subset?           (: System.Collections.Generic.HashSet.IsSubsetOf   (-> (MutableSet %a) (Seq %a) bool) #:no-raise))
+  (clr-superset?         (: System.Collections.Generic.HashSet.IsSupersetOf (-> (MutableSet %a) (Seq %a) bool) #:no-raise))
+  (clr-overlaps?         (: System.Collections.Generic.HashSet.Overlaps     (-> (MutableSet %a) (Seq %a) bool) #:no-raise))
+  (clr-text              (: System.Object.ToString                          (-> ClrObject string) #:no-raise))
 
   ;; A walk with .NET's protocol: `next!` is `MoveNext`, `current` is `Current`.
-  (mutableset-enumerator         (: Bjolang.Runtime.MutableSetModule.Enumerator (-> (MutableSet %a) (MutableSetEnumerator %a))))
-  (mutableset-enumerator-next!   (: Bjolang.Runtime.MutableSetModule.MoveNext   (-> (MutableSetEnumerator %a) bool)))
-  (mutableset-enumerator-current (: Bjolang.Runtime.MutableSetModule.Current    (-> (MutableSetEnumerator %a) %a))))
+  (mutableset-enumerator         (: Bjolang.Runtime.MutableSetModule.Enumerator (-> (MutableSet %a) (MutableSetEnumerator %a)) #:no-raise))
+  (mutableset-enumerator-next!   (: Bjolang.Runtime.MutableSetModule.MoveNext   (-> (MutableSetEnumerator %a) bool) #:no-raise))
+  (mutableset-enumerator-current (: Bjolang.Runtime.MutableSetModule.Current    (-> (MutableSetEnumerator %a) %a) #:no-raise)))
 
 (: (-> (MutableSet %a)))
 (defun (mutableset)

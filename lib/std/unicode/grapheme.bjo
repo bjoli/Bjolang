@@ -47,8 +47,8 @@
 (:doc #:file "grapheme.bjodoc")
 
 (import/class
-  (ArgumentOutOfRangeException (: System.ArgumentOutOfRangeException))
-  (Exception (: System.Exception)))
+  (ArgumentOutOfRangeException (: System.ArgumentOutOfRangeException #:no-raise))
+  (Exception (: System.Exception #:no-raise)))
 
 (include "grapheme-table.protobjo")
 

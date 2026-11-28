@@ -68,8 +68,8 @@
 (:doc #:file "glob.bjodoc")
 
 (import/class
-  (Exception (: System.Exception))
-  (ArgumentException (: System.ArgumentException (-> string ArgumentException))))
+  (Exception (: System.Exception #:no-raise))
+  (ArgumentException (: System.ArgumentException (-> string ArgumentException) #:no-raise)))
 
 ;; ---------------------------------------------------------------------------
 ;; Types

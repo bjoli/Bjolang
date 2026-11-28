@@ -159,10 +159,10 @@
        "m"))
 
 (import/extern
-  (standard-output (: BjolangRuntime.StdOut (-> OutputPort) #:get))
-  (standard-error (: BjolangRuntime.StdErr (-> OutputPort) #:get))
-  (output-redirected? (: System.Console.IsOutputRedirected (-> bool) #:get))
-  (error-redirected? (: System.Console.IsErrorRedirected (-> bool) #:get)))
+  (standard-output (: BjolangRuntime.StdOut (-> OutputPort) #:get #:no-raise))
+  (standard-error (: BjolangRuntime.StdErr (-> OutputPort) #:get #:no-raise))
+  (output-redirected? (: System.Console.IsOutputRedirected (-> bool) #:get #:no-raise))
+  (error-redirected? (: System.Console.IsErrorRedirected (-> bool) #:get #:no-raise)))
 
 ;; Whether `port` is standard output or standard error, and a terminal.
 (: (-> OutputPort bool))
@@ -696,7 +696,7 @@
 
 ;; --- Numbers ---------------------------------------------------------------
 (import/extern
-  (clr-invariant (: System.Globalization.CultureInfo.InvariantCulture #:get)))
+  (clr-invariant (: System.Globalization.CultureInfo.InvariantCulture #:get #:no-raise)))
 
 ;; `n` digits at a time from the right, `sep` between the groups.
 (: (-> string int char string))
@@ -1975,9 +1975,9 @@
 ;; A string of printable ASCII only is checked in SIMD blocks on its UTF-8
 ;; bytes, and is as wide as it has bytes.
 (import/extern
-  (utf8-bytes (: BjoString.Utf8String.AsSpan (-> string (RoSpan byte))))
+  (utf8-bytes (: BjoString.Utf8String.AsSpan (-> string (RoSpan byte)) #:no-raise))
   (index-outside-range
-   (: System.MemoryExtensions.IndexOfAnyExceptInRange (-> (RoSpan byte) byte byte int))))
+   (: System.MemoryExtensions.IndexOfAnyExceptInRange (-> (RoSpan byte) byte byte int) #:no-raise)))
 
 ;; How many columns `s` takes in a terminal.
 ;; - Printable ASCII only: its length, without the scan below.

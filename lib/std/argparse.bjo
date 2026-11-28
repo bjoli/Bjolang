@@ -46,11 +46,11 @@
 
 (import/class (ClrAssembly (: System.Reflection.Assembly)))
 (import/extern
-  (clr-entry-assembly (: System.Reflection.Assembly.GetEntryAssembly (-> ClrAssembly)))
-  (clr-location       (: System.Reflection.Assembly.Location (-> ClrAssembly string) #:get))
-  (clr-process-path   (: System.Environment.ProcessPath (-> string) #:get))
-  (clr-file-stem      (: System.IO.Path.GetFileNameWithoutExtension (-> string string)))
-  (clr-null-or-empty? (: System.String.IsNullOrEmpty (-> string bool))))
+  (clr-entry-assembly (: System.Reflection.Assembly.GetEntryAssembly (-> ClrAssembly) #:no-raise))
+  (clr-location       (: System.Reflection.Assembly.Location (-> ClrAssembly string) #:get #:no-raise))
+  (clr-process-path   (: System.Environment.ProcessPath (-> string) #:get #:no-raise))
+  (clr-file-stem      (: System.IO.Path.GetFileNameWithoutExtension (-> string string) #:no-raise))
+  (clr-null-or-empty? (: System.String.IsNullOrEmpty (-> string bool) #:no-raise)))
 
 (:doc #:file "argparse.bjodoc")
 

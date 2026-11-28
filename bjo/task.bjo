@@ -30,7 +30,7 @@
 (import (bjo docs))
 
 (import/extern
-  (clr-directory-name (: System.IO.Path.GetDirectoryName (-> string string))))
+  (clr-directory-name (: System.IO.Path.GetDirectoryName (-> string string) #:no-raise)))
 
 (: string)
 (def tasks-file-name "tasks.bjo")

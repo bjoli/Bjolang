@@ -55,13 +55,13 @@
 
 (import/class
   (IPAddress (: System.Net.IPAddress))
-  (IdnMapping (: System.Globalization.IdnMapping (-> IdnMapping))))
+  (IdnMapping (: System.Globalization.IdnMapping (-> IdnMapping) #:no-raise)))
 
 (import/extern
   (clr-parse-ip (: System.Net.IPAddress.Parse (-> string IPAddress)
-                   #:exceptions (System.FormatException)))
+                   #:exceptions (System.FormatException) #:no-raise))
   (clr-idn-ascii (: System.Globalization.IdnMapping.GetAscii (-> IdnMapping string string)
-                    #:exceptions (System.ArgumentException))))
+                    #:exceptions (System.ArgumentException) #:no-raise)))
 
 ;; ===========================================================================
 ;; The value

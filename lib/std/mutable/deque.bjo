@@ -168,7 +168,7 @@
      (Some x))))
 
 (import/class
-  (EmptyDeque (: System.InvalidOperationException (-> string EmptyDeque))))
+  (EmptyDeque (: System.InvalidOperationException (-> string EmptyDeque) #:no-raise)))
 
 ;; The front element, removed.
 ;; Raises InvalidOperationException when the deque is empty.

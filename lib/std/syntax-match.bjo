@@ -18,7 +18,7 @@
 (import (std eq))
 
 (import/extern
-  (str-concat (: System.String.Concat)))
+  (str-concat (: System.String.Concat #:no-raise)))
 
 (:doc #:file "syntax-match.bjodoc")
 
@@ -163,7 +163,7 @@
 ;; Whether a name is spelled as a constructor, by the rule the compiler
 ;; reads a pattern with: its first UTF-16 unit is an uppercase letter.
 (import/extern
-  (name-constructor? (: BjolangRuntime.nameIsConstructor (-> string bool))))
+  (name-constructor? (: BjolangRuntime.nameIsConstructor (-> string bool) #:no-raise)))
 
 (: (-> Syntax bool))
 (defun (uppercase-name? var)

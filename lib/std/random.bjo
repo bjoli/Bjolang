@@ -63,25 +63,25 @@
 
 (import/class
   (RandomSource      (: Bjolang.Runtime.RandomSource))
-  (ArgumentException (: System.ArgumentException (-> string ArgumentException))))
+  (ArgumentException (: System.ArgumentException (-> string ArgumentException) #:no-raise)))
 
 (import/extern
-  (ambient-random     (: Bjolang.Runtime.RandomModule.Ambient     (-> RandomSource)))
-  (make-random        (: Bjolang.Runtime.RandomModule.Fresh       (-> RandomSource)))
-  (make-random/seed64 (: Bjolang.Runtime.RandomModule.FromSeed64  (-> ulong RandomSource)))
+  (ambient-random     (: Bjolang.Runtime.RandomModule.Ambient     (-> RandomSource) #:no-raise))
+  (make-random        (: Bjolang.Runtime.RandomModule.Fresh       (-> RandomSource) #:no-raise))
+  (make-random/seed64 (: Bjolang.Runtime.RandomModule.FromSeed64  (-> ulong RandomSource) #:no-raise))
   (make-random/seed256
-   (: Bjolang.Runtime.RandomModule.FromSeed256 (-> ulong ulong ulong ulong RandomSource)))
-  (random-split       (: Bjolang.Runtime.RandomModule.Split       (-> RandomSource RandomSource)))
+   (: Bjolang.Runtime.RandomModule.FromSeed256 (-> ulong ulong ulong ulong RandomSource) #:no-raise))
+  (random-split       (: Bjolang.Runtime.RandomModule.Split       (-> RandomSource RandomSource) #:no-raise))
 
-  (clr-random-range   (: Bjolang.Runtime.RandomModule.Range   (-> RandomSource int int int)))
-  (clr-random-double  (: Bjolang.Runtime.RandomModule.Double  (-> RandomSource double)))
-  (clr-random-u32     (: Bjolang.Runtime.RandomModule.U32     (-> RandomSource uint)))
-  (clr-random-u64     (: Bjolang.Runtime.RandomModule.U64     (-> RandomSource ulong)))
-  (clr-random-bool    (: Bjolang.Runtime.RandomModule.Bool    (-> RandomSource bool)))
-  (clr-random-chance  (: Bjolang.Runtime.RandomModule.Chance  (-> RandomSource double bool)))
-  (clr-random-fill    (: Bjolang.Runtime.RandomModule.Fill    (-> RandomSource (Array byte) void)))
-  (clr-random-shuffle (: Bjolang.Runtime.RandomModule.Shuffle (-> RandomSource (Array %a) void)))
-  (clr-random-string  (: Bjolang.Runtime.RandomModule.Str     (-> RandomSource int string))))
+  (clr-random-range   (: Bjolang.Runtime.RandomModule.Range   (-> RandomSource int int int) #:no-raise))
+  (clr-random-double  (: Bjolang.Runtime.RandomModule.Double  (-> RandomSource double) #:no-raise))
+  (clr-random-u32     (: Bjolang.Runtime.RandomModule.U32     (-> RandomSource uint) #:no-raise))
+  (clr-random-u64     (: Bjolang.Runtime.RandomModule.U64     (-> RandomSource ulong) #:no-raise))
+  (clr-random-bool    (: Bjolang.Runtime.RandomModule.Bool    (-> RandomSource bool) #:no-raise))
+  (clr-random-chance  (: Bjolang.Runtime.RandomModule.Chance  (-> RandomSource double bool) #:no-raise))
+  (clr-random-fill    (: Bjolang.Runtime.RandomModule.Fill    (-> RandomSource (Array byte) void) #:no-raise))
+  (clr-random-shuffle (: Bjolang.Runtime.RandomModule.Shuffle (-> RandomSource (Array %a) void) #:no-raise))
+  (clr-random-string  (: Bjolang.Runtime.RandomModule.Str     (-> RandomSource int string) #:no-raise)))
 
 ;; `make-parameter`. Takes a hot parameter.
 ;; The default ambient-random is null, meaning every read reads the threadlocal.

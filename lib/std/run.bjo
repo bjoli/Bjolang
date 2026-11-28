@@ -47,17 +47,17 @@
 
 (import/class
   (Process (: System.Diagnostics.Process))
-  (ProcessStartInfo (: System.Diagnostics.ProcessStartInfo (-> ProcessStartInfo)))
+  (ProcessStartInfo (: System.Diagnostics.ProcessStartInfo (-> ProcessStartInfo) #:no-raise))
   ;; Stream types for Process.
   (ClrStream (: System.IO.Stream))
   (StreamReader (: System.IO.StreamReader))
   ;; An input port over a stream, registered on no scope: a child's pipes are
   ;; `run`'s to close, not the ambient scope's.
-  (PipePort (: Bjolang.Runtime.BjoInputPort (-> ClrStream PipePort)))
+  (PipePort (: Bjolang.Runtime.BjoInputPort (-> ClrStream PipePort) #:no-raise))
   (StreamWriter (: System.IO.StreamWriter))
   ;; An output port over a stream, registered on no scope, for the same
   ;; reason: a child's stdin and a redirect's file are `run`'s to close.
-  (PortOver (: Bjolang.Runtime.BjoOutputPort (-> ClrStream bool PortOver)))
+  (PortOver (: Bjolang.Runtime.BjoOutputPort (-> ClrStream bool PortOver) #:no-raise))
   (BufferMode (: Bjolang.Runtime.BufferMode))
   ;; An output port joined to an input port. See `BjolangRuntime/BjoProcess.cs`.
   (BjoPipe (: BjoPipe))
@@ -65,76 +65,76 @@
   (ErrorTail (: ErrorTail))
   ;; Whether the stage after a command stopped reading its output.
   (PipeLink (: PipeLink))
-  (Win32Exception (: System.ComponentModel.Win32Exception))
+  (Win32Exception (: System.ComponentModel.Win32Exception #:no-raise))
   (InvalidOperationException
-   (: System.InvalidOperationException (-> string InvalidOperationException)))
-  (ProgramNotFound (: System.IO.FileNotFoundException (-> string ProgramNotFound)))
-  (CommandFailed (: Bjolang.Runtime.CommandFailed (-> string CommandFailed))))
+   (: System.InvalidOperationException (-> string InvalidOperationException) #:no-raise))
+  (ProgramNotFound (: System.IO.FileNotFoundException (-> string ProgramNotFound) #:no-raise))
+  (CommandFailed (: Bjolang.Runtime.CommandFailed (-> string CommandFailed) #:no-raise)))
 
 (import/extern
   (settings-program!  (: System.Diagnostics.ProcessStartInfo.FileName
-                         (-> ProcessStartInfo string void) #:set))
+                         (-> ProcessStartInfo string void) #:set #:no-raise))
   (settings-redirect-input!  (: System.Diagnostics.ProcessStartInfo.RedirectStandardInput
-                                (-> ProcessStartInfo bool void) #:set))
+                                (-> ProcessStartInfo bool void) #:set #:no-raise))
   (settings-redirect-output! (: System.Diagnostics.ProcessStartInfo.RedirectStandardOutput
-                                (-> ProcessStartInfo bool void) #:set))
+                                (-> ProcessStartInfo bool void) #:set #:no-raise))
   (settings-redirect-errors! (: System.Diagnostics.ProcessStartInfo.RedirectStandardError
-                                (-> ProcessStartInfo bool void) #:set))
+                                (-> ProcessStartInfo bool void) #:set #:no-raise))
   (settings-use-shell!       (: System.Diagnostics.ProcessStartInfo.UseShellExecute
-                                (-> ProcessStartInfo bool void) #:set))
+                                (-> ProcessStartInfo bool void) #:set #:no-raise))
   ;; Add process arguments.
   (settings-argument  (: BjoProc.AddArgument
-                         (-> ProcessStartInfo string ProcessStartInfo)))
+                         (-> ProcessStartInfo string ProcessStartInfo) #:no-raise))
 
   ;; Starts process.
   (process-start (: System.Diagnostics.Process.Start
                     (-> ProcessStartInfo Process)
                     #:exceptions (System.ComponentModel.Win32Exception
-                                  System.InvalidOperationException)))
+                                  System.InvalidOperationException) #:no-raise))
   ;; Awaits process exit.
-  (process-await (: System.Diagnostics.Process.WaitForExitAsync (-> Process void) #:async))
-  (process-code  (: System.Diagnostics.Process.ExitCode (-> Process int) #:get))
-  (process-stdin (: System.Diagnostics.Process.StandardInput (-> Process StreamWriter) #:get))
+  (process-await (: System.Diagnostics.Process.WaitForExitAsync (-> Process void) #:async #:no-raise))
+  (process-code  (: System.Diagnostics.Process.ExitCode (-> Process int) #:get #:no-raise))
+  (process-stdin (: System.Diagnostics.Process.StandardInput (-> Process StreamWriter) #:get #:no-raise))
   ;; The pipe under a child's input writer, written by nothing yet.
-  (writer-bytes  (: System.IO.StreamWriter.BaseStream (-> StreamWriter ClrStream) #:get))
-  (port-mode!    (: Bjolang.Runtime.BjoOutputPort.Mode (-> OutputPort BufferMode void) #:set))
+  (writer-bytes  (: System.IO.StreamWriter.BaseStream (-> StreamWriter ClrStream) #:get #:no-raise))
+  (port-mode!    (: Bjolang.Runtime.BjoOutputPort.Mode (-> OutputPort BufferMode void) #:set #:no-raise))
   ;; The synchronous close. What `run` closes on a caller's behalf is a child's
   ;; stdin or a pipe's writer, both unbuffered, so there is nothing left to
   ;; write and no reason for the close to suspend.
-  (close-unbuffered (: BjolangRuntime.CloseOutput (-> OutputPort void)))
-  (unbuffered    (: Bjolang.Runtime.BufferMode.None BufferMode #:get))
-  (process-stdout (: System.Diagnostics.Process.StandardOutput (-> Process StreamReader) #:get))
-  (process-stderr (: System.Diagnostics.Process.StandardError (-> Process StreamReader) #:get))
+  (close-unbuffered (: BjolangRuntime.CloseOutput (-> OutputPort void) #:raises (System.IO.IOException)))
+  (unbuffered    (: Bjolang.Runtime.BufferMode.None BufferMode #:get #:no-raise))
+  (process-stdout (: System.Diagnostics.Process.StandardOutput (-> Process StreamReader) #:get #:no-raise))
+  (process-stderr (: System.Diagnostics.Process.StandardError (-> Process StreamReader) #:get #:no-raise))
   ;; The pipe under a child's output reader, read by nothing yet.
-  (reader-bytes   (: System.IO.StreamReader.BaseStream (-> StreamReader ClrStream) #:get))
+  (reader-bytes   (: System.IO.StreamReader.BaseStream (-> StreamReader ClrStream) #:get #:no-raise))
   ;; Killing something that has already exited is the ordinary case when a
   ;; later stage fails to start, so the raise is turned into a value here.
   (process-kill  (: System.Diagnostics.Process.Kill (-> Process void)
                     #:exceptions (System.InvalidOperationException
                                   System.NotSupportedException
-                                  System.ComponentModel.Win32Exception)))
+                                  System.ComponentModel.Win32Exception) #:no-raise))
 
-  (make-pipe    (: BjoPipe.Create (-> BjoPipe)))
-  (pipe-input   (: BjoPipe.Reader (-> BjoPipe InputPort) #:get))
-  (pipe-output  (: BjoPipe.Writer (-> BjoPipe OutputPort) #:get))
+  (make-pipe    (: BjoPipe.Create (-> BjoPipe) #:raises (System.IO.IOException)))
+  (pipe-input   (: BjoPipe.Reader (-> BjoPipe InputPort) #:get #:no-raise))
+  (pipe-output  (: BjoPipe.Writer (-> BjoPipe OutputPort) #:get #:no-raise))
 
   ;; Not `double->string`, which is `.ToString()` and so follows the machine's
   ;; locale: on a Swedish one `(sleep 0.5)` would ask for `0,5`.
-  (number->argument (: BjoProc.Argument (-> double string)))
+  (number->argument (: BjoProc.Argument (-> double string) #:no-raise))
 
   ;; Async pumps.
-  (copy-stream  (: BjoProc.PumpAsync (-> InputPort OutputPort void) #:async))
-  (copy-into-tail (: BjoProc.PumpIntoTailAsync (-> InputPort OutputPort ErrorTail void) #:async))
-  (make-tail    (: ErrorTail.Create (-> ErrorTail)))
-  (copy-link    (: BjoProc.PumpLinkAsync (-> InputPort OutputPort PipeLink void) #:async))
-  (make-link    (: PipeLink.Create (-> PipeLink)))
-  (reader-gone? (: PipeLink.ReaderGone (-> PipeLink bool) #:get))
-  (tail-text    (: ErrorTail.Text (-> ErrorTail string)))
+  (copy-stream  (: BjoProc.PumpAsync (-> InputPort OutputPort void) #:async #:raises (System.IO.IOException)))
+  (copy-into-tail (: BjoProc.PumpIntoTailAsync (-> InputPort OutputPort ErrorTail void) #:async #:raises (System.IO.IOException)))
+  (make-tail    (: ErrorTail.Create (-> ErrorTail) #:no-raise))
+  (copy-link    (: BjoProc.PumpLinkAsync (-> InputPort OutputPort PipeLink void) #:async #:raises (System.IO.IOException)))
+  (make-link    (: PipeLink.Create (-> PipeLink) #:no-raise))
+  (reader-gone? (: PipeLink.ReaderGone (-> PipeLink bool) #:get #:no-raise))
+  (tail-text    (: ErrorTail.Text (-> ErrorTail string) #:no-raise))
   ;; The OS error code. 2 is "no such file", as ERROR_FILE_NOT_FOUND on
   ;; Windows and as ENOENT on Unix.
-  (win32-code   (: System.ComponentModel.Win32Exception.NativeErrorCode (-> Win32Exception int) #:get))
-  (read-lines   (: BjoProc.ReadLinesAsync (-> InputPort (Array string)) #:async))
-  (read-rest    (: Bjolang.Runtime.BjoInputPort.ReadToEndUtf8Async (-> InputPort string) #:async)))
+  (win32-code   (: System.ComponentModel.Win32Exception.NativeErrorCode (-> Win32Exception int) #:get #:no-raise))
+  (read-lines   (: BjoProc.ReadLinesAsync (-> InputPort (Array string)) #:async #:raises (System.IO.IOException)))
+  (read-rest    (: Bjolang.Runtime.BjoInputPort.ReadToEndUtf8Async (-> InputPort string) #:async #:raises (System.IO.IOException))))
 
 ;; A child's output as an input port over the pipe's own bytes, as Racket's
 ;; subprocess ports are: its text reads decode UTF-8, whatever encoding .NET

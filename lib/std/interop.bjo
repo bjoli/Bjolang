@@ -31,10 +31,10 @@
   (ClrType  (: System.Type)))
 
 (import/extern
-  (clr-default           (: Bjolang.Runtime.BjoInterop.Default (-> %a)))
-  (as-delegate           (: Bjolang.Runtime.BjoInterop.As      (-> %f %d)))
-  (as-delegate/type      (: Bjolang.Runtime.BjoInterop.Convert (-> ClrType %f Delegate)))
+  (clr-default           (: Bjolang.Runtime.BjoInterop.Default (-> %a) #:no-raise))
+  (as-delegate           (: Bjolang.Runtime.BjoInterop.As      (-> %f %d) #:no-raise))
+  (as-delegate/type      (: Bjolang.Runtime.BjoInterop.Convert (-> ClrType %f Delegate) #:no-raise))
   (add-event-handler!    (: Bjolang.Runtime.BjoInterop.AddEventHandler
-                            (-> %t string %f Delegate)))
+                            (-> %t string %f Delegate) #:no-raise))
   (remove-event-handler! (: Bjolang.Runtime.BjoInterop.RemoveEventHandler
-                            (-> %t string Delegate void))))
+                            (-> %t string Delegate void) #:no-raise)))

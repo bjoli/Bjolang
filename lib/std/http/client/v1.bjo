@@ -58,15 +58,15 @@
 ;; ===========================================================================
 
 (import/class
-  (SocketsHandler  (: System.Net.Http.SocketsHttpHandler (-> SocketsHandler)))
+  (SocketsHandler  (: System.Net.Http.SocketsHttpHandler (-> SocketsHandler) #:no-raise))
   (MessageHandler  (: System.Net.Http.HttpMessageHandler))
-  (Client          (: System.Net.Http.HttpClient (-> MessageHandler Client)))
-  (Verb            (: System.Net.Http.HttpMethod (-> string Verb)))
-  (Message         (: System.Net.Http.HttpRequestMessage (-> Verb Uri Message)))
+  (Client          (: System.Net.Http.HttpClient (-> MessageHandler Client) #:no-raise))
+  (Verb            (: System.Net.Http.HttpMethod (-> string Verb) #:no-raise))
+  (Message         (: System.Net.Http.HttpRequestMessage (-> Verb Uri Message) #:no-raise))
   (Reply           (: System.Net.Http.HttpResponseMessage))
   (Content         (: System.Net.Http.HttpContent))
-  (StringContent   (: System.Net.Http.StringContent (-> string Encoding StringContent)))
-  (BytesContent    (: System.Net.Http.ByteArrayContent (-> (Array byte) BytesContent)))
+  (StringContent   (: System.Net.Http.StringContent (-> string Encoding StringContent) #:no-raise))
+  (BytesContent    (: System.Net.Http.ByteArrayContent (-> (Array byte) BytesContent) #:no-raise))
   (HeaderStore     (: System.Net.Http.Headers.HttpHeaders))
   (RequestHeaders  (: System.Net.Http.Headers.HttpRequestHeaders))
   (ReplyHeaders    (: System.Net.Http.Headers.HttpResponseHeaders))
@@ -75,63 +75,63 @@
   (StatusCode      (: System.Net.HttpStatusCode))
   (Decompression   (: System.Net.DecompressionMethods))
   (Span            (: System.TimeSpan))
-  (Uri             (: System.Uri (-> string Uri) #:exceptions (System.UriFormatException)))
-  (WebProxy        (: System.Net.WebProxy (-> string WebProxy)))
+  (Uri             (: System.Uri (-> string Uri) #:exceptions (System.UriFormatException) #:no-raise))
+  (WebProxy        (: System.Net.WebProxy (-> string WebProxy) #:raises (System.UriFormatException)))
   (ProxySettings   (: System.Net.IWebProxy))
-  (Jar             (: System.Net.CookieContainer (-> Jar)))
-  (MemoryStream    (: System.IO.MemoryStream (-> (Array byte) MemoryStream)))
+  (Jar             (: System.Net.CookieContainer (-> Jar) #:no-raise))
+  (MemoryStream    (: System.IO.MemoryStream (-> (Array byte) MemoryStream) #:no-raise))
   ((Pairing %k %v) (: System.Collections.Generic.KeyValuePair)))
 
 (import/extern
-  (headers-read   (: System.Net.Http.HttpCompletionOption.ResponseHeadersRead #:get))
-  (decompress-all (: System.Net.DecompressionMethods.All #:get))
-  (no-timeout     (: System.Threading.Timeout.InfiniteTimeSpan #:get))
-  (span-seconds   (: System.TimeSpan.FromSeconds (-> double Span)))
-  (span-ticks     (: System.TimeSpan.FromTicks (-> long Span)))
-  (base64         (: System.Convert.ToBase64String (-> (Array byte) string)))
+  (headers-read   (: System.Net.Http.HttpCompletionOption.ResponseHeadersRead #:get #:no-raise))
+  (decompress-all (: System.Net.DecompressionMethods.All #:get #:no-raise))
+  (no-timeout     (: System.Threading.Timeout.InfiniteTimeSpan #:get #:no-raise))
+  (span-seconds   (: System.TimeSpan.FromSeconds (-> double Span) #:no-raise))
+  (span-ticks     (: System.TimeSpan.FromTicks (-> long Span) #:no-raise))
+  (base64         (: System.Convert.ToBase64String (-> (Array byte) string) #:no-raise))
 
   (handler-lifetime!      (: System.Net.Http.SocketsHttpHandler.PooledConnectionLifetime
-                             (-> SocketsHandler Span void) #:set))
+                             (-> SocketsHandler Span void) #:set #:no-raise))
   (handler-decompress!    (: System.Net.Http.SocketsHttpHandler.AutomaticDecompression
-                             (-> SocketsHandler Decompression void) #:set))
+                             (-> SocketsHandler Decompression void) #:set #:no-raise))
   (handler-redirects!     (: System.Net.Http.SocketsHttpHandler.AllowAutoRedirect
-                             (-> SocketsHandler bool void) #:set))
+                             (-> SocketsHandler bool void) #:set #:no-raise))
   (handler-max-redirects! (: System.Net.Http.SocketsHttpHandler.MaxAutomaticRedirections
-                             (-> SocketsHandler int void) #:set))
+                             (-> SocketsHandler int void) #:set #:no-raise))
   (handler-cookies!       (: System.Net.Http.SocketsHttpHandler.UseCookies
-                             (-> SocketsHandler bool void) #:set))
+                             (-> SocketsHandler bool void) #:set #:no-raise))
   (handler-proxy!         (: System.Net.Http.SocketsHttpHandler.Proxy
-                             (-> SocketsHandler ProxySettings void) #:set))
+                             (-> SocketsHandler ProxySettings void) #:set #:no-raise))
   (handler-use-proxy!     (: System.Net.Http.SocketsHttpHandler.UseProxy
-                             (-> SocketsHandler bool void) #:set))
+                             (-> SocketsHandler bool void) #:set #:no-raise))
   (handler-connect-timeout! (: System.Net.Http.SocketsHttpHandler.ConnectTimeout
-                               (-> SocketsHandler Span void) #:set))
-  (client-timeout!        (: System.Net.Http.HttpClient.Timeout (-> Client Span void) #:set))
+                               (-> SocketsHandler Span void) #:set #:no-raise))
+  (client-timeout!        (: System.Net.Http.HttpClient.Timeout (-> Client Span void) #:set #:no-raise))
 
   ;; Declared with two arguments after the receiver, so the overload that takes
   ;; a CancellationToken is selected and gets the ambient token.
-  (send (: System.Net.Http.HttpClient.SendAsync (-> Client Message Completion Reply) #:async))
+  (send (: System.Net.Http.HttpClient.SendAsync (-> Client Message Completion Reply) #:async #:raises (System.Net.Http.HttpRequestException)))
 
-  (url-scheme       (: System.Uri.Scheme (-> Uri string) #:get))
-  (uri-text         (: System.Uri.AbsoluteUri (-> Uri string) #:get))
-  (message-headers  (: System.Net.Http.HttpRequestMessage.Headers (-> Message RequestHeaders) #:get))
-  (message-content! (: System.Net.Http.HttpRequestMessage.Content (-> Message Content void) #:set))
-  (message-uri      (: System.Net.Http.HttpRequestMessage.RequestUri (-> Message Uri) #:get))
-  (content-headers  (: System.Net.Http.HttpContent.Headers (-> Content ContentHeaders) #:get))
+  (url-scheme       (: System.Uri.Scheme (-> Uri string) #:get #:no-raise))
+  (uri-text         (: System.Uri.AbsoluteUri (-> Uri string) #:get #:no-raise))
+  (message-headers  (: System.Net.Http.HttpRequestMessage.Headers (-> Message RequestHeaders) #:get #:no-raise))
+  (message-content! (: System.Net.Http.HttpRequestMessage.Content (-> Message Content void) #:set #:no-raise))
+  (message-uri      (: System.Net.Http.HttpRequestMessage.RequestUri (-> Message Uri) #:get #:no-raise))
+  (content-headers  (: System.Net.Http.HttpContent.Headers (-> Content ContentHeaders) #:get #:no-raise))
   (header-add!      (: System.Net.Http.Headers.HttpHeaders.TryAddWithoutValidation
-                       (-> HeaderStore string string bool)))
-  (header-remove!   (: System.Net.Http.Headers.HttpHeaders.Remove (-> HeaderStore string bool)))
+                       (-> HeaderStore string string bool) #:no-raise))
+  (header-remove!   (: System.Net.Http.Headers.HttpHeaders.Remove (-> HeaderStore string bool) #:no-raise))
 
-  (reply-status   (: System.Net.Http.HttpResponseMessage.StatusCode (-> Reply StatusCode) #:get))
-  (reply-reason   (: System.Net.Http.HttpResponseMessage.ReasonPhrase (-> Reply string) #:get))
-  (reply-headers  (: System.Net.Http.HttpResponseMessage.Headers (-> Reply ReplyHeaders) #:get))
-  (reply-content  (: System.Net.Http.HttpResponseMessage.Content (-> Reply Content) #:get))
-  (reply-request  (: System.Net.Http.HttpResponseMessage.RequestMessage (-> Reply Message) #:get))
-  (content-stream (: System.Net.Http.HttpContent.ReadAsStream (-> Content ClrStream)))
+  (reply-status   (: System.Net.Http.HttpResponseMessage.StatusCode (-> Reply StatusCode) #:get #:no-raise))
+  (reply-reason   (: System.Net.Http.HttpResponseMessage.ReasonPhrase (-> Reply string) #:get #:no-raise))
+  (reply-headers  (: System.Net.Http.HttpResponseMessage.Headers (-> Reply ReplyHeaders) #:get #:no-raise))
+  (reply-content  (: System.Net.Http.HttpResponseMessage.Content (-> Reply Content) #:get #:no-raise))
+  (reply-request  (: System.Net.Http.HttpResponseMessage.RequestMessage (-> Reply Message) #:get #:no-raise))
+  (content-stream (: System.Net.Http.HttpContent.ReadAsStream (-> Content ClrStream) #:raises (System.Net.Http.HttpRequestException System.IO.IOException)))
 
-  (jar-header     (: System.Net.CookieContainer.GetCookieHeader (-> Jar Uri string)))
+  (jar-header     (: System.Net.CookieContainer.GetCookieHeader (-> Jar Uri string) #:no-raise))
   (jar-store!     (: System.Net.CookieContainer.SetCookies (-> Jar Uri string void)
-                     #:exceptions (System.Net.CookieException))))
+                     #:exceptions (System.Net.CookieException) #:no-raise)))
 
 ;; ===========================================================================
 ;; The transport

@@ -84,8 +84,8 @@
 ;; `truncate/` and `floor/` families are the same operations under other names.
 
 (import/class
-  (Exception (: System.Exception))
-  (ArgumentOutOfRangeException (: System.ArgumentOutOfRangeException)))
+  (Exception (: System.Exception #:no-raise))
+  (ArgumentOutOfRangeException (: System.ArgumentOutOfRangeException #:no-raise)))
 
 (: (-> string string %a))
 (defun (out-of-range parameter why)
@@ -183,10 +183,10 @@
 
 ;; What a double is.
 (import/extern
-  (nan?      (: System.Double.IsNaN))
-  (infinite? (: System.Double.IsInfinity))
-  (finite?   (: System.Double.IsFinite))
-  (pi        (: System.Math.PI #:get)))
+  (nan?      (: System.Double.IsNaN #:no-raise))
+  (infinite? (: System.Double.IsInfinity #:no-raise))
+  (finite?   (: System.Double.IsFinite #:no-raise))
+  (pi        (: System.Math.PI #:get #:no-raise)))
 
 ;; Exponential and logarithmic.
 ;;
@@ -196,13 +196,13 @@
 ;; call happened to pass. `loge` completes `log2` and `log10`, and `log-base`
 ;; says what its second argument is.
 (import/extern
-  (clr-cbrt (: System.Math.Cbrt (-> double double)))
-  (exp      (: System.Math.Exp))
-  (pow      (: System.Math.Pow))
-  (loge     (: System.Math.Log (-> double double)))
-  (log-base (: System.Math.Log (-> double double double)))
-  (log2     (: System.Math.Log2))
-  (log10    (: System.Math.Log10)))
+  (clr-cbrt (: System.Math.Cbrt (-> double double) #:no-raise))
+  (exp      (: System.Math.Exp #:no-raise))
+  (pow      (: System.Math.Pow #:no-raise))
+  (loge     (: System.Math.Log (-> double double) #:no-raise))
+  (log-base (: System.Math.Log (-> double double double) #:no-raise))
+  (log2     (: System.Math.Log2 #:no-raise))
+  (log10    (: System.Math.Log10 #:no-raise)))
 
 ;; The cube root of a number in m^3 is in m.
 (: cbrt (-> (double %u^3) (double %u)))
@@ -211,17 +211,17 @@
 
 ;; Rounding.
 (import/extern
-  (floor    (: System.Math.Floor))
-  (ceiling  (: System.Math.Ceiling))
-  (truncate (: System.Math.Truncate))
-  (round    (: System.Math.Round)))
+  (floor    (: System.Math.Floor #:no-raise))
+  (ceiling  (: System.Math.Ceiling #:no-raise))
+  (truncate (: System.Math.Truncate #:no-raise))
+  (round    (: System.Math.Round #:no-raise)))
 
 ;; Rounding to an int. `Convert.ToInt32` refuses NaN, the infinities and
 ;; anything out of an int's range with an OverflowException, where a cast
 ;; would answer a number. The value it is given is already whole, so its own
 ;; rounding never applies.
 (import/extern
-  (double->int (: System.Convert.ToInt32 (-> double int))))
+  (double->int (: System.Convert.ToInt32 (-> double int) #:no-raise)))
 
 (: (-> double int))
 (defun (exact-floor x)
@@ -241,19 +241,19 @@
 
 ;; Trigonometric.
 (import/extern
-  (sin   (: System.Math.Sin))
-  (cos   (: System.Math.Cos))
-  (tan   (: System.Math.Tan))
-  (asin  (: System.Math.Asin))
-  (acos  (: System.Math.Acos))
-  (atan  (: System.Math.Atan))
-  (atan2 (: System.Math.Atan2)))
+  (sin   (: System.Math.Sin #:no-raise))
+  (cos   (: System.Math.Cos #:no-raise))
+  (tan   (: System.Math.Tan #:no-raise))
+  (asin  (: System.Math.Asin #:no-raise))
+  (acos  (: System.Math.Acos #:no-raise))
+  (atan  (: System.Math.Atan #:no-raise))
+  (atan2 (: System.Math.Atan2 #:no-raise)))
 
 ;; Hyperbolic.
 (import/extern
-  (sinh  (: System.Math.Sinh))
-  (cosh  (: System.Math.Cosh))
-  (tanh  (: System.Math.Tanh))
-  (asinh (: System.Math.Asinh))
-  (acosh (: System.Math.Acosh))
-  (atanh (: System.Math.Atanh)))
+  (sinh  (: System.Math.Sinh #:no-raise))
+  (cosh  (: System.Math.Cosh #:no-raise))
+  (tanh  (: System.Math.Tanh #:no-raise))
+  (asinh (: System.Math.Asinh #:no-raise))
+  (acosh (: System.Math.Acosh #:no-raise))
+  (atanh (: System.Math.Atanh #:no-raise)))

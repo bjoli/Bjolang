@@ -35,14 +35,14 @@
 (import (std prelude))
 
 (import/extern
-  (clr-relative-path (: System.IO.Path.GetRelativePath (-> string string string)))
-  (clr-path-rooted?  (: System.IO.Path.IsPathRooted (-> string bool)))
-  (clr-directory-of  (: System.IO.Path.GetDirectoryName (-> string string)))
-  (clr-file-name     (: System.IO.Path.GetFileName (-> string string)))
-  (clr-file-stem     (: System.IO.Path.GetFileNameWithoutExtension (-> string string)))
-  (clr-change-ext    (: System.IO.Path.ChangeExtension (-> string string string)))
-  (clr-file-copy     (: System.IO.File.Copy (-> string string bool void)))
-  (error-message     (: System.Exception.Message (-> Exception string) #:get)))
+  (clr-relative-path (: System.IO.Path.GetRelativePath (-> string string string) #:no-raise))
+  (clr-path-rooted?  (: System.IO.Path.IsPathRooted (-> string bool) #:no-raise))
+  (clr-directory-of  (: System.IO.Path.GetDirectoryName (-> string string) #:no-raise))
+  (clr-file-name     (: System.IO.Path.GetFileName (-> string string) #:no-raise))
+  (clr-file-stem     (: System.IO.Path.GetFileNameWithoutExtension (-> string string) #:no-raise))
+  (clr-change-ext    (: System.IO.Path.ChangeExtension (-> string string string) #:no-raise))
+  (clr-file-copy     (: System.IO.File.Copy (-> string string bool void) #:raises (System.IO.IOException System.UnauthorizedAccessException)))
+  (error-message     (: System.Exception.Message (-> Exception string) #:get #:no-raise)))
 
 ;; A package the program was built from: its name, the directory its manifest
 ;; is in, the resources that manifest declares, and whether it is the project

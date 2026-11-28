@@ -29,10 +29,10 @@
 (import (text bjodat-core))
 
 (import/extern
-  (clr-base-dir       (: System.AppContext.BaseDirectory #:get))
-  (clr-directory-name (: System.IO.Path.GetDirectoryName (-> string string)))
-  (clr-change-ext     (: System.IO.Path.ChangeExtension (-> string string string)))
-  (clr-null-or-empty? (: System.String.IsNullOrEmpty (-> string bool))))
+  (clr-base-dir       (: System.AppContext.BaseDirectory #:get #:no-raise))
+  (clr-directory-name (: System.IO.Path.GetDirectoryName (-> string string) #:no-raise))
+  (clr-change-ext     (: System.IO.Path.ChangeExtension (-> string string string) #:no-raise))
+  (clr-null-or-empty? (: System.String.IsNullOrEmpty (-> string bool) #:no-raise)))
 
 (import/class
   (ClrType (: System.Type))
@@ -41,9 +41,9 @@
 (import/extern
   ;; Untyped: written (-> object ClrType), a use says object and object do
   ;; not match.
-  (clr-type-of     (: System.Object.GetType))
-  (clr-assembly-of (: System.Type.Assembly (-> ClrType ClrAssembly) #:get))
-  (clr-location    (: System.Reflection.Assembly.Location (-> ClrAssembly string) #:get)))
+  (clr-type-of     (: System.Object.GetType #:no-raise))
+  (clr-assembly-of (: System.Type.Assembly (-> ClrType ClrAssembly) #:get #:no-raise))
+  (clr-location    (: System.Reflection.Assembly.Location (-> ClrAssembly string) #:get #:no-raise)))
 
 ;; A value of a type this module defines, whose assembly is this module's.
 (type (: OwnMarker (Record (: unused int))))

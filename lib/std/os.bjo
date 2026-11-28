@@ -52,32 +52,32 @@
   signal-cancel-arm! signal-cancel-result)
 
 (import/extern
-  (windows?      (: System.OperatingSystem.IsWindows (-> bool)))
-  (linux?        (: System.OperatingSystem.IsLinux (-> bool)))
-  (macos?        (: System.OperatingSystem.IsMacOS (-> bool)))
-  (freebsd?      (: System.OperatingSystem.IsFreeBSD (-> bool)))
-  (android?      (: System.OperatingSystem.IsAndroid (-> bool)))
-  (ios?          (: System.OperatingSystem.IsIOS (-> bool)))
-  (mac-catalyst? (: System.OperatingSystem.IsMacCatalyst (-> bool)))
-  (tvos?         (: System.OperatingSystem.IsTvOS (-> bool)))
-  (watchos?      (: System.OperatingSystem.IsWatchOS (-> bool)))
-  (browser?      (: System.OperatingSystem.IsBrowser (-> bool)))
-  (wasi?         (: System.OperatingSystem.IsWasi (-> bool)))
-  (os-platform?  (: System.OperatingSystem.IsOSPlatform (-> string bool))))
+  (windows?      (: System.OperatingSystem.IsWindows (-> bool) #:no-raise))
+  (linux?        (: System.OperatingSystem.IsLinux (-> bool) #:no-raise))
+  (macos?        (: System.OperatingSystem.IsMacOS (-> bool) #:no-raise))
+  (freebsd?      (: System.OperatingSystem.IsFreeBSD (-> bool) #:no-raise))
+  (android?      (: System.OperatingSystem.IsAndroid (-> bool) #:no-raise))
+  (ios?          (: System.OperatingSystem.IsIOS (-> bool) #:no-raise))
+  (mac-catalyst? (: System.OperatingSystem.IsMacCatalyst (-> bool) #:no-raise))
+  (tvos?         (: System.OperatingSystem.IsTvOS (-> bool) #:no-raise))
+  (watchos?      (: System.OperatingSystem.IsWatchOS (-> bool) #:no-raise))
+  (browser?      (: System.OperatingSystem.IsBrowser (-> bool) #:no-raise))
+  (wasi?         (: System.OperatingSystem.IsWasi (-> bool) #:no-raise))
+  (os-platform?  (: System.OperatingSystem.IsOSPlatform (-> string bool) #:no-raise)))
 
 ;; The version checks take .NET's trailing optional parameters as keywords.
 ;; Each wrapper is copied into its calls, so the call is .NET's.
 (import/extern
-  (clr-windows-at-least      (: System.OperatingSystem.IsWindowsVersionAtLeast (-> int int int int bool)))
-  (clr-macos-at-least        (: System.OperatingSystem.IsMacOSVersionAtLeast (-> int int int bool)))
-  (clr-freebsd-at-least      (: System.OperatingSystem.IsFreeBSDVersionAtLeast (-> int int int int bool)))
-  (clr-android-at-least      (: System.OperatingSystem.IsAndroidVersionAtLeast (-> int int int int bool)))
-  (clr-ios-at-least          (: System.OperatingSystem.IsIOSVersionAtLeast (-> int int int bool)))
-  (clr-mac-catalyst-at-least (: System.OperatingSystem.IsMacCatalystVersionAtLeast (-> int int int bool)))
-  (clr-tvos-at-least         (: System.OperatingSystem.IsTvOSVersionAtLeast (-> int int int bool)))
-  (clr-watchos-at-least      (: System.OperatingSystem.IsWatchOSVersionAtLeast (-> int int int bool)))
+  (clr-windows-at-least      (: System.OperatingSystem.IsWindowsVersionAtLeast (-> int int int int bool) #:no-raise))
+  (clr-macos-at-least        (: System.OperatingSystem.IsMacOSVersionAtLeast (-> int int int bool) #:no-raise))
+  (clr-freebsd-at-least      (: System.OperatingSystem.IsFreeBSDVersionAtLeast (-> int int int int bool) #:no-raise))
+  (clr-android-at-least      (: System.OperatingSystem.IsAndroidVersionAtLeast (-> int int int int bool) #:no-raise))
+  (clr-ios-at-least          (: System.OperatingSystem.IsIOSVersionAtLeast (-> int int int bool) #:no-raise))
+  (clr-mac-catalyst-at-least (: System.OperatingSystem.IsMacCatalystVersionAtLeast (-> int int int bool) #:no-raise))
+  (clr-tvos-at-least         (: System.OperatingSystem.IsTvOSVersionAtLeast (-> int int int bool) #:no-raise))
+  (clr-watchos-at-least      (: System.OperatingSystem.IsWatchOSVersionAtLeast (-> int int int bool) #:no-raise))
   (clr-platform-at-least     (: System.OperatingSystem.IsOSPlatformVersionAtLeast
-                                (-> string int int int int bool))))
+                                (-> string int int int int bool) #:no-raise)))
 
 (: (-> int (#:minor int) (#:build int) (#:revision int) bool) #:inline)
 (defun (windows-version-at-least? major #:minor 0 #:build 0 #:revision 0)
@@ -129,28 +129,28 @@
 ;; the checks above are, and copied into its calls, so the call is the read of
 ;; the property.
 (import/extern
-  (clr-os-description   (: System.Runtime.InteropServices.RuntimeInformation.OSDescription (-> string) #:get))
+  (clr-os-description   (: System.Runtime.InteropServices.RuntimeInformation.OSDescription (-> string) #:get #:no-raise))
   (clr-runtime-identifier
-   (: System.Runtime.InteropServices.RuntimeInformation.RuntimeIdentifier (-> string) #:get))
+   (: System.Runtime.InteropServices.RuntimeInformation.RuntimeIdentifier (-> string) #:get #:no-raise))
   (clr-dotnet-description
-   (: System.Runtime.InteropServices.RuntimeInformation.FrameworkDescription (-> string) #:get))
-  (clr-os-architecture  (: System.Runtime.InteropServices.RuntimeInformation.OSArchitecture (-> Architecture) #:get))
+   (: System.Runtime.InteropServices.RuntimeInformation.FrameworkDescription (-> string) #:get #:no-raise))
+  (clr-os-architecture  (: System.Runtime.InteropServices.RuntimeInformation.OSArchitecture (-> Architecture) #:get #:no-raise))
   (clr-process-architecture
-   (: System.Runtime.InteropServices.RuntimeInformation.ProcessArchitecture (-> Architecture) #:get))
-  (clr-os               (: System.Environment.OSVersion (-> ClrOperatingSystem) #:get))
-  (clr-os-version       (: System.OperatingSystem.Version (-> ClrOperatingSystem ClrVersion) #:get))
-  (clr-major            (: System.Version.Major (-> ClrVersion int) #:get))
-  (clr-minor            (: System.Version.Minor (-> ClrVersion int) #:get))
-  (clr-build            (: System.Version.Build (-> ClrVersion int) #:get))
-  (clr-revision         (: System.Version.Revision (-> ClrVersion int) #:get))
-  (clr-processor-count  (: System.Environment.ProcessorCount (-> int) #:get))
-  (clr-machine-name     (: System.Environment.MachineName (-> string) #:get))
-  (clr-user-name        (: System.Environment.UserName (-> string) #:get))
-  (clr-process-id       (: System.Environment.ProcessId (-> int) #:get))
-  (clr-process-path     (: System.Environment.ProcessPath (-> string) #:get))
-  (clr-privileged?      (: System.Environment.IsPrivilegedProcess (-> bool) #:get))
-  (clr-memory-info      (: System.GC.GetGCMemoryInfo (-> GCMemoryInfo)))
-  (clr-total-available  (: System.GCMemoryInfo.TotalAvailableMemoryBytes (-> GCMemoryInfo long) #:get)))
+   (: System.Runtime.InteropServices.RuntimeInformation.ProcessArchitecture (-> Architecture) #:get #:no-raise))
+  (clr-os               (: System.Environment.OSVersion (-> ClrOperatingSystem) #:get #:no-raise))
+  (clr-os-version       (: System.OperatingSystem.Version (-> ClrOperatingSystem ClrVersion) #:get #:no-raise))
+  (clr-major            (: System.Version.Major (-> ClrVersion int) #:get #:no-raise))
+  (clr-minor            (: System.Version.Minor (-> ClrVersion int) #:get #:no-raise))
+  (clr-build            (: System.Version.Build (-> ClrVersion int) #:get #:no-raise))
+  (clr-revision         (: System.Version.Revision (-> ClrVersion int) #:get #:no-raise))
+  (clr-processor-count  (: System.Environment.ProcessorCount (-> int) #:get #:no-raise))
+  (clr-machine-name     (: System.Environment.MachineName (-> string) #:get #:no-raise))
+  (clr-user-name        (: System.Environment.UserName (-> string) #:get #:no-raise))
+  (clr-process-id       (: System.Environment.ProcessId (-> int) #:get #:no-raise))
+  (clr-process-path     (: System.Environment.ProcessPath (-> string) #:get #:no-raise))
+  (clr-privileged?      (: System.Environment.IsPrivilegedProcess (-> bool) #:get #:no-raise))
+  (clr-memory-info      (: System.GC.GetGCMemoryInfo (-> GCMemoryInfo) #:no-raise))
+  (clr-total-available  (: System.GCMemoryInfo.TotalAvailableMemoryBytes (-> GCMemoryInfo long) #:get #:no-raise)))
 
 (: (-> string) #:inline)
 (defun (os-description)
@@ -226,16 +226,16 @@
 (import/class
   (SpecialFolder (: System.Environment+SpecialFolder))
   (SpecialFolderOption (: System.Environment+SpecialFolderOption))
-  (ClrDirectoryInfo (: System.IO.DirectoryInfo))
-  (NoFolder (: System.IO.DirectoryNotFoundException (-> string NoFolder))))
+  (ClrDirectoryInfo (: System.IO.DirectoryInfo #:raises (System.ArgumentException System.IO.PathTooLongException)))
+  (NoFolder (: System.IO.DirectoryNotFoundException (-> string NoFolder) #:no-raise)))
 
 (import/extern
-  (clr-folder-path       (: System.Environment.GetFolderPath (-> SpecialFolder SpecialFolderOption string)))
-  (clr-temp-path         (: System.IO.Path.GetTempPath (-> string)))
-  (clr-trim-separator    (: System.IO.Path.TrimEndingDirectorySeparator (-> string string)))
-  (clr-rooted?           (: System.IO.Path.IsPathRooted (-> string bool)))
-  (clr-create-temp       (: System.IO.Directory.CreateTempSubdirectory (-> string ClrDirectoryInfo)))
-  (clr-full-name         (: System.IO.DirectoryInfo.FullName (-> ClrDirectoryInfo string) #:get)))
+  (clr-folder-path       (: System.Environment.GetFolderPath (-> SpecialFolder SpecialFolderOption string) #:no-raise))
+  (clr-temp-path         (: System.IO.Path.GetTempPath (-> string) #:no-raise))
+  (clr-trim-separator    (: System.IO.Path.TrimEndingDirectorySeparator (-> string string) #:no-raise))
+  (clr-rooted?           (: System.IO.Path.IsPathRooted (-> string bool) #:no-raise))
+  (clr-create-temp       (: System.IO.Directory.CreateTempSubdirectory (-> string ClrDirectoryInfo) #:raises (System.IO.IOException System.UnauthorizedAccessException)))
+  (clr-full-name         (: System.IO.DirectoryInfo.FullName (-> ClrDirectoryInfo string) #:get #:no-raise)))
 
 ;; The path of a special folder, whether or not it exists yet.
 ;; - Raises `DirectoryNotFoundException` when the system has none, as when
@@ -326,15 +326,15 @@
                        (: OtherSignal int))))
 
 (import/class
-  (SignalGroup (: Bjolang.Runtime.SignalGroup (-> SignalGroup)))
+  (SignalGroup (: Bjolang.Runtime.SignalGroup (-> SignalGroup) #:no-raise))
   (PlatformNotSupportedException
-   (: System.PlatformNotSupportedException (-> string PlatformNotSupportedException)))
-  (ArgumentException (: System.ArgumentException (-> string ArgumentException)))
-  (HandlerFailed (: System.InvalidOperationException (-> string Exception HandlerFailed))))
+   (: System.PlatformNotSupportedException (-> string PlatformNotSupportedException) #:no-raise))
+  (ArgumentException (: System.ArgumentException (-> string ArgumentException) #:no-raise))
+  (HandlerFailed (: System.InvalidOperationException (-> string Exception HandlerFailed) #:no-raise)))
 
 (import/extern
-  (clr-group-add!    (: Bjolang.Runtime.SignalGroup.Add (-> SignalGroup int bool (-> void) void)))
-  (clr-cancellation? (: Bjolang.Runtime.SignalGroup.IsCancellation (-> Exception bool))))
+  (clr-group-add!    (: Bjolang.Runtime.SignalGroup.Add (-> SignalGroup int bool (-> void) void) #:no-raise))
+  (clr-cancellation? (: Bjolang.Runtime.SignalGroup.IsCancellation (-> Exception bool) #:no-raise)))
 
 (type (: Signals #:opaque
          (Struct (: group SignalGroup)

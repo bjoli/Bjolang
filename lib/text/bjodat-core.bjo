@@ -56,18 +56,18 @@
 (:doc #:file "bjodat-core.bjodoc")
 
 (import/extern
-  (clr-to-long   (: Bjolang.Runtime.BjoNum.ParseLong))
-  (clr-to-double (: Bjolang.Runtime.BjoNum.ParseDouble)))
+  (clr-to-long   (: Bjolang.Runtime.BjoNum.ParseLong #:raises (System.FormatException System.OverflowException)))
+  (clr-to-double (: Bjolang.Runtime.BjoNum.ParseDouble #:raises (System.FormatException))))
 
 (import/extern
-  (clr-nan?               (: System.Double.IsNaN              (-> double bool)))
-  (clr-positive-infinity? (: System.Double.IsPositiveInfinity (-> double bool)))
-  (clr-negative-infinity? (: System.Double.IsNegativeInfinity (-> double bool))))
+  (clr-nan?               (: System.Double.IsNaN              (-> double bool) #:no-raise))
+  (clr-positive-infinity? (: System.Double.IsPositiveInfinity (-> double bool) #:no-raise))
+  (clr-negative-infinity? (: System.Double.IsNegativeInfinity (-> double bool) #:no-raise)))
 
 ;; Hex and binary, which have no reader of their own.
 (import/extern
-  (clr-to-ulong (: System.UInt64.Parse (-> string ulong)))
-  (clr-radix-ulong (: System.Convert.ToUInt64 (-> string int ulong))))
+  (clr-to-ulong (: System.UInt64.Parse (-> string ulong) #:raises (System.FormatException System.OverflowException)))
+  (clr-radix-ulong (: System.Convert.ToUInt64 (-> string int ulong) #:no-raise)))
 
 ;; ---------------------------------------------------------------------------
 ;; The value

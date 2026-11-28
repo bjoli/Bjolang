@@ -57,13 +57,13 @@
   (AssemblyName (: System.Reflection.AssemblyName)))
 
 (import/extern
-  (assembly-load-file (: System.Reflection.Assembly.LoadFile (-> string Assembly)))
-  (assembly-references (: System.Reflection.Assembly.GetReferencedAssemblies (-> Assembly (Array AssemblyName))))
-  (assembly-name-of (: System.Reflection.AssemblyName.GetAssemblyName (-> string AssemblyName)))
-  (assembly-simple-name (: System.Reflection.AssemblyName.Name (-> AssemblyName string) #:get))
-  (error-message (: System.Exception.Message (-> Exception string) #:get))
-  (clr-runtime-version (: System.Environment.Version #:get))
-  (version-major (: System.Version.Major (-> System.Version int) #:get)))
+  (assembly-load-file (: System.Reflection.Assembly.LoadFile (-> string Assembly) #:raises (System.IO.IOException System.BadImageFormatException)))
+  (assembly-references (: System.Reflection.Assembly.GetReferencedAssemblies (-> Assembly (Array AssemblyName)) #:no-raise))
+  (assembly-name-of (: System.Reflection.AssemblyName.GetAssemblyName (-> string AssemblyName) #:raises (System.IO.IOException System.BadImageFormatException)))
+  (assembly-simple-name (: System.Reflection.AssemblyName.Name (-> AssemblyName string) #:get #:no-raise))
+  (error-message (: System.Exception.Message (-> Exception string) #:get #:no-raise))
+  (clr-runtime-version (: System.Environment.Version #:get #:no-raise))
+  (version-major (: System.Version.Major (-> System.Version int) #:get #:no-raise)))
 
 ;; What to make an app of.
 ;; - `id`, `label` and `abis`: the manifest's `android-id`, `android-label`

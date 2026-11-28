@@ -32,16 +32,16 @@
   (Tx       (: Bjolang.Runtime.Tx)))
 
 (import/extern
-  (make-loc       (: Bjolang.Runtime.StmModule.MakeLoc       (-> %a (Loc %a))))
-  (loc-ref        (: Bjolang.Runtime.StmModule.Ref           (-> (Loc %a) %a)))
-  (tx-ref         (: Bjolang.Runtime.StmModule.Get           (-> Tx (Loc %a) %a)))
-  (tx-set!        (: Bjolang.Runtime.StmModule.Set           (-> Tx (Loc %a) %a void)))
-  (tx-update!     (: Bjolang.Runtime.StmModule.Update        (-> Tx (Loc %a) (-> %a %a) %a)))
-  (tx-swap!       (: Bjolang.Runtime.StmModule.Swap          (-> Tx (Loc %a) %a %a)))
-  (tx-retry       (: Bjolang.Runtime.StmModule.Retry         (-> Tx %a)))
-  (tx-or-else     (: Bjolang.Runtime.StmModule.OrElse        (-> Tx (-> Tx %a) (-> Tx %a) %a)))
-  (atomically-evt (: Bjolang.Runtime.StmModule.AtomicallyEvt (-> (-> Tx %a) (Event %a))))
-  (try-atomically (: Bjolang.Runtime.StmModule.TryAtomically (-> (-> Tx %a) (Option %a)))))
+  (make-loc       (: Bjolang.Runtime.StmModule.MakeLoc       (-> %a (Loc %a)) #:no-raise))
+  (loc-ref        (: Bjolang.Runtime.StmModule.Ref           (-> (Loc %a) %a) #:no-raise))
+  (tx-ref         (: Bjolang.Runtime.StmModule.Get           (-> Tx (Loc %a) %a) #:no-raise))
+  (tx-set!        (: Bjolang.Runtime.StmModule.Set           (-> Tx (Loc %a) %a void) #:no-raise))
+  (tx-update!     (: Bjolang.Runtime.StmModule.Update        (-> Tx (Loc %a) (-> %a %a) %a) #:no-raise))
+  (tx-swap!       (: Bjolang.Runtime.StmModule.Swap          (-> Tx (Loc %a) %a %a) #:no-raise))
+  (tx-retry       (: Bjolang.Runtime.StmModule.Retry         (-> Tx %a) #:no-raise))
+  (tx-or-else     (: Bjolang.Runtime.StmModule.OrElse        (-> Tx (-> Tx %a) (-> Tx %a) %a) #:no-raise))
+  (atomically-evt (: Bjolang.Runtime.StmModule.AtomicallyEvt (-> (-> Tx %a) (Event %a)) #:no-raise))
+  (try-atomically (: Bjolang.Runtime.StmModule.TryAtomically (-> (-> Tx %a) (Option %a)) #:no-raise)))
 
 ;; Run and commit the transaction, and wait while it retries. Defined by
 ;; syncing `atomically-evt`, in the colour of the caller.

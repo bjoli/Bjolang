@@ -31,15 +31,15 @@
   array-fill!)
 
 (import/extern
-  (clr-sum      (: Bjolang.Runtime.BjoArray.Sum          (-> (Array %a) %a)))
-  (clr-dot      (: Bjolang.Runtime.BjoArray.Dot          (-> (Array %a) (Array %a) %a)))
-  (clr-min      (: Bjolang.Runtime.BjoArray.Min          (-> (Array %a) %a)))
-  (clr-max      (: Bjolang.Runtime.BjoArray.Max          (-> (Array %a) %a)))
-  (clr-add!     (: Bjolang.Runtime.BjoArray.AddInPlace   (-> (Array %a) (Array %a) void)))
-  (clr-scale!   (: Bjolang.Runtime.BjoArray.ScaleInPlace (-> (Array %a) %a void)))
-  (clr-count    (: Bjolang.Runtime.BjoArray.Count        (-> (Array %a) %a int)))
-  (clr-index-of (: Bjolang.Runtime.BjoArray.IndexOf      (-> (Array %a) %a int)))
-  (clr-fill!    (: Bjolang.Runtime.BjoArray.Fill         (-> (Array %a) %a void))))
+  (clr-sum      (: Bjolang.Runtime.BjoArray.Sum          (-> (Array %a) %a) #:no-raise))
+  (clr-dot      (: Bjolang.Runtime.BjoArray.Dot          (-> (Array %a) (Array %a) %a) #:no-raise))
+  (clr-min      (: Bjolang.Runtime.BjoArray.Min          (-> (Array %a) %a) #:no-raise))
+  (clr-max      (: Bjolang.Runtime.BjoArray.Max          (-> (Array %a) %a) #:no-raise))
+  (clr-add!     (: Bjolang.Runtime.BjoArray.AddInPlace   (-> (Array %a) (Array %a) void) #:no-raise))
+  (clr-scale!   (: Bjolang.Runtime.BjoArray.ScaleInPlace (-> (Array %a) %a void) #:no-raise))
+  (clr-count    (: Bjolang.Runtime.BjoArray.Count        (-> (Array %a) %a int) #:no-raise))
+  (clr-index-of (: Bjolang.Runtime.BjoArray.IndexOf      (-> (Array %a) %a int) #:no-raise))
+  (clr-fill!    (: Bjolang.Runtime.BjoArray.Fill         (-> (Array %a) %a void) #:no-raise)))
 
 ;; ---------------------------------------------------------------------------
 ;; Reductions

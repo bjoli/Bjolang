@@ -41,15 +41,15 @@
 (:doc #:file "read.bjodoc")
 
 (import/class
-  (SrcRange (: Bjolang.Runtime.SrcRange (-> string int int int int string int int SrcRange)))
+  (SrcRange (: Bjolang.Runtime.SrcRange (-> string int int int int string int int SrcRange) #:no-raise))
   (SyntaxOrigin (: Bjolang.Runtime.SyntaxOrigin))
   ;; What a read error raises inside this module. `read-source` catches it.
-  (ReadFailure (: System.FormatException (-> string ReadFailure))))
+  (ReadFailure (: System.FormatException (-> string ReadFailure) #:no-raise)))
 
 (import/extern
   ;; The bytes from an offset, of a length, as a string that shares the
   ;; string's bytes. Both ends are on character boundaries.
-  (slice-bytes (: BjoString.Utf8String.SliceBytes (-> string int int string))))
+  (slice-bytes (: BjoString.Utf8String.SliceBytes (-> string int int string) #:no-raise)))
 
 ;; ---------------------------------------------------------------------------
 ;; The error

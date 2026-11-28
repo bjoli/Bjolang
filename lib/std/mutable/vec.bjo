@@ -63,31 +63,31 @@
 
 ;; `List<T>`'s own members. `get_Item` and `set_Item` are its indexer.
 (import/extern
-  (mutablevec-length        (: System.Collections.Generic.List.Count     (-> (MutableVec %a) int) #:get))
+  (mutablevec-length        (: System.Collections.Generic.List.Count     (-> (MutableVec %a) int) #:get #:no-raise))
   ;; Throws when the index is out of range, which is what `Refable` asks of an
   ;; indexed collection. `mutablevec-try-ref` is the checked one.
-  (mutablevec-ref           (: System.Collections.Generic.List.get_Item  (-> (MutableVec %a) int %a)))
-  (mutablevec-set!          (: System.Collections.Generic.List.set_Item  (-> (MutableVec %a) int %a void)))
-  (mutablevec-add!          (: System.Collections.Generic.List.Add       (-> (MutableVec %a) %a void)))
-  (mutablevec-add-all!      (: System.Collections.Generic.List.AddRange  (-> (MutableVec %a) (Seq %a) void)))
-  (mutablevec-insert!       (: System.Collections.Generic.List.Insert    (-> (MutableVec %a) int %a void)))
-  (mutablevec-remove-at!    (: System.Collections.Generic.List.RemoveAt  (-> (MutableVec %a) int void)))
+  (mutablevec-ref           (: System.Collections.Generic.List.get_Item  (-> (MutableVec %a) int %a) #:no-raise))
+  (mutablevec-set!          (: System.Collections.Generic.List.set_Item  (-> (MutableVec %a) int %a void) #:no-raise))
+  (mutablevec-add!          (: System.Collections.Generic.List.Add       (-> (MutableVec %a) %a void) #:no-raise))
+  (mutablevec-add-all!      (: System.Collections.Generic.List.AddRange  (-> (MutableVec %a) (Seq %a) void) #:no-raise))
+  (mutablevec-insert!       (: System.Collections.Generic.List.Insert    (-> (MutableVec %a) int %a void) #:no-raise))
+  (mutablevec-remove-at!    (: System.Collections.Generic.List.RemoveAt  (-> (MutableVec %a) int void) #:no-raise))
   ;; Removes the first element equal to `x`, and answers whether there was one.
-  (mutablevec-remove!       (: System.Collections.Generic.List.Remove    (-> (MutableVec %a) %a bool)))
-  (mutablevec-clear!        (: System.Collections.Generic.List.Clear     (-> (MutableVec %a) void)))
-  (mutablevec-contains?     (: System.Collections.Generic.List.Contains  (-> (MutableVec %a) %a bool)))
+  (mutablevec-remove!       (: System.Collections.Generic.List.Remove    (-> (MutableVec %a) %a bool) #:no-raise))
+  (mutablevec-clear!        (: System.Collections.Generic.List.Clear     (-> (MutableVec %a) void) #:no-raise))
+  (mutablevec-contains?     (: System.Collections.Generic.List.Contains  (-> (MutableVec %a) %a bool) #:no-raise))
   ;; -1 when there is none, which is what .NET answers and what an `Option`
   ;; would cost an allocation to say.
-  (mutablevec-index-of      (: System.Collections.Generic.List.IndexOf   (-> (MutableVec %a) %a int)))
-  (mutablevec-reverse!      (: System.Collections.Generic.List.Reverse   (-> (MutableVec %a) void)))
-  (mutablevec->array        (: System.Collections.Generic.List.ToArray   (-> (MutableVec %a) (Array %a))))
-  (clr-remove-all           (: System.Collections.Generic.List.RemoveAll (-> (MutableVec %a) (Predicate %a) int)))
+  (mutablevec-index-of      (: System.Collections.Generic.List.IndexOf   (-> (MutableVec %a) %a int) #:no-raise))
+  (mutablevec-reverse!      (: System.Collections.Generic.List.Reverse   (-> (MutableVec %a) void) #:no-raise))
+  (mutablevec->array        (: System.Collections.Generic.List.ToArray   (-> (MutableVec %a) (Array %a)) #:no-raise))
+  (clr-remove-all           (: System.Collections.Generic.List.RemoveAll (-> (MutableVec %a) (Predicate %a) int) #:no-raise))
   ;; The way to build an `IArray` one element at a time: add to a vector, then
   ;; copy it once. `iarray-add` copies the whole array each time.
-  (mutablevec->iarray       (: Bjolang.Runtime.IArrayModule.FromList (-> (MutableVec %a) (IArray %a))))
+  (mutablevec->iarray       (: Bjolang.Runtime.IArrayModule.FromList (-> (MutableVec %a) (IArray %a)) #:no-raise))
   ;; The elements where the vector keeps them. Valid until the vector grows.
-  (clr-as-span              (: System.Runtime.InteropServices.CollectionsMarshal.AsSpan (-> (MutableVec %a) (Span %a))))
-  (clr-set-count            (: System.Runtime.InteropServices.CollectionsMarshal.SetCount (-> (MutableVec %a) int void))))
+  (clr-as-span              (: System.Runtime.InteropServices.CollectionsMarshal.AsSpan (-> (MutableVec %a) (Span %a)) #:no-raise))
+  (clr-set-count            (: System.Runtime.InteropServices.CollectionsMarshal.SetCount (-> (MutableVec %a) int void) #:no-raise)))
 
 (: (-> (MutableVec %a)))
 (defun (mutablevec)
@@ -133,7 +133,7 @@
         (Some x))))
 
 (import/class
-  (EmptyVec (: System.InvalidOperationException (-> string EmptyVec))))
+  (EmptyVec (: System.InvalidOperationException (-> string EmptyVec) #:no-raise)))
 
 ;; The last element, removed.
 ;; Raises InvalidOperationException when the vector is empty.
@@ -150,7 +150,7 @@
 
 (import/class
   (ArgumentOutOfRangeException (: System.ArgumentOutOfRangeException
-                                  (-> string string ArgumentOutOfRangeException))))
+                                  (-> string string ArgumentOutOfRangeException) #:no-raise)))
 
 ;; The elements of `sorted`, which has the vector's length, into the vector.
 (: (-> (MutableVec %a) (Array %a) void))

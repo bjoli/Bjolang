@@ -43,10 +43,10 @@
 (import (samizdat expand))
 
 (import/extern
-  (directory-name (: System.IO.Path.GetDirectoryName (-> string string)))
-  (null-or-empty? (: System.String.IsNullOrEmpty (-> string bool)))
-  (change-extension (: System.IO.Path.ChangeExtension (-> string string string)))
-  (file-stem (: System.IO.Path.GetFileNameWithoutExtension (-> string string))))
+  (directory-name (: System.IO.Path.GetDirectoryName (-> string string) #:no-raise))
+  (null-or-empty? (: System.String.IsNullOrEmpty (-> string bool) #:no-raise))
+  (change-extension (: System.IO.Path.ChangeExtension (-> string string string) #:no-raise))
+  (file-stem (: System.IO.Path.GetFileNameWithoutExtension (-> string string) #:no-raise)))
 
 (:doc #:file "apidocs.bjodoc")
 

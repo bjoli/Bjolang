@@ -32,8 +32,8 @@
 (import (only (std ports) read-some make-input-port))
 
 (import/class
-  (BadData (: System.IO.InvalidDataException (-> string BadData)))
-  (EndsEarly (: System.IO.EndOfStreamException (-> string EndsEarly))))
+  (BadData (: System.IO.InvalidDataException (-> string BadData) #:no-raise))
+  (EndsEarly (: System.IO.EndOfStreamException (-> string EndsEarly) #:no-raise)))
 
 (: (-> string %a))
 (defun (bad-data message)

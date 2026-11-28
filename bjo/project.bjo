@@ -62,13 +62,13 @@
 (import "manifest.bjo")
 
 (import/extern
-  (clr-directory-name (: System.IO.Path.GetDirectoryName (-> string string)))
-  (clr-null-or-empty? (: System.String.IsNullOrEmpty (-> string bool)))
+  (clr-directory-name (: System.IO.Path.GetDirectoryName (-> string string) #:no-raise))
+  (clr-null-or-empty? (: System.String.IsNullOrEmpty (-> string bool) #:no-raise))
   ;; Where this executable sits, for the `lib` search below. `bjo.bjo` reads
   ;; the same thing for `BJO_ROOT`.
-  (clr-base-dir (: System.AppContext.BaseDirectory #:get))
-  (clr-runtime-version (: System.Environment.Version #:get))
-  (version-major (: System.Version.Major (-> System.Version int) #:get)))
+  (clr-base-dir (: System.AppContext.BaseDirectory #:get #:no-raise))
+  (clr-runtime-version (: System.Environment.Version #:get #:no-raise))
+  (version-major (: System.Version.Major (-> System.Version int) #:get #:no-raise)))
 
 ;; ---------------------------------------------------------------------------
 ;; Saying no

@@ -30,8 +30,8 @@
 (export TCounter make-tcounter tcounter-add! tcounter-sub! tcounter-ref tcounter-set!)
 
 (import/extern
-  (processor-id    (: System.Threading.Thread.GetCurrentProcessorId (-> int)))
-  (processor-count (: System.Environment.ProcessorCount int #:get)))
+  (processor-id    (: System.Threading.Thread.GetCurrentProcessorId (-> int) #:no-raise))
+  (processor-count (: System.Environment.ProcessorCount int #:get #:no-raise)))
 
 (type (: (TCounter %a) #:opaque (Record (: stripes (Vec (Loc %a))))))
 

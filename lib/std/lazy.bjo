@@ -33,10 +33,10 @@
   ((Lazy %a) (: Bjolang.Runtime.BjoLazy)))
 
 (import/extern
-  (make-lazy    (: Bjolang.Runtime.LazyModule.Make     (-> (-> %a) (Lazy %a))))
-  (lazy-ready   (: Bjolang.Runtime.LazyModule.Ready    (-> %a (Lazy %a))))
-  (force        (: Bjolang.Runtime.LazyModule.Force    (-> (Lazy %a) %a)))
-  (lazy-forced? (: Bjolang.Runtime.LazyModule.IsForced (-> (Lazy %a) bool))))
+  (make-lazy    (: Bjolang.Runtime.LazyModule.Make     (-> (-> %a) (Lazy %a)) #:no-raise))
+  (lazy-ready   (: Bjolang.Runtime.LazyModule.Ready    (-> %a (Lazy %a)) #:no-raise))
+  (force        (: Bjolang.Runtime.LazyModule.Force    (-> (Lazy %a) %a) #:no-raise))
+  (lazy-forced? (: Bjolang.Runtime.LazyModule.IsForced (-> (Lazy %a) bool) #:no-raise)))
 
 ;; `(delay body ...)` is `(make-lazy (fun () body ...))`.
 (def/macro (delay form inject compare)
@@ -62,14 +62,14 @@
   ((FiberLazyCell %a) (: Bjolang.Runtime.FiberLazyCell)))
 
 (import/extern
-  (cell-make        (: Bjolang.Runtime.FiberLazyModule.Make     (-> (FiberLazyCell %a))))
-  (cell-forced?     (: Bjolang.Runtime.FiberLazyModule.IsForced (-> (FiberLazyCell %a) bool)))
-  (cell-value       (: Bjolang.Runtime.FiberLazyModule.Value    (-> (FiberLazyCell %a) %a)))
-  (cell-try-start!  (: Bjolang.Runtime.FiberLazyModule.TryStart (-> (FiberLazyCell %a) bool)))
-  (cell-gate        (: Bjolang.Runtime.FiberLazyModule.Gate     (-> (FiberLazyCell %a) (Promise Unit))))
-  (cell-succeed!    (: Bjolang.Runtime.FiberLazyModule.Succeed  (-> (FiberLazyCell %a) %a void)))
-  (cell-fail!       (: Bjolang.Runtime.FiberLazyModule.Fail     (-> (FiberLazyCell %a) void)))
-  (cell-done        (: Bjolang.Runtime.FiberLazyModule.Done     (-> (FiberLazyCell %a) (Promise %a)))))
+  (cell-make        (: Bjolang.Runtime.FiberLazyModule.Make     (-> (FiberLazyCell %a)) #:no-raise))
+  (cell-forced?     (: Bjolang.Runtime.FiberLazyModule.IsForced (-> (FiberLazyCell %a) bool) #:no-raise))
+  (cell-value       (: Bjolang.Runtime.FiberLazyModule.Value    (-> (FiberLazyCell %a) %a) #:no-raise))
+  (cell-try-start!  (: Bjolang.Runtime.FiberLazyModule.TryStart (-> (FiberLazyCell %a) bool) #:no-raise))
+  (cell-gate        (: Bjolang.Runtime.FiberLazyModule.Gate     (-> (FiberLazyCell %a) (Promise Unit)) #:no-raise))
+  (cell-succeed!    (: Bjolang.Runtime.FiberLazyModule.Succeed  (-> (FiberLazyCell %a) %a void) #:no-raise))
+  (cell-fail!       (: Bjolang.Runtime.FiberLazyModule.Fail     (-> (FiberLazyCell %a) void) #:no-raise))
+  (cell-done        (: Bjolang.Runtime.FiberLazyModule.Done     (-> (FiberLazyCell %a) (Promise %a)) #:no-raise)))
 
 (type (: (FiberLazy %a)
          #:opaque

@@ -66,31 +66,31 @@
 ;; runtime types the language has a name for, like `Chan` and `Promise`. See
 ;; `DotNetInterop.genericTypeCorrespondence`.
 (import/extern
-  (clr-make-inbox    (: Bjoml.InboxModule.Make            (-> int bool (Inbox %a))))
-  (clr-post          (: Bjoml.InboxModule.Post            (-> (Inbox %a) %a bool)))
-  (clr-send          (: Bjoml.InboxModule.Send            (-> (Inbox %a) %a (Task Unit))))
-  (clr-send/token    (: Bjoml.InboxModule.SendWithToken   (-> (Inbox %a) %a CancellationToken (Task Unit))))
-  (clr-send-evt      (: Bjoml.InboxModule.SendEvent       (-> (Inbox %a) %a (Event Unit))))
-  (clr-recv          (: Bjoml.InboxModule.Receive         (-> (Inbox %a) (Event %a))))
-  (clr-closed        (: Bjoml.InboxModule.Closed          (-> (Inbox %a) (Event (Option Exception)))))
-  (clr-close!        (: Bjoml.InboxModule.Close           (-> (Inbox %a) void)))
-  (clr-fail!         (: Bjoml.InboxModule.Fail            (-> (Inbox %a) Exception void)))
-  (clr-abort!        (: Bjoml.InboxModule.Abort           (-> (Inbox %a) void)))
-  (clr-dropped-count (: Bjoml.InboxModule.DroppedCount    (-> (Inbox %a) int)))
+  (clr-make-inbox    (: Bjoml.InboxModule.Make            (-> int bool (Inbox %a)) #:no-raise))
+  (clr-post          (: Bjoml.InboxModule.Post            (-> (Inbox %a) %a bool) #:no-raise))
+  (clr-send          (: Bjoml.InboxModule.Send            (-> (Inbox %a) %a (Task Unit)) #:no-raise))
+  (clr-send/token    (: Bjoml.InboxModule.SendWithToken   (-> (Inbox %a) %a CancellationToken (Task Unit)) #:no-raise))
+  (clr-send-evt      (: Bjoml.InboxModule.SendEvent       (-> (Inbox %a) %a (Event Unit)) #:no-raise))
+  (clr-recv          (: Bjoml.InboxModule.Receive         (-> (Inbox %a) (Event %a)) #:no-raise))
+  (clr-closed        (: Bjoml.InboxModule.Closed          (-> (Inbox %a) (Event (Option Exception))) #:no-raise))
+  (clr-close!        (: Bjoml.InboxModule.Close           (-> (Inbox %a) void) #:no-raise))
+  (clr-fail!         (: Bjoml.InboxModule.Fail            (-> (Inbox %a) Exception void) #:no-raise))
+  (clr-abort!        (: Bjoml.InboxModule.Abort           (-> (Inbox %a) void) #:no-raise))
+  (clr-dropped-count (: Bjoml.InboxModule.DroppedCount    (-> (Inbox %a) int) #:no-raise))
   (clr-make-observer (: Bjoml.InboxModule.MakeObserver
-                        (-> (-> %a void) (-> Exception void) (-> void) (IObserver %a))))
+                        (-> (-> %a void) (-> Exception void) (-> void) (IObserver %a)) #:no-raise))
 
-  (clr-call          (: Bjoml.InboxModule.CallInbox          (-> (Inbox (Call %q %r)) %q (Task %r))))
+  (clr-call          (: Bjoml.InboxModule.CallInbox          (-> (Inbox (Call %q %r)) %q (Task %r)) #:no-raise))
   (clr-call/token    (: Bjoml.InboxModule.CallInboxWithToken
-                        (-> (Inbox (Call %q %r)) %q CancellationToken (Task %r))))
+                        (-> (Inbox (Call %q %r)) %q CancellationToken (Task %r)) #:no-raise))
   (clr-try-call      (: Bjoml.InboxModule.TryCallInbox
-                        (-> (Inbox (Call %q %r)) %q (Option (Task %r)))))
+                        (-> (Inbox (Call %q %r)) %q (Option (Task %r))) #:no-raise))
   (clr-try-call/token (: Bjoml.InboxModule.TryCallInboxWithToken
-                         (-> (Inbox (Call %q %r)) %q CancellationToken (Option (Task %r)))))
-  (clr-call-request  (: Bjoml.InboxModule.CallRequest      (-> (Call %q %r) %q)))
-  (clr-call-reply!   (: Bjoml.InboxModule.CallReply        (-> (Call %q %r) %r bool)))
-  (clr-call-fail!    (: Bjoml.InboxModule.CallFail         (-> (Call %q %r) Exception bool)))
-  (clr-call-abandoned (: Bjoml.InboxModule.CallAbandoned   (-> (Call %q %r) (Event Unit)))))
+                         (-> (Inbox (Call %q %r)) %q CancellationToken (Option (Task %r))) #:no-raise))
+  (clr-call-request  (: Bjoml.InboxModule.CallRequest      (-> (Call %q %r) %q) #:no-raise))
+  (clr-call-reply!   (: Bjoml.InboxModule.CallReply        (-> (Call %q %r) %r bool) #:no-raise))
+  (clr-call-fail!    (: Bjoml.InboxModule.CallFail         (-> (Call %q %r) Exception bool) #:no-raise))
+  (clr-call-abandoned (: Bjoml.InboxModule.CallAbandoned   (-> (Call %q %r) (Event Unit)) #:no-raise)))
 
 ;; ---------------------------------------------------------------------------
 ;; Making one

@@ -26,12 +26,12 @@
 
 ;; TODO: use bjolangs builtins: bjolangs builtins uses the invariant culture now.
 (import/extern
-  (clr-to-long   (: Bjolang.Runtime.BjoNum.ParseLong))
-  (clr-to-double (: Bjolang.Runtime.BjoNum.ParseDouble))
+  (clr-to-long   (: Bjolang.Runtime.BjoNum.ParseLong #:raises (System.FormatException System.OverflowException)))
+  (clr-to-double (: Bjolang.Runtime.BjoNum.ParseDouble #:raises (System.FormatException)))
   ;; The same parsers, on the bytes in the reader's buffer: a number that is
   ;; whole in the chunk is parsed where it is, without a copy.
-  (span->long    (: BjoString.Utf8Number.ParseLong   (-> (RoSpan byte) long)))
-  (span->double  (: BjoString.Utf8Number.ParseDouble (-> (RoSpan byte) double))))
+  (span->long    (: BjoString.Utf8Number.ParseLong   (-> (RoSpan byte) long) #:raises (System.FormatException System.OverflowException)))
+  (span->double  (: BjoString.Utf8Number.ParseDouble (-> (RoSpan byte) double) #:raises (System.FormatException))))
 
 (type (: Json (Union JsonNull
                      (: JsonBool bool)
@@ -1351,10 +1351,10 @@
 ;; JsonFields has an order of its own, and is written in it.
 
 (import/class
-  (ArgumentException (: System.ArgumentException (-> string ArgumentException))))
+  (ArgumentException (: System.ArgumentException (-> string ArgumentException) #:no-raise)))
 
 (import/extern
-  (clr-finite? (: System.Double.IsFinite (-> double bool))))
+  (clr-finite? (: System.Double.IsFinite (-> double bool) #:no-raise)))
 
 (: (Vec char))
 (def hex-digits (string->vec "0123456789abcdef"))
@@ -1554,9 +1554,9 @@
 
 (import/extern
   (clr-write-builder       (: Bjolang.Runtime.BjoOutputPort.WriteBuilder
-                              (-> OutputPort StringBuilder void) #:blocking))
+                              (-> OutputPort StringBuilder void) #:blocking #:raises (System.IO.IOException)))
   (clr-write-builder-await (: Bjolang.Runtime.BjoOutputPort.WriteBuilderAsync
-                              (-> OutputPort StringBuilder void) #:async)))
+                              (-> OutputPort StringBuilder void) #:async #:raises (System.IO.IOException))))
 
 ;; A builder's bytes to `p`, and the builder emptied.
 (: (-> OutputPort StringBuilder void))

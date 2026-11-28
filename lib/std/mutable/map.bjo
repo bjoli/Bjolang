@@ -62,40 +62,40 @@
 ;; ---------------------------------------------------------------------------
 
 (import/extern
-  (mutablemap               (: Bjolang.Runtime.MutableMapModule.Empty        (-> (MutableMap %k %v))))
-  (mutablemap-with-capacity (: Bjolang.Runtime.MutableMapModule.WithCapacity (-> int (MutableMap %k %v))))
-  (mutablemap-length        (: Bjolang.Runtime.MutableMapModule.Count        (-> (MutableMap %k %v) int)))
-  (mutablemap-empty?        (: Bjolang.Runtime.MutableMapModule.IsEmpty      (-> (MutableMap %k %v) bool)))
-  ;; Throws when the key is absent, which is what `Refable` asks. The two
-  ;; answers that are not an exception are below it.
-  (mutablemap-ref           (: Bjolang.Runtime.MutableMapModule.Get          (-> (MutableMap %k %v) %k %v)))
-  (mutablemap-ref-or        (: Bjolang.Runtime.MutableMapModule.GetOr        (-> (MutableMap %k %v) %k %v %v)))
+  (mutablemap               (: Bjolang.Runtime.MutableMapModule.Empty        (-> (MutableMap %k %v)) #:no-raise))
+  (mutablemap-with-capacity (: Bjolang.Runtime.MutableMapModule.WithCapacity (-> int (MutableMap %k %v)) #:no-raise))
+  (mutablemap-length        (: Bjolang.Runtime.MutableMapModule.Count        (-> (MutableMap %k %v) int) #:no-raise))
+  (mutablemap-empty?        (: Bjolang.Runtime.MutableMapModule.IsEmpty      (-> (MutableMap %k %v) bool) #:no-raise))
+  ;; Raises MissingKey, a defect, when the key is absent, which is what
+  ;; `Refable` asks. The two answers that are not an exception are below it.
+  (mutablemap-ref           (: Bjolang.Runtime.MutableMapModule.Get          (-> (MutableMap %k %v) %k %v) #:no-raise))
+  (mutablemap-ref-or        (: Bjolang.Runtime.MutableMapModule.GetOr        (-> (MutableMap %k %v) %k %v %v) #:no-raise))
   ;; Replaces whatever was under the key.
-  (mutablemap-set!          (: Bjolang.Runtime.MutableMapModule.Set          (-> (MutableMap %k %v) %k %v void)))
+  (mutablemap-set!          (: Bjolang.Runtime.MutableMapModule.Set          (-> (MutableMap %k %v) %k %v void) #:no-raise))
   ;; Adds a key that must be new, and raises when it is not. To add or replace,
   ;; there is `mutablemap-set!`, which is also what `Addable!`'s `add!` does.
-  (mutablemap-add-new!      (: Bjolang.Runtime.MutableMapModule.AddNew       (-> (MutableMap %k %v) %k %v void)))
+  (mutablemap-add-new!      (: Bjolang.Runtime.MutableMapModule.AddNew       (-> (MutableMap %k %v) %k %v void) #:no-raise))
   ;; The value already under the key, or None when the entry was added. What
   ;; `mutablemap-try-add-new!` is made of.
-  (add-or-existing!         (: Bjolang.Runtime.MutableMapModule.AddOrExisting (-> (MutableMap %k %v) %k %v (out %v) (Option %v))))
-  (mutablemap-remove!       (: Bjolang.Runtime.MutableMapModule.Remove       (-> (MutableMap %k %v) %k bool)))
-  (mutablemap-clear!        (: Bjolang.Runtime.MutableMapModule.Clear        (-> (MutableMap %k %v) void)))
-  (mutablemap-contains?     (: Bjolang.Runtime.MutableMapModule.ContainsKey  (-> (MutableMap %k %v) %k bool)))
+  (add-or-existing!         (: Bjolang.Runtime.MutableMapModule.AddOrExisting (-> (MutableMap %k %v) %k %v (out %v) (Option %v)) #:no-raise))
+  (mutablemap-remove!       (: Bjolang.Runtime.MutableMapModule.Remove       (-> (MutableMap %k %v) %k bool) #:no-raise))
+  (mutablemap-clear!        (: Bjolang.Runtime.MutableMapModule.Clear        (-> (MutableMap %k %v) void) #:no-raise))
+  (mutablemap-contains?     (: Bjolang.Runtime.MutableMapModule.ContainsKey  (-> (MutableMap %k %v) %k bool) #:no-raise))
   ;; Views, not copies: each walks the map as it stands when it is walked, so
   ;; writing the map during one is an error .NET raises.
-  (mutablemap-keys          (: Bjolang.Runtime.MutableMapModule.Keys         (-> (MutableMap %k %v) (Seq %k))))
-  (mutablemap-values        (: Bjolang.Runtime.MutableMapModule.Values       (-> (MutableMap %k %v) (Seq %v))))
-  (mutablemap-copy          (: Bjolang.Runtime.MutableMapModule.Copy         (-> (MutableMap %k %v) (MutableMap %k %v))))
-  (mutablemap->seq          (: Bjolang.Runtime.MutableMapModule.AsEnumerable (-> (MutableMap %k %v) (Seq (Tuple %k %v)))))
+  (mutablemap-keys          (: Bjolang.Runtime.MutableMapModule.Keys         (-> (MutableMap %k %v) (Seq %k)) #:no-raise))
+  (mutablemap-values        (: Bjolang.Runtime.MutableMapModule.Values       (-> (MutableMap %k %v) (Seq %v)) #:no-raise))
+  (mutablemap-copy          (: Bjolang.Runtime.MutableMapModule.Copy         (-> (MutableMap %k %v) (MutableMap %k %v)) #:no-raise))
+  (mutablemap->seq          (: Bjolang.Runtime.MutableMapModule.AsEnumerable (-> (MutableMap %k %v) (Seq (Tuple %k %v))) #:no-raise))
   ;; Later pairs win, so this and repeated `mutablemap-set!` agree.
-  (seq->mutablemap          (: Bjolang.Runtime.MutableMapModule.FromEnumerable (-> (Seq (Tuple %k %v)) (MutableMap %k %v))))
+  (seq->mutablemap          (: Bjolang.Runtime.MutableMapModule.FromEnumerable (-> (Seq (Tuple %k %v)) (MutableMap %k %v)) #:no-raise))
 
-  (mutablemap-try-ref       (: Bjolang.Runtime.MutableMapModule.TryGet       (-> (MutableMap %k %v) %k (out %v) (Option %v))))
+  (mutablemap-try-ref       (: Bjolang.Runtime.MutableMapModule.TryGet       (-> (MutableMap %k %v) %k (out %v) (Option %v)) #:no-raise))
 
   ;; A walk with .NET's protocol: `next!` is `MoveNext`, `current` is `Current`.
-  (mutablemap-enumerator         (: Bjolang.Runtime.MutableMapModule.Enumerator (-> (MutableMap %k %v) (MutableMapEnumerator %k %v))))
-  (mutablemap-enumerator-next!   (: Bjolang.Runtime.MutableMapModule.MoveNext   (-> (MutableMapEnumerator %k %v) bool)))
-  (mutablemap-enumerator-current (: Bjolang.Runtime.MutableMapModule.Current    (-> (MutableMapEnumerator %k %v) (Tuple %k %v)))))
+  (mutablemap-enumerator         (: Bjolang.Runtime.MutableMapModule.Enumerator (-> (MutableMap %k %v) (MutableMapEnumerator %k %v)) #:no-raise))
+  (mutablemap-enumerator-next!   (: Bjolang.Runtime.MutableMapModule.MoveNext   (-> (MutableMapEnumerator %k %v) bool) #:no-raise))
+  (mutablemap-enumerator-current (: Bjolang.Runtime.MutableMapModule.Current    (-> (MutableMapEnumerator %k %v) (Tuple %k %v)) #:no-raise)))
 
 ;; `mutablemap-add-new!` with the failure as a value: `(Err v)` carries the
 ;; value the key already has, which the lookup found anyway.
@@ -129,7 +129,7 @@
       (None
        (match default
          ((Some d) d)
-         ;; Raises KeyNotFoundException.
+         ;; Raises MissingKey.
          (None (mutablemap-ref m k))))))
   (mutablemap-set! m k (f old)))
 

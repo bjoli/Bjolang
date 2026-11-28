@@ -122,13 +122,20 @@ public static class MutableMapModule {
         IsNull(key) ? HasNull(map) : map.ContainsKey(key);
 
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    /// <summary>
+    /// `mutablemap-ref`. Raises <see cref="Bjolang.Runtime.MissingKey"/>, a
+    /// defect, when the key is absent: `mutablemap-try-ref` is the call for a
+    /// key that may be.
+    /// </summary>
     public static V Get<K, V>(Dictionary<K, V> map, K key) where K : notnull {
         if (IsNull(key)) {
             return HasNull(map)
                 ? ((NullKeyDictionary<K, V>)map).NullValue
-                : throw new KeyNotFoundException("The null key was not present in the dictionary.");
+                : throw new Bjolang.Runtime.MissingKey("The key is not in the map.");
         }
-        return map[key];
+        return map.TryGetValue(key, out var value)
+            ? value
+            : throw new Bjolang.Runtime.MissingKey("The key is not in the map.");
     }
 
     [MethodImpl(MethodImplOptions.AggressiveInlining)]

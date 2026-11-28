@@ -34,16 +34,16 @@
   rational->string string->rational)
 
 (import/class
-  (Exception (: System.Exception))
-  (DivideByZeroException (: System.DivideByZeroException (-> string DivideByZeroException)))
-  (OverflowException (: System.OverflowException (-> string OverflowException)))
-  (BjoRational (: Bjolang.Runtime.BjoRational (-> bigint bigint BjoRational))))
+  (Exception (: System.Exception #:no-raise))
+  (DivideByZeroException (: System.DivideByZeroException (-> string DivideByZeroException) #:no-raise))
+  (OverflowException (: System.OverflowException (-> string OverflowException) #:no-raise))
+  (BjoRational (: Bjolang.Runtime.BjoRational (-> bigint bigint BjoRational) #:no-raise)))
 
 (import/extern
-  (clr-bit-length (: System.Numerics.BigInteger.GetBitLength (-> bigint long)))
-  (clr-scale-b (: System.Math.ScaleB (-> double int double)))
-  (clr-numerator (: Bjolang.Runtime.BjoRational.NumeratorOf (-> rational bigint)))
-  (clr-denominator (: Bjolang.Runtime.BjoRational.DenominatorOf (-> rational bigint))))
+  (clr-bit-length (: System.Numerics.BigInteger.GetBitLength (-> bigint long) #:no-raise))
+  (clr-scale-b (: System.Math.ScaleB (-> double int double) #:no-raise))
+  (clr-numerator (: Bjolang.Runtime.BjoRational.NumeratorOf (-> rational bigint) #:no-raise))
+  (clr-denominator (: Bjolang.Runtime.BjoRational.DenominatorOf (-> rational bigint) #:no-raise)))
 
 ;; The built-in: den > 0, gcd(num, den) = 1, zero is 0/1. Eq, Ord, Written and
 ;; Displayed are the prelude's.

@@ -72,7 +72,7 @@
 
 ;; Exception import.
 (import/class
-  (Exception (: System.Exception)))
+  (Exception (: System.Exception #:no-raise)))
 
 ;; ---------------------------------------------------------------------------
 ;; Draining
@@ -164,41 +164,41 @@
 
 (import/extern
   ;; Sources.
-  (clr-from-stream (: Bjolang.Runtime.BytePorts.FromStream (-> ClrStream InputPort)))
-  (clr-to-stream   (: Bjolang.Runtime.OutputPorts.FromStream (-> ClrStream OutputPort)))
-  (clr-make-pipe   (: Bjolang.Runtime.BytePorts.MakePipe   (-> BytePipe)))
-  (clr-pipe-in     (: Bjolang.Runtime.BytePorts.PipeInput  (-> BytePipe InputPort)))
-  (clr-pipe-out    (: Bjolang.Runtime.BytePorts.PipeOutput (-> BytePipe OutputPort)))
-  (clr-limited     (: Bjolang.Runtime.BytePorts.Limited    (-> InputPort int InputPort)))
+  (clr-from-stream (: Bjolang.Runtime.BytePorts.FromStream (-> ClrStream InputPort) #:no-raise))
+  (clr-to-stream   (: Bjolang.Runtime.OutputPorts.FromStream (-> ClrStream OutputPort) #:no-raise))
+  (clr-make-pipe   (: Bjolang.Runtime.BytePorts.MakePipe   (-> BytePipe) #:no-raise))
+  (clr-pipe-in     (: Bjolang.Runtime.BytePorts.PipeInput  (-> BytePipe InputPort) #:no-raise))
+  (clr-pipe-out    (: Bjolang.Runtime.BytePorts.PipeOutput (-> BytePipe OutputPort) #:no-raise))
+  (clr-limited     (: Bjolang.Runtime.BytePorts.Limited    (-> InputPort int InputPort) #:no-raise))
   (clr-fn-input    (: Bjolang.Runtime.FnPorts.InputStream
-                      (-> (-bjo-> (Option (Array byte))) (-> void) ClrStream)))
+                      (-> (-bjo-> (Option (Array byte))) (-> void) ClrStream) #:no-raise))
   (clr-fn-output   (: Bjolang.Runtime.FnPorts.OutputStream
-                      (-> (-bjo-> (Array byte) void) (-bjo-> void) (-bjo-> void) ClrStream)))
+                      (-> (-bjo-> (Array byte) void) (-bjo-> void) (-bjo-> void) ClrStream) #:no-raise))
 
   ;; The events.
   (clr-read-some-evt  (: Bjolang.Runtime.BytePorts.ReadSomeEvent
-                         (-> InputPort (Event (Result Exception (Option (Array byte)))))))
+                         (-> InputPort (Event (Result Exception (Option (Array byte))))) #:no-raise))
   (clr-read-bytes-evt (: Bjolang.Runtime.BytePorts.ReadBytesEvent
-                         (-> InputPort int (Event (Result Exception (Option (Array byte)))))))
-  (clr-eof-evt        (: Bjolang.Runtime.BytePorts.EofEvent (-> InputPort (Event Unit))))
+                         (-> InputPort int (Event (Result Exception (Option (Array byte))))) #:no-raise))
+  (clr-eof-evt        (: Bjolang.Runtime.BytePorts.EofEvent (-> InputPort (Event Unit)) #:raises (System.IO.IOException)))
 
   ;; The questions that are not events, in sync/async pairs.
   (clr-peek           (: Bjolang.Runtime.BytePorts.PeekBytes
-                         (-> InputPort int int (Option (Array byte))) #:blocking))
+                         (-> InputPort int int (Option (Array byte))) #:blocking #:raises (System.IO.IOException)))
   (clr-peek-await     (: Bjolang.Runtime.BytePorts.PeekBytesAsync
-                         (-> InputPort int int (Option (Array byte))) #:async))
+                         (-> InputPort int int (Option (Array byte))) #:async #:raises (System.IO.IOException)))
 
   ;; Writing.
   (clr-write-bytes       (: Bjolang.Runtime.BjoOutputPort.WriteBytes
-                            (-> OutputPort (Array byte) void) #:blocking))
+                            (-> OutputPort (Array byte) void) #:blocking #:raises (System.IO.IOException)))
   (clr-write-bytes-await (: Bjolang.Runtime.BjoOutputPort.WriteBytesAsync
-                            (-> OutputPort (Array byte) void) #:async))
-  (clr-shutdown          (: Bjolang.Runtime.BjoOutputPort.Shutdown (-> OutputPort void) #:blocking))
-  (clr-shutdown-await    (: Bjolang.Runtime.BjoOutputPort.ShutdownAsync (-> OutputPort void) #:async))
+                            (-> OutputPort (Array byte) void) #:async #:raises (System.IO.IOException)))
+  (clr-shutdown          (: Bjolang.Runtime.BjoOutputPort.Shutdown (-> OutputPort void) #:blocking #:raises (System.IO.IOException)))
+  (clr-shutdown-await    (: Bjolang.Runtime.BjoOutputPort.ShutdownAsync (-> OutputPort void) #:async #:raises (System.IO.IOException)))
 
   ;; Encodings.
-  (clr-reencode  (: Bjolang.Runtime.InputPorts.Reencode (-> InputPort Encoding InputPort)))
-  (clr-reencode-out (: Bjolang.Runtime.OutputPorts.Reencode (-> OutputPort Encoding OutputPort))))
+  (clr-reencode  (: Bjolang.Runtime.InputPorts.Reencode (-> InputPort Encoding InputPort) #:no-raise))
+  (clr-reencode-out (: Bjolang.Runtime.OutputPorts.Reencode (-> OutputPort Encoding OutputPort) #:no-raise)))
 
 ;; ---------------------------------------------------------------------------
 ;; Reading, as events

@@ -47,11 +47,11 @@
 ;; `(uint, ushort, ushort, byte x 8)` is bytes 0-3, 4-5, 6-7 and 8-15,
 ;; big-endian.
 (import/class
-  (Guid (: System.Guid (-> uint ushort ushort byte byte byte byte byte byte byte byte Guid))))
+  (Guid (: System.Guid (-> uint ushort ushort byte byte byte byte byte byte byte byte Guid) #:no-raise)))
 
 (import/extern
   ;; With `#t`: the 16 bytes in the order of the text.
-  (clr-guid-bytes (: System.Guid.ToByteArray (-> Guid bool (Array byte)))))
+  (clr-guid-bytes (: System.Guid.ToByteArray (-> Guid bool (Array byte)) #:no-raise)))
 
 ;; `hi` is the first 8 bytes, `lo` the last 8. Opaque, so every `Uuid` is one
 ;; that a function here made. `type/derive` does not take `#:opaque`, so `Eq`

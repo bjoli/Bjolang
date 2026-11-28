@@ -68,7 +68,7 @@
 (import/class
   ;; What `refuse` raises, and the only exception `expand` turns into an `Err`:
   ;; anything else a command raises is a bug in it, and goes on up.
-  (Refused (: System.IO.InvalidDataException (-> string Refused))))
+  (Refused (: System.IO.InvalidDataException (-> string Refused) #:no-raise)))
 
 (:doc #:file "expand.bjodoc")
 
@@ -701,7 +701,7 @@
 ;; ---------------------------------------------------------------------------
 
 (import/extern
-  (directory-of (: System.IO.Path.GetDirectoryName (-> string string))))
+  (directory-of (: System.IO.Path.GetDirectoryName (-> string string) #:no-raise)))
 
 ;; `path` as a document writes it: relative to the directory the file being
 ;; expanded is in. A document read from a string, rather than from a file, is

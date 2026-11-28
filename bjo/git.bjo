@@ -31,19 +31,19 @@
 (import "project.bjo")
 
 (import/extern
-  (error-message (: System.Exception.Message (-> Exception string) #:get))
+  (error-message (: System.Exception.Message (-> Exception string) #:get #:no-raise))
   ;; `git archive --format=zip` and this are the whole of a checkout: git
   ;; writes the tree, the runtime unpacks it. No third program — `tar` is not
   ;; everywhere — and no working tree, index or HEAD added to the bare clone.
   (zip-extract (: System.IO.Compression.ZipFile.ExtractToDirectory (-> string string void)
                   #:exceptions (System.IO.IOException
                                 System.UnauthorizedAccessException
-                                System.NotSupportedException)))
+                                System.NotSupportedException) #:no-raise))
   ;; The last step of a checkout, and the reason there is one: a rename is
   ;; atomic enough that a directory which exists is a directory that is whole.
   (directory-move (: System.IO.Directory.Move (-> string string void)
                      #:exceptions (System.IO.IOException
-                                   System.UnauthorizedAccessException))))
+                                   System.UnauthorizedAccessException) #:no-raise)))
 
 ;; Where git's standard error goes. One scratch file, overwritten per command:
 ;; it is read only to quote git in a message about a command that failed.

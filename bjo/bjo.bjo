@@ -75,37 +75,37 @@
 
 (import/class
   (Process (: System.Diagnostics.Process))
-  (ProcessStartInfo (: System.Diagnostics.ProcessStartInfo (-> ProcessStartInfo)))
+  (ProcessStartInfo (: System.Diagnostics.ProcessStartInfo (-> ProcessStartInfo) #:no-raise))
   (StreamReader (: System.IO.StreamReader))
   (DateTime (: System.DateTime)))
 
 (import/extern
   (settings-program!   (: System.Diagnostics.ProcessStartInfo.FileName
-                          (-> ProcessStartInfo string void) #:set))
+                          (-> ProcessStartInfo string void) #:set #:no-raise))
   (settings-use-shell! (: System.Diagnostics.ProcessStartInfo.UseShellExecute
-                          (-> ProcessStartInfo bool void) #:set))
+                          (-> ProcessStartInfo bool void) #:set #:no-raise))
   (settings-argument   (: BjoProc.AddArgument
-                          (-> ProcessStartInfo string ProcessStartInfo)))
+                          (-> ProcessStartInfo string ProcessStartInfo) #:no-raise))
   (settings-pipe-out!  (: System.Diagnostics.ProcessStartInfo.RedirectStandardOutput
-                          (-> ProcessStartInfo bool void) #:set))
-  (process-out   (: System.Diagnostics.Process.StandardOutput (-> Process StreamReader) #:get))
-  (reader-line   (: System.IO.StreamReader.ReadLine (-> StreamReader string) #:blocking))
-  (reader-peek   (: System.IO.StreamReader.Peek (-> StreamReader int) #:blocking))
+                          (-> ProcessStartInfo bool void) #:set #:no-raise))
+  (process-out   (: System.Diagnostics.Process.StandardOutput (-> Process StreamReader) #:get #:no-raise))
+  (reader-line   (: System.IO.StreamReader.ReadLine (-> StreamReader string) #:blocking #:raises (System.IO.IOException)))
+  (reader-peek   (: System.IO.StreamReader.Peek (-> StreamReader int) #:blocking #:raises (System.IO.IOException)))
   (process-start (: System.Diagnostics.Process.Start (-> ProcessStartInfo Process)
                     #:exceptions (System.ComponentModel.Win32Exception
-                                  System.InvalidOperationException)))
+                                  System.InvalidOperationException) #:no-raise))
   ;; The synchronous wait, and deliberately: `bjo` has nothing to do until the
   ;; child is done, and the thread it parks is the process's own.
-  (process-wait  (: System.Diagnostics.Process.WaitForExit (-> Process void) #:blocking))
-  (process-code  (: System.Diagnostics.Process.ExitCode (-> Process int) #:get))
-  (error-message (: System.Exception.Message (-> Exception string) #:get))
-  (clr-mtime     (: System.IO.File.GetLastWriteTimeUtc (-> string DateTime)))
-  (clr-ticks     (: System.DateTime.Ticks (-> DateTime long) #:get))
-  (string->long  (: System.Int64.TryParse (-> string (out long) (Option long))))
-  (clr-change-extension (: System.IO.Path.ChangeExtension (-> string string string)))
+  (process-wait  (: System.Diagnostics.Process.WaitForExit (-> Process void) #:blocking #:no-raise))
+  (process-code  (: System.Diagnostics.Process.ExitCode (-> Process int) #:get #:no-raise))
+  (error-message (: System.Exception.Message (-> Exception string) #:get #:no-raise))
+  (clr-mtime     (: System.IO.File.GetLastWriteTimeUtc (-> string DateTime) #:raises (System.IO.IOException System.UnauthorizedAccessException)))
+  (clr-ticks     (: System.DateTime.Ticks (-> DateTime long) #:get #:no-raise))
+  (string->long  (: System.Int64.TryParse (-> string (out long) (Option long)) #:no-raise))
+  (clr-change-extension (: System.IO.Path.ChangeExtension (-> string string string) #:no-raise))
   ;; Where this executable sits, for an installation that was not told where it
   ;; is. See `root`.
-  (clr-base-dir  (: System.AppContext.BaseDirectory #:get)))
+  (clr-base-dir  (: System.AppContext.BaseDirectory #:get #:no-raise)))
 
 ;; ---------------------------------------------------------------------------
 ;; Starting something, and waiting for it

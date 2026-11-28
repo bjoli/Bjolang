@@ -44,11 +44,11 @@
   dBW dBm dBV dBSPL dBW->power dBm->power dBV->voltage dBSPL->pressure)
 
 (import/class
-  (Exception (: System.Exception))
-  (ArgumentException (: System.ArgumentException (-> string ArgumentException))))
+  (Exception (: System.Exception #:no-raise))
+  (ArgumentException (: System.ArgumentException (-> string ArgumentException) #:no-raise)))
 
 (import/extern
-  (clr-invariant (: System.Globalization.CultureInfo.InvariantCulture #:get)))
+  (clr-invariant (: System.Globalization.CultureInfo.InvariantCulture #:get #:no-raise)))
 
 (: (-> string %a))
 (defun (argument-error what)
@@ -1577,7 +1577,7 @@
                (Cons (str (format-number whole) " " u) parts)))))))
 
 (import/extern
-  (clr-round-digits (: System.Math.Round (-> double int double))))
+  (clr-round-digits (: System.Math.Round (-> double int double) #:no-raise)))
 
 (: (-> double int double))
 (defun (round-to x digits)
