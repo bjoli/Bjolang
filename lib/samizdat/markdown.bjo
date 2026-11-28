@@ -85,7 +85,7 @@
   (if (and (string-starts-with? t token-open)
            (string-ends-with? t token-close)
            (= (vec-length (string-split t token-open)) 2))
-      (Some (string->int (.Substring t 1 (- (.-Length t) 2))))
+      (Some (string->int/raise (.Substring t 1 (- (.-Length t) 2))))
       None))
 
 ;; ---------------------------------------------------------------------------
@@ -122,7 +122,7 @@
               (folding
                (add-str (vec-empty) (vec-ref parts 0))
                (let* ((halves (string-split part token-close))
-                      (n (string->int (vec-ref halves 0)))
+                      (n (string->int/raise (vec-ref halves 0)))
                       (rest (string-join (vec-remove-at halves 0) token-close))
                       (made (command-pieces md n)))
                  (loop (:for p made)

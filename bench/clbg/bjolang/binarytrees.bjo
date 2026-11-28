@@ -21,7 +21,7 @@
 
 (: (-> (Vec string) void))
 (defun (run args)
-  (def n (string->int (vec-ref args 0)))
+  (def n (string->int/raise (vec-ref args 0)))
   (def min-depth 4)
   (def max-depth (max (+ min-depth 2) n))
   (def stretch-depth (+ max-depth 1))

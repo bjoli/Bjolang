@@ -298,7 +298,7 @@
       (None v)))
   (list-map (fun (part)
               (if (and (not (string-empty? part)) (all? char-numeric? (string->list part)))
-                  (string->int part)
+                  (string->int/raise part)
                   0))
             (vec->list (string-split release "."))))
 

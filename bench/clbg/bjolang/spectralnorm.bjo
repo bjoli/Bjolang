@@ -46,7 +46,7 @@
 
 (: (-> (Vec string) void))
 (defun (run args)
-  (def n (string->int (vec-ref args 0)))
+  (def n (string->int/raise (vec-ref args 0)))
   (def u (make-array n))
   (def v (make-array n))
   (def tmp (make-array n))

@@ -356,7 +356,7 @@
   (arg part "A string that the message of the exception has to contain.")
   (see check)
   (example """
-    (check-raises System.FormatException (string->int "x"))
+    (check-raises System.FormatException (string->int/raise "x"))
     (check-raises System.ArgumentException (make-inbox 0 DropNewest) #:message "capacity")
     """)
   (reference """

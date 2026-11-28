@@ -225,7 +225,7 @@
                 (def (Tuple header? total) seed)
                 (if header?
                     (Tuple #f total)
-                    (Tuple #f (+ total (string->int (iarray-ref row 1)))))))
+                    (Tuple #f (+ total (string->int/raise (iarray-ref row 1)))))))
     """)
   (reference """
     One row is held at a time, so the input can be bigger than memory. The

@@ -154,10 +154,8 @@
     ((Err e)
      (Err (str "bjo publish --android: could not run " dotnet ": " (run-error-message e) ". " hint)))
     ((Ok (Tuple 0 out))
-     (match (try
-              (string->int (vec-ref (string-split (string-trim out) ".") 0))
-              #:catch (System.FormatException))
-       ((Ok major) #:when (>= major least) (Ok (str "net" (int->string major) ".0-android")))
+     (match (string->int (vec-ref (string-split (string-trim out) ".") 0))
+       ((Some major) #:when (>= major least) (Ok (str "net" (int->string major) ".0-android")))
        (_
         (Err (str "bjo publish --android: "
                   dotnet

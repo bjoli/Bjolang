@@ -440,12 +440,7 @@
 
 (: (-> string (Option int)))
 (defun (parse-positive s)
-  (match (try (string->int s) #:catch (System.Exception))
-    ((Ok n)
-     (if (> n 0)
-         (Some n)
-         None))
-    (_ None)))
+  (option-filter (fun (n) (> n 0)) (string->int s)))
 
 (: (-> string (Option double)))
 (defun (parse-number s)

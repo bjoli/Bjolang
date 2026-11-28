@@ -223,8 +223,8 @@
            (string-contains? place ", column ")
            (> (string-length e) (+ (string-length place) 2)))
       (let* ((numbers (string-split (.Substring place 5) ", column "))
-             (l (string->int (vec-ref numbers 0)))
-             (c (string->int (vec-ref numbers 1))))
+             (l (string->int/raise (vec-ref numbers 0)))
+             (c (string->int/raise (vec-ref numbers 1))))
         (str "at line "
              (int->string (+ (struct-ref at line) (- l 1)))
              ", column "

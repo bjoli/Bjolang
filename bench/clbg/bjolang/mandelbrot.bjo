@@ -20,7 +20,7 @@
 
 (: (-> (Vec string) void))
 (defun (run args)
-  (def n (string->int (vec-ref args 0)))
+  (def n (string->int/raise (vec-ref args 0)))
   (def row-bytes (/ (+ n 7) 8))
   (def bitmap (make-array (* row-bytes n)))
   (def size (cast System.Double n))

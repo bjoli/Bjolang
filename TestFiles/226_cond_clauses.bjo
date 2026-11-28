@@ -90,10 +90,11 @@
 (defun (listen-port env override?)
   (cond
     (override? 9999)
-    (:match (Some text) (map-try-ref env "PORT") #:when (not (string-empty? text)) (string->int text))
+    (:match (Some text) (map-try-ref env "PORT") #:when (not (string-empty? text))
+     (string->int/raise text))
     (:match (Some port) (map-try-ref env "FALLBACK_PORT")
      (note! "fallback ")
-     (string->int port))
+     (string->int/raise port))
     (else 8080)))
 
 (defun (main)

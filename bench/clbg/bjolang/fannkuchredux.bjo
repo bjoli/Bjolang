@@ -74,7 +74,7 @@
 
 (: (-> (Vec string) void))
 (defun (run args)
-  (def n (string->int (vec-ref args 0)))
+  (def n (string->int/raise (vec-ref args 0)))
   (def (checksum max-flips) (fannkuch n))
   (displayln #"${checksum}\nPfannkuchen(${n}) = ${max-flips}"))
 

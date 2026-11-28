@@ -15,7 +15,9 @@
   (def parsed-int (string->int "42"))
   (def parsed-double (string->double "3.14159"))
 
-  (expect "string->int" parsed-int 42)
+  (expect "string->int" parsed-int (Some 42))
+  (expect "string->int of text that is not a number" (string->int "4.2") None)
+  (expect "string->int/raise" (string->int/raise "42") 42)
   (expect "string->double round-trips" (double->string parsed-double) "3.14159")
 
   0)

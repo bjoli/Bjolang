@@ -48,7 +48,7 @@
        (def count (- end from))
        (unless (and (>= count 1) (<= count (if hex 6 7)) (at? s end #\;))
          (ret None))
-       (def n (string->int (text-of s from end) #:radix (if hex 16 10)))
+       (def n (string->int/raise (text-of s from end) #:radix (if hex 16 10)))
        (def c
          (if (or (= n 0) (> n 1114111) (and (>= n 55296) (<= n 57343)))
              65533

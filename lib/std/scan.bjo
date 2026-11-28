@@ -663,10 +663,11 @@
            (acc Nil))
     (match xs
       (Nil (list-reverse acc))
-      ((Cons k (Cons (SInt digits) more)) #:when (and (keyword? k "width") (> (string->int digits) 0))
+      ((Cons k (Cons (SInt digits) more)) #:when (and (keyword? k "width")
+                                                      (> (string->int/raise digits) 0))
        (match acc
          (Nil (ret-error k "#:width gives a width to the item before it, and there is none."))
-         ((Cons prev before) (go more (Cons (with-width prev (string->int digits) k) before)))))
+         ((Cons prev before) (go more (Cons (with-width prev (string->int/raise digits) k) before)))))
       ((Cons k _) #:when (keyword? k "width")
        (ret-error k "#:width needs a number of characters after it, as in int #:width 4."))
       ((Cons (SPunct "...") rest)

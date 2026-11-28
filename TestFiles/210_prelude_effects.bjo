@@ -30,7 +30,7 @@
 (: (-> string int))
 (defun (parse-port text)
   (if (all? char-numeric? text)
-      (string->int text)
+      (string->int/raise text)
       (let ()
         (warn (str "not a port number: " text))
         8080)))

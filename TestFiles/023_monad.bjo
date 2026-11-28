@@ -40,7 +40,7 @@
 (defun (parse-pair text)
   (let ((parts (string-split text ",")))
     (if (= (length parts) 2)
-        (Ok (Tuple (string->int (vec-ref parts 0)) (string->int (vec-ref parts 1))))
+        (Ok (Tuple (string->int/raise (vec-ref parts 0)) (string->int/raise (vec-ref parts 1))))
         (Err (string-append "not a pair: " text)))))
 
 (: (-> int (Result string int)))

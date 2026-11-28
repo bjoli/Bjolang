@@ -63,7 +63,7 @@
       (go (+ i 1)))))
 
 (defbjo (main args)
-  (def n (string->int (vec-ref args 0)))
+  (def n (string->int/raise (vec-ref args 0)))
   (def bitmap (make-array (* (/ (+ n 7) 8) n)))
   (def rows (make-chan))
   (with-scope

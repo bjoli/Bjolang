@@ -940,8 +940,8 @@ A ~:def~ clause is a ~def~, and the body it swallows is the rest of the cond, so
 (cond
   (override? 9999)
   (:match (Some text) (map-try-ref env "PORT") #:when (not (string-empty? text))
-   (string->int text))
-  (:match (Some text) (map-try-ref env "FALLBACK_PORT") (string->int text))
+   (string->int/raise text))
+  (:match (Some text) (map-try-ref env "FALLBACK_PORT") (string->int/raise text))
   (else 8080))
 #+END_SRC
 
@@ -2413,7 +2413,7 @@ Any collector works, not only the ones that build a collection:
 
 #+BEGIN_SRC scheme
 {summing (* x x) (:for x xs)}                    ;; the sum of the squares
-{vecing (string->int s) (:for s fields)}          ;; a vec
+{vecing (string->int/raise s) (:for s fields)}    ;; a vec
 {counting x :when (even? x) (:for x xs)}          ;; how many are even
 #+END_SRC
 

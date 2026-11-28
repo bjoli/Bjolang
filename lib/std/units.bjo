@@ -453,7 +453,7 @@
     (match cs
       ((Cons c rest) #:when (char-numeric? c) (go rest (Cons c digits)))
       ((Cons c rest) #:when (not (list-empty? digits))
-       (Some (Tuple (list->string (list-reverse cs)) (string->int (list->string digits)))))
+       (Some (Tuple (list->string (list-reverse cs)) (string->int/raise (list->string digits)))))
       (_ None))))
 
 ;; The longest prefix p with name = p ++ rest, rest a unit of the table.

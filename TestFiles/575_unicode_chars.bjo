@@ -51,7 +51,7 @@
      (def g (string->symbol (string-drop name 9)))
      (count-sum chars (fun (c) (= (char-general-category c) g))))
     ((string-starts-with? name "digit ")
-     (def d (string->int (string-drop name 6)))
+     (def d (string->int/raise (string-drop name 6)))
      (count-sum chars (fun (c) (= (digit-value c) (Some d)))))
     ((= name "alphabetic") (count-sum chars char-alphabetic?))
     ((= name "white-space") (count-sum chars char-whitespace?))

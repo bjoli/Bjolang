@@ -61,7 +61,7 @@
 
   (def p (open-input-string "1\n2\n"))
   (expect "two readings that increase"
-          (< (string->int (read-line p)) (string->int (read-line p)) 100)
+          (< (string->int/raise (read-line p)) (string->int/raise (read-line p)) 100)
           #t)
 
   (box-set! log "")

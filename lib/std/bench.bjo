@@ -85,9 +85,7 @@
 
 (: (-> string (Option int)))
 (defun (parse-int s)
-  (match (try (string->int s) #:catch (System.Exception))
-    ((Ok n) (Some n))
-    (_ None)))
+  (string->int s))
 
 (: (-> string (Option long)))
 (defun (parse-long s)

@@ -150,16 +150,27 @@ public static class BjoNum {
     /// - Raises `FormatException` for other text, `OverflowException` when
     ///   the number is outside `min` to `max`, and
     ///   `ArgumentOutOfRangeException` when `radix` is not 2 to 36.
-    public static long ParseRadix(Utf8String s, int radix, long min, long max) {
+    public static long ParseRadix(Utf8String s, int radix, long min, long max) =>
+        ReadRadix(s, radix, min, max, out long value) switch {
+            Read.Number => value,
+            Read.TooLarge => throw new OverflowException($"\"{s}\" in base {radix} is too large"),
+            _ => throw new FormatException($"\"{s}\" is not a number in base {radix}"),
+        };
+
+    enum Read { Number, NotNumber, TooLarge }
+
+    // The reader of `ParseRadix`, which returns what it found instead of
+    // raising. Raises `ArgumentOutOfRangeException` when `radix` is not 2 to 36.
+    static Read ReadRadix(Utf8String s, int radix, long min, long max, out long result) {
         CheckRadix(radix);
+        result = 0;
         var text = s.AsSpan().Trim(" \t\n\v\f\r"u8);
         bool negative = false;
         if (text.Length > 0 && (text[0] == (byte)'-' || text[0] == (byte)'+')) {
             negative = text[0] == (byte)'-';
             text = text[1..];
         }
-        if (text.Length == 0)
-            throw new FormatException($"\"{s}\" is not a number in base {radix}");
+        if (text.Length == 0) return Read.NotNumber;
         // Digits accumulate as a negative number, whose range includes the
         // magnitude of `min`.
         long limit = negative ? min : -max;
@@ -169,15 +180,13 @@ public static class BjoNum {
                   : c >= 'a' && c <= 'z' ? c - 'a' + 10
                   : c >= 'A' && c <= 'Z' ? c - 'A' + 10
                   : 99;
-            if (d >= radix)
-                throw new FormatException($"\"{s}\" is not a number in base {radix}");
-            if (value < (limit + d) / radix)
-                throw new OverflowException($"\"{s}\" in base {radix} is too large");
+            if (d >= radix) return Read.NotNumber;
+            if (value < (limit + d) / radix) return Read.TooLarge;
             value = value * radix - d;
-            if (value < limit)
-                throw new OverflowException($"\"{s}\" in base {radix} is too large");
+            if (value < limit) return Read.TooLarge;
         }
-        return negative ? value : -value;
+        result = negative ? value : -value;
+        return Read.Number;
     }
 
     public static Utf8String FormatRadix(int n, int radix, bool upper) => FormatRadix((long)n, radix, upper);
@@ -187,6 +196,25 @@ public static class BjoNum {
 
     public static long ParseRadixLong(Utf8String s, int radix) =>
         ParseRadix(s, radix, long.MinValue, long.MaxValue);
+
+    /// `string->int`: the int that `s` writes in decimal, with the styles of
+    /// `Utf8Number.ParseInt`.
+    ///
+    /// - Returns false for text that is not such a number, or one outside int.
+    public static bool TryParseInt(Utf8String s, out int value) =>
+        int.TryParse(s.AsSpan(), NumberStyles.Integer, CultureInfo.InvariantCulture, out value);
+
+    /// `string->int` with `#:radix`: as `ParseRadixInt`.
+    ///
+    /// - Returns false for text that is not a number in `radix`, or one
+    ///   outside int.
+    /// - Raises `ArgumentOutOfRangeException` when `radix` is not 2 to 36: a
+    ///   radix is not read from outside the program.
+    public static bool TryParseRadixInt(Utf8String s, int radix, out int value) {
+        bool read = ReadRadix(s, radix, int.MinValue, int.MaxValue, out long n) == Read.Number;
+        value = (int)n;
+        return read;
+    }
 
     static void CheckRadix(int radix) {
         if (radix < 2 || radix > 36)

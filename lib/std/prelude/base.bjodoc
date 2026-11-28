@@ -621,7 +621,7 @@
   (returns "The value r holds, or fallback.")
   (see result-ref option-ref-or)
   (example """
-    (result-ref-or (try (string->int text) #:catch (System.FormatException)) 0)
+    (result-ref-or (try (string->long text) #:catch (System.FormatException)) 0L)
     """))
 
 (:doc result->option

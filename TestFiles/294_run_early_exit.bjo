@@ -33,7 +33,7 @@
 (: (-> string int))
 (defun (open-descriptors-on name)
   (match (run/string '(sh "-c" ,(str "ls -l /proc/$PPID/fd | grep -c " name " || true")))
-    ((Ok s) (string->int (string-trim s)))
+    ((Ok s) (string->int/raise (string-trim s)))
     ((Err e) -1)))
 
 ;; The upstream stages run under `sh` only to silence them: a process started

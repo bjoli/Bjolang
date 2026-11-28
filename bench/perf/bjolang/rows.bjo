@@ -252,9 +252,9 @@
   (def row (vec-ref args 0))
   (def k
     (if (= (vec-length args) 3)
-        (string->int (vec-ref args 1))
+        (string->int/raise (vec-ref args 1))
         0))
-  (def reps (string->int (vec-ref args (- (vec-length args) 1))))
+  (def reps (string->int/raise (vec-ref args (- (vec-length args) 1))))
   ;; Warm-up at full size, so every rep after it runs tier-1 code.
   (run-row row k 3 1000)
   (run-row row k reps 1000)

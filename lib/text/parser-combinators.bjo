@@ -1077,7 +1077,7 @@
       ((= 0 (skip-digits! st))
        (reset! st m)
        (Err (failure-at st pint-items)))
-      (else (Ok (string->int (substring/slice text start (record-ref st pos))))))))
+      (else (Ok (string->int/raise (substring/slice text start (record-ref st pos))))))))
 
 (: pdouble-items ErrorItems)
 (def pdouble-items (expected-items "a number"))

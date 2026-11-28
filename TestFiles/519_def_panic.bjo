@@ -18,7 +18,7 @@
 (defun (parse s)
   (if (string-contains? s "x")
       (Err (str "not a number: " s))
-      (Ok (string->int s))))
+      (Ok (string->int/raise s))))
 
 (def (Ok top) (parse "42") :panic)
 (def (Tuple (Some first) second) (Tuple (Some 1) "two") :panic)

@@ -116,7 +116,7 @@
 
 (: (-> (Vec string) void))
 (defun (run args)
-  (def n (string->int (vec-ref args 0)))
+  (def n (string->int/raise (vec-ref args 0)))
   (def bodies (make-system))
   (offset-momentum bodies)
   (show-energy (energy bodies))

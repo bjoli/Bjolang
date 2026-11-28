@@ -11,7 +11,7 @@
 
 (: (-> (Vec string) int int))
 (defun (arg-int args i)
-  (string->int (vec-ref args i)))
+  (string->int/raise (vec-ref args i)))
 
 (: (-> (Vec string) int double))
 (defun (arg-double args i)

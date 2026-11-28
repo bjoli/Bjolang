@@ -150,9 +150,7 @@
 (impl (ArgValue int)
   (defun (parse-arg-value w)
     (if (integer-word? w)
-        (match (try (string->int w) #:catch (System.Exception))
-          ((Ok n) (Ok n))
-          (_ (Err "an int")))
+        (option->result (string->int w) "an int")
         (Err "an int"))))
 
 (impl (ArgValue long)
@@ -1041,9 +1039,9 @@
         (def at-least
           (match (cl-marker-value ms "#:at-least")
             ((Some v)
-             (match (try (string->int (syntax->string v)) #:catch (System.Exception))
-               ((Ok n) n)
-               (_ -1)))
+             (match (string->int (syntax->string v))
+               ((Some n) n)
+               (None -1)))
             (None 0)))
         (def default (cl-marker-value ms "#:default"))
         (def text-of

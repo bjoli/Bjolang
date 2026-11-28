@@ -131,7 +131,7 @@
      (join-all rest (+ checksum c) (max max-flips m)))))
 
 (defbjo (main args)
-  (def n (string->int (vec-ref args 0)))
+  (def n (string->int/raise (vec-ref args 0)))
   (def fact (make-array (+ n 1)))
   (array-set! fact 0 1)
   (loop (:for i (range 1 (+ n 1)))

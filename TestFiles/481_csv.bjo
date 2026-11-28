@@ -270,7 +270,7 @@
   (write-csv out (map (fun (i) [(int->string i) "x,y"]) (range 0 20000)))
   (def written-text (get-output-string out))
   (expect "a Seq written to a port, in pieces"
-          (csv-fold written-text 0 (fun (r n) (+ n (string->int (iarray-ref r 0)))))
+          (csv-fold written-text 0 (fun (r n) (+ n (string->int/raise (iarray-ref r 0)))))
           (Ok 199990000))
   (def one (open-output-string))
   (write-csv-row one ["a" "b c"])

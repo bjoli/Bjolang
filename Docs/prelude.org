@@ -328,11 +328,11 @@ The numeric ones are =(std prelude)=; the keyword and symbol ones are builtin, s
 - ~(int->string i #:radix 10 #:upper #f)~ (also ~number->string~, which takes no keywords)
 - ~(long->string l #:radix 10 #:upper #f)~
 - ~(double->string d)~
-- ~(string->int s #:radix 10)~
+- ~(string->int s #:radix 10)~, which returns an ~Option~, and ~(string->int/raise s #:radix 10)~, which raises
 - ~(string->long s #:radix 10)~
 - ~(string->double s)~
 
-~#:radix~ is 2 to 36: ~(int->string 255 #:radix 16)~ is ~"ff"~, and ~(string->int "1F600" #:radix 16)~ is 128512. Digits past 9 are letters, in either case when read, and upper case when written with ~#:upper #t~. A negative number is a minus and its magnitude, not its two's complement. A prefix such as ~0x~ is neither written nor read.
+~#:radix~ is 2 to 36: ~(int->string 255 #:radix 16)~ is ~"ff"~, and ~(string->int "1F600" #:radix 16)~ is ~(Some 128512)~. Digits past 9 are letters, in either case when read, and upper case when written with ~#:upper #t~. A negative number is a minus and its magnitude, not its two's complement. A prefix such as ~0x~ is neither written nor read.
 
 All seven are *invariant*, for the reason the string comparisons are ordinal: they round-trip, so a number written by one machine reads on the next. .NET's own take the ambient culture, under which ~1.5~ writes as ~1,5~, ~(string->double "1.5")~ throws, and ~-100~ comes back with a U+2212 MINUS SIGN. ~written~ and ~displayed~ are invariant for the same reason. A program that wants a number in the reader's own culture sets ~CultureInfo.CurrentCulture~ and formats through .NET; see ~Todo.org~.
 - ~(keyword->string kw)~ : Returns the string name of a keyword.

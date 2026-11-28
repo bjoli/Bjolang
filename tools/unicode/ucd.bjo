@@ -92,7 +92,7 @@
 ;; A number in hexadecimal, as the UCD writes code points.
 (: (-> string int))
 (defun (hex s)
-  (string->int s #:radix 16))
+  (string->int/raise s #:radix 16))
 
 ;; ---------------------------------------------------------------------------
 ;; Building tables

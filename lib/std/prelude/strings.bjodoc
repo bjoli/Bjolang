@@ -448,27 +448,50 @@
   (reference "By character, not by byte, so a character of several bytes comes back whole."))
 
 (:doc string->int
-  (summary "Parses a string into an int, in decimal or another base.")
+  (summary "Parses a string into an int, in decimal or another base, or returns None.")
+  (arg s "Digits, with an optional sign.")
+  (key #:radix "The base, from 2 to 36. 10 when not given.")
+  (returns "@code{(Some n)}, or @code{None} when s is not a number in the radix or the number does not fit in an int.")
+  (raises System.ArgumentOutOfRangeException "When the radix is not from 2 to 36.")
+  (see string->int/raise string->long string->double int->string)
+  (example """
+    (string->int "-42")                 ; (Some -42)
+    (string->int "1F600" #:radix 16)    ; (Some 128512)
+    (string->int "-101" #:radix 2)      ; (Some -5)
+    (string->int "4x2")                 ; None
+    (string->int "99999999999")         ; None
+    """)
+  (reference """
+    Invariant culture, so it reads what @code{int->string} writes on any
+    machine. Whitespace at either end is allowed.
+
+    In another base, the digits past 9 are letters in either case: a is 10
+    and z is 35. A sign is allowed. A prefix such as @code{0x} is not: it is
+    text that is not a number.
+
+    For text from outside the program, such as input, a file or an argument.
+    For text the program has already checked, @code{string->int/raise}
+    returns the int itself.
+    """))
+
+(:doc string->int/raise
+  (summary "Parses a string into an int, in decimal or another base, and raises for text that is not one.")
   (arg s "Digits, with an optional sign.")
   (key #:radix "The base, from 2 to 36. 10 when not given.")
   (returns "The parsed integer value.")
   (raises System.FormatException "When s is not a number in the radix.")
   (raises System.OverflowException "When the number does not fit in an int.")
   (raises System.ArgumentOutOfRangeException "When the radix is not from 2 to 36.")
-  (see string->long string->double int->string)
+  (see string->int string->long)
   (example """
-    (string->int "-42")                 ; -42
-    (string->int "1F600" #:radix 16)    ; 128512
-    (string->int "-101" #:radix 2)      ; -5
+    (string->int/raise "-42")              ; -42
+    (string->int/raise "ff" #:radix 16)    ; 255
     """)
   (reference """
-    Invariant culture, so it reads what @code{int->string} writes on any
-    machine. Whitespace at either end is allowed. Text that is not such a
-    number throws, as .NET's @code{int.Parse} does.
-
-    In another base, the digits past 9 are letters in either case: a is 10
-    and z is 35. A sign is allowed. A prefix such as @code{0x} is not: it is
-    text that is not a number.
+    Reads what @code{string->int} reads. For text that the program has
+    already checked, such as the digits a scanner matched: a failure there
+    is a mistake in the program. Text from outside the program goes to
+    @code{string->int}.
     """))
 
 (:doc string->long
@@ -747,7 +770,7 @@
   (see string-take string-drop-right string-drop/slice)
   (example """
     (string-drop "L68" 1)              ; "68"
-    (string->int (string-drop "L68" 1)) ; 68
+    (string->int (string-drop "L68" 1)) ; (Some 68)
     """)
   (reference """
     The cost is in n, as for @code{string-take}. A negative n is refused

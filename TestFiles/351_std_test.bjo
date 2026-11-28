@@ -14,7 +14,7 @@
 
 (: (-> string (Result string int)))
 (defun (parse s)
-  (if (string-starts-with? s "x") (Err "not a number") (Ok (string->int s))))
+  (if (string-starts-with? s "x") (Err "not a number") (Ok (string->int/raise s))))
 
 (deftest "passes"
   (check (= (parse "12") (Ok 12)))

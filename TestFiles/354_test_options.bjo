@@ -8,9 +8,7 @@
 
 (: (-> string (Result string int)))
 (defun (parse-int s)
-  (match (try (string->int s) #:catch (System.FormatException))
-    ((Ok n) (Ok n))
-    ((Err _) (Err "not a number"))))
+  (option->result (string->int s) "not a number"))
 
 (deftest "skipped" #:skip "not today"
   (check (= 1 2)))
@@ -34,8 +32,8 @@
   (check-output (display "ho") "hi"))
 
 (deftest "raises with a message"
-  (check-raises System.FormatException (string->int "x") #:message "format")
-  (check-raises System.FormatException (string->int "x") #:message "nope"))
+  (check-raises System.FormatException (string->int/raise "x") #:message "format")
+  (check-raises System.FormatException (string->int/raise "x") #:message "nope"))
 
 (deftest "cases" #:cases ((input expected) ("1" (Ok 1)) ("2" (Ok 3)) ("x" (Err _)))
   (check-match (parse-int input) expected))

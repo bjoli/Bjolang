@@ -1,5 +1,5 @@
-;; int->string, long->string, string->int and string->long with #:radix, and
-;; ByteStringBuilder with its byte order.
+;; int->string, long->string, string->int, string->int/raise and string->long
+;; with #:radix, and ByteStringBuilder with its byte order.
 
 (import (std simpletest))
 
@@ -38,32 +38,43 @@
           (list "1" "2"))
 
   ;; Reading
-  (expect "hex" (string->int "1F600" #:radix 16) 128512)
+  (expect "hex" (string->int "1F600" #:radix 16) (Some 128512))
   (expect "either case" (string->int "ff" #:radix 16) (string->int "FF" #:radix 16))
-  (expect "a sign" (string->int "-101" #:radix 2) -5)
-  (expect "a plus" (string->int "+7f" #:radix 16) 127)
-  (expect "white space at the ends" (string->int "  ff\n" #:radix 16) 255)
-  (expect "the smallest int" (string->int "-80000000" #:radix 16) -2147483648)
-  (expect "the largest int" (string->int "7fffffff" #:radix 16) 2147483647)
-  (expect "one past the largest int raises" (raises? (fun () (string->int "80000000" #:radix 16))) #t)
-  (expect "one past the smallest int raises"
-          (raises? (fun () (string->int "-80000001" #:radix 16)))
-          #t)
+  (expect "a sign" (string->int "-101" #:radix 2) (Some -5))
+  (expect "a plus" (string->int "+7f" #:radix 16) (Some 127))
+  (expect "white space at the ends" (string->int "  ff\n" #:radix 16) (Some 255))
+  (expect "the smallest int" (string->int "-80000000" #:radix 16) (Some -2147483648))
+  (expect "the largest int" (string->int "7fffffff" #:radix 16) (Some 2147483647))
+  (expect "one past the largest int is None" (string->int "80000000" #:radix 16) None)
+  (expect "one past the smallest int is None" (string->int "-80000001" #:radix 16) None)
   (expect "the smallest long" (string->long "-8000000000000000" #:radix 16) -9223372036854775808L)
   (expect "one past the largest long raises"
           (raises? (fun () (string->long "8000000000000000" #:radix 16)))
           #t)
   (expect "a long in base 36" (string->long "zzzzzz" #:radix 36) 2176782335L)
-  (expect "a 0x prefix is not read" (raises? (fun () (string->int "0xff" #:radix 16))) #t)
-  (expect "a digit too large raises" (raises? (fun () (string->int "12" #:radix 2))) #t)
-  (expect "no digits raises" (raises? (fun () (string->int "-" #:radix 16))) #t)
-  (expect "the empty string raises" (raises? (fun () (string->int "" #:radix 16))) #t)
+  (expect "a 0x prefix is not read" (string->int "0xff" #:radix 16) None)
+  (expect "a digit too large is None" (string->int "12" #:radix 2) None)
+  (expect "no digits is None" (string->int "-" #:radix 16) None)
+  (expect "the empty string is None" (string->int "" #:radix 16) None)
   (expect "a bad radix raises" (raises? (fun () (string->int "1" #:radix 0))) #t)
   (expect "round trip"
           (list-map (fun (n) (string->int (int->string n #:radix 7) #:radix 7))
                     (list 0 1 -1 48 -2147483648 2147483647))
-          (list 0 1 -1 48 -2147483648 2147483647))
-  (expect "base 10 is as before" (string->int " -42 ") -42)
+          (list-map Some (list 0 1 -1 48 -2147483648 2147483647)))
+  (expect "base 10 is as before" (string->int " -42 ") (Some -42))
+  (expect "base 10, not a number" (string->int "4x2") None)
+  (expect "base 10, outside int" (string->int "99999999999") None)
+  (expect "base 10, the empty string" (string->int "") None)
+
+  ;; Reading, raising
+  (expect "/raise returns the int" (string->int/raise "ff" #:radix 16) 255)
+  (expect "/raise in base 10" (string->int/raise " -42 ") -42)
+  (expect "/raise, one past the largest int raises"
+          (raises? (fun () (string->int/raise "80000000" #:radix 16)))
+          #t)
+  (expect "/raise, a digit too large raises" (raises? (fun () (string->int/raise "12" #:radix 2))) #t)
+  (expect "/raise, base 10, not a number raises" (raises? (fun () (string->int/raise "4x2"))) #t)
+  (expect "/raise, a bad radix raises" (raises? (fun () (string->int/raise "1" #:radix 0))) #t)
 
   ;; The byte order
   (def little (bytestringbuilder-empty))

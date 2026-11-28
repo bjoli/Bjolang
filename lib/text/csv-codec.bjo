@@ -75,7 +75,7 @@
   (defun (->csv-field b)
     (if b "true" "false")))
 
-;; `parse` raises on text that is not a number, as the prelude's string->int
+;; `parse` raises on text that is not a number, as the prelude's string->long
 ;; does. The text is quoted in the error: "12,5" is not a decimal.
 (: (-> string string (-> string %a) (Result string %a)))
 (defun (parsed s what parse)
@@ -87,7 +87,7 @@
     (Ok s)))
 (impl (csv-field-> int)
   (defun (csv-field-> s)
-    (parsed s "an int" string->int)))
+    (option->result (string->int s) (str (written s) " is not an int"))))
 (impl (csv-field-> long)
   (defun (csv-field-> s)
     (parsed s "a long" string->long)))

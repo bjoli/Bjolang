@@ -96,7 +96,7 @@
                                       (- (hex (vec-ref fields i)) c))))
                               (array-set! category c (category-index (vec-ref fields 2)))
                               (unless (= (vec-ref fields 6) "")
-                                (array-set! digit c (string->int (vec-ref fields 6))))
+                                (array-set! digit c (string->int/raise (vec-ref fields 6))))
                               (array-set! upper c (delta 12))
                               (array-set! lower c (delta 13))
                               (array-set! title

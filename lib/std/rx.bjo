@@ -710,7 +710,7 @@
 (: (-> Syntax Syntax int))
 (defun (count-of whole s)
   (match s
-    ((SInt text) (string->int text))
+    ((SInt text) (string->int/raise text))
     (_ (ignore-int (syntax-error whole "A repetition count is a whole number.")))))
 
 (: (-> Syntax (List Syntax) Rxn))

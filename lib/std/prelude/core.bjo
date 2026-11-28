@@ -158,7 +158,7 @@
   string->list list->string string->vec string-reverse
   ;; Conversions
   int->string long->string double->string byte->string number->string
-  string->int string->long string->double
+  string->int string->int/raise string->long string->double
   decimal->string string->decimal bigint->string string->bigint
   int128->string string->int128 uint128->string string->uint128
   bytes->string bytes->string/lossy string->bytes bytes-utf-8?
@@ -2788,7 +2788,10 @@
   (clr-int-radix     (: Bjolang.Runtime.BjoNum.FormatRadix (-> int int bool string)))
   (clr-long-radix    (: Bjolang.Runtime.BjoNum.FormatRadix (-> long int bool string)))
   (clr-parse-int-radix  (: Bjolang.Runtime.BjoNum.ParseRadixInt (-> string int int)))
-  (clr-parse-long-radix (: Bjolang.Runtime.BjoNum.ParseRadixLong (-> string int long))))
+  (clr-parse-long-radix (: Bjolang.Runtime.BjoNum.ParseRadixLong (-> string int long)))
+  (clr-try-parse-int    (: Bjolang.Runtime.BjoNum.TryParseInt (-> string (out int) (Option int))))
+  (clr-try-parse-int-radix
+   (: Bjolang.Runtime.BjoNum.TryParseRadixInt (-> string int (out int) (Option int)))))
 
 (: (-> string string string))
 (defun (string-append a b)
@@ -3066,8 +3069,19 @@
 (defun (number->string n)
   (int->string n))
 
-(: (-> string (#:radix int) int))
+;; - `string->int` returns `None` for text that is not a number in the radix,
+;;   or one outside int. The text usually comes from outside the program.
+;; - `string->int/raise` raises `FormatException` and `OverflowException`
+;;   instead, for text the program has already checked.
+;; - Both raise `ArgumentOutOfRangeException` when the radix is not 2 to 36.
+(: (-> string (#:radix int) (Option int)))
 (defun (string->int s #:radix 10)
+  (if (= radix 10)
+      (clr-try-parse-int s)
+      (clr-try-parse-int-radix s radix)))
+
+(: (-> string (#:radix int) int))
+(defun (string->int/raise s #:radix 10)
   (if (= radix 10)
       (clr-parse-int s)
       (clr-parse-int-radix s radix)))

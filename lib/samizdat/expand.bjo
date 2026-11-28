@@ -589,7 +589,7 @@
 (: later-number (-> string (Option int)))
 (defun (later-number class)
   (if (string-starts-with? class later-mark)
-      (Some (string->int (.Substring class (string-length later-mark))))
+      (Some (string->int/raise (.Substring class (string-length later-mark))))
       None))
 
 (: later! (-> Ctx Later int))

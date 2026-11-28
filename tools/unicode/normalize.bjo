@@ -69,7 +69,7 @@
         (:let cp (hex (vec-ref fields 0)))
         (:let name (vec-ref fields 1))
         (:when (not (or (string-ends-with? name ", First>") (string-ends-with? name ", Last>"))))
-        (:do (array-set! ccc cp (string->int (vec-ref fields 3)))
+        (:do (array-set! ccc cp (string->int/raise (vec-ref fields 3)))
              (def d (vec-ref fields 5))
              (unless (= d "")
                (vecbuilder-add! decompositions (Tuple cp (decomposition d))))))
