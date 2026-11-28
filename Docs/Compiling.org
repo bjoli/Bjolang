@@ -209,29 +209,113 @@ The command that runs Bjolang. It is written in Bjolang; ~bjo/bjo~ is a
 bootstrap script that compiles ~bjo/bjo.bjo~ if it is not there and hands over.
 
 #+BEGIN_SRC sh
-./bjo/bjo run Playground/test.bjo        # compile if needed, then run
-./bjo/bjo run Playground/test.bjo a b c  # arguments after the file go to the program
-./bjo/bjo build --lib lib/std/list.bjo   # compile to a .dll, do not run
-./bjo/bjo check src/*.bjo                # errors only; builds nothing
-./bjo/bjo repl                           # with completion on Tab and history
-./bjo/bjo rebjo                          # rebuild the compiler, and bjo with it
+bjo run Playground/test.bjo          # compile if needed, then run
+bjo run Playground/test.bjo a b c    # arguments after the file go to the program
+bjo build --lib lib/std/list.bjo     # compile to a .dll, do not run
+bjo check src/*.bjo                  # errors only; builds nothing
+bjo test tests/parse.bjo adds        # one test file, only the tests named "...adds..."
+bjo fmt --check                      # is every file of the project laid out?
+bjo repl                             # with completion on Tab and history
+bjo rebjo                            # rebuild the compiler, and bjo with it
 #+END_SRC
 
-| Command | What it does                                                     |
-|---------+------------------------------------------------------------------|
-| ~init~  | Makes a project here: a manifest, ~src/~, ~tests/~, ~.gitignore~ |
-| ~fetch~ | Resolves and fetches what the manifest names, and compiles nothing |
-| ~run~   | Compiles if the artefact is behind, then runs it                 |
-| ~build~ | The same, without running                                        |
-| ~check~ | Reports every error the frontend finds, and writes nothing       |
-| ~repl~  | The compiler's REPL                                              |
-| ~rebjo~ | Builds the compiler and ~bjo.exe~                                |
-| ~help~  | Usage                                                            |
-
 Inside a *project* — a directory with a ~manifest.bjodat~, found by looking
-upward — ~run~, ~build~, ~check~ and ~repl~ work on the project rather than on
-a file, and compile against the packages it names. Outside one they behave
-exactly as they always have. See [[file:Projects.org][~Docs/Projects.org~]].
+upward — the commands work on the project rather than on a file, and compile
+against the packages it names. Outside one, each works on the file it is
+given. See [[file:Projects.org][~Docs/Projects.org~]].
+
+*** Usage
+
+#+BEGIN_SRC text
+bjo [-q] COMMAND [FLAGS...] [FILE] [ARGS...]
+#+END_SRC
+
+- *The command comes first*, and is never a flag. ~bjo~ with no command
+  prints the usage and exits with 1.
+- *Flags come after the command and before the file.* The first argument
+  that is not a flag ends them, and ~--~ ends them for a file whose name
+  begins with a dash.
+- *Everything after the file belongs to the program*, so ~bjo run prog.bjo -d~
+  passes ~-d~ to ~prog~. In a project, ~bjo run . ARGS...~ passes ~ARGS~ to the
+  project's program: ~.~ stands for the file.
+- *~-q~ / ~--quiet~ goes before the command.* It silences what ~bjo~ says about
+  rebuilding itself, unless that fails: for an editor that runs
+  ~bjo -q fmt -~ and reads what it writes.
+- *An unknown flag is an error*, except after ~test~, ~bench~, ~fmt~, ~task~,
+  ~sz~ and ~completions~. There it ends ~bjo~'s flags, and it and what follows
+  go to the program that the command runs: ~bjo test --seed 7~ gives
+  ~--seed 7~ to each test file.
+- *A flag that a command has no use for is an error*, not ignored: ~bjo check -d~,
+  ~-o~ to anything but ~publish~, ~--android~ to anything but ~publish~ and ~run~.
+  The one exception is ~bjo bench -d~, which says that benchmarks are always
+  built in Release, and goes on.
+
+*** Commands
+
+| Command and arguments | What it does | See |
+|-----------------------+--------------+-----|
+| ~init [NAME] [--lib]~ | Makes a project here: a manifest, ~src/~, ~tests/~ and ~.gitignore~. ~NAME~ defaults to the directory's; ~--lib~ makes a library | [[file:Projects.org::*The layout][The layout]] |
+| ~fetch [--locked]~ | Resolves and fetches what the manifest names, restores its NuGet packages, and writes ~.bjo/roots~. Compiles nothing | [[file:Projects.org::*Fetching][Fetching]] |
+| ~dep add NAME --git URL [--version V]~ | Adds a dependency on a repository. Without ~--version~, the newest tag is the least version. ~--dev~ or ~--task~ adds it to ~dev-depends~ or ~task-depends~ instead of ~depends~ | [[file:Projects.org::*Editing the manifest with ~bjo dep~][Editing the manifest]] |
+| ~dep add NAME --path DIR [--version V]~ | Adds a dependency on a directory. Takes ~--dev~ or ~--task~ too | |
+| ~dep add --nuget ID [--version V]~ | Adds a NuGet package, by default the newest | [[file:Projects.org::*NuGet packages][NuGet packages]] |
+| ~dep remove NAME~, ~dep remove --nuget ID~ | Removes a dependency or a NuGet package. ~--dev~ or ~--task~ says which clause, needed only when more than one has the name | |
+| ~dep list~ | The dependencies, the versions they ask for, and the versions the build uses | |
+| ~run [-d] [-c]~ | In a project: builds it, then runs its program | |
+| ~run . [ARGS...]~ | The same, with arguments for the program | |
+| ~run [-d] [-c] FILE [ARGS...]~ | Compiles ~FILE~ if it needs it, then runs it with ~ARGS~ | [[*When ~bjo~ recompiles][When ~bjo~ recompiles]] |
+| ~run --android [-c]~ | Builds the project's app for the connected device, installs and starts it, and shows its log | [[file:Projects.org::*Running on a device][Running on a device]] |
+| ~build [-d] [-c] [--locked]~ | In a project: fetches, then compiles the program, or every module of a library | |
+| ~build [-d] [-c] [--lib] FILE~ | Compiles ~FILE~ if it needs it, and stops | |
+| ~check [FILE...]~ | Reports every error the frontend finds, and writes nothing. With no file, every module of the project. Takes no build flags | |
+| ~test [-d] [-c] [FILE...] [NAME...] [FLAGS...]~ | Builds and runs the test files named, or every file under ~tests/~. A ~NAME~, an argument that is not a file, runs only the tests whose names contain it. ~FLAGS~, such as ~--seed~ and ~--quick~, go to each file | [[file:Testing-design.org][Testing-design.org]], ~(std test)~ |
+| ~bench [-c] [FILE...] [NAME...] [FLAGS...]~ | Builds the benchmark files named, or every file under ~benches/~, in Release, and runs them. At a terminal with nothing named, a menu asks what to run. ~FLAGS~ go to the benchmark programs: ~--all~, ~--quick~, ~--save FILE~ and the others of ~(std bench)~ | |
+| ~publish [-c] [-o DIR] [--whole-stdlib] [FILE]~ | A release build of the project's program, or of ~FILE~, copied with everything it loads into one directory that runs from anywhere. Default: ~publish/~ beside it | [[file:Projects.org::*Publishing][Publishing]] |
+| ~publish --android [-c] [-o DIR]~ | A release build of the project's program as an Android app (an APK). Default: ~publish-android/~ in the project | [[file:Projects.org::*Android][Android]] |
+| ~fmt [--rewrite] [--check] [--diff] [PATH...]~ | Lays out source as ~bjo-mode~ does: the files and directories named, or every file under ~src/~, ~tests/~ and ~benches/~ | [[file:Syntax.org][Syntax.org]] |
+| ~fmt [--rewrite] [--diff] -~ | Lays out standard input, and writes the result, or the diff, to standard output | |
+| ~task [-d] [-c] [TASK] [ARGS...]~ | Runs a task of the project's ~tasks.bjo~ with ~ARGS~. With no task, lists them. ~bjo task TASK --help~ shows a task's help | [[file:Projects.org::*Tasks][Tasks]] |
+| ~sz COMMAND [ARGS...]~ | Reads samizdat documents and writes them as HTML or Markdown, checks them, or shows their outline. ~bjo sz --help~ lists the commands | [[file:Samizdat.org][Samizdat.org]] |
+| ~repl~ | The compiler's REPL. In a project, the project's packages can be imported. Takes no arguments | [[file:Repl.org][Repl.org]] |
+| ~rebjo~ | Builds the compiler and ~bjo.exe~. Takes no arguments | [[*~rebjo~, and what is *not* kept current][~rebjo~]] |
+| ~version~, ~--version~ | The versions of ~bjo~ (from ~git describe~ of its checkout) and .NET, the system, and where ~bjo~ is installed | |
+| ~completions SHELL~ | Prints a completion script for ~SHELL~: ~bash~, ~fish~ or ~zsh~. The script says how to install it | [[file:Projects.org::*Shell completions][Shell completions]] |
+| ~help~, ~-h~, ~--help~ | The usage | |
+
+~fmt~'s flags:
+
+- ~--check~ writes nothing, names each file that is not laid out, and exits
+  with 1 if there is one.
+- ~--diff~ writes nothing, and prints the changes as a unified diff.
+- ~--rewrite~ also rewrites ~if~ and ~let~ as ~cond~ and ~def~, and
+  ~(case k ((5) ...))~ as ~(5 ...)~.
+
+*** Flags
+
+| Flag | Taken by | Effect |
+|------+----------+--------|
+| ~-d~, ~--debug~ | ~run~, ~build~, ~test~, ~task~, ~sz~ | Unoptimized, for a debugger. Always recompiles, since the dumps a debug build writes are made by compiling |
+| ~-c~, ~--compile~ | ~run~, ~build~, ~test~, ~bench~, ~publish~, ~task~, ~sz~ | Compiles even when nothing has changed |
+| ~--lib~ | ~build~ | Builds a ~.dll~. A file with no ~main~ builds one anyway |
+| ~--locked~ | the commands that fetch a project's packages | Rejects any change to ~bjo.lock~ or ~packages.lock.json~: a difference from them is an error. For a build that must be the one the locks describe |
+| ~-o DIR~, ~--output DIR~ | ~publish~ | Where it writes. An existing directory is replaced only when an earlier publish made it |
+| ~--whole-stdlib~ | ~publish~ | Copies all of the standard library, sources and documentation included, for a program that reads Bjolang's own modules at run time. Otherwise only what the program links |
+| ~--android~ | ~publish~, ~run~ | The project's Android app, not its program |
+| ~-q~, ~--quiet~ | before any command | Says nothing about building ~bjo~ itself, unless that fails |
+| ~--~ | any command | Ends the flags, for a file whose name begins with a dash |
+
+*** Exit codes
+
+- ~bjo run~ exits with the program's code: ~main~'s return value.
+- ~bjo build~ and ~bjo check~ exit with the compiler's: 0, or 1 when the
+  source has errors.
+- ~bjo test~ exits with 1 when any test file failed, and says which.
+- ~bjo fmt~ exits with 1 when a file could not be laid out, or, with
+  ~--check~, when one is not laid out.
+- A command used wrongly, or an unknown one, prints what was wrong and exits
+  with 1.
+
+*** How ~bjo~ is built
 
 ~bjo~ itself is split into modules imported by path — ~project.bjo~,
 ~resolve.bjo~, ~git.bjo~, ~lock.bjo~, ~manifest.bjo~ — and the bootstrap script
@@ -255,14 +339,6 @@ through ~build_compiler.sh~.
 
 ~rebjo~ is the one command the bootstrap script answers itself, and it has to
 be: it rebuilds ~bjo.exe~, which ~bjo.bjo~ is running from.
-
-Flags come *before* the source file — ~-d~ for a debug build, ~-c~ to compile
-whatever the timestamps say, ~--lib~ for a ~.dll~, and ~--~ to end them.
-Everything *after* the file belongs to the program, so ~bjo run prog.bjo -d~
-passes ~-d~ to ~prog~.
-
-~main~'s answer is the process's exit code, so ~bjo run~ answers with the
-program's and ~bjo check~ with the compiler's.
 
 *** The build record
 
