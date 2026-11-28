@@ -1,0 +1,128 @@
+;; What `bjo raises` reports: the conditions each definition can raise, and
+;; the .NET calls that no import declares.
+
+(export
+  missing opens refuses caught caught-other parses here link absolute
+  reads looks each-path each-named larger cleans-up keeps-some)
+
+(import (std prelude))
+
+(import/extern
+  (int-parse (: System.Int32.Parse (-> string int)
+                #:raises (System.FormatException System.OverflowException)))
+  (abs-int (: System.Math.Abs (-> int int) #:no-raise))
+  (max-int (: System.Math.Max (-> int int int)))
+  (cwd (: System.Environment.CurrentDirectory #:get
+          #:raises (System.IO.IOException))))
+
+(import/class
+  (NotThere (: System.IO.FileNotFoundException (-> string NotThere) #:no-raise))
+  (Bad (: System.ArgumentException (-> string Bad) #:no-raise))
+  (Uri (: System.Uri (-> string Uri) #:raises (System.UriFormatException))))
+
+;; A `raise` of a condition is counted, and its path is printed.
+;; EXPECT-RAISES: missing System.IO.FileNotFoundException
+;; EXPECT-RAISES: missing -> raise
+(: missing (-> string int))
+(defun (missing path)
+  (raise (cast System.Exception (NotThere. path))))
+
+;; Through a call of the module's own definition.
+;; EXPECT-RAISES: opens System.IO.FileNotFoundException
+;; EXPECT-RAISES: opens -> missing -> raise
+(: opens (-> string int))
+(defun (opens path)
+  (missing path))
+
+;; A `raise` of a defect is not.
+;; EXPECT-NO-RAISES: refuses ->
+(: refuses (-> string void))
+(defun (refuses x)
+  (raise (cast System.Exception (Bad. x))))
+
+;; A catch of the type, or of a type above it, stops it.
+;; EXPECT-NO-RAISES: caught ->
+(: caught (-> string (Result System.Exception int)))
+(defun (caught path)
+  (try (missing path) #:catch (System.IO.IOException)))
+
+;; A catch of another type does not.
+;; EXPECT-RAISES: caught-other System.IO.FileNotFoundException
+(: caught-other (-> string (Result System.Exception int)))
+(defun (caught-other path)
+  (try (missing path) #:catch (System.FormatException)))
+
+;; A declared import counts each type it names, a defect too.
+;; EXPECT-RAISES: parses System.FormatException
+;; EXPECT-RAISES: System.OverflowException
+;; EXPECT-RAISES: parses -> System.Int32.Parse
+(: parses (-> string int))
+(defun (parses s)
+  (int-parse s))
+
+;; An accessor, and a constructor.
+;; EXPECT-RAISES: here System.IO.IOException
+;; EXPECT-RAISES: here -> System.Environment.CurrentDirectory
+;; EXPECT-RAISES: link System.UriFormatException
+(: here (-> string))
+(defun (here) cwd)
+(: link (-> string Uri))
+(defun (link s) (Uri. s))
+
+;; #:no-raise adds nothing.
+;; EXPECT-NO-RAISES: absolute ->
+(: absolute (-> int int))
+(defun (absolute x) (abs-int x))
+
+;; An imported definition, by what its module published: `string->int/raise`
+;; raises FormatException; `map-ref` raises a defect.
+;; EXPECT-RAISES: reads System.FormatException
+;; EXPECT-RAISES: reads -> string->int/raise
+;; EXPECT-NO-RAISES: looks ->
+(: reads (-> string int))
+(defun (reads s) (string->int/raise s))
+(: looks (-> (Map string int) int))
+(defun (looks m) (map-ref m "k"))
+
+;; A lambda written as an argument is part of the definition, and so is a
+;; definition named as an argument.
+;; EXPECT-RAISES: each-path System.IO.FileNotFoundException
+;; EXPECT-RAISES: each-named System.FormatException
+(: each-path (-> (List string) void))
+(defun (each-path paths)
+  (list-for-each (fun (p)
+                   (when (= (missing p) 0)
+                     (println "zero")))
+                 paths))
+(: each-named (-> (List string) (List int)))
+(defun (each-named texts)
+  (list-map parses texts))
+
+;; Neither declared nor counted, but reported.
+;; EXPECT-RAISES: Calls of .NET members that no import declares:
+;; EXPECT-RAISES: larger System.Math.Max
+;; EXPECT-NO-RAISES: larger ->
+(: larger (-> int int int))
+(defun (larger a b) (max-int a b))
+;; A `raise` of the `Err` of a `try` raises again what the body raised that
+;; the `#:catch` took, not `System.Exception`.
+;; EXPECT-RAISES: cleans-up System.IO.FileNotFoundException
+;; EXPECT-RAISES: cleans-up -> missing -> raise
+;; EXPECT-NO-RAISES: cleans-up System.Exception
+(: cleans-up (-> string int))
+(defun (cleans-up path)
+  (match (try (missing path) #:catch (System.Exception))
+    ((Ok n) n)
+    ((Err e)
+     (println "cleaning up")
+     (raise e))))
+
+;; Only what the #:catch took: the rest left the `try` already.
+;; EXPECT-RAISES: keeps-some System.FormatException
+;; EXPECT-RAISES: keeps-some -> parses -> System.Int32.Parse
+;; EXPECT-RAISES: keeps-some -> missing -> raise
+(: keeps-some (-> string int))
+(defun (keeps-some s)
+  (def (Ok n) (try (+ (parses s) (missing s)) #:catch (System.FormatException))
+    :leave ((Err e) (raise e)))
+  n)

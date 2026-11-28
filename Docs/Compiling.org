@@ -213,6 +213,7 @@ bjo run Playground/test.bjo          # compile if needed, then run
 bjo run Playground/test.bjo a b c    # arguments after the file go to the program
 bjo build --lib lib/std/list.bjo     # compile to a .dll, do not run
 bjo check src/*.bjo                  # errors only; builds nothing
+bjo raises src/config.bjo            # what each function can raise, and from where
 bjo test tests/parse.bjo adds        # one test file, only the tests named "...adds..."
 bjo fmt --check                      # is every file of the project laid out?
 bjo repl                             # with completion on Tab and history
@@ -268,6 +269,7 @@ bjo [-q] COMMAND [FLAGS...] [FILE] [ARGS...]
 | ~build [-d] [-c] [--locked]~ | In a project: fetches, then compiles the program, or every module of a library | |
 | ~build [-d] [-c] [--lib] FILE~ | Compiles ~FILE~ if it needs it, and stops | |
 | ~check [FILE...]~ | Reports every error the frontend finds, and writes nothing. With no file, every module of the project. Takes no build flags | |
+| ~raises FILE...~ | As ~check~, and prints the conditions each definition can raise, with the path to where each starts, and the .NET calls that no import declares. Takes no build flags | [[file:Syntax.org::*~bjo raises~ — which functions can raise a condition][~bjo raises~]] |
 | ~test [-d] [-c] [FILE...] [NAME...] [FLAGS...]~ | Builds and runs the test files named, or every file under ~tests/~. A ~NAME~, an argument that is not a file, runs only the tests whose names contain it. ~FLAGS~, such as ~--seed~ and ~--quick~, go to each file | [[file:Testing-design.org][Testing-design.org]], ~(std test)~ |
 | ~bench [-c] [FILE...] [NAME...] [FLAGS...]~ | Builds the benchmark files named, or every file under ~benches/~, in Release, and runs them. At a terminal with nothing named, a menu asks what to run. ~FLAGS~ go to the benchmark programs: ~--all~, ~--quick~, ~--save FILE~ and the others of ~(std bench)~ | |
 | ~publish [-c] [-o DIR] [--whole-stdlib] [FILE]~ | A release build of the project's program, or of ~FILE~, copied with everything it loads into one directory that runs from anywhere. Default: ~publish/~ beside it | [[file:Projects.org::*Publishing][Publishing]] |

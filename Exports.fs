@@ -1791,6 +1791,13 @@ let metadata
         |> Set.filter (fun n -> Set.contains n exportedNames)
         |> Set.toList
 
+    // The conditions each exported name can raise, for the importer's sets.
+    let raisingDefs =
+        RaiseGraph.publishedSets env.Registry typedAst exportedNames
+        |> List.map (fun (n, types) ->
+            let types = String.concat "," types
+            $"%s{n}|%s{types}")
+
     // The exported names whose call waits for another thread, for the check of
     // an importer's initialisers.
     let waitingDefs =
@@ -1904,4 +1911,5 @@ let metadata
       // declarations this module exports.
       Frameworks = []
       UnitDecls = UnitTable.sourcesOf env.Registry.UnitTable (Naming.moduleKeyOfPath inputFilePath)
-      DefectTypes = defectTypes }
+      DefectTypes = defectTypes
+      RaisingDefs = raisingDefs }

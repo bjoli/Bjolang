@@ -47,6 +47,9 @@ type CompilerOptions =
       EmitCsBeside: bool
       /// Run the frontend over each input and stop, generating nothing.
       Check: bool
+      /// `--raises`: a check that also prints what each definition of each
+      /// input can raise (`RaiseGraph.report`).
+      Raises: bool
 
       /// The roots file `--roots` named, as it was written.
       ///
@@ -115,6 +118,7 @@ let defaultOptions =
       DumpAst = None
       EmitCsBeside = false
       Check = false
+      Raises = false
       Roots = None
       FrameworksFile = None
       Frameworks = []
@@ -163,6 +167,8 @@ let printUsage () =
     printfn "              Write the typed AST that code generation is given to <file>."
     printfn "  --check     Check for errors without generating code. Reports every error"
     printfn "              the frontend finds and writes no assembly."
+    printfn "  --raises    As --check, and print the conditions each definition of each"
+    printfn "              input can raise, with the path to where each starts."
     printfn "  --roots <file>"
     printfn "              Where the packages are. One directory per package name:"
     printfn "                (roots (root (bjorsec) \"/proj/.bjo/pkg/bjorsec@1.2.3/src\")"
@@ -390,6 +396,7 @@ let rec parseArgs (args: string list) (opts: CompilerOptions) =
     | "--lib" :: rest -> parseArgs rest { opts with IsLibrary = true }
     | "--batch" :: rest -> parseArgs rest { opts with Batch = true }
     | "--check" :: rest -> parseArgs rest { opts with Check = true }
+    | "--raises" :: rest -> parseArgs rest { opts with Check = true; Raises = true }
     | "--if-stale" :: rest -> parseArgs rest { opts with IfStale = true; IsLibrary = true }
     | "--files-from" :: path :: rest -> parseArgs rest { opts with FilesFrom = Some path }
     | "--report" :: path :: rest -> parseArgs rest { opts with Report = Some path }
@@ -517,6 +524,10 @@ let private run (argv: string array) =
     if options.Batch && (options.EmitCs.IsSome || options.DumpAst.IsSome) then
         printfn "Error: --emit-cs and --dump-ast name one file, and a batch compiles many. Use --emit-cs-beside for each input's C# beside it."
         exit 1
+
+    if options.Raises then
+        for path in inputFiles do
+            RaiseGraph.reportFor.Add(System.IO.Path.GetFullPath path) |> ignore
 
     if options.Check && options.IfStale then
         printfn "Error: --check builds nothing, so --if-stale has no .dll to judge as stale."

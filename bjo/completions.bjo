@@ -32,7 +32,7 @@
 
     _bjo() {
         local cur=${COMP_WORDS[COMP_CWORD]} prev=${COMP_WORDS[COMP_CWORD-1]}
-        local commands="init fetch dep run build check test bench publish fmt task sz repl rebjo help version completions"
+        local commands="init fetch dep run build check raises test bench publish fmt task sz repl rebjo help version completions"
         local i=1 command=
         while [[ $i -lt $COMP_CWORD ]]; do
             case ${COMP_WORDS[i]} in
@@ -69,6 +69,7 @@
             run) flags="-d --debug -c --compile --android"; files=1 ;;
             build) flags="-d --debug -c --compile --locked --lib"; files=1 ;;
             check) files=1 ;;
+            raises) files=1 ;;
             test) flags="-d --debug -c --compile"; files=1 ;;
             bench) flags="-c --compile --all --quick --save"; files=1 ;;
             publish) flags="-c --compile -o --output --android --whole-stdlib"; files=1 ;;
@@ -142,6 +143,7 @@
     complete -c bjo -n "test -z (__bjo_command)" -a run -d 'Build and run'
     complete -c bjo -n "test -z (__bjo_command)" -a build -d 'Build'
     complete -c bjo -n "test -z (__bjo_command)" -a check -d 'Report errors without building'
+    complete -c bjo -n "test -z (__bjo_command)" -a raises -d 'Report what each definition can raise'
     complete -c bjo -n "test -z (__bjo_command)" -a test -d 'Build and run tests'
     complete -c bjo -n "test -z (__bjo_command)" -a bench -d 'Build and run benchmarks'
     complete -c bjo -n "test -z (__bjo_command)" -a publish -d 'Build a program for release'
@@ -154,7 +156,7 @@
     complete -c bjo -n "test -z (__bjo_command)" -a version -d 'Show the versions of bjo and .NET'
     complete -c bjo -n "test -z (__bjo_command)" -a completions -d 'Print a shell completion script'
 
-    complete -c bjo -n "__bjo_command_is run build check test bench publish fmt" -F
+    complete -c bjo -n "__bjo_command_is run build check raises test bench publish fmt" -F
     complete -c bjo -n "__bjo_command_is run build test task" -s d -l debug -d 'Unoptimized, for a debugger'
     complete -c bjo -n "__bjo_command_is run build test bench publish task" -s c -l compile -d 'Compile even when nothing changed'
     complete -c bjo -n "__bjo_command_is init build" -l lib -d 'Make a library'

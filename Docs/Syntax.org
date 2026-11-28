@@ -1319,7 +1319,23 @@ Says that an exception type is a *defect*: a mistake in the program, which a cal
                          #:raises (System.IO.IOException System.UnauthorizedAccessException)))
   (string-length/raw  (: System.String.Length (-> System.String int) #:get #:no-raise)))
 #+END_SRC
-A .NET member's signature does not say what it throws, and these say it for the import: ~#:raises (T ...)~ names the exception types the call can raise, and ~#:no-raise~ says it raises none that a caller could want to rescue. Each type in ~#:raises~ counts as a condition at that call, even one that is a defect elsewhere: ~Int32.Parse~ raises ~OverflowException~ for text from outside the program. They go on ~import/extern~ and on an ~import/class~ constructor, one of the two at most, and are published with the import. They are a promise of the programmer, which the compiler does not check against the member, and they change nothing at run time. Like ~#:defect~, they are for the check of which functions can raise a condition, which is not built yet.
+A .NET member's signature does not say what it throws, and these say it for the import: ~#:raises (T ...)~ names the exception types the call can raise, and ~#:no-raise~ says it raises none that a caller could want to rescue. Each type in ~#:raises~ counts as a condition at that call, even one that is a defect elsewhere: ~Int32.Parse~ raises ~OverflowException~ for text from outside the program. They go on ~import/extern~ and on an ~import/class~ constructor, one of the two at most, and are published with the import. They are a promise of the programmer, which the compiler does not check against the member, and they change nothing at run time. ~bjo raises~ reads them: see the next section.
+
+*** ~bjo raises~ — which functions can raise a condition
+~bjo raises FILE...~ checks each file, as ~bjo check~ does, and prints each of its definitions that can raise a condition, with each type and the path to where it starts:
+#+BEGIN_SRC text
+parses        System.FormatException
+              parses -> System.Int32.Parse (sets.bjo:60:3)
+opens         System.IO.FileNotFoundException
+              opens -> missing -> raise (sets.bjo:27:3)
+#+END_SRC
+- *Where a condition starts:* a ~raise~ of a type that is not a defect; a call through an import with ~#:raises~, each type it names; a call of an imported function that can raise one.
+- *Where it stops:* ~(try body #:catch (T ...))~ takes each type that is one of ~T ...~ or under one, and an import's ~#:exceptions~ the types it returns as an ~Err~. A ~raise~ of the ~Err~ of such a ~try~ raises again what the ~try~ took.
+- *What is part of a function:* a lambda written as an argument, and a function named as one, count as called. A call through a value that holds a function, and a trait method called through a dictionary, are not followed, so a set can miss what they raise. A scope with several failing children raises an ~AggregateException~, which no set has: a set names the failures one at a time.
+- *Not counted:* defects, ~panic!~, and the cancellation of a scope.
+- *Not declared:* a .NET call through an import with neither ~#:raises~ nor ~#:no-raise~, or a dot call, adds nothing. They are listed after the sets, by function.
+
+Each module publishes the sets of its exports, so a function of an importer counts what it calls in another module.
 
 *** Generic types and generic methods
 Generic types are applied aliases:

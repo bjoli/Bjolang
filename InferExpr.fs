@@ -1881,7 +1881,7 @@ and private inferExternValue (env: Env) (name: string) (r: Range) : HMType * Typ
                         passed recv receiverType,
                         info.MemberName,
                         argExprs,
-                        Some(metadataOf resolved info.Exceptions)
+                        Some { metadataOf resolved info.Exceptions with Raises = info.Raises }
                     )
                 else
                     argNames,
@@ -1890,7 +1890,7 @@ and private inferExternValue (env: Env) (name: string) (r: Range) : HMType * Typ
                         resolved.DeclaringType,
                         info.MemberName,
                         argExprs,
-                        Some(metadataOf resolved info.Exceptions)
+                        Some { metadataOf resolved info.Exceptions with Raises = info.Raises }
                     )
 
             let body: TypedExpr =
@@ -2364,7 +2364,8 @@ and private inferClassConstruct (env: Env) (name: string) (args: Expr list) (r: 
     let meta =
         { ClrType = resolved.DeclaringType
           ParameterTypes = resolved.ParameterTypes
-          Exceptions = info.CtorExceptions }
+          Exceptions = info.CtorExceptions
+          Raises = info.Raises }
 
     retType,
     { Type = retType
@@ -2431,7 +2432,8 @@ and private inferGenericConstruct
     let meta =
         { ClrType = info.ClrName
           ParameterTypes = paramTypes
-          Exceptions = [] }
+          Exceptions = []
+          Raises = info.Raises }
 
     resultType,
     { Type = resultType
@@ -2735,7 +2737,8 @@ and private inferExternCall (env: Env) (name: string) (args: Expr list) (r: Rang
                     Await = info.IsAsync
                     AmbientToken = threadsToken
                     Blocking = info.IsBlocking
-                    UsesType = info.UsesType }
+                    UsesType = info.UsesType
+                    Raises = info.Raises }
 
         retType,
         { Type = retType

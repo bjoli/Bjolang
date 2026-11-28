@@ -3,6 +3,36 @@
 
 What each change guarantees, and what it leaves open.
 
+* ~bjo raises~: which functions can raise a condition
+
+- *~bjo raises FILE...~* checks each file and prints each definition that
+  can raise a condition, with each type and the path to where it starts.
+  After the sets, it lists the .NET calls that no import declares, by
+  definition. The compiler's flag is ~--raises~.
+- *The sets* (~RaiseGraph.fs~), over the call graph as the parking lint
+  makes it:
+  - a condition starts at a ~raise~ of a type that is not a defect, at a
+    call through an import with ~#:raises~ (each type it names), and at a
+    call of an imported function that can raise one;
+  - ~try~ with ~#:catch~ takes the types it names and those under them, and
+    an import's ~#:exceptions~ the types it returns;
+  - a ~raise~ of the ~Err~ of a ~try~ raises again what the ~try~ took,
+    not ~System.Exception~;
+  - a lambda written as an argument, and a function named as one, count
+    as called;
+  - not counted: defects, ~panic!~, the cancellation of a scope.
+- *Published:* ~RaisingDefs~, the set of each export. A module that
+  re-exports a name publishes the set its module published. Metadata
+  version 36.
+- *Short of the truth:* a call through a function value or a trait
+  dictionary is not followed. A scope with several failing children raises
+  an ~AggregateException~, which no set names. A ~raise~ of a value the
+  pass cannot narrow, such as the exception of an ~FsError~, is
+  ~System.Exception~.
+- Tests: ~TestFiles/raises/sets.bjo~, in a new phase of ~run_tests.py~
+  that compiles each file there with ~--raises~ and checks the report
+  against its ~EXPECT-RAISES~ and ~EXPECT-NO-RAISES~ lines.
+
 * The prelude's imports declare what they raise
 
 - *Each import of the prelude* has ~#:raises~ or ~#:no-raise~, but for

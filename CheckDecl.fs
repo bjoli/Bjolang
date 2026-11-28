@@ -1951,7 +1951,10 @@ and private checkModule (env: Env) (sigs: Sigs) (moduleName: string) (decls: Dec
                             |> Map.filter (fun name _ ->
                                 Set.contains name ownDoubles || not (Set.contains name ownDefinitions))
                         BlockingNames = Set.difference env.Registry.BlockingNames ownDefinitions
-                        WaitingNames = Set.difference env.Registry.WaitingNames ownDefinitions } }
+                        WaitingNames = Set.difference env.Registry.WaitingNames ownDefinitions
+                        RaisingNames =
+                            env.Registry.RaisingNames
+                            |> Map.filter (fun name _ -> not (Set.contains name ownDefinitions)) } }
 
     // The promises of `#:non-blocking` and `#:elsewhere param`, for the lint
     // of a call that parks (`EffectGraph`). Each is on a function that this
@@ -2783,7 +2786,8 @@ and private checkImportExtern (env: Env) (sigs: Sigs) (specs: ExternImportSpec l
                                 |> Map.filter (fun name alias -> not (alias.Kind = AliasDef && name = info.Alias))
                             DoubleDefs = Map.remove info.Alias acc.Registry.DoubleDefs
                             BlockingNames = Set.remove info.Alias acc.Registry.BlockingNames
-                            WaitingNames = Set.remove info.Alias acc.Registry.WaitingNames } })
+                            WaitingNames = Set.remove info.Alias acc.Registry.WaitingNames
+                            RaisingNames = Map.remove info.Alias acc.Registry.RaisingNames } })
             { env with Registry = newRegistry }
 
     let withPlaceholders =

@@ -987,6 +987,9 @@ type DotNetMethodMetadata =
       /// The call acts on its type arguments, as declared by `#:uses-type` on
       /// the import it came through. False for a bare `(.Method x)`.
       UsesType: bool
+      /// What the import it came through says the call can raise. `Undeclared`
+      /// for a bare `(.Method x)`. Read by `RaiseGraph`.
+      Raises: Ast.RaisesDecl
       /// The type arguments a generic method is called at, in order. Empty for
       /// an ordinary one.
       ///
@@ -1009,7 +1012,9 @@ type DotNetMethodMetadata =
 type DotNetConstructorMetadata =
     { ClrType: string
       ParameterTypes: HMType list
-      Exceptions: string list }
+      Exceptions: string list
+      /// What the class import says its constructor can raise.
+      Raises: Ast.RaisesDecl }
 
 /// One "this type implements that trait" demand: on a function's signature, on
 /// an impl's `(where ...)`, or on a dictionary parameter derived from either.
@@ -2050,6 +2055,12 @@ type TraitRegistry =
       /// initialiser that waits for a thread which uses the module is a
       /// deadlock.
       WaitingNames: Set<string>
+
+      /// The conditions each imported definition can raise, as a dependency
+      /// published them (`RaisingDefs`), by the name the origin published.
+      /// Read by `RaiseGraph`, which resolves a renamed import back through
+      /// `ImportAliases`.
+      RaisingNames: Map<string, string list>
 
       /// The type parameters that an imported generic function uses at run
       /// time, by index and name, keyed by the function's origin module and

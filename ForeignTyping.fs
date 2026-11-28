@@ -516,6 +516,7 @@ let internal genericExternMeta
       AmbientToken = (info.IsAsync || info.Cancellable) && not info.Uncancellable
       Blocking = info.IsBlocking
       UsesType = info.UsesType
+      Raises = info.Raises
       // An indexer's accessors are written `x[k]` and `x[k] = v` in C#.
       // `get_Item` and `set_Item` are the names C# gives them. A type that
       // renames its indexer with [IndexerName] is not recognized here.
@@ -617,6 +618,7 @@ let internal metadataOf (resolved: DotNetInterop.ResolvedCall) (exceptions: stri
       // could have carried a `#:blocking` claim on. An alias overrides this.
       Blocking = false
       UsesType = false
+      Raises = Ast.Undeclared
       Syntax = resolved.Syntax }
 
 /// One use of a generic extern alias: its parameter types, its return type and

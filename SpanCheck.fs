@@ -592,6 +592,7 @@ let private keepAliveMeta: DotNetMethodMetadata =
       AmbientToken = false
       Blocking = false
       UsesType = false
+      Raises = Ast.NoRaise
       TypeArguments = []
       DeclaringTypeArguments = []
       Outs = None

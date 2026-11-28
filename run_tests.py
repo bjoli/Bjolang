@@ -408,9 +408,11 @@ if not prefixes:
 ERROR_DIR = Path("TestFiles/errors")
 WARNING_DIR = Path("TestFiles/warnings")
 CODEGEN_DIR = Path("TestFiles/codegen")
+RAISES_DIR = Path("TestFiles/raises")
 all_error_files = sorted(ERROR_DIR.glob("*.bjo")) if ERROR_DIR.exists() else []
 all_warning_files = sorted(WARNING_DIR.glob("*.bjo")) if WARNING_DIR.exists() else []
 all_codegen_files = sorted(CODEGEN_DIR.glob("*.bjo")) if CODEGEN_DIR.exists() else []
+all_raises_files = sorted(RAISES_DIR.glob("*.bjo")) if RAISES_DIR.exists() else []
 
 
 def module_path(spec):
@@ -485,6 +487,7 @@ if SELECTED is not None:
                       f"{len(selected(all_codegen_files))} codegen tests.")
 error_files = selected(all_error_files)
 warning_files = selected(all_warning_files)
+raises_files = selected(all_raises_files)
 codegen_files = selected(all_codegen_files)
 
 # Hur länge ett testprogram får köra.
@@ -1228,6 +1231,41 @@ def run_warning_tests():
             failures.append(f"{bjo_file.name}: {reason}")
     return "warnings", total, failed, failures
 
+# --- Raises tests ---
+# Compiled with --raises, and the report says what the file states. Spaces
+# are compared as one, since the report pads its columns.
+
+def squash(text):
+    return re.sub(r'[ \t]+', ' ', text)
+
+def judge_raises_test(bjo_file, status, output):
+    if status != 0:
+        return f"was expected to compile, and did not:\n{output[-1500:]}"
+    report = squash(output)
+    for line in bjo_file.read_text().splitlines():
+        match = re.match(r'^\s*;;\s*EXPECT-RAISES:\s*(.*)', line)
+        if match and squash(match.group(1).strip()) not in report:
+            return f"the report does not have: {match.group(1).strip()}\n{output[-1500:]}"
+        match = re.match(r'^\s*;;\s*EXPECT-NO-RAISES:\s*(.*)', line)
+        if match and squash(match.group(1).strip()) in report:
+            return f"the report has what it should not: {match.group(1).strip()}"
+    return None
+
+def run_raises_tests():
+    def one(bjo_file):
+        res = subprocess.run(["dotnet", str(COMPILER_DLL), "--raises", str(bjo_file)],
+                             capture_output=True, text=True)
+        return bjo_file, judge_raises_test(bjo_file, res.returncode, res.stdout + res.stderr)
+
+    total, failed, failures = 0, 0, []
+    with ThreadPoolExecutor(max_workers=MAX_JOBS) as executor:
+        for bjo_file, reason in executor.map(one, raises_files):
+            total += 1
+            if reason:
+                failed += 1
+                failures.append(f"{bjo_file.name}: {reason}")
+    return "raises", total, failed, failures
+
 # --- Phase Runners ---
 def run_codegen_tests():
     """Läser den genererade C#-koden.
@@ -1900,6 +1938,8 @@ if warning_files:
     start_phase("Running warning tests (must compile, and say so)...", run_warning_tests)
 if codegen_files:
     start_phase("Checking the generated C#...", run_codegen_tests)
+if raises_files:
+    start_phase("Checking what definitions can raise...", run_raises_tests)
 
 if not PROGRAMS_ONLY:
     if list(Path("TestFiles/repl").glob("*.in")) if Path("TestFiles/repl").exists() else []:
@@ -2002,6 +2042,8 @@ error_total = error_failed = 0
 error_failures = []
 warning_total = warning_failed = 0
 warning_failures = []
+raises_total = raises_failed = 0
+raises_failures = []
 
 def print_per_file(files, failures):
     failed_names = {f.split(":", 1)[0] for f in failures}
@@ -2040,6 +2082,9 @@ for future in as_completed(phases):
     elif name == "warnings":
         warning_total, warning_failed, warning_failures = total, failed, failures
         print_per_file(warning_files, failures)
+    elif name == "raises":
+        raises_total, raises_failed, raises_failures = total, failed, failures
+        print_per_file(raises_files, failures)
     elif name == "codegen":
         codegen_total, codegen_failed, codegen_failures = total, failed, failures
         for bjo_file in codegen_files:
@@ -2138,6 +2183,8 @@ if error_total > 0:
     print(f"Error tests:        {error_total - error_failed}/{error_total} rejected as expected")
 if warning_total > 0:
     print(f"Warning tests:      {warning_total - warning_failed}/{warning_total} warned as expected")
+if raises_total > 0:
+    print(f"Raises tests:       {raises_total - raises_failed}/{raises_total} reported as expected")
 if codegen_total > 0:
     print(f"Codegen tests:      {codegen_total - codegen_failed}/{codegen_total} emitted as expected")
 if repl_total > 0:
@@ -2170,6 +2217,7 @@ def print_failures(title, failures):
 
 print_failures("Error Test Failures", error_failures)
 print_failures("Warning Test Failures", warning_failures)
+print_failures("Raises Test Failures", raises_failures)
 print_failures("REPL Session Failures", repl_failures)
 print_failures("Unit Solver Failures", units_failures)
 print_failures("Reproducibility Failures", repro_failures)
@@ -2182,7 +2230,7 @@ print_failures("(std read) Failures", read_failures)
 print_failures("Package Failures", package_failures)
 print_failures("Graph Build Failures", graph_failures)
 
-if (error_failed or codegen_failed or repl_failed or units_failed or repro_failed or stale_failed or warning_failed or check_failed or pdb_failed or signal_failed or read_failed or package_failed or graph_failed) and not compiled_failed and not run_failed:
+if (error_failed or codegen_failed or repl_failed or units_failed or repro_failed or stale_failed or warning_failed or raises_failed or check_failed or pdb_failed or signal_failed or read_failed or package_failed or graph_failed) and not compiled_failed and not run_failed:
     sys.exit(1)
     
 if compiled_failed or run_failed:

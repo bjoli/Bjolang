@@ -334,10 +334,14 @@ type private CheckedModule =
 /// What the start environment has of the compilation's imports. The rest of
 /// it is the prelude's, which is the same in each compilation.
 type private StartKey =
-    Map<string, string> * Set<string> * Set<string> * Map<string * string, (int * string) list>
+    Map<string, string> * Set<string> * Set<string> * Map<string, string list> * Map<string * string, (int * string) list>
 
 let private startKey (env: Env) : StartKey =
-    env.Registry.DoubleDefs, env.Registry.BlockingNames, env.Registry.WaitingNames, env.Registry.RunTimeTypeParams
+    env.Registry.DoubleDefs,
+    env.Registry.BlockingNames,
+    env.Registry.WaitingNames,
+    env.Registry.RaisingNames,
+    env.Registry.RunTimeTypeParams
 
 /// The modules the last compilation checked, from the first, as far as each
 /// could be kept, and the start it checked them from.

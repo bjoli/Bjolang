@@ -784,6 +784,16 @@
 ;; before it does anything, and `--batch` pays that once instead of per file.
 (: cmd-check (-> (List string) Against int) #:sync)
 (defun (cmd-check files roots)
+  (check-with "--check" files roots))
+
+;; `bjo raises`: a check that also prints, for each file, the conditions each
+;; definition can raise and the .NET calls no import declares.
+(: cmd-raises (-> (List string) Against int) #:sync)
+(defun (cmd-raises files roots)
+  (check-with "--raises" files roots))
+
+(: check-with (-> string (List string) Against int) #:sync)
+(defun (check-with flag files roots)
   (cond
     ((not (have-compiler?)) 1)
     (else
@@ -793,7 +803,7 @@
          (_ Nil)))
      (exec "dotnet"
            (list->vec #fr(cons compiler-dll
-                               "--check"
+                               flag
                                (list-append (against-flags roots) (list-append batch files))))))))
 
 ;; `bjo test`: builds each test file and runs it, with `filters` as its
@@ -1659,6 +1669,9 @@
   (println "  bjo build [-d] [-c] [--lib] <file.bjo>  Compile one file if it needs it, and stop.")
   (println "  bjo check [<file.bjo>...]               Report errors without building anything.")
   (println "                                          With no file, every module of this project.")
+  (println "  bjo raises <file.bjo>...                What each definition can raise that a")
+  (println "                                          caller could rescue, and from where, and")
+  (println "                                          the .NET calls that no import declares.")
   (println "  bjo test [-d] [-c] [files...] [names...]")
   (println "                                          Build and run test files: those named, or")
   (println "                                          every one under tests/. A name that is not")
@@ -1910,6 +1923,18 @@
        (def (Ok roots) (roots-for-file first locked?)
          :leave ((Err why) (fail why)))
        (cmd-check resolved roots)))
+
+    ("raises"
+     (with-return ret
+       (when (or debug? force? lib?)
+         (ret (fail "bjo raises: builds nothing, so it takes no build flags.")))
+       (def (Ok resolved) (resolve-all "raises" rest)
+         :leave ((Err message) (fail message)))
+       (def (Cons first _) resolved
+         :leave-with (fail "bjo raises: no source file. Try 'bjo help'."))
+       (def (Ok roots) (roots-for-file first locked?)
+         :leave ((Err why) (fail why)))
+       (cmd-raises resolved roots)))
 
     ;; The test files named, or every one under the project's tests/. An
     ;; argument that is not a file is a filter on test names.

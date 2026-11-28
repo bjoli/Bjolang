@@ -346,6 +346,7 @@ let emptyRegistry : TraitRegistry =
       WaitingNames = waitingBuiltins
       RunTimeTypeParams = Map.empty
       NonBlockingNames = Set.empty
+      RaisingNames = Map.empty
       ElsewhereParams = Map.empty
       DoubleDefs = Map.empty
       GeneratedCopies = Set.empty

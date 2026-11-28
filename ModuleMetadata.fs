@@ -132,7 +132,9 @@ open System.Text
 /// `UnitDecls`. A reader of 33 would stop before it.
 /// 35: a published `import/extern` or `import/class` clause can carry
 /// `#:raises (T ...)` or `#:no-raise`, which a reader of 34 rejects.
-let currentVersion = 35
+/// 36: `RaisingDefs`, the conditions each export can raise, after
+/// `DefectTypes`. A reader of 35 would stop before it.
+let currentVersion = 36
 
 /// An exported binding: enough to bind its name and give it a type.
 type ExportedDef = {
@@ -371,6 +373,11 @@ type Metadata = {
     /// a type matters to an importer whatever the alias: an exported function
     /// can raise a type whose alias stays in the module. See `Defects`.
     DefectTypes: string list
+
+    /// The conditions each export can raise (`RaiseGraph`), one entry per
+    /// export that can raise one: `name|T1,T2`, the types by their .NET
+    /// names. Transitive, as `BlockingDefs` is.
+    RaisingDefs: string list
 }
 
 let empty = {
@@ -400,6 +407,7 @@ let empty = {
     Frameworks = []
     UnitDecls = []
     DefectTypes = []
+    RaisingDefs = []
 }
 
 /// Nothing worth writing: an executable, or a library that exports nothing.
@@ -628,6 +636,7 @@ let serialize (m: Metadata) : string =
     putList sb putStr m.Frameworks
     putList sb putStr m.UnitDecls
     putList sb putStr m.DefectTypes
+    putList sb putStr m.RaisingDefs
     sb.ToString()
 
 /// `assemblyPath` names the dependency in the error, because the fix is to
@@ -671,6 +680,7 @@ let deserialize (assemblyPath: string) (text: string) : Metadata =
     let frameworks = getList getStr c
     let unitDecls = getList getStr c
     let defectTypes = getList getStr c
+    let raisingDefs = getList getStr c
 
     { Version = version
       Deps = deps
@@ -697,4 +707,5 @@ let deserialize (assemblyPath: string) (text: string) : Metadata =
       ConstrainedBodies = constrainedBodies
       Frameworks = frameworks
       UnitDecls = unitDecls
-      DefectTypes = defectTypes }
+      DefectTypes = defectTypes
+      RaisingDefs = raisingDefs }
