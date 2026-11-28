@@ -58,6 +58,9 @@
     link is broken with @code{links --check}, and 2 for a wrong command
     line.
     """)
+  (raises System.ArgumentException "When the path of a directory cannot be given to .NET.")
+  (raises System.IO.IOException "When listing a directory, or writing to standard error, fails.")
+  (raises System.UnauthorizedAccessException "When a directory may not be listed.")
   (see Setup default-setup)
   (example """
     (sz-main ["md" "--check" "README.sz"] (fun (s) s))

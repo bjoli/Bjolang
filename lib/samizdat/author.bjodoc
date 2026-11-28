@@ -208,6 +208,9 @@
   (summary "Every .sz file below a directory, sorted.")
   (arg dir "The directory.")
   (returns "The paths, each starting with @code{dir}.")
+  (raises System.ArgumentException "When the path of a directory cannot be given to .NET.")
+  (raises System.IO.IOException "When listing a directory fails.")
+  (raises System.UnauthorizedAccessException "When a directory may not be listed.")
   (see convert-tree)
   (reference """
     It does not go into a directory whose name starts with @code{.}, such
@@ -223,6 +226,9 @@
   (key #:out "The directory to write into, with the same relative paths as below @code{dir}. When it is empty, each output is written beside its source.")
   (key #:check "When it is @code{#t}, nothing is written.")
   (returns "For each file of @code{(sz-files dir)}: the source, the output, and the result of @code{convert-file}.")
+  (raises System.ArgumentException "When the path of a directory cannot be given to .NET.")
+  (raises System.IO.IOException "When listing a directory fails.")
+  (raises System.UnauthorizedAccessException "When a directory may not be listed.")
   (see convert-file sz-files)
   (example """
     (loop (:for (Tuple input target result) (convert-tree "docs" 'html #:out "site"))

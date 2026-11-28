@@ -215,6 +215,7 @@
   (returns "The final seed, or the first error.")
   (raises System.ArgumentException "When the separator or the quote is not allowed.")
   (raises System.IO.IOException "When the source is a csv-file that cannot be opened.")
+  (raises System.UnauthorizedAccessException "When the file may not be read.")
   (see csv-for-each-record parse-csv-records)
   (example """
     ;; The total of the price column.
@@ -237,6 +238,7 @@
   (returns "Ok at the end of the input, or the first error.")
   (raises System.ArgumentException "When the separator or the quote is not allowed.")
   (raises System.IO.IOException "When the source is a csv-file that cannot be opened.")
+  (raises System.UnauthorizedAccessException "When the file may not be read.")
   (see csv-fold-records))
 
 (:doc parse-csv-records
@@ -249,6 +251,7 @@
   (returns "The records, or the first error.")
   (raises System.ArgumentException "When the separator or the quote is not allowed.")
   (raises System.IO.IOException "When the source is a csv-file that cannot be opened.")
+  (raises System.UnauthorizedAccessException "When the file may not be read.")
   (see csv-fold-records)
   (example """
     (: sales (Result CsvError (Vec Sale)))
@@ -279,6 +282,7 @@
   (key #:quote-char "As for write-csv.")
   (key #:quote-all? "As for write-csv.")
   (key #:crlf? "As for write-csv.")
+  (raises System.IO.IOException "When writing to the port fails.")
   (see csv-records->string write-csv)
   (reference """
     The records are read once, in order, and written in pieces, as

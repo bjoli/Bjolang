@@ -32,6 +32,7 @@
   (arg cx "The state of the document.")
   (arg c "The call.")
   (returns "An @code{ItemList} block, or nothing when the body is blank.")
+  (raises System.IO.InvalidDataException "When the call has a keyword argument it does not take.")
   (see read-table)
   (example """
     @read-list{
@@ -62,6 +63,7 @@
   (arg cx "The state of the document.")
   (arg c "The call.")
   (returns "A @code{TableBlock}, or nothing when the body has no rows.")
+  (raises System.IO.InvalidDataException "When the call has a keyword argument it does not take.")
   (see read-list)
   (example """
     @read-table[#:caption "Prices"]{

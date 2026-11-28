@@ -5143,7 +5143,21 @@ and private generateApply
             append ctx $"(({typeToString target.Type})("
             calleeEmitters.Head ctx
             append ctx "))"
-        | _ -> calleeEmitters.Head ctx
+        // A callee that is not a primary expression, such as the `switch` of a
+        // `match` that returns a function, is cast to its delegate type:
+        // `x switch { ... }(a)` does not parse, and its arms may be lambdas,
+        // which give the switch no type. A name is left bare, since `(f)(a)`
+        // parses as a cast; the target may be hoisted into one, so the
+        // emitted text decides.
+        | _ ->
+            let scratch = StringBuilder()
+            calleeEmitters.Head { ctx with Builder = scratch }
+            let text = scratch.ToString()
+
+            if System.Text.RegularExpressions.Regex.IsMatch(text, @"^[@A-Za-z_][\w.]*$") then
+                append ctx text
+            else
+                append ctx $"(({typeToString target.Type})(%s{text}))"
 
         append ctx "("
         if kwArgs.IsEmpty && not (calleeDeclaresKeywords target args) then

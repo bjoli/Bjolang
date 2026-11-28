@@ -444,7 +444,8 @@
     ((UnitAtom a) (resolved-atom a))
     ((UnitAlias r) r)))
 
-;; name as base and a trailing power: "m2" is (Tuple "m" 2).
+;; name as base and a trailing power: "m2" is (Tuple "m" 2). None for digits
+;; that are not an int, such as a power too large for one.
 (: (-> string (Option (Tuple string int))))
 (defun (split-power name)
   (def cs (list-reverse (string->list name)))
@@ -453,7 +454,8 @@
     (match cs
       ((Cons c rest) #:when (char-numeric? c) (go rest (Cons c digits)))
       ((Cons c rest) #:when (not (list-empty? digits))
-       (Some (Tuple (list->string (list-reverse cs)) (string->int/raise (list->string digits)))))
+       (option-map (fun (n) (Tuple (list->string (list-reverse cs)) n))
+                   (string->int (list->string digits))))
       (_ None))))
 
 ;; The longest prefix p with name = p ++ rest, rest a unit of the table.

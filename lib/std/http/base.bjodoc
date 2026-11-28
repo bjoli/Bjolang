@@ -211,12 +211,14 @@
   (summary "Reads the whole body as text.")
   (arg r "The response.")
   (returns "The body, decoded by the charset the response declares, or UTF-8.")
-  (raises System.Net.Http.HttpRequestException "When the declared charset is not one that @code{(text encodings)} knows."))
+  (raises System.Net.Http.HttpRequestException "When the declared charset is not one that @code{(text encodings)} knows.")
+  (raises System.IO.IOException "When reading the body fails."))
 
 (:doc response-bytes
   (summary "Reads the whole body as bytes.")
   (arg r "The response.")
-  (returns "The body."))
+  (returns "The body.")
+  (raises System.IO.IOException "When reading the body fails."))
 
 (:doc response-close
   (summary "Frees what the response holds, such as its connection.")

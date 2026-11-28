@@ -68,6 +68,9 @@
   (key #:proxy "A proxy URL. @code{None} uses the system proxy.")
   (key #:connect-timeout "How long to wait for a connection. @code{None} waits as long as the system does.")
   (returns "The handler. Responses are decompressed.")
+  (raises System.UriFormatException "When the proxy address is not a URI.")
+  (raises System.IO.IOException "When reading a response body fails, in the transport it returns.")
+  (raises System.Net.Http.HttpRequestException "When reading a response body fails, in the transport it returns.")
   (see current-handler layered)
   (reference """
     A pooled connection is replaced after @code{#:connection-seconds}, so
@@ -197,7 +200,9 @@
 (:doc response-json
   (summary "Reads the body as JSON.")
   (arg r "The response.")
-  (returns "@code{(Ok json)}, or @code{(Err message)} when the body is not JSON."))
+  (returns "@code{(Ok json)}, or @code{(Err message)} when the body is not JSON.")
+  (raises System.IO.IOException "When reading the body fails.")
+  (raises System.Net.Http.HttpRequestException "When reading the body fails."))
 
 (:doc base-url
   (summary "Returns a middleware that sends relative URLs under a prefix.")

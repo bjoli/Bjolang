@@ -130,6 +130,9 @@
   (arg file "The source file of the expect-output.")
   (arg line "The line of the expect-output.")
   (arg wanted "The expected text.")
+  (raises System.ArgumentException "When the path of an expected-output file cannot be given to .NET.")
+  (raises System.IO.IOException "When an expected-output file cannot be written, while promoting.")
+  (raises System.UnauthorizedAccessException "When an expected-output file may not be written, while promoting.")
   (see expect-output)
   (reference """
     It is exported because the template of @code{expect-output} names it.

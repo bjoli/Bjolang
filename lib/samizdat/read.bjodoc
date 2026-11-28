@@ -102,8 +102,7 @@
 (:doc read-source-file
   (summary "Reads a document from a file into a Source.")
   (arg path "The path of the file. Error messages use it as the name of the document.")
-  (returns "The document, or @code{Err} with a message when the text cannot be read, as @code{read-source} returns.")
-  (raises System.IO.IOException "When the file cannot be opened, for example when it does not exist.")
+  (returns "The document, or @code{Err} with a message when the file cannot be read, for example when it does not exist, or when the text cannot be read, as @code{read-source} returns.")
   (see read-source))
 
 (:doc ats->string

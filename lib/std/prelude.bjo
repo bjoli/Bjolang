@@ -246,14 +246,17 @@
 ;; Path strings.
 
 (import/extern
-  (clr-full-path      (: System.IO.Path.GetFullPath #:raises (System.ArgumentException System.IO.PathTooLongException)))
+  ;; GetFullPath works on the text alone. It raises ArgumentException for an
+  ;; empty path or one with a NUL, which is a defect, and since .NET Core no
+  ;; PathTooLongException.
+  (clr-full-path      (: System.IO.Path.GetFullPath #:no-raise))
   (clr-path-combine   (: System.IO.Path.Combine #:no-raise))
   (clr-file-name      (: System.IO.Path.GetFileName #:no-raise))
   (clr-file-extension (: System.IO.Path.GetExtension #:no-raise)))
 
 (: (-> %p string) (where (AsPath %p)))
 (defun (path-absolute path)
-  (clr-full-path (raise-err (os-path (as-path path)))))
+  (clr-full-path (os-name (as-path path))))
 
 ;; Path combine.
 (: (-> #:rest string string))
@@ -391,7 +394,7 @@
 
 (: (-> %p void) (where (AsPath %p)))
 (defun (set-current-directory! path)
-  (clr-set-cwd (raise-err (os-path (as-path path)))))
+  (clr-set-cwd (os-name (as-path path))))
 
 ;; ---------------------------------------------------------------------------
 ;; Ports
@@ -681,6 +684,19 @@
         (ArgumentException.
          #"the path ${(path->string/lossy p)} cannot be given to .NET: ${(decode-error-message e)}")))))))
 
+;; The .NET name of `p`, or the `ArgumentException` of `os-path` raised, for a
+;; function that raises rather than returns an `Err`.
+(: (-> Path string))
+(defun (os-name p)
+  (match (path->string p)
+    ((Ok s) s)
+    ((Err e)
+     (raise
+      (cast
+       Exception
+       (ArgumentException.
+        #"the path ${(path->string/lossy p)} cannot be given to .NET: ${(decode-error-message e)}"))))))
+
 ;; `(f name)` with the .NET name of `p`, or the error of `os-path`. An
 ;; exception in the `Err` of `f` is made an `FsError` for `p`.
 (: (-> Path (-> string (Result Exception %a)) (Result FsError %a)))
@@ -785,7 +801,7 @@
 ;; because `None` would say that nothing is there.
 (: (-> Path (Option FsInfo)))
 (defun (fs-info/raw path)
-  (os-info (raise-err (os-path path))))
+  (os-info (os-name path)))
 
 ;; The entries of a directory, in the order the OS gives them, with the
 ;; kinds the listing reports. On Linux, the path and the names are bytes,
@@ -1030,9 +1046,17 @@
 ;;     (replacing any symlink rather than writing through it).
 ;;   * `Append` copies only the source's initial byte length, preventing an
 ;;     infinite loop when appending a file to itself.
+;; - What `copy-file` does not return as an `Err` itself, such as a failure to
+;;   read the current directory or the length of `from`, is an `Err` for
+;;   `from`: this raises no I/O failure.
 (: (-> %p %q (#:mode WriteMode) (Result FsError Unit)) (where (AsPath %p) (AsPath %q)))
 (defun (file-copy from to #:mode CreateNew)
-  (copy-file (as-path from) (as-path to) mode))
+  (match (fs-result (as-path from)
+                    (try
+                      (copy-file (as-path from) (as-path to) mode)
+                      #:catch (System.IO.IOException System.UnauthorizedAccessException)))
+    ((Ok r) r)
+    ((Err e) (Err e))))
 
 ;; `p` from the root, without `.` and `..`, as `Path.GetFullPath` gives it.
 (: (-> Path Path))

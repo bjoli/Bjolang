@@ -109,15 +109,18 @@
        ((Some n) (> n max))
        (None #f)))))
 
-;; Reads the rest of `port`. Returns `TooLarge` as soon as more than `max`
-;; bytes have arrived.
+;; Reads the rest of `port`.
+;;
+;; - Returns `TooLarge` as soon as more than `max` bytes have arrived.
+;; - Returns `Http (Connection ...)` when reading the body fails.
 (: (-> InputPort long (Result EasyError ByteString)))
 (defun (read-capped port max)
   (def builder (bytestringbuilder-empty))
   (let more ((count 0L))
-    (match (read-some port)
-      (None (Ok (bytestringbuilder->bytestring builder)))
-      ((Some chunk)
+    (match (try (read-some port) #:catch (System.IO.IOException))
+      ((Err e) (Err (Http (Connection (.-Message e)))))
+      ((Ok None) (Ok (bytestringbuilder->bytestring builder)))
+      ((Ok (Some chunk))
        (let ((total (+ count (cast long (array-length chunk)))))
          (if (> total max)
              (Err (TooLarge max))
@@ -126,6 +129,7 @@
                (more total))))))))
 
 ;; Returns the first `snippet-bytes` of the body as text, for a `Status` error.
+;; When reading the body fails, returns what was read before it.
 (: (-> Response string))
 (defun (snippet-of r)
   (def port (response-bytes-port r))
@@ -133,9 +137,10 @@
   (let more ((count 0))
     (if (>= count snippet-bytes)
         unit
-        (match (read-some port)
-          (None unit)
-          ((Some chunk)
+        (match (try (read-some port) #:catch (System.IO.IOException))
+          ((Err _) unit)
+          ((Ok None) unit)
+          ((Ok (Some chunk))
            (bytestringbuilder-add-bytes! builder chunk)
            (more (+ count (array-length chunk)))))))
   (def bytes (bytestringbuilder->bytestring builder))

@@ -44,6 +44,7 @@
   (arg cx "The state of the document.")
   (arg c "The call.")
   (returns "The blocks of the Markdown, as pieces.")
+  (raises System.IO.InvalidDataException "When the call has a keyword argument it does not take, or a command in the text fails.")
   (see include-markdown markdown->pieces)
   (example """
     @markdown|{
@@ -71,6 +72,7 @@
   (arg cx "The state of the document.")
   (arg c "The call.")
   (returns "The blocks of the Markdown, as pieces.")
+  (raises System.IO.InvalidDataException "When the call has a keyword argument it does not take, or a command in the text fails.")
   (see markdown markdown->pieces)
   (example """
     @include-markdown["notes/post.md"]
@@ -92,6 +94,7 @@
   (arg c "The command that calls it. A rejection names this command.")
   (arg text "The Markdown.")
   (returns "The blocks of the Markdown, as pieces. The footnotes are added to the notes of the document.")
+  (raises System.IO.InvalidDataException "When the call has a keyword argument it does not take, or a command in the text fails.")
   (see markdown include-markdown)
   (example """
     ;; @readme: the README.md of the project, as part of the document.

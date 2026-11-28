@@ -61,6 +61,9 @@
   (arg cx "The state of the document.")
   (arg c "The call.")
   (returns "The blocks of the page.")
+  (raises System.IO.InvalidDataException "When the call has a keyword argument it does not take.")
+  (raises System.IO.IOException "When the current directory, where the module is looked for, cannot be read.")
+  (raises System.UnauthorizedAccessException "When the current directory may not be read.")
   (see defmodule defdocs docref)
   (example """
     @generate-docs[#:module "std datetime"]
@@ -94,6 +97,9 @@
   (arg cx "The state of the document.")
   (arg c "The call.")
   (returns "A @code{Div} of class @code{doc-module}: the doc of the module, then the body.")
+  (raises System.IO.InvalidDataException "When the call has a keyword argument it does not take.")
+  (raises System.IO.IOException "When the current directory, where the module is looked for, cannot be read.")
+  (raises System.UnauthorizedAccessException "When the current directory may not be read.")
   (see defdoc defdocs docref generate-docs)
   (example """
     @defmodule[(std random)]{
@@ -116,6 +122,9 @@
   (arg cx "The state of the document.")
   (arg c "The call.")
   (returns "A @code{Div} of class @code{doc-entry}.")
+  (raises System.IO.InvalidDataException "When the call has a keyword argument it does not take.")
+  (raises System.IO.IOException "When the current directory, where the module is looked for, cannot be read.")
+  (raises System.UnauthorizedAccessException "When the current directory may not be read.")
   (see defdocs defmodule docref)
   (example """
     @defdoc[random-int]{
@@ -152,6 +161,9 @@
   (arg cx "The state of the document.")
   (arg c "The call.")
   (returns "One @code{Div} of class @code{doc-entry} for each definition. The doc of the module is not included.")
+  (raises System.IO.InvalidDataException "When the call has a keyword argument it does not take.")
+  (raises System.IO.IOException "When the current directory, where the module is looked for, cannot be read.")
+  (raises System.UnauthorizedAccessException "When the current directory may not be read.")
   (see defdoc defmodule)
   (example """
     @defmodule[(std random)]
@@ -169,6 +181,9 @@
   (arg cx "The state of the document.")
   (arg c "The call.")
   (returns "A link to the entry. Its text is the body, or the name as code when there is no body.")
+  (raises System.IO.InvalidDataException "When the call has a keyword argument it does not take.")
+  (raises System.IO.IOException "When the current directory, where the module is looked for, cannot be read.")
+  (raises System.UnauthorizedAccessException "When the current directory may not be read.")
   (see defdoc defdocs generate-docs)
   (example """
     See @docref[random-int].

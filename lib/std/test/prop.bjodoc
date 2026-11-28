@@ -308,6 +308,9 @@
   (arg names "The names of the bindings, in order, for the report.")
   (arg prop "A function from the choices of a run to the texts of the values and the body of the run.")
   (raises InvalidOperationException "When no test is running.")
+  (raises System.ArgumentException "When the path of the stored cases cannot be given to .NET.")
+  (raises System.IO.IOException "When the stored cases cannot be read or written.")
+  (raises System.UnauthorizedAccessException "When the stored cases may not be read or written.")
   (see for-all)
   (reference """
     It is exported because the template of @code{for-all} names it. Write

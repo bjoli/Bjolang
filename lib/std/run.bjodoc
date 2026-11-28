@@ -260,6 +260,7 @@
   (summary "Starts a form; both ends are yours.")
   (arg form "What to run.")
   (returns "The running form, or @code{Err} if the form is malformed, a program cannot be started or a file cannot be opened.")
+  (raises System.IO.IOException "When copying a child's standard error into a shared destination fails.")
   (see proc-input proc-output wait kill with-run)
   (reference """
     Every other entry point is built on this one. Nothing is waited for:
@@ -272,6 +273,7 @@
   (summary "Runs a form and returns its standard output.")
   (arg form "What to run.")
   (returns "Everything it wrote, once it has exited, or the @code{RunError}. An exit code other than 0 is @code{Exited}.")
+  (raises System.IO.IOException "When copying a child's standard error into a shared destination fails.")
   (see run/output run/strings run/status RunError)
   (reference """
     Its input is closed at once. After an @code{into-file} there is no output
@@ -282,18 +284,21 @@
   (summary "Runs a form and returns its standard output as a vector of lines.")
   (arg form "What to run.")
   (returns "Its lines, once it has exited, or the @code{RunError}. An exit code other than 0 is @code{Exited}.")
+  (raises System.IO.IOException "When copying a child's standard error into a shared destination fails.")
   (see run/string RunError))
 
 (:doc run/status
   (summary "Runs a form, discards its output, and returns its exit code.")
   (arg form "What to run.")
   (returns "The last command's exit code, or 0 if it has none. A code other than 0 is not an error.")
+  (raises System.IO.IOException "When copying a child's standard error into a shared destination fails.")
   (see run/output wait))
 
 (:doc run/output
   (summary "Runs a form and returns both its exit code and output.")
   (arg form "What to run.")
   (returns "The last command's exit code and everything the form wrote. A code other than 0 is not an error.")
+  (raises System.IO.IOException "When copying a child's standard error into a shared destination fails.")
   (see run/string run/status)
   (reference """
     For a command where non-zero exit is an expected outcome:
@@ -368,6 +373,7 @@
   (summary "Runs a form as an event, yielding its standard output.")
   (arg form "What to run.")
   (returns "An event evaluating to what @code{run/string} returns, an @code{Exited} error included.")
+  (raises System.IO.IOException "When copying a child's standard error into a shared destination fails.")
   (see exited run/string)
   (reference """
     It owns the form: nothing starts until the branch is reached, the input is
@@ -382,6 +388,10 @@
   (raises System.IO.FileNotFoundException "In the loop, when a program of the form is not found.")
   (raises Bjolang.Runtime.CommandFailed "In the loop, when a command exits with a code other than 0 at the end of the output.")
   (raises System.InvalidOperationException "In the loop, when the form cannot run as written.")
+  (raises System.ArgumentException "When a path given to the form cannot be given to .NET.")
+  (raises System.ComponentModel.Win32Exception "When a program cannot be started.")
+  (raises System.IO.IOException "When a redirection cannot open its file, or copying fails.")
+  (raises System.UnauthorizedAccessException "When a redirection may not open its file.")
   (see run/channel Stream)
   (example """
     (loop (:for line (run/stream '(git log "--oneline") read-line))
@@ -414,6 +424,7 @@
   (arg form "What to run.")
   (arg read "Turns the output into items.")
   (returns "The channel and the running form; @code{Err} if it cannot start, or its output goes to a file.")
+  (raises System.IO.IOException "When copying a child's standard error into a shared destination fails.")
   (see by-lines exited Reader in-chan run/stream)
   (example """
     (match (run/channel '(cat "log.txt") by-lines)
@@ -431,6 +442,7 @@
   (arg out "The output to read.")
   (arg items "Where to send the lines.")
   (returns "@code{unit}, once every line has been sent.")
+  (raises System.IO.IOException "When reading the output fails.")
   (see run/channel)
   (reference """
     Line ends, @code{\r\n} included, and a missing last newline are handled

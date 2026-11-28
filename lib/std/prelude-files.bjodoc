@@ -204,6 +204,9 @@
   (arg reader "Reads one item from the port. Called while the port is not at its end.")
   (arg path "The file to read.")
   (returns "A sequence of the items, which may be walked more than once.")
+  (raises System.IO.IOException "In the walk, when the file cannot be opened or read.")
+  (raises System.UnauthorizedAccessException "In the walk, when the file may not be read.")
+  (raises System.ArgumentException "In the walk, when the path is not UTF-8.")
   (see file-read-lines/seq file-read-lines)
   (reference """
     The file is opened when the sequence is walked, not when it is made, so
@@ -233,6 +236,9 @@
   (arg path "The file to read.")
   (key #:mode "What ends a line, as for read-line: Any by default.")
   (returns "A sequence of the lines, without their line ends.")
+  (raises System.IO.IOException "In the walk, when the file cannot be opened or read.")
+  (raises System.UnauthorizedAccessException "In the walk, when the file may not be read.")
+  (raises System.ArgumentException "In the walk, when the path is not UTF-8.")
   (see file-read/seq file-read-lines LineMode)
   (reference """
     @code{file-read/seq} with @code{read-line}: opened at each walk, closed
@@ -247,6 +253,7 @@
   (summary "A path made absolute, against the current directory.")
   (arg path "The path, relative or absolute.")
   (returns "The full path, as a string. A path that is not UTF-8 raises an ArgumentException.")
+  (raises System.ArgumentException "When the path is empty, is not UTF-8, or has a NUL.")
   (see current-directory path-combine)
   (reference """
     .NET's @code{Path.GetFullPath}. Like the other path functions it works on
@@ -381,6 +388,9 @@
   (arg dir "The directory to walk.")
   (key #:into? "Asked about each directory below dir before the walk enters it. By default every one is entered.")
   (returns "A sequence of whole paths to files; directories themselves are not in it.")
+  (raises System.IO.IOException "In the walk, when a directory cannot be listed.")
+  (raises System.UnauthorizedAccessException "In the walk, when a directory may not be listed.")
+  (raises System.ArgumentException "In the walk, when the path of a directory is not UTF-8.")
   (see directory-files directory-delete-tree Path)
   (example """
     (filter #(path-has-extension? & "bjo")
@@ -558,6 +568,9 @@
   (summary "What the real file system says a path names, bypassing any FS handler.")
   (arg path "The path to ask about.")
   (returns "None when the path names nothing, or is no path at all.")
+  (raises System.ArgumentException "When the path is not UTF-8, since None would say that nothing is there.")
+  (raises System.IO.PathTooLongException "When the path is longer than the OS allows.")
+  (raises System.IO.IOException "When the file system cannot be asked about the path.")
   (see fs-info FsInfo)
   (reference """
     The default handler of @code{fs-info}, and what a handler that wants to
@@ -740,6 +753,8 @@
 (:doc current-directory
   (summary "The process's current directory, which relative paths are resolved against.")
   (returns "Its full path.")
+  (raises System.IO.IOException "When the current directory has been deleted, or cannot be read.")
+  (raises System.UnauthorizedAccessException "When the process may not read the current directory.")
   (see set-current-directory! path-absolute)
   (reference """
     A function rather than a value, because it is process-wide mutable state.
@@ -748,6 +763,9 @@
 (:doc set-current-directory!
   (summary "Changes the process's current directory.")
   (arg path "The new current directory.")
+  (raises System.ArgumentException "When the path is empty or not UTF-8.")
+  (raises System.IO.IOException "When the path is not a directory, or cannot be entered.")
+  (raises System.UnauthorizedAccessException "When the process may not enter the directory.")
   (see current-directory)
   (reference """
     Process-wide: every thread and fiber resolves relative paths against it

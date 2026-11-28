@@ -204,6 +204,7 @@
   (returns "What proc answers.")
   (raises ArgumentException "When #:max-depth is less than 1 or #:max-characters is negative.")
   (raises System.IO.IOException "When the source is an xml-file that cannot be opened.")
+  (raises System.UnauthorizedAccessException "When the file may not be read.")
   (see xml-next! xml-skip-element! xml-fold)
   (example """
     (call-with-xml-signals source
@@ -226,6 +227,7 @@
   (summary "The next signal of a document.")
   (arg s "The signals.")
   (returns "Some signal, None at the end of the document, or the error. After an error, the same error again.")
+  (raises System.IO.IOException "When reading the source fails.")
   (see XmlSignal xml-skip-element!))
 
 (:doc xml-skip-element!
@@ -233,6 +235,7 @@
   (arg s "The signals, right after an XmlStart.")
   (returns "Ok when the rest of the element, its XmlEnd included, has been skipped, or the error met on the way.")
   (raises InvalidOperationException "When the last signal read was not an XmlStart.")
+  (raises System.IO.IOException "When reading the source fails.")
   (see xml-next!)
   (reference """
     The skipped part is not checked against @code{#:max-depth}, though
@@ -260,6 +263,7 @@
   (returns "The final seed, or the error.")
   (raises ArgumentException "When #:max-depth is less than 1 or #:max-characters is negative.")
   (raises System.IO.IOException "When the source is an xml-file that cannot be opened.")
+  (raises System.UnauthorizedAccessException "When the file may not be read.")
   (see xml-tree-fold call-with-xml-signals)
   (example """
     (xml-fold source 0 #:new-level (fun (name attrs pos n) (+ n 1)))     ; the number of elements
@@ -294,6 +298,7 @@
   (returns "The root element's tree, or the error. What is outside the root is not folded.")
   (raises ArgumentException "When #:max-depth is less than 1 or #:max-characters is negative.")
   (raises System.IO.IOException "When the source is an xml-file that cannot be opened.")
+  (raises System.UnauthorizedAccessException "When the file may not be read.")
   (see xml-fold parse-xml)
   (example """
     (xml-tree-fold source
@@ -317,6 +322,7 @@
   (returns "The Document, or the error.")
   (raises ArgumentException "When #:max-depth is less than 1 or #:max-characters is negative.")
   (raises System.IO.IOException "When the source is an xml-file that cannot be opened.")
+  (raises System.UnauthorizedAccessException "When the file may not be read.")
   (see xml-for-each xml-tree-fold)
   (example """
     (match (parse-xml "<feed><entry id='1'>hello</entry></feed>")
@@ -342,6 +348,7 @@
   (returns "Ok when the document has been read, or the error.")
   (raises ArgumentException "When #:max-depth is less than 1 or #:max-characters is negative.")
   (raises System.IO.IOException "When the source is an xml-file that cannot be opened.")
+  (raises System.UnauthorizedAccessException "When the file may not be read.")
   (see parse-xml)
   (example """
     (xml-for-each (xml-file "feed.xml") (xml-name "entry" #:ns atom)

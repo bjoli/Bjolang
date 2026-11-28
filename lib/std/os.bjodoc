@@ -327,6 +327,7 @@
 (:doc home-directory
   (summary "The user's home directory.")
   (returns "Its path: HOME on Unix, the user's profile on Windows.")
+  (raises System.IO.DirectoryNotFoundException "When the system has no such folder.")
   (see config-directory data-directory cache-directory)
   (reference """
     Raises @code{System.IO.DirectoryNotFoundException} when the system has
@@ -337,6 +338,7 @@
 (:doc config-directory
   (summary "The folder for a program's configuration, which is the user's own.")
   (returns "Its path. Put a program's files in a folder of its own in it.")
+  (raises System.IO.DirectoryNotFoundException "When the system has no such folder.")
   (see data-directory cache-directory home-directory)
   (reference """
     @code{XDG_CONFIG_HOME} on Linux when it is set to an absolute path,
@@ -348,6 +350,7 @@
 (:doc data-directory
   (summary "The folder for the data a program keeps for the user on this machine.")
   (returns "Its path. Put a program's files in a folder of its own in it.")
+  (raises System.IO.DirectoryNotFoundException "When the system has no such folder.")
   (see config-directory cache-directory)
   (reference """
     @code{XDG_DATA_HOME} on Linux when it is set to an absolute path, else
@@ -359,6 +362,7 @@
 (:doc cache-directory
   (summary "The folder for files a program can make again, which may be deleted.")
   (returns "Its path. Put a program's files in a folder of its own in it.")
+  (raises System.IO.DirectoryNotFoundException "When the system has no such folder.")
   (see data-directory temp-directory)
   (reference """
     @code{XDG_CACHE_HOME} on Linux and the other Unix systems when it is set
@@ -371,11 +375,13 @@
 (:doc documents-directory
   (summary "The user's folder for documents.")
   (returns "Its path: on Linux the XDG documents folder, as ~/Documents.")
+  (raises System.IO.DirectoryNotFoundException "When the system has no such folder.")
   (see desktop-directory home-directory))
 
 (:doc desktop-directory
   (summary "The user's desktop folder.")
   (returns "Its path: on Linux the XDG desktop folder, as ~/Desktop.")
+  (raises System.IO.DirectoryNotFoundException "When the system has no such folder.")
   (see documents-directory home-directory))
 
 (:doc temp-directory
@@ -392,6 +398,8 @@
   (summary "A new, empty directory in the temp folder.")
   (key prefix "The start of its name. Empty unless given.")
   (returns "Its path. Its name is prefix and characters of its own.")
+  (raises System.IO.IOException "When the directory cannot be made.")
+  (raises System.UnauthorizedAccessException "When the directory may not be made in the temporary directory.")
   (see temp-directory directory-delete-tree)
   (example """
     (def work (make-temp-directory #:prefix "my-app-"))   ; "/tmp/my-app-x3kQ9z"

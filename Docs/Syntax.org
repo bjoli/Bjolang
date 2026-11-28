@@ -1333,7 +1333,7 @@ opens         System.IO.FileNotFoundException
 - *What is raised again:* a ~raise~ of an exception the function was given, as a parameter, in an ~Err~, or from a thread or a fiber, adds nothing: it is counted where it was made, or in the lambda that made it. To count what such an ~Err~ holds, match it with ~(:is T e)~ and raise ~e~.
 - *Where it stops:* ~(try body #:catch (T ...))~ takes each type that is one of ~T ...~ or under one, and an import's ~#:exceptions~ the types it returns as an ~Err~. A ~raise~ of the ~Err~ of such a ~try~ raises again what the ~try~ took.
 - *What is part of a function:* a lambda written as an argument, and a function named as one, count as called. A call through a value that holds a function, and a trait method called through a dictionary, are not followed, so a set can miss what they raise. A scope with several failing children raises an ~AggregateException~, which no set has: a set names the failures one at a time.
-- *Not counted:* defects, ~panic!~, and the cancellation of a scope.
+- *Not counted:* defects, ~panic!~, the cancellation of a scope, and the ~Discarded~ a generator raises when its consumer stops early.
 - *Not declared:* a .NET call through an import with neither ~#:raises~ nor ~#:no-raise~, or a dot call, adds nothing. They are listed after the sets, by function.
 
 Each module publishes the sets of its exports, so a function of an importer counts what it calls in another module.

@@ -72,6 +72,7 @@
   (arg argv "The program, then its arguments, one word each.")
   (key #:directory "The working directory of the program. The default is the working directory of @code{bjo task}.")
   (returns "The exit code, or @code{Err} when the program cannot be started.")
+  (raises System.IO.IOException "When writing what is buffered for standard output fails.")
   (see task-run! once)
   (example """
     (match (task-run ["git" "diff" "--quiet"])
@@ -91,6 +92,7 @@
   (summary "Runs a program on the terminal, and ends the task when it fails.")
   (arg argv "The program, then its arguments, one word each.")
   (key #:directory "The working directory of the program, as for @code{task-run}.")
+  (raises System.IO.IOException "When writing what is buffered for standard output fails.")
   (see task-run)
   (example """
     (task-run! ["./build_std.sh"])

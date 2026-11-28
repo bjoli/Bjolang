@@ -130,6 +130,7 @@
   (arg port "The port. Everything left in it is read: one value, and only space after it.")
   (key #:objects "'map, the default, to read objects as JsonObj; 'fields to read them as JsonFields.")
   (returns "The value, or why the text is not JSON, with its line and column.")
+  (raises System.IO.IOException "When reading the port fails.")
   (see parse-json)
   (reference """
     A byte order mark before the value is skipped and does not count as a
@@ -164,6 +165,7 @@
   (arg j "The value.")
   (key #:indent "As for @code{json->string}.")
   (key #:ascii "As for @code{json->string}.")
+  (raises System.IO.IOException "When writing to the port fails.")
   (see json->string read-json)
   (reference """
     The text goes to the port in parts of about 32 KB as it is made, so a

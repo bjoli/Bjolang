@@ -72,6 +72,9 @@
   (summary "A port that reads gzip data from a port and returns it decompressed.")
   (arg p "The port with the gzip data.")
   (returns "A new input port, owned by the ambient scope. Closing it leaves p open.")
+  (raises System.IO.EndOfStreamException "When the data read through the port ends before the stream does.")
+  (raises System.IO.IOException "When reading p fails, through the port.")
+  (raises System.IO.InvalidDataException "When the data read through the port is not gzip, or does not match its check.")
   (see gzip-output-port zlib-input-port brotli-input-port)
   (example """
     (with-open ((file (raise-err (open-input-file "access.log.gz"))))
@@ -107,6 +110,9 @@
   (summary "A port that reads zlib data from a port and returns it decompressed.")
   (arg p "The port with the zlib data.")
   (returns "A new input port, owned by the ambient scope. Closing it leaves p open.")
+  (raises System.IO.EndOfStreamException "When the data read through the port ends before the stream does.")
+  (raises System.IO.IOException "When reading p fails, through the port.")
+  (raises System.IO.InvalidDataException "When the data read through the port is not zlib, or does not match its check.")
   (see zlib-output-port gzip-input-port deflate-input-port))
 
 (:doc zlib-output-port
@@ -120,6 +126,9 @@
   (summary "A port that reads raw deflate data from a port and returns it decompressed.")
   (arg p "The port with the deflate data.")
   (returns "A new input port, owned by the ambient scope. Closing it leaves p open.")
+  (raises System.IO.EndOfStreamException "When the data read through the port ends before the stream does.")
+  (raises System.IO.IOException "When reading p fails, through the port.")
+  (raises System.IO.InvalidDataException "When the data read through the port is not deflate.")
   (see deflate-output-port zlib-input-port)
   (reference """
     Raw deflate has no header and no checksum: a damaged stream may read as

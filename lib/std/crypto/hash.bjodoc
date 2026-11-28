@@ -108,6 +108,8 @@
   (arg path "The path of the file.")
   (key #:algorithm "The algorithm. The default is Sha256.")
   (returns "A new array of @code{(digest-length algorithm)} bytes.")
+  (raises System.IO.IOException "When the file cannot be opened or read.")
+  (raises System.UnauthorizedAccessException "When the file may not be read.")
   (reference """
     In a bjoroutine, the read suspends the fiber. Elsewhere, it blocks the
     thread. A file that is not there raises
@@ -236,6 +238,7 @@
   (arg password "The password to check.")
   (arg stored "A string from @code{password-hash}.")
   (returns "True or false. The hashes are compared in constant time.")
+  (raises System.FormatException "When the stored hash is not a PHC string this module reads.")
   (see password-hash password-needs-rehash?)
   (reference """
     A @code{stored} string that is not a PHC string from
@@ -252,6 +255,7 @@
   (key #:algorithm "The algorithm that hashes must use now. The default is Sha256.")
   (key #:iterations "The iteration count that hashes must have now. The default is @code{default-password-iterations}.")
   (returns "True when you must replace @code{stored} with a new hash. A @code{stored} string that is not a PHC string raises @code{FormatException}.")
+  (raises System.FormatException "When the stored hash is not a PHC string this module reads.")
   (example """
     (when (password-verify password stored)
       (when (password-needs-rehash? stored)

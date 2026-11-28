@@ -201,6 +201,7 @@
   (summary "Reads exactly one value from a port, and then the end.")
   (arg port "The port to read from, to its end.")
   (returns "@code{(Ok value)}, or @code{(Err message)} naming the line and column. Text after the value is refused.")
+  (raises System.IO.IOException "When reading the port fails.")
   (see parse-bjodat read-bjodat-all))
 
 (:doc parse-bjodat
@@ -217,6 +218,7 @@
   (summary "Reads every value from a port, in order.")
   (arg port "The port to read from, to its end.")
   (returns "@code{(Ok values)}, or the first refusal. An empty document is the empty list.")
+  (raises System.IO.IOException "When reading the port fails.")
   (see parse-bjodat-all read-bjodat)
   (reference """
     A file is a stream of values, which is what makes a log or a lockfile
@@ -298,7 +300,7 @@
 
 (:doc Reader
   (summary "A reader over a port or a string, as a generated one-pass decoder drives it. Not an API for people.")
-  (field port "The port the rest of the document comes from; None once it has ended, and for a string.")
+  (field refill "Reads the rest of the document, given how many bytes to ask for: None once it has ended, and for a string.")
   (field ask "How many bytes the next read from the port asks for: 16 KB at first, then twice as much each time, up to 256 KB.")
   (field bytes "The chunk of the document's bytes being read.")
   (field next "The byte being looked at.")
@@ -464,6 +466,7 @@
   (arg port "The port to read from, to its end.")
   (arg decode "A generated @code{bjodat-read-<Name>}.")
   (returns "What the decoder answered; text after the record is refused.")
+  (raises System.IO.IOException "When reading the port fails.")
   (see parse-one-pass read-one-pass-all)
   (reference """
     The decoder is typed @code{-?->}, so that a bjoroutine calling this gets
@@ -488,6 +491,7 @@
   (arg port "The port to read from.")
   (arg decode "A generated @code{bjodat-read-<Name>}, passed by name.")
   (returns "The records in order, or the first refusal. The document has to be a vec.")
+  (raises System.IO.IOException "When reading the port fails.")
   (see parse-one-pass-all read-one-pass)
   (reference """
     A @code{List} rather than a @code{Vec}: it is built by consing and

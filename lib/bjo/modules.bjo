@@ -129,6 +129,9 @@
 (:doc lib-directory
   (summary "The installed lib directory, or None when there is none to find.")
   (returns "The first candidate with a std directory in it, as the compiler picks it.")
+  (raises System.IO.IOException
+          "When the current directory, the last place it looks, cannot be read.")
+  (raises System.UnauthorizedAccessException "When the current directory may not be read.")
   (see standard-roots)
   (reference """
     The candidates are the compiler's, with one before them: the lib this
@@ -146,6 +149,9 @@
 (:doc standard-roots
   (summary "The standard library's packages: one per directory of lib.")
   (returns "The packages, or none when there is no lib to find.")
+  (raises System.IO.IOException
+          "When the current directory, the last place it looks, cannot be read.")
+  (raises System.UnauthorizedAccessException "When the current directory may not be read.")
   (see lib-directory))
 (: (-> (List PackageRoot)))
 (defun (standard-roots)

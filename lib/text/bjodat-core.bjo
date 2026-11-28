@@ -55,9 +55,12 @@
 ;; Every export is documented there; the module doc is too.
 (:doc #:file "bjodat-core.bjodoc")
 
+;; Each is given text the reader has checked, so a FormatException would be a
+;; mistake of the reader, a defect, and none is declared. A long that does not
+;; fit overflows, and is read again as a double.
 (import/extern
-  (clr-to-long   (: Bjolang.Runtime.BjoNum.ParseLong #:raises (System.FormatException System.OverflowException)))
-  (clr-to-double (: Bjolang.Runtime.BjoNum.ParseDouble #:raises (System.FormatException))))
+  (clr-to-long   (: Bjolang.Runtime.BjoNum.ParseLong #:raises (System.OverflowException)))
+  (clr-to-double (: Bjolang.Runtime.BjoNum.ParseDouble #:no-raise)))
 
 (import/extern
   (clr-nan?               (: System.Double.IsNaN              (-> double bool) #:no-raise))
@@ -66,7 +69,8 @@
 
 ;; Hex and binary, which have no reader of their own.
 (import/extern
-  (clr-to-ulong (: System.UInt64.Parse (-> string ulong) #:raises (System.FormatException System.OverflowException)))
+  ;; Given checked digits, as `clr-to-long` is.
+  (clr-to-ulong (: System.UInt64.Parse (-> string ulong) #:raises (System.OverflowException)))
   (clr-radix-ulong (: System.Convert.ToUInt64 (-> string int ulong) #:no-raise)))
 
 ;; ---------------------------------------------------------------------------
@@ -197,9 +201,14 @@
 ;; ---------------------------------------------------------------------------
 ;; The reader works on bytes: a chunk of the document in `bytes`, the one it is
 ;; looking at at `next`, and `limit` where the chunk ends. Looking is an array
-;; load and stepping is an increment. A chunk comes from the port with
-;; `read-bytes` (see `ensure!`); the `parse-` readers hand over the string's
-;; own bytes as the one chunk there is, and no port.
+;; load and stepping is an increment. A chunk comes from `refill`, which a
+;; port reader makes to call `read-bytes` (see `ensure!`); the `parse-` readers
+;; hand over the string's own bytes as the one chunk there is, and no refill.
+;;
+;; `refill` is a function value rather than the port, so that what reading a
+;; port raises is counted where a port reader is made, and not in every
+;; function a string reader shares with it (`RaiseGraph` follows calls).
+;; `read-bjodat` can raise an `IOException`; `parse-bjodat` cannot.
 ;;
 ;; All the format's punctuation is ASCII. A character of several bytes - in a
 ;; string, a symbol, a keyword or a character literal - is checked to be UTF-8
@@ -224,7 +233,7 @@
 (: int)
 (def read-most 262144)
 
-(type (: Reader (Record (: port (Option InputPort) #:mutable)
+(type (: Reader (Record (: refill (Option (-> int (Option (Array byte)))) #:mutable)
                         ;; How many bytes the next read from the port asks for.
                         (: ask int #:mutable)
                         (: bytes (Array byte) #:mutable)
@@ -245,10 +254,10 @@
                         (: keys (Array string))
                         (: key-values (Array Bjodat)))))
 
-;; A reader over `bytes`, and then whatever `port` has after them.
-(: (-> (Option InputPort) (Array byte) Reader))
-(defun (reader port bytes)
-  (Reader (port port)
+;; A reader over `bytes`, and then whatever `refill` reads after them.
+(: (-> (Option (-> int (Option (Array byte)))) (Array byte) Reader))
+(defun (reader refill bytes)
+  (Reader (refill refill)
           (ask read-first)
           (bytes bytes)
           (next 0)
@@ -307,16 +316,15 @@
     (cond
       ((>= have n) #t)
       (else
-       (match (record-ref rd port)
+       (match (record-ref rd refill)
          (None #f)
-         ((Some p)
+         ((Some read)
           (def ask (record-ref rd ask))
-          (match (read-bytes p
-                             (if (> n ask)
-                                 n
-                                 ask))
+          (match (read (if (> n ask)
+                           n
+                           ask))
             (None
-             (record-set! rd (port None))
+             (record-set! rd (refill None))
              #f)
             ((Some more)
              (record-set! rd (bytes (join-bytes (record-ref rd bytes) (record-ref rd next) have more))
@@ -1265,7 +1273,9 @@
      (step! rd)
      (if (or frac? exp?)
          (Err (at rd "a bigint is a whole number: it has no decimal point and no exponent"))
-         (Ok (BjoBigInt (string->bigint/raise (stringbuilder->string sb))))))
+         (match (string->bigint (stringbuilder->string sb))
+           ((Some n) (Ok (BjoBigInt n)))
+           (None (Err (at rd "this is not a bigint"))))))
     ((ulong-suffix? rd)
      (cond
        ((or frac? exp?)
@@ -1585,7 +1595,7 @@
 ;; A reader for a port, and one for a string's own bytes.
 (: (-> InputPort Reader))
 (defun (port-reader port)
-  (reader (Some port) no-bytes))
+  (reader (Some (fun (n) (read-bytes port n))) no-bytes))
 
 (: (-> string Reader))
 (defun (string-reader text)

@@ -76,6 +76,8 @@
   (clr-whitespace (: System.Xml.XmlWriter.WriteWhitespace (-> XmlWriter string void) #:raises (System.IO.IOException)))
   (clr-raw (: System.Xml.XmlWriter.WriteRaw (-> XmlWriter string void) #:raises (System.IO.IOException)))
   (clr-flush (: System.Xml.XmlWriter.Flush (-> XmlWriter void) #:raises (System.IO.IOException)))
+  ;; The same, for a writer over a StringBuilder, which nothing can make fail.
+  (clr-flush-memory (: System.Xml.XmlWriter.Flush (-> XmlWriter void) #:no-raise))
   (clr-verify-ncname (: System.Xml.XmlConvert.VerifyNCName (-> string string)
                         #:exceptions (System.Xml.XmlException System.ArgumentNullException) #:no-raise))
   (clr-verify-name (: System.Xml.XmlConvert.VerifyName (-> string string)
@@ -481,13 +483,17 @@
 ;; What XmlWriter refuses is an ArgumentException, an XmlException or an
 ;; InvalidOperationException. Anything else, an IOException from the port say,
 ;; passes through. What was written before the error stays written.
-(: (-> XmlWriter (-> XmlWriter (Result XmlWriteError Unit)) (Result XmlWriteError Unit)))
-(defun (run-writer writer body)
+;;
+;; `flush` is `clr-flush` for a port and `clr-flush-memory` for a string, so
+;; that what a port's flush raises is counted where the port is written to.
+(: (-> XmlWriter (-> XmlWriter void) (-> XmlWriter (Result XmlWriteError Unit))
+       (Result XmlWriteError Unit)))
+(defun (run-writer writer flush body)
   (match (try
            (with-open ((w writer))
              (def result (body w))
              (when (ok? result)
-               (clr-flush w))
+               (flush w))
              result)
            #:catch (System.ArgumentException System.Xml.XmlException
                                              System.InvalidOperationException))
@@ -500,6 +506,7 @@
 (defun (node->xml node port #:indent? #f #:prefixes Nil)
   (check-hints prefixes)
   (run-writer (clr-writer-over-text (cast TextWriter port) (writer-settings #f #f))
+              clr-flush
               (fun (w) (write-tree w node indent? prefixes))))
 
 (: (-> Node (#:indent? bool) (#:prefixes (List (Tuple string string))) (Result XmlWriteError string)))
@@ -507,6 +514,7 @@
   (check-hints prefixes)
   (def sb (ClrBuilder.))
   (match (run-writer (clr-writer-over-builder sb (writer-settings #f #f))
+                     clr-flush-memory
                      (fun (w) (write-tree w node indent? prefixes)))
     ((Ok _) (Ok (.ToString sb)))
     ((Err e) (Err e))))
@@ -519,6 +527,7 @@
 (defun (document->xml doc port #:indent? #f #:prefixes Nil #:declaration? #t)
   (check-hints prefixes)
   (run-writer (clr-writer-over-text (cast TextWriter port) (writer-settings #t declaration?))
+              clr-flush
               (fun (w) (write-document w doc indent? prefixes declaration?))))
 
 (: (-> Document
@@ -528,6 +537,7 @@
   (check-hints prefixes)
   (def sb (ClrBuilder.))
   (match (run-writer (clr-writer-over-builder sb (writer-settings #t declaration?))
+                     clr-flush-memory
                      (fun (w) (write-document w doc indent? prefixes declaration?)))
     ((Ok _) (Ok (.ToString sb)))
     ((Err e) (Err e))))

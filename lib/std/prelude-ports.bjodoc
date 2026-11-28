@@ -238,6 +238,7 @@
 (:doc close-output-port
   (summary "Flushes and closes an output port.")
   (arg p "The port.")
+  (raises System.IO.IOException "When writing what is buffered fails.")
   (see close-input-port flush-port call-with-output-file)
   (reference """
     Rarely needed: @code{with-open} closes a port however the body ends, and
@@ -291,6 +292,7 @@
   (summary "Whether a port has no more input.")
   (arg p "The port.")
   (returns "#t at end of input. Asking consumes nothing.")
+  (raises System.IO.IOException "When reading the port fails.")
   (see read-line read-line/opt read-char/opt)
   (reference """
     On a file port, or standard input, it checks the buffer directly whenever
@@ -313,6 +315,7 @@
   (key #:mode "What ends a line: Any, the default, AnyOne, Linefeed, Return or ReturnLinefeed.")
   (returns "The line. A line at the end of input needs no terminator.")
   (raises System.IO.EndOfStreamException "When the port is at end of input.")
+  (raises System.IO.IOException "When reading the port fails.")
   (see read-line/opt LineMode port-eof? read-all in-port)
   (example """
     (let loop ()
@@ -333,6 +336,7 @@
   (arg p "The port.")
   (key #:mode "What ends a line, as for read-line: Any by default.")
   (returns "Some line without its terminator, or None at end of input.")
+  (raises System.IO.IOException "When reading the port fails.")
   (see read-line LineMode in-port port-fold)
   (example """
     (when-let (line (read-line/opt port))
@@ -353,6 +357,7 @@
   (returns "The character: a Unicode scalar, so one outside the BMP is one char.")
   (raises System.IO.EndOfStreamException "When the port is at end of input.")
   (raises System.InvalidOperationException "When a .NET caller's UTF-16 read has left half a character behind.")
+  (raises System.IO.IOException "When reading the port fails.")
   (see read-char/opt write-char port-eof?)
   (reference """
     Decodes one character of UTF-8 from the port's bytes, however many bytes
@@ -371,6 +376,7 @@
   (arg p "The port.")
   (returns "Some character, or None at end of input.")
   (raises System.InvalidOperationException "When the port holds a surrogate that is not half of a pair.")
+  (raises System.IO.IOException "When reading the port fails.")
   (see read-char in-port)
   (reference """
     One read, for the reason @code{read-line/opt} is. A character outside
@@ -383,6 +389,7 @@
   (returns "The character read-char would answer.")
   (raises System.IO.EndOfStreamException "When the port is at end of input.")
   (raises System.InvalidOperationException "When a .NET caller's UTF-16 read has left half a character behind.")
+  (raises System.IO.IOException "When reading the port fails.")
   (see peek-char/opt read-char)
   (example """
     (def p (open-input-string "ab"))
@@ -405,12 +412,14 @@
   (arg p "The port.")
   (returns "Some character, or None at end of input.")
   (raises System.InvalidOperationException "When the port holds a surrogate that is not half of a pair.")
+  (raises System.IO.IOException "When reading the port fails.")
   (see peek-char read-char/opt))
 
 (:doc read-all
   (summary "Everything left in a port, as one string.")
   (arg p "The port.")
   (returns "The rest of the input. Empty at end of input.")
+  (raises System.IO.IOException "When reading the port fails.")
   (see read-line port-fold))
 
 (:doc port-fold
@@ -419,6 +428,7 @@
   (arg init "The first accumulator.")
   (arg port "The port.")
   (returns "The accumulator once the port is at end of input.")
+  (raises System.IO.IOException "When reading the port fails.")
   (see in-port read-line port-eof?)
   (example """
     (port-fold (fun (p n) (ignore (read-line p)) (+ n 1)) 0 port)   ; lines left
@@ -438,6 +448,7 @@
   (summary "Writes a string to a port.")
   (arg p "The port.")
   (arg s "The text, written as it is.")
+  (raises System.IO.IOException "When writing to the port fails.")
   (see writeln write-char flush-port display)
   (reference """
     The port comes first, as for every port operation. A file port buffers
@@ -450,17 +461,20 @@
   (summary "Writes a string and a newline to a port.")
   (arg p "The port.")
   (arg s "The text, followed by the port's line terminator.")
+  (raises System.IO.IOException "When writing to the port fails.")
   (see write-string displayln))
 
 (:doc write-char
   (summary "Writes one character to a port.")
   (arg p "The port.")
   (arg c "The character. One outside the BMP is written as both of its UTF-16 units.")
+  (raises System.IO.IOException "When writing to the port fails.")
   (see read-char write-string))
 
 (:doc flush-port
   (summary "Writes what a port has buffered to where it goes.")
   (arg p "The port.")
+  (raises System.IO.IOException "When writing what is buffered fails.")
   (see close-output-port write-string)
   (reference """
     In a bjoroutine it suspends on the write. Closing a port flushes too,

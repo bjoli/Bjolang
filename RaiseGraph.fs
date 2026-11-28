@@ -35,9 +35,10 @@
 ///   named as an argument, which is counted as called.
 /// - **Stops:** `(try body #:catch (T ...))` removes from what `body` can
 ///   raise each type that is one of `T ...` or under one.
-/// - **Not counted:** defects, `panic!`, and the cancellation a scope raises
+/// - **Not counted:** defects, `panic!`, the cancellation a scope raises
 ///   at a yield point (`Bjolang.Runtime.Cancelled`,
-///   `System.OperationCanceledException`).
+///   `System.OperationCanceledException`), and a generator's
+///   `Bjolang.Runtime.Discarded`.
 /// - **Not edges:** a call through a value that holds a function, and a trait
 ///   method called through a dictionary. A set can miss what those raise.
 /// - **A scope with several failing children** raises an
@@ -124,10 +125,14 @@ let private errBinding (p: TypedPattern) =
     | TPConstruct(name, [ { Node = TPIdent v } ]) when name = "Err" || name.EndsWith ".Err" -> Some v
     | _ -> None
 
-/// The cancellation of a scope, which each fiber can get at a yield point.
+/// A raise that its own runner takes, which no caller rescues:
+/// - the cancellation of a scope, which each fiber can get at a yield point;
+/// - `Discarded`, the way out of a generator of `(std test gen)`. Whoever
+///   runs the generator reads `choices-discarded?`, not the exception.
 let private isCancellation (t: string) =
     isUnder t "Bjolang.Runtime.Cancelled"
     || isUnder t "System.OperationCanceledException"
+    || isUnder t "Bjolang.Runtime.Discarded"
 
 /// The types marked `#:defect`, in this module and in what it imports.
 let private markedDefects (registry: TraitRegistry) : Set<string> =

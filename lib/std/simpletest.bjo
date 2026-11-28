@@ -212,7 +212,8 @@
 
 (import/extern
   (clr-utf8 (: System.Text.Encoding.UTF8 #:get #:no-raise))
-  (stream-position! (: System.IO.Stream.Position (-> ClrStream long void) #:set #:raises (System.IO.IOException))))
+  ;; Every stream here is a MemoryStream, whose position raises no I/O failure.
+  (memory-position! (: System.IO.MemoryStream.Position (-> MemoryStream long void) #:set #:no-raise)))
 
 ;; A seeded file holds its text. A written one holds the stream it was written
 ;; through, which is read when the file is: the writer may still be open, and a
@@ -391,7 +392,7 @@
 (defun (fake-memory-stream bytes)
   (def s (MemoryStream.))
   (.Write s bytes 0 (array-length bytes))
-  (stream-position! (cast ClrStream s) 0L)
+  (memory-position! s 0L)
   s)
 
 (: (-> string (Result FsError %a)))
@@ -451,7 +452,7 @@
             (match (Tuple mode (fake-bytes-at fs path))
               ((Tuple Append (Some bytes))
                (def m (fake-memory-stream bytes))
-               (stream-position! (cast ClrStream m) (.-Length m))
+               (memory-position! m (.-Length m))
                m)
               (_ (MemoryStream.))))
           (fake-update! fs (map-set (fake-entries fs) path (FakeWritten s)))

@@ -152,7 +152,7 @@
 ;; error, `failed` holds it, and every later read gives it again.
 (type (: CsvReader
          #:opaque
-         (Record (: port (Option InputPort) #:mutable)
+         (Record (: refill (Option (-> int (Option (Array byte)))) #:mutable)
                  (: ask int #:mutable)
                  (: bytes (Array byte) #:mutable)
                  (: next int #:mutable)
@@ -177,11 +177,15 @@
 (: Utf8Chunk)
 (def no-chunk (bytes->utf8-chunk no-bytes))
 
-;; A reader over `bytes`, and then whatever `port` has after them.
-(: (-> (Option InputPort) (Array byte) Options CsvReader))
-(defun (make-reader port bytes opts)
+;; A reader over `bytes`, and then whatever `refill` reads after them.
+;;
+;; `refill` is a function value rather than the port, so that what reading a
+;; port raises is counted where a port reader is made, in `with-reader`, and
+;; not in what a reader over bytes shares with it, such as `csv-cut-rows`.
+(: (-> (Option (-> int (Option (Array byte)))) (Array byte) Options CsvReader))
+(defun (make-reader refill bytes opts)
   (def rd
-    (CsvReader (port port)
+    (CsvReader (refill refill)
                (ask read-first)
                (bytes bytes)
                (next 0)
@@ -240,15 +244,14 @@
     (cond
       ((>= have n) #t)
       (else
-       (def (Some p) (get rd .port)
+       (def (Some read) (get rd .refill)
          :leave-with #f)
        (def ask (get rd .ask))
-       (match (read-bytes p
-                          (if (> n ask)
-                              n
-                              ask))
+       (match (read (if (> n ask)
+                        n
+                        ask))
          (None
-          (set! rd .port None)
+          (set! rd .refill None)
           #f)
          ((Some more)
           (record-set! rd (bytes (join-bytes (get rd .bytes) (get rd .next) have more))
@@ -722,9 +725,11 @@
 (defun (with-reader input opts proc)
   (match input
     ((CsvInText text) (proc (make-reader None (string->bytes text) opts)))
-    ((CsvInPort p) (proc (make-reader (Some p) no-bytes opts)))
+    ((CsvInPort p) (proc (make-reader (Some (fun (n) (read-bytes p n))) no-bytes opts)))
     ((CsvInFile path)
-     (match (call-with-input-file path (fun (p) (proc (make-reader (Some p) no-bytes opts))))
+     (match (call-with-input-file
+             path
+             (fun (p) (proc (make-reader (Some (fun (n) (read-bytes p n))) no-bytes opts))))
        ((Ok a) a)
        ((Err e) (raise (as-exception e)))))))
 

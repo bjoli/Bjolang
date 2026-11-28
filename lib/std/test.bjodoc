@@ -561,6 +561,9 @@
   (arg module "The key of the module, as @code{(current-module)} gives it.")
   (arg args "The arguments of the program: flags, and parts of names. See @code{parse-test-args}.")
   (returns "0 when no test failed, 1 when one failed, 2 when the arguments are wrong. 0 also when no test was chosen.")
+  (raises System.ArgumentException "When the path of an expected-output file cannot be given to .NET.")
+  (raises System.IO.IOException "When an expected-output file cannot be written, while promoting.")
+  (raises System.UnauthorizedAccessException "When an expected-output file may not be written, while promoting.")
   (see run-tests run-test)
   (reference """
     For each test that fails, it prints a line @code{FAIL name (file:line)}

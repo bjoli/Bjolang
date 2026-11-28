@@ -162,6 +162,7 @@
   (returns "What proc answers.")
   (raises ArgumentException "When the separator or the quote is not allowed.")
   (raises System.IO.IOException "When the source is a csv-file that cannot be opened.")
+  (raises System.UnauthorizedAccessException "When the file may not be read.")
   (see csv-next! csv-fold)
   (example """
     ;; The first row, and nothing after it is read.
@@ -217,6 +218,7 @@
   (returns "The final seed, or the error.")
   (raises ArgumentException "When the separator or the quote is not allowed.")
   (raises System.IO.IOException "When the source is a csv-file that cannot be opened.")
+  (raises System.UnauthorizedAccessException "When the file may not be read.")
   (see csv-for-each parse-csv)
   (example """
     ;; The sum of the second column, without the header.
@@ -242,6 +244,7 @@
   (returns "Ok at the end of the input, or the error.")
   (raises ArgumentException "When the separator or the quote is not allowed.")
   (raises System.IO.IOException "When the source is a csv-file that cannot be opened.")
+  (raises System.UnauthorizedAccessException "When the file may not be read.")
   (see csv-fold)
   (example """
     (csv-for-each (csv-file "data.csv") (fun (row) (println (iarray-ref row 0))))
@@ -260,6 +263,7 @@
   (returns "The rows, or the first error.")
   (raises ArgumentException "When the separator or the quote is not allowed.")
   (raises System.IO.IOException "When the source is a csv-file that cannot be opened.")
+  (raises System.UnauthorizedAccessException "When the file may not be read.")
   (see csv-fold call-with-csv-reader)
   (example """
     (parse-csv "a,\"b,c\"\r\n\"say \"\"hi\"\"\",\n")   ; (Ok [#iarray["a" "b,c"] #iarray["say \"hi\"" ""]])
@@ -360,6 +364,7 @@
   (key #:quote-all? "When @code{#t}, every field is in quotes.")
   (key #:crlf? "When @code{#t}, the line ends with CR LF. Else with LF.")
   (raises ArgumentException "When the separator or the quote is not allowed, or when a field needs quotes and #:quote-char is None.")
+  (raises System.IO.IOException "When writing to the port fails.")
   (see write-csv csv-row->string)
   (reference """
     For output made a row at a time. The row is made first, and written in
@@ -375,6 +380,7 @@
   (key #:quote-all? "When @code{#t}, every field is in quotes.")
   (key #:crlf? "When @code{#t}, lines end with CR LF, as RFC 4180 says. Else with LF.")
   (raises ArgumentException "When the separator or the quote is not allowed, or when a field needs quotes and #:quote-char is None.")
+  (raises System.IO.IOException "When writing to the port fails.")
   (see csv->string write-csv-row)
   (reference """
     The rows are read once, in order. The text goes to the port in pieces

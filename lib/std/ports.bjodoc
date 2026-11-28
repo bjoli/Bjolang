@@ -76,6 +76,7 @@
   (arg reader "Reader function or bjoroutine invoked to read each item.")
   (arg p "The input port.")
   (returns "A list of read items in order of occurrence.")
+  (raises System.IO.IOException "When reading the port fails.")
   (see port->vec port->lines port->seq port->stream)
   (example """
     (port->list read-char (open-input-string "abc"))   ; (#\\a #\\b #\\c)
@@ -95,6 +96,7 @@
   (arg reader "Reader function or bjoroutine invoked to read each item.")
   (arg p "The input port.")
   (returns "A vector containing all read items in order.")
+  (raises System.IO.IOException "When reading the port fails.")
   (see port->list port->lines port->stream)
   (reference """
     Equivalent to @code{port->list}, but collects items into an indexed
@@ -106,6 +108,7 @@
   (arg port "The input port.")
   (key mode "Line delimiter mode (defaults to @code{Any}).")
   (returns "A list of strings containing remaining lines without delimiters.")
+  (raises System.IO.IOException "When reading the port fails.")
   (see port->vec read-line LineMode)
   (reference """
     Reads synchronously using @code{read-line}. To suspend cooperatively
@@ -121,6 +124,7 @@
   (arg reader "Reader function invoked to produce each item.")
   (arg p "The input port.")
   (returns "A lazy sequence that reads from the port as elements are evaluated.")
+  (raises System.IO.IOException "When reading the port fails.")
   (see port->vec port->stream file->seq)
   (reference """
     Items are read on demand during sequence iteration, not at sequence
@@ -137,6 +141,9 @@
   (arg reader "Reader function invoked on the file's input port.")
   (arg path "Path to the target file.")
   (returns "@code{(Ok seq)} on success, or @code{(Err e)} if the file cannot be opened.")
+  (raises System.ArgumentException "When the path cannot be given to .NET.")
+  (raises System.IO.IOException "When the file cannot be opened or read.")
+  (raises System.UnauthorizedAccessException "When the file may not be read.")
   (see file-read/seq port->seq)
   (reference """
     The file is initially opened to verify accessibility and immediately
@@ -153,6 +160,7 @@
   (arg reader "Reads one item. A bjoroutine, such as @code{read-line}.")
   (arg p "The input port.")
   (returns "A @code{Stream}. Nothing is read until a loop over it starts.")
+  (raises System.IO.IOException "When reading the port fails.")
   (see port->seq Stream in-chan)
   (example """
     ;; The headers, up to the blank line; the body is still in the port.
@@ -215,6 +223,7 @@
   (summary "Returns a CML event that triggers when a port reaches EOF or encounters an error.")
   (arg p "The input port.")
   (returns "An event enabled when no further bytes can be read.")
+  (raises System.IO.IOException "When reading the port fails.")
   (see read-some-evt port-eof?)
   (reference """
     Triggers when the port buffer is exhausted and no further input can
@@ -279,6 +288,7 @@
   (arg p "The output port.")
   (arg bytes "Byte array to write.")
   (raises System.InvalidOperationException "When called after shutdown! has closed the output side.")
+  (raises System.IO.IOException "When writing to the port fails.")
   (see flush-port shutdown! write-string)
   (reference """
     Output ports are buffered. Writes that fill the buffer trigger a flush to
@@ -293,6 +303,7 @@
 (:doc shutdown!
   (summary "Shuts down the write half of a duplex port while keeping the read half open.")
   (arg p "The output port.")
+  (raises System.IO.IOException "When writing what is buffered, or ending the stream, fails.")
   (see write-bytes! flush-port byte-pipe)
   (reference """
     Flushes buffered data and transmits a shutdown signal (e.g. TCP FIN or

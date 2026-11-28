@@ -413,6 +413,7 @@
   (arg chosen "What to measure.")
   (arg o "The options.")
   (returns "What was measured, as a saved run's cases; a skipped case is not among them.")
+  (raises System.IO.IOException "When writing the output fails.")
   (see run-and-report))
 
 (:doc run-and-report
@@ -420,6 +421,7 @@
   (arg chosen "What to measure.")
   (arg o "The options.")
   (returns "The exit code: 1 when --fail-slower fails the run, 2 when the file to compare with cannot be used, else 0.")
+  (raises System.IO.IOException "When writing the output fails.")
   (see run-selection run-with-options))
 
 (:doc run-with-options
@@ -427,6 +429,7 @@
   (arg module "The key of the module whose benchmarks to run.")
   (arg o "The options.")
   (returns "The exit code.")
+  (raises System.IO.IOException "When reading the answer from standard input fails.")
   (see run-registered-benches))
 
 (:doc run-registered-benches
@@ -434,6 +437,7 @@
   (arg module "The key of the module, from (current-module).")
   (arg args "The program's arguments.")
   (returns "The exit code; 2 for wrong arguments.")
+  (raises System.IO.IOException "When reading the answer from standard input fails.")
   (see run-benches parse-bench-args))
 
 (:doc parse-choice
@@ -454,6 +458,7 @@
   (arg benches "The benchmarks a choice numbers.")
   (arg read "Reads a line of input, None at its end.")
   (arg run "What to do with a choice.")
+  (raises System.IO.IOException "When writing the output fails.")
   (see bench-menu parse-choice)
   (reference """
     Enter repeats the last choice. @code{bjo bench} uses it over several
@@ -466,12 +471,14 @@
   (arg benches "The benchmarks.")
   (arg o "The options every choice runs with.")
   (arg read "Reads a line of input, None at its end.")
+  (raises System.IO.IOException "When writing the output fails.")
   (see menu-loop))
 
 (:doc bench-serve
   (summary "Driven over standard input and output, a command and a reply a line, in bjodat: what --serve does.")
   (arg benches "The benchmarks.")
   (arg read "Reads a command line, None at the end of the input.")
+  (raises System.IO.IOException "When writing the output fails.")
   (reference """
     The cases are numbered from 0 in the order @code{(list)} gives them.
 
@@ -502,6 +509,7 @@
   (arg now-head "The heading of the later side's.")
   (arg other-side "What the earlier side is called, for the cases only it has.")
   (arg ratio? "#t for a column of the ratio, ×2.10, as --compare-within shows.")
+  (raises System.IO.IOException "When writing the output fails.")
   (see comparisons-text fails-slower?))
 
 (:doc comparisons-text

@@ -85,6 +85,9 @@
   (summary "Writes a run to a file, replacing what was there.")
   (arg path "The file.")
   (arg r "The run.")
+  (raises System.ArgumentException "When the path cannot be given to .NET.")
+  (raises System.IO.IOException "When the file cannot be written.")
+  (raises System.UnauthorizedAccessException "When the file may not be written.")
   (see read-saved-run))
 
 (:doc read-saved-run

@@ -306,6 +306,7 @@
   (summary "Writes a block to a port.")
   (arg port "The port to write to.")
   (arg b "The block, run from column 0.")
+  (raises System.IO.IOException "When writing to the port fails.")
   (see show render->string)
   (reference """
     It is @code{#:sync}, and cannot be otherwise: the sink is stored in a
@@ -320,6 +321,7 @@
 (:doc show
   (summary "Writes a block to the current output port.")
   (arg b "The block, run from column 0.")
+  (raises System.IO.IOException "When writing to the current output port fails.")
   (see render render->string)
   (example """
     (show "Hello\n")
@@ -1699,4 +1701,5 @@
 (:doc show-table
   (summary "Writes a table literal to the current output port.")
   (arg t "The table.")
+  (raises System.IO.IOException "When writing to the current output port fails.")
   (see Table table-block show))

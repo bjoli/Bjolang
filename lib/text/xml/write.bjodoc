@@ -82,6 +82,7 @@
   (key #:prefixes "Prefixes to use, as (Tuple prefix uri).")
   (returns "Ok, or the XmlWriteError for what could not be written. What was written before it stays written.")
   (raises ArgumentException "When a hint in #:prefixes could not be a prefix, or names no namespace, the xml one or the xmlns one.")
+  (raises System.IO.IOException "When writing to the port fails.")
   (see node->xml-string document->xml))
 
 (:doc node->xml-string
@@ -108,6 +109,7 @@
   (key #:declaration? "Whether to begin with the XML declaration.")
   (returns "Ok, or the XmlWriteError for what could not be written. What was written before it stays written.")
   (raises ArgumentException "When a hint in #:prefixes could not be a prefix, or names no namespace, the xml one or the xmlns one.")
+  (raises System.IO.IOException "When writing to the port fails.")
   (see document->xml-string node->xml)
   (reference """
     The declaration is @code{<?xml version="1.0"?>}, with no encoding,

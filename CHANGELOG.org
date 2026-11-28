@@ -3,6 +3,41 @@
 
 What each change guarantees, and what it leaves open.
 
+* The library documents what it raises
+
+- *Every documented function* of the library has a ~(raises T ...)~ for
+  each condition it can raise, but two: ~node->xml-string~ and
+  ~document->xml-string~ share their writing with the port writers, whose
+  ~XmlWriter~ calls declare ~IOException~. The library builds with 2
+  warnings of a missing ~(raises ...)~, from 399.
+- *No longer raised, by code that could not fail or returns its failure:*
+  - ~file-copy~ returns an I/O failure in its ~Err~.
+  - ~easy~'s readers of a body return a failure to read it as
+    ~Http (Connection ...)~, and the snippet of a ~Status~ error keeps what
+    was read before it.
+  - ~path-absolute~ declares no ~PathTooLongException~, which .NET Core
+    does not raise. Its ~ArgumentException~, for an empty path or one with
+    a NUL, is a defect.
+  - A parse of digits that were checked first returns an ~Option~ instead
+    of raising: ~split-power~ in ~(std units)~, the bigint and integer
+    readers of ~(text bjodat-core)~ and ~(text json)~, ~rational->decimal~,
+    a Markdown entity, and the number in a placeholder's class in
+    ~(samizdat expand)~.
+  - ~node->xml-string~ and ~document->xml-string~ flush to memory with an
+    import that raises nothing.
+  - ~(std simpletest)~'s fake streams set the position of a
+    ~MemoryStream~ with an import that raises nothing.
+- *A reader over bytes* in ~(text bjodat-core)~, ~(text json)~ and
+  ~(text csv)~ holds a function that reads more, not the port. What reading
+  a port raises is counted where a port reader is made, so ~csv-cut-rows~
+  and a reader of a string have no ~IOException~.
+- *~(samizdat markdown)~* keeps a U+E001 that the document has itself as
+  text, where it raised a ~FormatException~.
+- *A generator's ~Discarded~* is not counted, as a cancellation is not.
+- *A ~match~ that returns a function, called where it stands,* compiles: its
+  C# ~switch~ is cast to the delegate type before the arguments.
+- Tests: ~614_match_as_callee~.
+
 * ~#:carries~ on an error type; a raise of a given exception adds nothing
 
 - *~(type (: FsError #:carries (T ...) ...))~* says which .NET exception

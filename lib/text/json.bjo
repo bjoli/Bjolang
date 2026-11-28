@@ -25,13 +25,17 @@
 (:doc #:file "json.bjodoc")
 
 ;; TODO: use bjolangs builtins: bjolangs builtins uses the invariant culture now.
+;;
+;; Each is given text that `scan-number` has checked, so a FormatException
+;; would be a mistake of the scanner, a defect, and none is declared. A long
+;; that does not fit overflows, and is read again as a double.
 (import/extern
-  (clr-to-long   (: Bjolang.Runtime.BjoNum.ParseLong #:raises (System.FormatException System.OverflowException)))
-  (clr-to-double (: Bjolang.Runtime.BjoNum.ParseDouble #:raises (System.FormatException)))
+  (clr-to-long   (: Bjolang.Runtime.BjoNum.ParseLong #:raises (System.OverflowException)))
+  (clr-to-double (: Bjolang.Runtime.BjoNum.ParseDouble #:no-raise))
   ;; The same parsers, on the bytes in the reader's buffer: a number that is
   ;; whole in the chunk is parsed where it is, without a copy.
-  (span->long    (: BjoString.Utf8Number.ParseLong   (-> (RoSpan byte) long) #:raises (System.FormatException System.OverflowException)))
-  (span->double  (: BjoString.Utf8Number.ParseDouble (-> (RoSpan byte) double) #:raises (System.FormatException))))
+  (span->long    (: BjoString.Utf8Number.ParseLong   (-> (RoSpan byte) long) #:raises (System.OverflowException)))
+  (span->double  (: BjoString.Utf8Number.ParseDouble (-> (RoSpan byte) double) #:no-raise)))
 
 (type (: Json (Union JsonNull
                      (: JsonBool bool)
@@ -80,6 +84,10 @@
 ;; `read-bytes` (see `ensure!`); `parse-json` hands over the string's own bytes as the one
 ;; chunk there is, and no port.
 ;;
+;; The reader holds the read as a function value, `refill`, rather than the
+;; port, so that what reading a port raises is counted in `read-json`, which
+;; makes it, and not in `parse-json` (`RaiseGraph` follows calls).
+;;
 ;; Everything JSON says outside a string is ASCII, so outside a string a byte
 ;; is a character. Inside one, a character of several bytes is checked to be
 ;; UTF-8 and copied as it is; one that is not UTF-8 is refused. A column
@@ -103,7 +111,7 @@
 (: int)
 (def read-most 262144)
 
-(type (: Reader (Record (: port (Option InputPort) #:mutable)
+(type (: Reader (Record (: refill (Option (-> int (Option (Array byte)))) #:mutable)
                         ;; How many bytes the next read from the port asks for.
                         (: ask int #:mutable)
                         (: bytes (Array byte) #:mutable)
@@ -151,10 +159,10 @@
 (: (Array int))
 (def no-slots (make-array 0))
 
-;; A reader over `bytes`, and then whatever `port` has after them.
-(: (-> (Option InputPort) (Array byte) JsonObjects Reader))
-(defun (reader port bytes objects)
-  (Reader (port port)
+;; A reader over `bytes`, and then whatever `refill` reads after them.
+(: (-> (Option (-> int (Option (Array byte)))) (Array byte) JsonObjects Reader))
+(defun (reader refill bytes objects)
+  (Reader (refill refill)
           (as-fields (match objects
                        (ObjectsAsMap #f)
                        (ObjectsAsFields #t)))
@@ -280,15 +288,14 @@
     (cond
       ((>= have n) #t)
       (else
-       (def (Some p) (get rd .port)
+       (def (Some read) (get rd .refill)
          :leave-with #f)
        (def ask (record-ref rd ask))
-       (match (read-bytes p
-                          (if (> n ask)
-                              n
-                              ask))
+       (match (read (if (> n ask)
+                        n
+                        ask))
          (None
-          (record-set! rd (port None))
+          (record-set! rd (refill None))
           #f)
          ((Some more)
           (record-set! rd (bytes (join-bytes (record-ref rd bytes) (record-ref rd next) have more))
@@ -1020,7 +1027,7 @@
                    (+ start 1)
                    start))
         ((status . end) (scan-number-at b start first limit))
-        (more? (match (record-ref rd port)
+        (more? (match (record-ref rd refill)
                  (None #f)
                  (_ #t))))
   (cond
@@ -1332,7 +1339,7 @@
 
 (: (-> InputPort (#:objects JsonObjects) (Result string Json)))
 (defun (read-json port #:objects 'map)
-  (read-document (reader (Some port) no-bytes objects)))
+  (read-document (reader (Some (fun (n) (read-bytes port n))) no-bytes objects)))
 
 ;; The string's bytes are the document: no port in between. The reader is
 ;; the one that reads a port, so the compiler finds a wait in it; there is

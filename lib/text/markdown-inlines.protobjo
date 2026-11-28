@@ -48,7 +48,12 @@
        (def count (- end from))
        (unless (and (>= count 1) (<= count (if hex 6 7)) (at? s end #\;))
          (ret None))
-       (def n (string->int/raise (text-of s from end) #:radix (if hex 16 10)))
+       ;; At most 7 digits, checked above, so they always parse. The 0 is never
+       ;; used, and would stand for U+FFFD like any other invalid code point.
+       (def n
+         (match (string->int (text-of s from end) #:radix (if hex 16 10))
+           ((Some n) n)
+           (None 0)))
        (def c
          (if (or (= n 0) (> n 1114111) (and (>= n 55296) (<= n 57343)))
              65533

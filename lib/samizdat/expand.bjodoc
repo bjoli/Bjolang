@@ -139,8 +139,7 @@
   (arg path "The path of the file. Error messages use it, and paths in the document are relative to its directory.")
   (arg commands "The table of commands.")
   (key #:typography "When @code{#f}, dashes, ellipses and quotes stay as they were typed.")
-  (returns "The document, or @code{Err} with a message when the text cannot be read or a command rejects its call. The @code{sources} of the document start with @code{path}.")
-  (raises System.IO.IOException "When the file cannot be opened, for example when it does not exist.")
+  (returns "The document, or @code{Err} with a message when the file cannot be read, for example when it does not exist, when the text cannot be read, or when a command rejects its call. The @code{sources} of the document start with @code{path}.")
   (see read-document expand)
   (example """
     (match (read-document-file "posts/cookies.sz" standard-commands)
@@ -204,6 +203,7 @@
   (arg cx "The state of the document.")
   (arg c "The call.")
   (returns "The text of the body. A command in the body runs, and the text of its inlines is put in its place. It is @code{\"\"} when the call has no body.")
+  (raises System.IO.InvalidDataException "When a command in the body fails, with the message that says where.")
   (see expand-inlines inlines->text)
   (reference """
     @code|{@code}| and @code|{@codeblock}| use it. A command in the body that
@@ -215,6 +215,7 @@
   (arg cx "The state of the document.")
   (arg c "The call.")
   (returns "The inlines. Adjacent text is joined. It is empty when the call has no body.")
+  (raises System.IO.InvalidDataException "When a command in the body fails, or makes a block.")
   (see expand-blocks items->inlines body-text)
   (reference """
     A block in the body is rejected with @code{refuse}. Use it for a body
@@ -226,6 +227,7 @@
   (arg cx "The state of the document.")
   (arg c "The call.")
   (returns "The blocks. Text is collected into paragraphs. It is empty when the call has no body.")
+  (raises System.IO.InvalidDataException "When a command in the body fails, with the message that says where.")
   (see expand-inlines items->blocks)
   (reference """
     Use it for a body that can hold paragraphs, such as the body of
@@ -237,6 +239,7 @@
   (arg cx "The state of the document.")
   (arg items "The items.")
   (returns "The pieces, in order. Text is a @code{PInline} of a @code{Str}, and each command gives its pieces.")
+  (raises System.IO.InvalidDataException "When a command in the items fails, with the message that says where.")
   (see items->blocks items->inlines))
 
 (:doc items->blocks
@@ -244,6 +247,7 @@
   (arg cx "The state of the document.")
   (arg items "The items, such as a part of a body that a command took apart.")
   (returns "The blocks. Text is collected into paragraphs.")
+  (raises System.IO.InvalidDataException "When a command in the items fails, with the message that says where.")
   (see expand-blocks items->inlines body-items))
 
 (:doc items->inlines
@@ -252,6 +256,7 @@
   (arg c "The call that an error message names.")
   (arg items "The items, such as a part of a body that a command took apart.")
   (returns "The inlines. Adjacent text is joined.")
+  (raises System.IO.InvalidDataException "When a command in the items fails, or makes a block.")
   (see expand-inlines items->blocks)
   (reference "A block among the items is rejected with @code{refuse}, for the call @code{c}."))
 
@@ -299,6 +304,7 @@
   (arg cx "The state of the document.")
   (arg c "The call, which an error message names.")
   (arg depth "The deepest level to number.")
+  (raises System.IO.InvalidDataException "When the document asks for it a second time.")
   (see number-headings defer-blocks)
   (reference """
     The numbering is done with @code{number-headings} of
@@ -331,6 +337,7 @@
   (arg c "The call, which an error message names.")
   (arg path "The path as the document writes it.")
   (returns "The text of the file.")
+  (raises System.IO.InvalidDataException "When there is no such file, or it cannot be read.")
   (see relative-path add-source! include-file)
   (reference """
     The file is added to the @code{sources} of the document. A file that
@@ -355,6 +362,7 @@
   (arg c "The call, which an error message names.")
   (arg path "The path of the file, relative to the file that is expanded.")
   (returns "The pieces of the included document.")
+  (raises System.IO.InvalidDataException "When the file cannot be read, or a command in it fails.")
   (see read-relative relative-path)
   (reference """
     The included document uses the footnotes, the heading ids and the state
@@ -407,6 +415,7 @@
   (arg c "The call.")
   (arg i "The index of the argument, counting from 0.")
   (returns "The argument. A string gives its text, and a symbol gives its name.")
+  (raises System.IO.InvalidDataException "When the call does not have the argument, or it is neither a string nor a symbol.")
   (see arg-string-or arg-count positional)
   (reference """
     These are rejected with @code{refuse}: a call with fewer than
@@ -421,6 +430,7 @@
   (arg i "The index of the argument, counting from 0.")
   (arg fallback "The result when there is no argument at that index.")
   (returns "The argument, or @code{fallback}. A string gives its text, and a symbol gives its name.")
+  (raises System.IO.InvalidDataException "When the argument is neither a string nor a symbol.")
   (see arg-string)
   (reference "An argument that is not a string or a symbol is rejected with @code{refuse}."))
 
@@ -431,6 +441,7 @@
   (arg name "The name of the keyword, without @code{#:}.")
   (arg fallback "The result when the call does not have the keyword.")
   (returns "The value, or @code{fallback}. A string gives its text, and a symbol gives its name.")
+  (raises System.IO.InvalidDataException "When the value is neither a string nor a symbol.")
   (see kw-symbol-or kw-int-or kw-bool-or keyword check-keywords!)
   (reference "A value that is not a string or a symbol is rejected with @code{refuse}."))
 
@@ -441,6 +452,7 @@
   (arg name "The name of the keyword, without @code{#:}.")
   (arg fallback "The result when the call does not have the keyword.")
   (returns "The value, or @code{fallback}.")
+  (raises System.IO.InvalidDataException "When the value is not a symbol.")
   (see kw-string-or)
   (example """
     ;; @itemlist[#:style ordered]{...}
@@ -459,6 +471,7 @@
   (arg name "The name of the keyword, without @code{#:}.")
   (arg fallback "The result when the call does not have the keyword.")
   (returns "The value, or @code{fallback}.")
+  (raises System.IO.InvalidDataException "When the value is not an int.")
   (see kw-string-or kw-bool-or)
   (reference "A value that is not an integer is rejected with @code{refuse}."))
 
@@ -469,6 +482,7 @@
   (arg name "The name of the keyword, without @code{#:}.")
   (arg fallback "The result when the call does not have the keyword.")
   (returns "The value, or @code{fallback}.")
+  (raises System.IO.InvalidDataException "When the value is neither #t nor #f.")
   (see kw-string-or kw-int-or)
   (reference "A value that is not @code{#t} or @code{#f} is rejected with @code{refuse}."))
 
@@ -477,6 +491,7 @@
   (arg cx "The state of the document.")
   (arg c "The call.")
   (arg names "The names of the keywords that the command takes, without @code{#:}.")
+  (raises System.IO.InvalidDataException "When the call has a keyword argument that is not one of names.")
   (see keyword refuse)
   (example """
     (check-keywords! cx c ["lang" "file"])
@@ -577,6 +592,7 @@
   (summary "A command that stands for some text.")
   (arg text "The text.")
   (returns "A command that makes the text as a @code{Str}.")
+  (raises System.IO.InvalidDataException "When the made command is called with arguments or a body.")
   (see Command)
   (example """
     (map-set standard-commands "bjolang" (text-command "Bjolang"))

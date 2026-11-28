@@ -585,11 +585,12 @@
 (defun (later-class n)
   (str later-mark (int->string n)))
 
-;; The number in a placeholder's class, when it is one.
+;; The number in a placeholder's class, when it is one. A class a document
+;; wrote that starts as one does and has no number after it is not one.
 (: later-number (-> string (Option int)))
 (defun (later-number class)
   (if (string-starts-with? class later-mark)
-      (Some (string->int/raise (.Substring class (string-length later-mark))))
+      (string->int (.Substring class (string-length later-mark)))
       None))
 
 (: later! (-> Ctx Later int))

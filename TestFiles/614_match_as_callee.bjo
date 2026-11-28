@@ -1,0 +1,18 @@
+;; A match whose value is a function, called where it stands. The callee is
+;; emitted as a C# switch expression, which is cast to its delegate type before
+;; its arguments: `r switch { ... }(x)` does not parse, and lambda arms give the
+;; switch no type.
+
+(import (std prelude))
+(import (std simpletest))
+
+(: (-> (Result string int) int int))
+(defun (applied r x)
+  ((match r
+     ((Ok n) (fun (y) (+ y n)))
+     ((Err _) (fun (y) y))) x))
+
+(defun (main)
+  (expect "a match in callee position" (applied (Ok 2) 3) 5)
+  (expect "and its other arm" (applied (Err "no") 3) 3)
+  0)
