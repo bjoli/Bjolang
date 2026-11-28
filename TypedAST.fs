@@ -2028,6 +2028,11 @@ type TraitRegistry =
       /// it.
       OpaqueTypes: Map<string, AccessScope list>
 
+      /// Type key -> the .NET exception types a value of it holds, from
+      /// `#:carries` on its definition. The module's own and imported ones
+      /// alike. `RaiseGraph` reads it for `raise-err` of an `Err` of the type.
+      CarriedExceptions: Map<string, string list>
+
       /// Case key of an `#:opaque` union -> the type key it belongs to.
       ///
       /// A case is a binding like any constructor, and a reference to one has

@@ -281,6 +281,35 @@ let parseTypeDef (s: SExpr) : TypeDef =
     // it is taken off here — before the shape is looked at — for the reason a
     // record field's `#:mutable` is: a keyword is not a type anywhere else, and
     // every arm below matches an exactly-three-element list.
+    // `#:carries (T ...)` is taken off first: its list is not a marker.
+    let s, carries =
+        match s with
+        | SList((SAtom { Token = Colon } as colon) :: rest, sr) ->
+            let rec take (acc: SExpr list) (found: string list option) (items: SExpr list) =
+                match items with
+                | SAtom { Token = Keyword "carries" } :: SList(types, _) :: more ->
+                    if found.IsSome then
+                        failwithf $"#:carries is written twice on the type definition at %s{Lexer.formatPos r}."
+
+                    let names =
+                        types
+                        |> List.map (function
+                            | SAtom { Token = Symbol n } -> n
+                            | other ->
+                                failwithf
+                                    $"#:carries at %s{Lexer.formatPos r} lists .NET exception types by name, as in #:carries (System.IO.IOException), and %s{Lexer.formatPos (getRange other)} is not a name.")
+
+                    take acc (Some names) more
+                | SAtom { Token = Keyword "carries" } :: _ ->
+                    failwithf
+                        $"#:carries at %s{Lexer.formatPos r} takes a list of .NET exception types: #:carries (System.IO.IOException)."
+                | x :: more -> take (x :: acc) found more
+                | [] -> List.rev acc, found
+
+            let items, found = take [] None rest
+            SList(colon :: items, sr), Option.defaultValue [] found
+        | _ -> s, []
+
     let s, isOpaque =
         match s with
         | SList((SAtom { Token = Colon } as colon) :: rest, sr) ->
@@ -295,7 +324,7 @@ let parseTypeDef (s: SExpr) : TypeDef =
                 | SAtom { Token = Keyword "opaque" } -> ()
                 | SAtom { Token = Keyword bad } ->
                     failwithf
-                        $"Unknown marker #:%s{bad} on the type definition at %s{Lexer.formatPos r}. The only one is #:opaque, which keeps the type's representation to its own module."
+                        $"Unknown marker #:%s{bad} on the type definition at %s{Lexer.formatPos r}. There are #:opaque, which keeps the type's representation to its own module, and #:carries (T ...), the exception types a value of it holds."
                 | _ -> ()
 
             SList(colon :: items, sr), not markers.IsEmpty
@@ -337,6 +366,7 @@ let parseTypeDef (s: SExpr) : TypeDef =
           TypeArgs = typeArgs
           Kind = Record(parsedFields, kind = "Struct")
           IsOpaque = isOpaque
+          Carries = carries
           Range = r }
     // `Union`, `Enum`, and `Sum` are accepted tags for sum types.
     | SList([ SAtom { Token = Colon }
@@ -348,6 +378,7 @@ let parseTypeDef (s: SExpr) : TypeDef =
           TypeArgs = typeArgs
           Kind = Union(List.map parseUnionCase cases)
           IsOpaque = isOpaque
+          Carries = carries
           Range = r }
     // Newtype: (: head (Newtype underlying))
     | SList([ SAtom { Token = Colon }
@@ -360,6 +391,7 @@ let parseTypeDef (s: SExpr) : TypeDef =
           TypeArgs = typeArgs
           Kind = Newtype(parseType underlying)
           IsOpaque = isOpaque
+          Carries = carries
           Range = r }
     // Explicit Alias: (: head (Alias aliasType))
     | SList([ SAtom { Token = Colon }
@@ -375,10 +407,15 @@ let parseTypeDef (s: SExpr) : TypeDef =
             failwithf
                 $"#:opaque on the alias '%s{name}' at %s{Lexer.formatPos r}: an alias is expanded wherever it is named, so there is no representation to hold back. Declare '%s{name}' as (Newtype T) to make it a type of its own."
 
+        if not carries.IsEmpty then
+            failwithf
+                $"#:carries on the alias '%s{name}' at %s{Lexer.formatPos r}: an alias is expanded wherever it is named, so the type it names is what raise-err sees. Declare it on that type, or declare '%s{name}' as (Newtype T)."
+
         { Name = name
           TypeArgs = typeArgs
           Kind = Alias(parseType aliasType)
           IsOpaque = false
+          Carries = carries
           Range = r }
     // Implicit Alias: (: head aliasType)
     | SList([ SAtom { Token = Colon }; head; aliasType ], _) ->
@@ -388,10 +425,15 @@ let parseTypeDef (s: SExpr) : TypeDef =
             failwithf
                 $"#:opaque on the alias '%s{name}' at %s{Lexer.formatPos r}: an alias is expanded wherever it is named, so there is no representation to hold back. Declare '%s{name}' as (Newtype T) to make it a type of its own."
 
+        if not carries.IsEmpty then
+            failwithf
+                $"#:carries on the alias '%s{name}' at %s{Lexer.formatPos r}: an alias is expanded wherever it is named, so the type it names is what raise-err sees. Declare it on that type, or declare '%s{name}' as (Newtype T)."
+
         { Name = name
           TypeArgs = typeArgs
           Kind = Alias(parseType aliasType)
           IsOpaque = false
+          Carries = carries
           Range = r }
     | _ -> failwithf $"Invalid type definition at %s{Lexer.formatPos r}"
 

@@ -1,0 +1,7 @@
+;; An alias is expanded wherever it is named, so #:carries on one would be lost.
+;; EXPECT-ERROR: #:carries on the alias 'Failure'
+(import (std prelude))
+
+(type (: Failure #:carries (System.IO.IOException) (Alias Exception)))
+
+(defun (main args) 0)

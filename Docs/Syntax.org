@@ -1329,7 +1329,8 @@ parses        System.FormatException
 opens         System.IO.FileNotFoundException
               opens -> missing -> raise (sets.bjo:27:3)
 #+END_SRC
-- *Where a condition starts:* a ~raise~ of a type that is not a defect; a call through an import with ~#:raises~, each type it names; a call of an imported function that can raise one.
+- *Where a condition starts:* a ~raise~ of a type that is not a defect; a call through an import with ~#:raises~, each type it names; a call of an imported function that can raise one; ~raise-err~ of an ~Err~ whose type has ~#:carries~, or is a .NET exception type.
+- *What is raised again:* a ~raise~ of an exception the function was given, as a parameter, in an ~Err~, or from a thread or a fiber, adds nothing: it is counted where it was made, or in the lambda that made it. To count what such an ~Err~ holds, match it with ~(:is T e)~ and raise ~e~.
 - *Where it stops:* ~(try body #:catch (T ...))~ takes each type that is one of ~T ...~ or under one, and an import's ~#:exceptions~ the types it returns as an ~Err~. A ~raise~ of the ~Err~ of such a ~try~ raises again what the ~try~ took.
 - *What is part of a function:* a lambda written as an argument, and a function named as one, count as called. A call through a value that holds a function, and a trait method called through a dictionary, are not followed, so a set can miss what they raise. A scope with several failing children raises an ~AggregateException~, which no set has: a set names the failures one at a time.
 - *Not counted:* defects, ~panic!~, and the cancellation of a scope.
@@ -1880,6 +1881,23 @@ The ~#:opaque~ marker keeps the type's constructors and representation to the co
 #+END_SRC
 
 Importers can use the type name in signatures but cannot construct or pattern-match its cases/fields directly. Trait implementations on opaque types are still exported and functional. What is checked is whose code does it, so the declaring module's inlined or specialised bodies, and its macros' templates, may still use the representation where they land. See ~MODULES.org~.
+
+*** ~#:carries~ — the exceptions a value of the type holds
+An error type that holds an exception says which types it can be, for ~bjo raises~ and the check of a doc's ~(raises ...)~ clauses:
+
+#+BEGIN_SRC scheme
+(type (: FsError
+         #:carries (System.IO.IOException System.UnauthorizedAccessException)
+         (Union (: NotFound Path Exception)
+                (: Io Path Exception))))
+#+END_SRC
+
+- ~(raise-err r)~ of a ~Result~ with an ~Err~ of the type, and ~(raise (as-exception e))~ of one, raise each type it lists.
+- The types are .NET exception types by their full names, and count as conditions whatever their kind, as an import's ~#:raises~ do.
+- It goes on a record, a union or a newtype. An alias is expanded wherever it is named, so ~#:carries~ on one is an error.
+- It is a promise of the programmer, which the compiler does not check against the values made, and it changes nothing at run time. It is published with the type.
+
+The compiler cannot work this out itself: the exception in an ~Err~ is a value, which a function can keep, pass on and return, and ~bjo raises~ follows calls, not values.
 
 *** Records and structs
 ~(: Name (Record (: field type) ...))~ defines a record. ~(: Name (Struct ...))~ defines a struct value type. Both compare by value. Structs cannot contain themselves.

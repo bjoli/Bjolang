@@ -3,6 +3,34 @@
 
 What each change guarantees, and what it leaves open.
 
+* ~#:carries~ on an error type; a raise of a given exception adds nothing
+
+- *~(type (: FsError #:carries (T ...) ...))~* says which .NET exception
+  types a value of the type holds. ~raise-err~ of an ~Err~ of the type, and
+  ~(raise (as-exception e))~ of one, raise each of them, whatever their
+  kind. It goes on a record, a union or a newtype; on an alias it is an
+  error. Published with the type: metadata version 37, so every library is
+  rebuilt.
+- *~FsError~* carries ~IOException~, ~UnauthorizedAccessException~ and
+  ~ArgumentException~. *~RunError~* carries those and
+  ~FileNotFoundException~, ~Win32Exception~ and ~CommandFailed~.
+- *A ~raise~ of a ~System.Exception~,* one the function was given as a
+  parameter, in an ~Err~ or from a thread or a fiber, adds nothing to a
+  set: it is counted where it was made. A ~raise-err~ of an ~Err~ that is a
+  .NET exception type raises that type.
+- *~read-some~, ~read-bytes~ and ~accept~* raise ~IOException~ and
+  ~SocketException~ by name, so every reader of a port has ~IOException~
+  in its set.
+- *The sets* of the docs check, of ~bjo raises~ and of the metadata are
+  computed from the checked declarations, before specialization and trait
+  inlining: after them a copy of ~raise-err~ no longer says which type it
+  raises.
+- *Left:* no set has ~System.Exception~ but where an import declares it.
+  The library builds with 399 warnings of a missing ~(raises ...)~, in 224
+  functions.
+- Tests: ~raises/sets~, ~errors/carries_non_exception~,
+  ~errors/carries_on_alias~, ~errors/carries_not_a_list~.
+
 * A function's doc is checked against what it can raise, and publishes it
 
 - *A warning for each condition* a documented function can raise with no

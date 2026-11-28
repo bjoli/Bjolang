@@ -4,7 +4,7 @@
 ;; nothing is a declaration that the author did not really write.
 
 ;; EXPECT-ERROR: Unknown marker #:banana
-;; EXPECT-ERROR: The only one is #:opaque
+;; EXPECT-ERROR: There are #:opaque
 
 (type (: Crate #:banana (Union MkCrate)))
 

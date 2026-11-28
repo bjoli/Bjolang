@@ -1,0 +1,7 @@
+;; #:carries lists exception types, and a StringBuilder is none.
+;; EXPECT-ERROR: 'System.Text.StringBuilder' is named in #:carries but does not derive from System.Exception
+(import (std prelude))
+
+(type (: Oops #:carries (System.Text.StringBuilder) (Union (: Broke Exception))))
+
+(defun (main args) 0)

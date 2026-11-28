@@ -1,0 +1,7 @@
+;; #:carries takes a list of types, even of one.
+;; EXPECT-ERROR: takes a list of .NET exception types
+(import (std prelude))
+
+(type (: Oops #:carries System.IO.IOException (Union (: Broke Exception))))
+
+(defun (main args) 0)

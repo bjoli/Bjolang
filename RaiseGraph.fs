@@ -18,8 +18,15 @@
 ///   and a keyword default's belong to the definition they are written in.
 /// - **Sources:**
 ///   - `(raise e)`: the type of `e`, narrowed through a cast to the
-///     constructor it wraps; `System.Exception` where it cannot be narrowed.
-///     Counted only when `Defects.kindOf` says it is a condition.
+///     constructor it wraps. Counted only when `Defects.kindOf` says it is a
+///     condition. Where the type is `System.Exception`, `e` is one the
+///     function was given: a parameter, the `Err` of a `Result`, what a
+///     thread or a fiber failed with. Raising it again adds nothing, since
+///     it is counted where it was made, or by the lambda that made it.
+///   - `(raise-err r)`, and `(raise (as-exception e))`: by the type of the
+///     `Err`. A .NET exception type is itself, and a type with
+///     `#:carries (T ...)` each `T`, whatever its kind
+///     (`Registry.CarriedExceptions`). Any other adds nothing.
 ///   - a .NET call through an import with `#:raises (T ...)`: each `T`,
 ///     whatever its kind, less the types of the import's `#:exceptions`.
 ///   - a call of an imported definition that its module published in
@@ -135,16 +142,51 @@ let private isCondition (marked: Set<string>) (t: string) =
     | None -> not (Set.contains t marked)
 
 /// The exception type `(raise e)` raises: the constructor under a cast, or
-/// the static type of `e`.
-let rec private raisedType (registry: TraitRegistry) (e: TypedExpr) : string =
+/// the static type of `e`. None for `System.Exception`, which is an
+/// exception raised again (see the module's doc).
+let rec private raisedType (registry: TraitRegistry) (e: TypedExpr) : string option =
     match e.Node with
-    | TNewObject(clr, _, _) -> clr
+    | TNewObject(clr, _, _) -> Some clr
     | TCast(inner, _)
     | TCaseCast(inner, _, _) -> raisedType registry inner
     | _ ->
         match Unification.prune registry e.Type with
-        | TCon(name, []) -> name
-        | _ -> "System.Exception"
+        | TCon("System.Exception", []) -> None
+        | TCon(name, []) -> Some name
+        | _ -> None
+
+/// What an `Err` of type `t` holds, raised: a .NET exception type is itself
+/// when it is a condition, and a type with `#:carries` the types it lists,
+/// whatever their kind. Empty for
+/// `System.Exception` and for a type that says nothing.
+let private carriedBy (registry: TraitRegistry) (t: HMType) : string list =
+    match Unification.prune registry t with
+    | TCon("System.Exception", []) -> []
+    | TCon(name, args) ->
+        match Map.tryFind name registry.CarriedExceptions with
+        | Some types -> types
+        | None ->
+            match args, resolve name with
+            | [], Some clr when
+                typeof<System.Exception>.IsAssignableFrom clr
+                && isCondition (markedDefects registry) name
+                ->
+                [ name ]
+            | _ -> []
+    | _ -> []
+
+/// `(as-exception e)`, called as the trait method or by its name: `e`.
+let private (|AsException|_|) (e: TypedExpr) : TypedExpr option =
+    match e.Node with
+    | TTraitCall({ Method = "as-exception" }, [ held ], []) -> Some held
+    | TApply({ Node = TIdent("as-exception", _) }, [ held ], []) -> Some held
+    | _ -> None
+
+/// The `Err` type of a `Result`.
+let private errTypeOf (registry: TraitRegistry) (t: HMType) : HMType option =
+    match Unification.prune registry t with
+    | TCon("Result", [ e; _ ]) -> Some e
+    | _ -> None
 
 /// The definitions a dependency published as raising, by the name a call
 /// writes: as is, without a module-class qualifier, or through the alias an
@@ -255,12 +297,45 @@ let private scanBody (registry: TraitRegistry) (body: TypedExpr) : Scan =
                     Record = false }
                 inner
 
+        // `(raise (as-exception e))`: what the type of `e` carries.
+        | TApply({ Node = TIdent("raise", _) } as target, [ AsException held as arg ], kwArgs) ->
+            match carriedBy registry held.Type with
+            | [] -> ()
+            | types ->
+                sources.Add
+                    { Types = types
+                      Leaf = "as-exception"
+                      Where = expr.Range
+                      Guard = ctx.Guard }
+
+            walk' target
+            walk' arg
+            kwArgs |> List.iter (snd >> walk')
+
         | TApply({ Node = TIdent("raise", _) } as target, [ arg ], kwArgs) ->
-            sources.Add
-                { Types = [ raisedType registry arg ]
-                  Leaf = "raise"
-                  Where = expr.Range
-                  Guard = ctx.Guard }
+            match raisedType registry arg with
+            | Some t ->
+                sources.Add
+                    { Types = [ t ]
+                      Leaf = "raise"
+                      Where = expr.Range
+                      Guard = ctx.Guard }
+            | None -> ()
+
+            walk' target
+            walk' arg
+            kwArgs |> List.iter (snd >> walk')
+
+        // `(raise-err r)`: what the `Err` type of `r` carries.
+        | TApply({ Node = TIdent("raise-err", _) } as target, [ arg ], kwArgs) ->
+            match errTypeOf registry arg.Type |> Option.map (carriedBy registry) with
+            | Some(_ :: _ as types) ->
+                sources.Add
+                    { Types = types
+                      Leaf = "raise-err"
+                      Where = expr.Range
+                      Guard = ctx.Guard }
+            | _ -> ()
 
             walk' target
             walk' arg
@@ -367,6 +442,12 @@ let rec private collectNodes (registry: TraitRegistry) (decl: TDecl) : (string *
             Undeclared = scans |> List.collect (fun s -> s.Undeclared) } ]
     | TModule(_, decls, _) -> decls |> List.collect (collectNodes registry)
     | _ -> []
+
+/// The module's declarations as the type checker left them, before
+/// `Monomorphise` and `TraitInline` rewrite them. Set by the pipeline. The
+/// sets are computed from these: a copy of `raise-err` at a type, with its
+/// `as-exception` spliced in, no longer says which `Err` type it raises.
+let checkedDecls: TDecl list ref = ref []
 
 /// For each definition of the module, each condition that can leave it, with
 /// a witness. A definition that raises none is not in the map.

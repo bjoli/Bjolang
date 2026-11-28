@@ -464,4 +464,5 @@ let deriveTypes (g: Grammar) : TypeDef list =
           TypeArgs = g.TypeArgs
           Kind = kind
           IsOpaque = false
+          Carries = []
           Range = p.Range })

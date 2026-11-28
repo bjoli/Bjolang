@@ -3,7 +3,8 @@
 
 (export
   missing opens refuses caught caught-other parses here link absolute
-  reads looks each-path each-named larger cleans-up keeps-some)
+  reads looks each-path each-named larger cleans-up keeps-some
+  passes-on oops-raised oops-made file-raised Oops)
 
 (import (std prelude))
 
@@ -126,3 +127,42 @@
   (def (Ok n) (try (+ (parses s) (missing s)) #:catch (System.FormatException))
     :leave ((Err e) (raise e)))
   n)
+
+;; A raise of an exception the function was given adds nothing: it is
+;; counted where it was made.
+;; EXPECT-NO-RAISES: passes-on ->
+(: passes-on (-> (Result Exception int) int))
+(defun (passes-on r)
+  (match r
+    ((Ok n) n)
+    ((Err e) (raise e))))
+
+;; An error type says what its values hold with #:carries, and raise-err of
+;; one, or (raise (as-exception e)), raises that.
+(type (: Oops #:carries (System.IO.IOException) (Union (: Broke Exception))))
+
+(impl (AsException Oops)
+  (defun (as-exception e)
+    (match e
+      ((Broke x) x))))
+
+;; EXPECT-RAISES: oops-raised System.IO.IOException
+;; EXPECT-RAISES: oops-raised -> raise-err
+(: oops-raised (-> (Result Oops int) int))
+(defun (oops-raised r) (raise-err r))
+
+;; EXPECT-RAISES: oops-made System.IO.IOException
+;; EXPECT-RAISES: oops-made -> as-exception
+(: oops-made (-> (Result Oops int) int))
+(defun (oops-made r)
+  (match r
+    ((Ok n) n)
+    ((Err e) (raise (as-exception e)))))
+
+;; The prelude's FsError carries what the file functions return in an Err.
+;; EXPECT-RAISES: file-raised System.ArgumentException
+;; EXPECT-RAISES: System.IO.IOException
+;; EXPECT-RAISES: System.UnauthorizedAccessException
+;; EXPECT-RAISES: file-raised -> raise-err
+(: file-raised (-> string string))
+(defun (file-raised path) (raise-err (file-read-text path)))

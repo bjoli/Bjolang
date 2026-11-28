@@ -527,8 +527,8 @@ let private clrNameOf (env: Env) (moduleKey: string) (name: string) =
 /// since neither is counted, unless the function's set has it: a declared
 /// `#:raises` type counts whatever its kind, such as `OverflowException`
 /// under the defect `ArithmeticException`.
-/// `System.Exception` in the set is a `raise` the pass could not narrow, and
-/// any clause for a condition covers it.
+/// `System.Exception` in the set is one an import declares, and any clause
+/// for a condition covers it.
 let private checkRaises
     (env: Env)
     (moduleKey: string)

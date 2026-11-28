@@ -134,7 +134,9 @@ open System.Text
 /// `#:raises (T ...)` or `#:no-raise`, which a reader of 34 rejects.
 /// 36: `RaisingDefs`, the conditions each export can raise, after
 /// `DefectTypes`. A reader of 35 would stop before it.
-let currentVersion = 36
+/// 37: a published type definition can carry `#:carries (T ...)`, which a
+/// reader of 36 rejects.
+let currentVersion = 37
 
 /// An exported binding: enough to bind its name and give it a type.
 type ExportedDef = {

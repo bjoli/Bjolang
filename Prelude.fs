@@ -341,6 +341,7 @@ let emptyRegistry : TraitRegistry =
       ExternOrigins = Map.empty
 
       OpaqueTypes = Map.empty
+      CarriedExceptions = Map.empty
       OpaqueCases = Map.empty
       BlockingNames = blockingBuiltins
       WaitingNames = waitingBuiltins

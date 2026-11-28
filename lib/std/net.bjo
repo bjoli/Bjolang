@@ -223,10 +223,13 @@
 (defun (listener-closed l)
   (clr-closed-evt l))
 
+;; The connection, or the failure of the accept raised: a `SocketException`,
+;; or another raised again as it was.
 (: (-> (Result Exception (Tuple InputPort OutputPort)) (Tuple InputPort OutputPort)))
 (defun (accept-or-raise r)
   (match r
     ((Ok conn) conn)
+    ((Err (:is System.Net.Sockets.SocketException e)) (raise (cast Exception e)))
     ((Err e) (raise e))))
 
 ;; One connection, for when there is nothing to choose between. Defined by

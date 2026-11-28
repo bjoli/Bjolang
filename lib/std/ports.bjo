@@ -249,10 +249,14 @@
 ;; suspends the fiber — and the raise happens after either of them returns, on
 ;; the caller's own stack.
 
+;; - A read fails with what the port's stream raised: an `IOException`, or
+;;   another for a stream of its own, such as an `InvalidDataException` from
+;;   a decompressor. The first arm is what a read raises.
 (: (-> (Result Exception (Option (Array byte))) (Option (Array byte))))
 (defun (byte-read-or-raise r)
   (match r
     ((Ok bytes) bytes)
+    ((Err (:is System.IO.IOException e)) (raise (cast Exception e)))
     ((Err e) (raise e))))
 
 ;; Whatever is available, waiting for at least one byte. `None` at end of input.

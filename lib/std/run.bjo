@@ -160,12 +160,24 @@
 ;;   command's standard error, when this module copied it to a file.
 ;;
 ;; A command killed by a signal exits with 128 + the signal number on Unix.
-(type (: RunError (Union (: InvalidForm string)
-                         (: NotFound string)
-                         (: CannotStart string Exception)
-                         (: Redirect string FsError)
-                         (: FilterFailed Exception)
-                         (: Exited Stage int (Option string)))))
+;;
+;; `#:carries`: what `as-exception` makes of each case, raised. `NotFound` is
+;; a `FileNotFoundException`, `CannotStart` the `Win32Exception` of
+;; `Process.Start`, `Redirect` what an `FsError` carries, and `Exited` a
+;; `CommandFailed`. A `FilterFailed` is raised again as it was.
+(type (: RunError
+         #:carries
+         (System.IO.FileNotFoundException System.ComponentModel.Win32Exception
+                                          System.IO.IOException
+                                          System.UnauthorizedAccessException
+                                          System.ArgumentException
+                                          Bjolang.Runtime.CommandFailed)
+         (Union (: InvalidForm string)
+                (: NotFound string)
+                (: CannotStart string Exception)
+                (: Redirect string FsError)
+                (: FilterFailed Exception)
+                (: Exited Stage int (Option string)))))
 
 (: (-> string RunError))
 (defun (run-error message)

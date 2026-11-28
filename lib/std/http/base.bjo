@@ -217,10 +217,6 @@
 (defun (response-header-all r name)
   (headers-ref-all (record-ref r headers) name))
 
-(: (-> string Exception))
-(defun (http-failure message)
-  (cast Exception (Failure. message)))
-
 (: (-> string (Option string)))
 (defun (charset-name content-type)
   (loop (:for part (string-split content-type ";"))
@@ -256,7 +252,7 @@
 (defun (charset-of r)
   (match (response-encoding r)
     ((Ok found) found)
-    ((Err message) (raise (http-failure message)))))
+    ((Err message) (raise (cast Exception (Failure. message))))))
 
 ;; Returns the body as text, decoded by the charset the response declares.
 ;; Call it once: it reads the stream.

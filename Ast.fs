@@ -228,6 +228,10 @@ type TypeDef =
       /// secret is spent on publishing it: the emitted C# members are public
       /// either way.
       IsOpaque: bool
+      /// `#:carries (T ...)`: the .NET exception types a value of the type can
+      /// hold, as written. `raise-err` of an `Err` of the type raises them; see
+      /// `RaiseGraph`. Empty when not declared.
+      Carries: string list
       Range: Range }
 
 

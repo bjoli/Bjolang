@@ -580,10 +580,9 @@
 (:doc signal-cancel-result
   (summary "The value of with-signal-cancel, from the outcome of its scope. with-signal-cancel writes calls to it.")
   (arg signals "The signals.")
-  (arg outcome "The value of the body, or the exception that it left with.")
+  (arg outcome "The value of the body, or the exception that it left with, which is raised again unless a signal cancelled the scope.")
   (arg token "The token of the scope.")
   (returns "(Ok v) for a value, and (Err s) when the signal s cancelled the scope and the body left because of it.")
-  (raises System.Exception "The exception of the body, in every other case.")
   (see with-signal-cancel)
   (reference """
     It is exported because the template of @code{with-signal-cancel} names

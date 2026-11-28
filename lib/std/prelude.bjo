@@ -150,14 +150,21 @@
 ;;
 ;; `fs-error-of` makes one from an exception. A handler of the `FS` effect
 ;; can use it, or make a case itself.
-(type (: FsError (Union (: NotFound Path Exception)
-                        (: AlreadyExists Path Exception)
-                        (: PermissionDenied Path Exception)
-                        (: NotEmpty Path Exception)
-                        (: IsDirectory Path Exception)
-                        (: NotDirectory Path Exception)
-                        (: InvalidPath Path Exception)
-                        (: Io Path Exception))))
+;;
+;; `#:carries`: the exception is what the I/O raised, an `IOException` or an
+;; `UnauthorizedAccessException`, or the `ArgumentException` of a path that
+;; is not UTF-8 (`os-path`). `raise-err` of one raises those.
+(type (: FsError
+         #:carries
+         (System.IO.IOException System.UnauthorizedAccessException System.ArgumentException)
+         (Union (: NotFound Path Exception)
+                (: AlreadyExists Path Exception)
+                (: PermissionDenied Path Exception)
+                (: NotEmpty Path Exception)
+                (: IsDirectory Path Exception)
+                (: NotDirectory Path Exception)
+                (: InvalidPath Path Exception)
+                (: Io Path Exception))))
 
 ;; The functions in the file and directory sections return the `Result` of the
 ;; `FS` operations, with an `FsError`. An `IOException` or an

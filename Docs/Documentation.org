@@ -215,8 +215,8 @@ raise, the set ~bjo raises~ prints (see Syntax.org). Each is a warning:
   follow, say so in that argument's text instead.
 
 A ~(raises ...)~ for a defect is not checked: a defect is not in any set.
-~System.Exception~ in a set is a ~raise~ of a value whose type the compiler
-could not narrow, and any ~(raises ...)~ for a condition covers it.
+A set has ~System.Exception~ only where an import declares it, and any
+~(raises ...)~ for a condition covers it.
 
 The set is published with the doc, as ~(raised ...)~, and ~(samizdat
 apidocs)~ shows it as a /Raises:/ line under the clauses.

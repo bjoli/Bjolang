@@ -3878,6 +3878,8 @@ let runFrontend (codegen: bool) (mainFilePath: string) =
         //
         // Published here rather than by `Exports`, which only a library runs:
         // a program's docs are its own and go into its assembly too.
+        RaiseGraph.checkedDecls.Value <- typedAst
+
         match List.tryLast parsedModuleDecls with
         | Some(DModule(moduleKey, mainDecls, _)) ->
             // What each function can raise: checked against the doc's
@@ -4003,7 +4005,7 @@ let runFrontend (codegen: bool) (mainFilePath: string) =
 
         // `bjo raises`: what each definition can raise, for the files it names.
         if RaiseGraph.reportFor.Contains(System.IO.Path.GetFullPath mainFilePath) then
-            printf "%s" (RaiseGraph.report env.Registry loopLoweredAst)
+            printf "%s" (RaiseGraph.report env.Registry RaiseGraph.checkedDecls.Value)
 
         // A module's initialiser that waits for a thread which uses the module
         // is a deadlock, because .NET stops the thread until the initialiser

@@ -461,6 +461,22 @@ let registerTypeDefs (isRec: bool) (typeDefs: TypeDef list) (env: Env) : Env * T
                     OpaqueCases =
                         caseKeys |> List.fold (fun acc c -> Map.add c td.Name acc) finalRegistry.OpaqueCases }
 
+        // `#:carries (T ...)`: each a .NET exception type. `parseTypeDef`
+        // rejects it on an alias.
+        if not td.Carries.IsEmpty then
+            let where = Lexer.formatPos td.Range
+
+            for name in td.Carries do
+                let t = DotNetInterop.resolveType $" at %s{where}" name
+
+                if not (typeof<System.Exception>.IsAssignableFrom t) then
+                    failwithf
+                        $"Type Error at %s{where}: '%s{name}' is named in #:carries but does not derive from System.Exception."
+
+            finalRegistry <-
+                { finalRegistry with
+                    CarriedExceptions = Map.add td.Name td.Carries finalRegistry.CarriedExceptions }
+
     // A newtype is erased to what it wraps, so one that wraps itself, however
     // deep, would be erased forever: `(Newtype (List Foo))` for `Foo` has no
     // .NET type. Checked once the whole group is registered, for a `type-rec`

@@ -1218,6 +1218,14 @@ let metadata
                 let head = if isRec then "type-rec" else "type"
                 // An alias cannot be opaque, so only the others write it.
                 let opaqueStr = if td.IsOpaque then " #:opaque" else ""
+                // `#:carries` goes with the markers, so an importer's
+                // `raise-err` of the type raises what it holds.
+                let opaqueStr =
+                    if td.Carries.IsEmpty then
+                        opaqueStr
+                    else
+                        let types = String.concat " " td.Carries
+                        $"%s{opaqueStr} #:carries (%s{types})"
                 match td.Kind with
                 | Ast.Alias(ft) -> $"({head} (: {headStr} {serializeFType ft}))"
                 | Ast.Newtype(ft) -> $"({head} (: {headStr}{opaqueStr} (Newtype {serializeFType ft})))"
@@ -1793,7 +1801,7 @@ let metadata
 
     // The conditions each exported name can raise, for the importer's sets.
     let raisingDefs =
-        RaiseGraph.publishedSets env.Registry typedAst exportedNames
+        RaiseGraph.publishedSets env.Registry RaiseGraph.checkedDecls.Value exportedNames
         |> List.map (fun (n, types) ->
             let types = String.concat "," types
             $"%s{n}|%s{types}")
