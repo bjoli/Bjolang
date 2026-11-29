@@ -65,7 +65,22 @@ public abstract class Node<TK>
 
     public abstract Node<TK> EnsureEditable(OwnerId transactionId);
         
-    public void SetCount(int newCount) => Header.Count = (byte)newCount;
+    /// <summary>
+    /// Sets the count.
+    /// - A smaller count clears the slots it vacates, so that removed keys,
+    ///   values and children are not kept alive by the node or by copies of it.
+    /// - The caller reads a slot it vacates before it sets the count.
+    /// </summary>
+    public void SetCount(int newCount)
+    {
+        int old = Header.Count;
+        if (newCount < old)
+            ClearSlots(newCount, old);
+        Header.Count = (byte)newCount;
+    }
+
+    /// <summary>Clears the slots of counts <paramref name="from"/> up to <paramref name="to"/>.</summary>
+    protected abstract void ClearSlots(int from, int to);
     
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     public LeafNode<TK, TV> AsLeaf<TV>()
@@ -140,6 +155,14 @@ public sealed class LeafNode<TK, TV> : Node<TK>
     {
         return Values.AsSpan(0, Header.Count);
     }
+
+    protected override void ClearSlots(int from, int to)
+    {
+        if (RuntimeHelpers.IsReferenceOrContainsReferences<TK>())
+            Array.Clear(Keys!, from, to - from);
+        if (RuntimeHelpers.IsReferenceOrContainsReferences<TV>())
+            Array.Clear(Values, from, to - from);
+    }
 }
 
 [NonUserCode]
@@ -175,6 +198,15 @@ public class InternalNode<TK> : Node<TK>
     }
 
     public override Span<TK> GetKeys() => MemoryMarshal.CreateSpan(ref Keys[0], Header.Count);
+
+    /// A node of `n` keys has `n + 1` children, so the children cleared are
+    /// those after slots `from` up to `to`.
+    protected override void ClearSlots(int from, int to)
+    {
+        if (RuntimeHelpers.IsReferenceOrContainsReferences<TK>())
+            ((Span<TK>)Keys).Slice(from, to - from).Clear();
+        ((Span<Node<TK>?>)Children).Slice(from + 1, to - from).Clear();
+    }
 
     public override Node<TK> EnsureEditable(OwnerId transactionId)
     {

@@ -3,6 +3,25 @@
 
 What each change guarantees, and what it leaves open.
 
+* OrderedMap: merges set into the biggest map, and removal frees what it removes
+
+- *A merge where one map holds most of the keys* sets the others into that
+  map, wherever it is among the inputs. It was set into the first: with
+  100,000 keys in ~big~, ~(orderedmap-merge big small)~ took 1 µs and
+  ~(orderedmap-merge small big)~ 5 ms. Now both take 1–2 µs. ~f~ of
+  ~orderedmap-merge-with~ still gets a key's values in input order.
+- *A slot an OrderedMap or OrderedSet node no longer uses is cleared*, so a
+  removed key, value or subtree is not kept alive by the node, or by copies
+  of an internal node, until the slot is reused.
+- *A comparer other than the default* is used for int, long, float and the
+  other keys the vector search covers. That search orders keys as the
+  default comparer does, and was taken whatever the comparer.
+- ~orderedmap-remove~ of an absent key copies nothing: 10 ns instead of
+  100 ns. A present key is looked for first, which adds about 15 ns.
+- ~orderedmap-filter~ and ~orderedmap->orderedmapbuilder~ read the leaves
+  directly, about 2.5 and 4 times as fast. A cursor steps to the next leaf
+  in one pass from the root instead of two.
+
 * ~bjo fmt~ splits a long string again, as a last resort
 
 - *A string that runs past the line width* is split with a ~\~ line

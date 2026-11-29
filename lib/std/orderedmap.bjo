@@ -591,10 +591,13 @@
 
 (: (-> (OrderedMap %k %v) %k (OrderedMap %k %v)))
 (defun (orderedmap-remove m k)
-  (def (: vt (Option %v)) None)
-  (def (Tuple root removed?) (remove-in (.comparer m) (.root m) k (owner-none) vt))
-  (if removed?
-      (OrderedMap (root root) (count (- (.count m) 1)) (comparer (.comparer m)))
+  ;; The removal copies the path down to the leaf, so an absent key is
+  ;; looked for first, without copying.
+  (if (orderedmap-contains? m k)
+      (begin
+        (def (: vt (Option %v)) None)
+        (def (Tuple root _) (remove-in (.comparer m) (.root m) k (owner-none) vt))
+        (OrderedMap (root root) (count (- (.count m) 1)) (comparer (.comparer m))))
       m))
 
 ;; ---------------------------------------------------------------------------
@@ -710,16 +713,16 @@
      (def at (with-depth path level))
      (if (> (leaf-count l) 0)
          (cursor-at l 0 root at)
-         (advance l root at)))
+         (advance (leaf-keys l) (leaf-values l) (leaf-count l) root at)))
     ((= level max-depth)
      (raise (cast Exception
                   (InvalidOperationException. "The map is deeper than a cursor can walk."))))
     (else (descend (child node 0) root (+ level 1) (with-index path level 0)))))
 
-;; The cursor on the first entry after the leaf `l` at `path`, or a done
-;; cursor on `l`.
-(: (-> (Leaf %k %v) (Node %k) long (OrderedMapCursor %k %v)))
-(defun (advance l root path)
+;; The cursor on the first entry after the leaf at `path`, or a done cursor
+;; on that leaf. `ks`, `vs` and `n` are the leaf's arrays and count.
+(: (-> (Array %k) (Array %v) int (Node %k) long (OrderedMapCursor %k %v)))
+(defun (advance ks vs n root path)
   (def depth (cast System.Int32 (bitwise-and path 15)))
   ;; The deepest level whose child index can move right, and its node.
   (def/mutable level -1)
@@ -732,7 +735,7 @@
                (set! parent node))
              (set! node (child node i))))
   (if (< level 0)
-      (cursor-at l (leaf-count l) root last-leaf)
+      (OrderedMapCursor (keys ks) (values vs) (i n) (end n) (root root) (path last-leaf))
       (begin
         (def next (+ (index-at path level) 1))
         (descend (child parent next) root (+ level 1) (with-index path level next)))))
@@ -756,7 +759,7 @@
               (with-depth path level)))
         (if (or (< at (leaf-count l)) (= level 0))
             (cursor-at l at root p)
-            (advance l root p)))
+            (advance (leaf-keys l) (leaf-values l) (leaf-count l) root p)))
       (begin
         (def r (route node key cmp))
         (cursor-from cmp (child node r) root key after? (+ level 1) (with-index path level r)))))
@@ -783,13 +786,7 @@
 ;; Out of line, so that a step inside a leaf stays small.
 (: (-> (OrderedMapCursor %k %v) (OrderedMapCursor %k %v)))
 (defun (cursor-after c)
-  (def root (.root c))
-  (def depth (cast System.Int32 (bitwise-and (.path c) 15)))
-  (def/mutable node root)
-  (loop (:for d (range 0 depth))
-        (:do (set! node (child node (index-at (.path c) d)))))
-  (def (: l (Leaf %k %v)) (as-leaf node))
-  (advance l root (.path c)))
+  (advance (.keys c) (.values c) (.end c) (.root c) (.path c)))
 
 (impl (Iterable (OrderedMap %k %v))
   (type %elem (Tuple %k %v))
@@ -952,8 +949,7 @@
 (: (-> (OrderedMap %k %v) (OrderedMapBuilder %k %v)))
 (defun (orderedmap->orderedmapbuilder m)
   (def b (builder-with (.comparer m) (max 16 (.count m))))
-  (loop (:for (Tuple k v) m)
-        (:do (orderedmapbuilder-add! b k v)))
+  (record-set! b (count (copy-entries! (.root m) (.keys b) (.values b) 0)))
   b)
 
 (: (-> (OrderedMapBuilder %k %v) %k %v void))
@@ -1143,6 +1139,21 @@
   (loop (:for (Tuple k v) m)
         (:do (f k v))))
 
+;; Copies the entries under `node` in key order into `ks` and `vs` from
+;; `at`. Returns the index after the last one copied.
+(: (-> (Node %k) (Array %k) (Array %v) int int))
+(defun (copy-entries! node ks vs at)
+  (if (leaf? node)
+      (begin
+        (def (: l (Leaf %k %v)) (as-leaf node))
+        (def n (leaf-count l))
+        (array-copy! (leaf-keys l) 0 ks at n)
+        (array-copy! (leaf-values l) 0 vs at n)
+        (+ at n))
+      (loop (:for i (range 0 (+ (node-count node) 1)))
+            (:acc a (folding at (copy-entries! (child node i) ks vs a)))
+        => a)))
+
 ;; Calls `f` in key order until it returns #f. Returns whether it never did.
 (: (-> (-?-> %k %v bool) (OrderedMap %k %v) bool))
 (defun (orderedmap-iter f m)
@@ -1233,6 +1244,31 @@
         (set-count! out n)
         out)))
 
+;; Copies the entries under `node` that `keep?` accepts, in key order, into
+;; `ks` and `vs` from `at`. Returns the index after the last one copied.
+(: (-> (-?-> %k %v bool) (Node %k) (Array %k) (Array %v) int int))
+(defun (filter-entries! keep? node ks vs at)
+  (if (leaf? node)
+      (begin
+        (def (: l (Leaf %k %v)) (as-leaf node))
+        (def lks (leaf-keys l))
+        (def lvs (leaf-values l))
+        (loop (:for i (range 0 (leaf-count l)))
+              (:acc a (folding at
+                               (begin
+                                 (def k (array-ref lks i))
+                                 (def v (array-ref lvs i))
+                                 (if (keep? k v)
+                                     (begin
+                                       (array-set! ks a k)
+                                       (array-set! vs a v)
+                                       (+ a 1))
+                                     a))))
+          => a))
+      (loop (:for i (range 0 (+ (node-count node) 1)))
+            (:acc a (folding at (filter-entries! keep? (child node i) ks vs a)))
+        => a)))
+
 ;; The entries `keep?` accepts, in new leaves filled one after the other.
 ;; Returns `m` when it accepts every entry.
 (: (-> (-?-> %k %v bool) (OrderedMap %k %v) (OrderedMap %k %v)))
@@ -1240,12 +1276,7 @@
   (def n (.count m))
   (def (: ks (Array %k)) (make-array n))
   (def (: vs (Array %v)) (make-array n))
-  (def/mutable kept 0)
-  (loop (:for (Tuple k v) m)
-        (:do (when (keep? k v)
-               (array-set! ks kept k)
-               (array-set! vs kept v)
-               (set! kept (+ kept 1)))))
+  (def kept (filter-entries! keep? (.root m) ks vs 0))
   (if (= kept n)
       m
       (from-sorted ks vs kept (.comparer m))))
@@ -1304,20 +1335,37 @@
          (merge-walk f inputs total)
          (merge-into f inputs)))))
 
-;; The inputs set one after the other into a transient of the first, the
-;; values of a key combined in input order.
+;; The other inputs set into a transient of the biggest, the values of a
+;; key combined in input order.
+;; - The inputs before the biggest are merged first. Their merge is set into
+;;   the biggest with `f`'s two values swapped, so `f` still gets the earlier
+;;   value first.
+;; - The inputs after the biggest are set one after the other.
 (: (-> (-?-> %k %v %v %v) (Array (OrderedMap %k %v)) (OrderedMap %k %v)))
 (defun (merge-into f inputs)
-  (def t (orderedmap->transientorderedmap (array-ref inputs 0)))
-  (loop (:for i (range 1 (array-length inputs)))
+  (def n (array-length inputs))
+  (def big
+    (loop (:for i (range 1 n))
+          (:acc b (folding 0
+                           (if (> (.count (array-ref inputs i)) (.count (array-ref inputs b)))
+                               i
+                               b)))
+      => b))
+  (def t (orderedmap->transientorderedmap (array-ref inputs big)))
+  (when (> big 0)
+    (def (: before (Array (OrderedMap %k %v))) (make-array big))
+    (array-copy! inputs 0 before 0 big)
+    (loop (:for (Tuple k v) (merge-all f before))
+          (:do (combine! f #t t k v))))
+  (loop (:for i (range (+ big 1) n))
         (:do (loop (:for (Tuple k v) (array-ref inputs i))
-                   (:do (combine! f t k v)))))
+                   (:do (combine! f #f t k v)))))
   (transientorderedmap->orderedmap t))
 
-;; Sets `k` in `t` to `v`, or to `(f k old v)` if it is there, by one
-;; descent.
-(: (-> (-?-> %k %v %v %v) (TransientOrderedMap %k %v) %k %v void))
-(defun (combine! f t k v)
+;; Sets `k` in `t` to `v`, or, if it is there, to `(f k old v)`, or with
+;; `swap?` to `(f k v old)`. By one descent.
+(: (-> (-?-> %k %v %v %v) bool (TransientOrderedMap %k %v) %k %v void))
+(defun (combine! f swap? t k v)
   (def owner (.owner t))
   (def r (editable (.root t) owner))
   (def (Tuple code right sep) (insert! (.comparer t) r k v owner))
@@ -1326,7 +1374,10 @@
      (record-set! t (root r))
      (def (: l (Leaf %k %v)) (as-leaf right))
      (def i (- -1 code))
-     (leaf-set-value! l i (f k (leaf-value l i) v)))
+     (def old (leaf-value l i))
+     (leaf-set-value! l i (if swap?
+                              (f k v old)
+                              (f k old v))))
     (else
      (record-set! t (root (if (= code 2)
                               (new-root r sep right owner)
@@ -1560,7 +1611,7 @@
 
 (: (-> (Vec (Tuple %k %v)) (OrderedMap %k %v)) (where (Ord %k)))
 (defun (vec->orderedmap v)
-  (def b (orderedmapbuilder-empty))
+  (def b (builder-with (ord-comparer) (max 16 (vec-length v))))
   (loop (:for (Tuple key value) v)
         (:do (orderedmapbuilder-add! b key value)))
   (orderedmapbuilder->orderedmap b))
@@ -1574,7 +1625,7 @@
 
 (: (-> (Map %k %v) (OrderedMap %k %v)) (where (Ord %k)))
 (defun (map->orderedmap m)
-  (def b (orderedmapbuilder-empty))
+  (def b (builder-with (ord-comparer) (max 16 (map-length m))))
   (map-for-each (fun (k v) (orderedmapbuilder-add! b k v)) m)
   (orderedmapbuilder->orderedmap b))
 

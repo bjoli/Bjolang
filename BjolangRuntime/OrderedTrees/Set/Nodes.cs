@@ -65,7 +65,22 @@ public abstract class Node<T>
 
     public abstract Node<T> EnsureEditable(OwnerId transactionId);
         
-    public void SetCount(int newCount) => Header.Count = (byte)newCount;
+    /// <summary>
+    /// Sets the count.
+    /// - A smaller count clears the slots it vacates, so that removed keys and
+    ///   children are not kept alive by the node or by copies of it.
+    /// - The caller reads a slot it vacates before it sets the count.
+    /// </summary>
+    public void SetCount(int newCount)
+    {
+        int old = Header.Count;
+        if (newCount < old)
+            ClearSlots(newCount, old);
+        Header.Count = (byte)newCount;
+    }
+
+    /// <summary>Clears the slots of counts <paramref name="from"/> up to <paramref name="to"/>.</summary>
+    protected abstract void ClearSlots(int from, int to);
     
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     public LeafNode<T> AsLeaf()
@@ -131,6 +146,12 @@ public sealed class LeafNode<T> : Node<T>
     {
         return Keys.AsSpan(0, Header.Count);
     }
+
+    protected override void ClearSlots(int from, int to)
+    {
+        if (RuntimeHelpers.IsReferenceOrContainsReferences<T>())
+            Array.Clear(Keys!, from, to - from);
+    }
 }
 
 [NonUserCode]
@@ -166,6 +187,15 @@ public class InternalNode<T> : Node<T>
     }
 
     public override Span<T> GetKeys() => MemoryMarshal.CreateSpan(ref Keys[0], Header.Count);
+
+    /// A node of `n` keys has `n + 1` children, so the children cleared are
+    /// those after slots `from` up to `to`.
+    protected override void ClearSlots(int from, int to)
+    {
+        if (RuntimeHelpers.IsReferenceOrContainsReferences<T>())
+            ((Span<T>)Keys).Slice(from, to - from).Clear();
+        ((Span<Node<T>?>)Children).Slice(from + 1, to - from).Clear();
+    }
 
     public override Node<T> EnsureEditable(OwnerId transactionId)
     {

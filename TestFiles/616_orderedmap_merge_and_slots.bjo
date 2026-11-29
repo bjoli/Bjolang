@@ -1,0 +1,92 @@
+;; An OrderedMap's merge and removal:
+;;
+;; - A merge where one input holds most of the keys sets the others into
+;;   that input. The values of a key are still combined in input order,
+;;   wherever the biggest input is.
+;; - A removed value is not kept alive by the slot it leaves, in a transient
+;;   or in the copy a persistent removal makes.
+
+(import (std prelude))
+(import (std orderedmap))
+(import (std simpletest))
+
+(import/class
+  (Object (: System.Object))
+  (WeakRef (: System.WeakReference (-> Object WeakRef) #:no-raise)))
+
+(import/extern
+  (alive? (: System.WeakReference.IsAlive (-> WeakRef bool) #:get #:no-raise))
+  (collect! (: System.GC.Collect (-> void) #:no-raise)))
+
+;; `n` keys 0, 3, 6 ..., with values that name the map and the key.
+(: (-> int int (OrderedMap int string)))
+(defun (map-of n tag)
+  (loop (:for i (range 0 n))
+        (:acc m (ordered-mapping (Tuple (* i 3) (str (->str tag) ":" (->str i)))))))
+
+(: (-> int string string string))
+(defun (joined k old new)
+  (str "(" old " " new ")"))
+
+;; The merge as a left fold over the inputs, a key's values joined in input
+;; order.
+(: (-> (List (OrderedMap int string)) (List (Tuple int string))))
+(defun (reference ms)
+  (orderedmap->list
+   (loop (:for m ms)
+         (:acc acc (folding (orderedmap-empty)
+                            (orderedmap-fold (fun (k v a)
+                                               (orderedmap-set a
+                                                               k
+                                                               (match (orderedmap-try-ref a k)
+                                                                 ((Some old) (joined k old v))
+                                                                 (None v))))
+                                             acc
+                                             m))))))
+
+;; A map of 10 arrays in one leaf with key 9 removed in a transient, and a
+;; weak reference to the removed array.
+(: (-> (Tuple (OrderedMap int (Array int)) WeakRef)))
+(defun (removed-in-transient)
+  (def t (transientorderedmap-empty))
+  (def (: none (Array int)) (make-array 0))
+  (def/mutable last (WeakRef. (cast Object none)))
+  (loop (:for i (range 0 10))
+        (:do (def (: a (Array int)) (make-array (+ i 1)))
+             (transientorderedmap-set! t i a)
+             (set! last (WeakRef. (cast Object a)))))
+  (transientorderedmap-remove! t 9)
+  (Tuple (transientorderedmap->orderedmap t) last))
+
+;; The same, removed from a persistent map that is then dropped.
+(: (-> (Tuple (OrderedMap int (Array int)) WeakRef)))
+(defun (removed-from-persistent)
+  (def m
+    (loop (:for i (range 0 10))
+          (:acc m (ordered-mapping (Tuple i (: (make-array (+ i 1)) (Array int)))))))
+  (def w (WeakRef. (cast Object (orderedmap-ref m 9))))
+  (Tuple (orderedmap-remove m 9) w))
+
+(defun (main)
+  (def a (map-of 5 1))
+  (def b (map-of 3 2))
+  (def big (map-of 5000 3))
+  (def c (map-of 7 4))
+  (expect "biggest first" (orderedmap->list (orderedmap-merge-with joined big a)) (reference (list big a)))
+  (expect "biggest last" (orderedmap->list (orderedmap-merge-with joined a big)) (reference (list a big)))
+  (expect "biggest in the middle"
+          (orderedmap->list (orderedmap-merge-with joined a b big c))
+          (reference (list a b big c)))
+  (expect "the last value wins"
+          (orderedmap-ref (orderedmap-merge a big) 0)
+          "3:0")
+
+  (def (Tuple t wt) (removed-in-transient))
+  (def (Tuple p wp) (removed-from-persistent))
+  (collect!)
+  (collect!)
+  (expect "transient: the removed value is freed" (alive? wt) #f)
+  (expect "transient: the rest stays" (orderedmap-length t) 9)
+  (expect "persistent: the removed value is freed" (alive? wp) #f)
+  (expect "persistent: the rest stays" (orderedmap-length p) 9)
+  0)

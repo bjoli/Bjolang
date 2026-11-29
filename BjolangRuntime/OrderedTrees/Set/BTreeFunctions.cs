@@ -13,6 +13,10 @@ namespace Bjolang.Runtime.OrderedTrees.SetNodes
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
         internal static int FindIndex<T>(LeafNode<T> node, T key, IComparer<T> comparer)
         {
+            // The vector scans order keys as the default comparer does, so another comparer
+            // goes through the binary search.
+            if (typeof(T).IsValueType && !ReferenceEquals(comparer, Comparer<T>.Default))
+                return BinarySearchKeys(node.GetKeys(), key, comparer);
             if (typeof(T) == typeof(int))
             {
                 Span<T> keys = node.GetKeys();
@@ -91,7 +95,10 @@ namespace Bjolang.Runtime.OrderedTrees.SetNodes
 
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
         internal static int FindRoutingIndex<T>(InternalNode<T> node, T key, IComparer<T> comparer)
-        {   
+        {
+            // As in FindIndex.
+            if (typeof(T).IsValueType && !ReferenceEquals(comparer, Comparer<T>.Default))
+                return BinaryRoutingKeys(node.GetKeys(), key, comparer);
             if (typeof(T) == typeof(int))
             {
                 Span<T> keys = node.GetKeys();
