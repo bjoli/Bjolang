@@ -21,41 +21,41 @@
       (port->lines (gzip-input-port file)))
     """)
   (reference """
-    @bold{Each format} has a pair: @code{gzip-input-port} and
+    @strong{Each format} has a pair: @code{gzip-input-port} and
     @code{gzip-output-port}, and the same for @code{zlib-}, @code{deflate-}
     and @code{brotli-}. gzip is what @code{.gz} files and HTTP's
     @code{Content-Encoding: gzip} hold; zlib is deflate with a short header
     and a checksum, as in PNG; deflate is the raw data, as in a zip entry;
     Brotli is HTTP's @code{br}.
 
-    @bold{The new port is owned by the ambient scope}, as a file port is,
+    @strong{The new port is owned by the ambient scope}, as a file port is,
     and the port under it is left open. Closing an output port writes the
     last block and the format's trailer into the port under it, so close it
     before that port. A scope releases what it owns in the reverse order
     it was opened in, which is that order.
 
-    @bold{Reads and writes suspend} a fiber where the port under them would:
+    @strong{Reads and writes suspend} a fiber where the port under them would:
     the compressor reads and writes through the port's own operations.
 
-    @bold{An error in the data} raises from the read that finds it.
+    @strong{An error in the data} raises from the read that finds it.
     @itemize{
-      @item{@bold{Data that ends early} raises
+      @item{@strong{Data that ends early} raises
         @code{System.IO.EndOfStreamException}, for gzip, zlib and deflate: a
         deflate stream has to reach its last block, and a gzip or zlib stream
         its trailer.}
-      @item{@bold{Data that is not the format}, and a gzip CRC-32, a gzip
+      @item{@strong{Data that is not the format}, and a gzip CRC-32, a gzip
         length or a zlib Adler-32 that does not match, raise
         @code{System.IO.InvalidDataException}. The check is made at the
         trailer, so the reads before it have returned the data already.}
-      @item{@bold{Brotli} raises @code{System.InvalidOperationException} on
+      @item{@strong{Brotli} raises @code{System.InvalidOperationException} on
         bad data, as .NET's decoder does, and does not detect data that ends
         early.}}
 
-    @bold{The gzip, zlib and deflate decoders are written in Bjolang},
+    @strong{The gzip, zlib and deflate decoders are written in Bjolang},
     over @code{make-input-port}; the compressors and the Brotli decoder are
     .NET's. The decoders take about twice as long as .NET's.
 
-    @bold{An input port reads ahead} from the port under it, past the end
+    @strong{An input port reads ahead} from the port under it, past the end
     of the compressed data. Give it a port that ends where the data ends:
     a file, or a @code{limited} view of a longer port.
     """))

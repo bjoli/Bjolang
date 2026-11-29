@@ -390,17 +390,17 @@
            (None None)))))
     """)
   (reference """
-    @bold{The port calls read when its buffer is empty} and a reader needs
+    @strong{The port calls read when its buffer is empty} and a reader needs
     more, and again only after it has used up the last chunk. An empty chunk
     is skipped. Every read of the port, of text or of bytes, and
     @code{read-some-evt} in a @code{choose}, works as on a file port.
 
-    @bold{read suspends the reader} where it suspends. It runs in the dynamic
+    @strong{read suspends the reader} where it suspends. It runs in the dynamic
     environment of the reader that needed the bytes: its parameters, and its
     scope. It runs under a shield, so a reader cancelled while read waits does
     not cancel read: the chunk it returns is kept for the next reader.
 
-    @bold{What read raises} is raised by that read of the port and by every
+    @strong{What read raises} is raised by that read of the port and by every
     read after it.
     """))
 
@@ -421,16 +421,16 @@
     (box-ref total)   ; 5
     """)
   (reference """
-    @bold{The port buffers} as a file port does, so write is called when the
+    @strong{The port buffers} as a file port does, so write is called when the
     buffer fills, on @code{flush-port} and on close, not on every write. The
     array write is given is its own, and it may keep it.
 
-    @bold{close takes the place of a last flush:} closing the port hands the
+    @strong{close takes the place of a last flush:} closing the port hands the
     buffer to write and then calls close, without calling flush. close is
     where a format writes its trailer. A port that is not closed by hand is
     closed at its scope's end.
 
-    @bold{The three run in the writer's dynamic environment} and suspend the
+    @strong{The three run in the writer's dynamic environment} and suspend the
     writer where they suspend. They run while the port is held, so they must
     not write to the port itself: that write would wait for the port forever.
     A write from a sync function, and a close at a scope's end, block a thread
