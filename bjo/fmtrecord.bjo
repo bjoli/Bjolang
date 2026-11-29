@@ -49,11 +49,8 @@
 ;; when it is not there.
 (: (-> string string (Option Mark)))
 (defun (mark-of path hash)
-  (match (file-info path)
-    ((Some info)
-     (Some
-      (Mark (size (record-ref info size)) (modified-ms (record-ref info modified-ms)) (hash hash))))
-    (None None)))
+  (def (Some info) (file-info path) :propagate)
+  (Some (Mark (size (record-ref info size)) (modified-ms (record-ref info modified-ms)) (hash hash))))
 
 ;; The long that `s` writes, or `None` when it is not one: digits, perhaps
 ;; after a `-`.
@@ -88,18 +85,17 @@
 ;; one.
 (: (-> string string (Map string Mark)))
 (defun (load-record path stamp)
-  (match (file-read-text path)
-    ((Ok text)
-     (match (vec->list (string-split text "\n"))
-       ((Cons first rest) #:when (= first (str "stamp " stamp))
-        (loop (:for line rest)
-              (:acc out (folding (map-empty)
-                                 (match (entry-of line)
-                                   ((Some (Tuple k m)) (map-set out k m))
-                                   (None out))))
-          => out))
-       (_ (map-empty))))
-    ((Err _) (map-empty))))
+  (def (Ok text) (file-read-text path)
+    :leave-with (map-empty))
+  (match (vec->list (string-split text "\n"))
+    ((Cons first rest) #:when (= first (str "stamp " stamp))
+     (loop (:for line rest)
+           (:acc out (folding (map-empty)
+                              (match (entry-of line)
+                                ((Some (Tuple k m)) (map-set out k m))
+                                (None out))))
+       => out))
+    (_ (map-empty))))
 
 ;; Writes `record` to `path` for the formatter `stamp`, and returns whether it
 ;; could.

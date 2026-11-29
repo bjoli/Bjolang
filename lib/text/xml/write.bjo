@@ -517,11 +517,11 @@
 (defun (node->xml-string node #:indent? #f #:prefixes Nil)
   (check-hints prefixes)
   (def sb (ClrBuilder.))
-  (match (run-writer (clr-writer-over-builder sb (writer-settings #f #f))
-                     clr-flush-memory
-                     (fun (w) (write-tree w node indent? prefixes)))
-    ((Ok _) (Ok (.ToString sb)))
-    ((Err e) (Err e))))
+  (def (Ok _) (run-writer (clr-writer-over-builder sb (writer-settings #f #f))
+                          clr-flush-memory
+                          (fun (w) (write-tree w node indent? prefixes)))
+    :propagate)
+  (Ok (.ToString sb)))
 
 ;; #:declaration? writes <?xml version="1.0"?>, with no encoding: which one the
 ;; text ends up in is the port's business.
@@ -540,8 +540,8 @@
 (defun (document->xml-string doc #:indent? #f #:prefixes Nil #:declaration? #t)
   (check-hints prefixes)
   (def sb (ClrBuilder.))
-  (match (run-writer (clr-writer-over-builder sb (writer-settings #t declaration?))
-                     clr-flush-memory
-                     (fun (w) (write-document w doc indent? prefixes declaration?)))
-    ((Ok _) (Ok (.ToString sb)))
-    ((Err e) (Err e))))
+  (def (Ok _) (run-writer (clr-writer-over-builder sb (writer-settings #t declaration?))
+                          clr-flush-memory
+                          (fun (w) (write-document w doc indent? prefixes declaration?)))
+    :propagate)
+  (Ok (.ToString sb)))

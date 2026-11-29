@@ -483,9 +483,8 @@
     (None
      (match (split-power name)
        ((Some (Tuple base n)) #:when (> n 0)
-        (match (lookup t base)
-          ((Some r) (resolved-expt r (int->rational n)))
-          (None None)))
+        (def (Some r) (lookup t base) :propagate)
+        (resolved-expt r (int->rational n)))
        (_
         (match (find-prefix t name)
           ((Some (Tuple q rest))
@@ -1598,17 +1597,16 @@
               (Some (substring query (string-cursor-forward query at 4) (string-cursor-end query)))))
       (None (Tuple query None))))
   (def (Ok m) (string->measurement (string-replace lhs "," " + ") #:table table) :propagate)
-  (match rhs
-    (None (Ok (measurement->string m #:table table)))
-    ((Some targets)
-     (def units (list-map string-trim (vec->list (string-split targets ","))))
-     (match units
-       ((Cons u Nil)
-        (def (Ok target) (string->measurement u #:table table) :propagate)
-        (if (conformable? m target)
-            (Ok (str (format-number (/ (measurement-value m) (measurement-value target))) " " u))
-            (Ok (measurement->string (measurement/ m target) #:table table))))
-       (_ (measurement->string/mixed m units #:table table))))))
+  (def (Some targets) rhs
+    :leave-with (Ok (measurement->string m #:table table)))
+  (def units (list-map string-trim (vec->list (string-split targets ","))))
+  (match units
+    ((Cons u Nil)
+     (def (Ok target) (string->measurement u #:table table) :propagate)
+     (if (conformable? m target)
+         (Ok (str (format-number (/ (measurement-value m) (measurement-value target))) " " u))
+         (Ok (measurement->string (measurement/ m target) #:table table))))
+    (_ (measurement->string/mixed m units #:table table))))
 
 (impl (Written Measurement)
   (defun (written m)

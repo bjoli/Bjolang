@@ -253,9 +253,8 @@
     (match v
       ((BjoList Nil) (Ok None))
       (_
-       (match (bjodat-> v)
-         ((Err e) (Err e))
-         ((Ok x) (Ok (Some x))))))))
+       (def (Ok x) (bjodat-> v) :propagate)
+       (Ok (Some x))))))
 
 ;; ---------------------------------------------------------------------------
 ;; Sequences
@@ -367,9 +366,8 @@
 
 (: (-> string Keyword Reader (Result string %a)) (where (bjodat-> %a)))
 (defun (bjodat-read-field owner key rd)
-  (match (field-value rd)
-    ((Err e) (Err e))
-    ((Ok v) (result-map-err (fun (e) (str owner "." (keyword->string key) ": " e)) (bjodat-> v)))))
+  (def (Ok v) (field-value rd) :propagate)
+  (result-map-err (fun (e) (str owner "." (keyword->string key) ": " e)) (bjodat-> v)))
 
 ;; A field that was never met. The message is `bjodat-field`'s, word for word,
 ;; so which decoder read the document is not something an error report reveals.
@@ -491,9 +489,8 @@
 
 (: (-> string string Reader (Result string (List %a))) (where (bjodat-> %a)))
 (defun (bjodat-read-rest owner name rd)
-  (match (clause-values! rd)
-    ((Err e) (Err e))
-    ((Ok vs) (bjodat-all-values owner name vs))))
+  (def (Ok vs) (clause-values! rd) :propagate)
+  (bjodat-all-values owner name vs))
 
 ;; A clause that was never met. The message is `bjodat-clause-field`'s, word for
 ;; word, so which decoder read the document is not something a report reveals.

@@ -102,12 +102,11 @@
 ;; Returns #t when the response says its body is longer than `max`.
 (: (-> Response long bool))
 (defun (declared-too-large? r max)
-  (match (response-header r "content-length")
-    (None #f)
-    ((Some text)
-     (match (string->long (string-trim text))
-       ((Some n) (> n max))
-       (None #f)))))
+  (def (Some text) (response-header r "content-length")
+    :leave-with #f)
+  (match (string->long (string-trim text))
+    ((Some n) (> n max))
+    (None #f)))
 
 ;; Reads the rest of `port`.
 ;;
@@ -121,12 +120,12 @@
       ((Err e) (Err (Http (Connection (.-Message e)))))
       ((Ok None) (Ok (bytestringbuilder->bytestring builder)))
       ((Ok (Some chunk))
-       (let ((total (+ count (cast long (array-length chunk)))))
-         (if (> total max)
-             (Err (TooLarge max))
-             (let ()
-               (bytestringbuilder-add-bytes! builder chunk)
-               (more total))))))))
+       (def total (+ count (cast long (array-length chunk))))
+       (if (> total max)
+           (Err (TooLarge max))
+           (let ()
+             (bytestringbuilder-add-bytes! builder chunk)
+             (more total)))))))
 
 ;; Returns the first `snippet-bytes` of the body as text, for a `Status` error.
 ;; When reading the body fails, returns what was read before it.
@@ -231,16 +230,15 @@
                  #:headers (vec-empty)
                  #:timeout (seconds 30)
                  #:max-bytes memory-limit)
-  (match (get-text url
-                   #:query query
-                   #:headers (accepting-json headers)
-                   #:timeout timeout
-                   #:max-bytes max-bytes)
-    ((Err e) (Err e))
-    ((Ok text)
-     (match (parse-json text)
-       ((Ok j) (Ok j))
-       ((Err m) (Err (Decode m)))))))
+  (def (Ok text) (get-text url
+                           #:query query
+                           #:headers (accepting-json headers)
+                           #:timeout timeout
+                           #:max-bytes max-bytes)
+    :propagate)
+  (match (parse-json text)
+    ((Ok j) (Ok j))
+    ((Err m) (Err (Decode m)))))
 
 ;; Returns `text` read as JSON. An empty body is `null`.
 (: (-> string (Result EasyError Json)))
@@ -260,12 +258,11 @@
                     #:headers (vec-empty)
                     #:timeout (seconds 30)
                     #:max-bytes memory-limit)
-  (match (get-json url #:query query #:headers headers #:timeout timeout #:max-bytes max-bytes)
-    ((Err e) (Err e))
-    ((Ok j)
-     (match (json-> j)
-       ((Ok value) (Ok value))
-       ((Err why) (Err (Decode why)))))))
+  (def (Ok j) (get-json url #:query query #:headers headers #:timeout timeout #:max-bytes max-bytes)
+    :propagate)
+  (match (json-> j)
+    ((Ok value) (Ok value))
+    ((Err why) (Err (Decode why)))))
 
 (: (-> string %a
        (#:query (Vec Pair)) (#:headers (Vec Pair)) (#:timeout Duration) (#:max-bytes long)
@@ -279,9 +276,8 @@
                   #:max-bytes memory-limit)
   (def req
     (http-post url (json-body (->json value)) #:query query #:headers (accepting-json headers)))
-  (match (within timeout (spawn-evt (text-of req max-bytes)))
-    ((Err e) (Err e))
-    ((Ok text) (json-of text))))
+  (def (Ok text) (within timeout (spawn-evt (text-of req max-bytes))) :propagate)
+  (json-of text))
 
 ;; ===========================================================================
 ;; Downloading
@@ -295,12 +291,12 @@
     (match (read-some in)
       (None (Ok count))
       ((Some chunk)
-       (let ((total (+ count (cast long (array-length chunk)))))
-         (if (> total max)
-             (Err (TooLarge max))
-             (let ()
-               (write-bytes! out chunk)
-               (more total))))))))
+       (def total (+ count (cast long (array-length chunk))))
+       (if (> total max)
+           (Err (TooLarge max))
+           (let ()
+             (write-bytes! out chunk)
+             (more total)))))))
 
 ;; Writes the body of `r` to `part`, then moves `part` to `path`.
 ;;
@@ -309,29 +305,28 @@
 ;;   raised again.
 (: (-> Response string string bool long (Result EasyError long)))
 (defun (save-body r path part overwrite max)
-  (match (open-output-file part)
-    ((Err e) (Err (File (.-Message (as-exception e)))))
-    ((Ok port)
-     (def copied
-       (try
-         (with-open ((out port))
-           (match (try (copy-capped (response-bytes-port r) out max) #:catch (System.IO.IOException))
-             ((Ok result) result)
-             ((Err e) (Err (File (.-Message e))))))
-         #:catch (System.Exception)))
-     (match copied
+  (def (Ok port) (open-output-file part)
+    :leave ((Err e) (Err (File (.-Message (as-exception e))))))
+  (def copied
+    (try
+      (with-open ((out port))
+        (match (try (copy-capped (response-bytes-port r) out max) #:catch (System.IO.IOException))
+          ((Ok result) result)
+          ((Err e) (Err (File (.-Message e))))))
+      #:catch (System.Exception)))
+  (match copied
+    ((Err e)
+     (ignore (file-delete part))
+     (raise e))
+    ((Ok (Err why))
+     (ignore (file-delete part))
+     (Err why))
+    ((Ok (Ok count))
+     (match (file-move part path #:mode (if overwrite MoveReplace MoveNew))
+       ((Ok _) (Ok count))
        ((Err e)
         (ignore (file-delete part))
-        (raise e))
-       ((Ok (Err why))
-        (ignore (file-delete part))
-        (Err why))
-       ((Ok (Ok count))
-        (match (file-move part path #:mode (if overwrite MoveReplace MoveNew))
-          ((Ok _) (Ok count))
-          ((Err e)
-           (ignore (file-delete part))
-           (Err (File (.-Message (as-exception e)))))))))))
+        (Err (File (.-Message (as-exception e)))))))))
 
 ;; Sends `req` and writes its body to `path`, through `part`.
 (: (-bjo-> Request string string bool long (Result EasyError long)))
@@ -369,12 +364,12 @@
 (: (-bjo-> (Vec string) (Array (Result EasyError string)) (Atomic int) Duration long Unit))
 (defbjo (fetch-worker urls results next limit max)
   (let more ()
-    (let ((index (- (atomic-increment! next) 1)))
-      (if (< index (vec-length urls))
-          (let ()
-            (array-set! results index (get-text (vec-ref urls index) #:timeout limit #:max-bytes max))
-            (more))
-          unit))))
+    (def index (- (atomic-increment! next) 1))
+    (cond
+      ((< index (vec-length urls))
+       (array-set! results index (get-text (vec-ref urls index) #:timeout limit #:max-bytes max))
+       (more))
+      (else unit))))
 
 (: (-> (Vec string)
        (#:parallel int) (#:timeout Duration) (#:max-bytes long)
@@ -403,14 +398,13 @@
 
 (: (-> string (#:headers (Vec Pair)) (#:timeout Duration) bool))
 (defun (url-ok? url #:headers (vec-empty) #:timeout (seconds 10))
-  (match (within timeout (spawn-evt (status-of (http-head url #:headers headers))))
-    ((Ok status)
-     (cond
-       ((success? status) #t)
-       ;; Some servers reject HEAD. Ask again with a GET, and read no body.
-       ((or (= status 405) (= status 501))
-        (match (within timeout (spawn-evt (status-of (http-get url #:headers headers))))
-          ((Ok again) (success? again))
-          ((Err e) #f)))
-       (else #f)))
-    ((Err e) #f)))
+  (def (Ok status) (within timeout (spawn-evt (status-of (http-head url #:headers headers))))
+    :leave-with #f)
+  (cond
+    ((success? status) #t)
+    ;; Some servers reject HEAD. Ask again with a GET, and read no body.
+    ((or (= status 405) (= status 501))
+     (match (within timeout (spawn-evt (status-of (http-get url #:headers headers))))
+       ((Ok again) (success? again))
+       ((Err e) #f)))
+    (else #f)))

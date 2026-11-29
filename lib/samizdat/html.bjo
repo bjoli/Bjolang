@@ -706,12 +706,11 @@
 
 (: block-node? (-> Node bool))
 (defun (block-node? n)
-  (match (element-view n)
-    ((Some (Tuple name attrs kids))
-     (if (raw-marker? name)
-         (= name raw-block-tag)
-         (hashset-contains? block-elements (string-downcase (xml-name-local name)))))
-    (None #f)))
+  (def (Some (Tuple name attrs kids)) (element-view n)
+    :leave-with #f)
+  (if (raw-marker? name)
+      (= name raw-block-tag)
+      (hashset-contains? block-elements (string-downcase (xml-name-local name)))))
 
 ;; Text that is "", and raw HTML with none in it, write nothing, and must not
 ;; be given a line either.

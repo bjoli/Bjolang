@@ -139,13 +139,12 @@
 
 (: (-> Request (Result HttpError Uri)))
 (defun (target-of req)
-  (match (Uri. (record-ref req url))
-    ((Err e) (Err (InvalidRequest (str "not a url: " (record-ref req url)))))
-    ((Ok uri)
-     (def scheme (url-scheme uri))
-     (if (or (= scheme "http") (= scheme "https"))
-         (Ok uri)
-         (Err (InvalidRequest (str "not an http or https url: " (record-ref req url))))))))
+  (def (Ok uri) (Uri. (record-ref req url))
+    :leave-with (Err (InvalidRequest (str "not a url: " (record-ref req url)))))
+  (def scheme (url-scheme uri))
+  (if (or (= scheme "http") (= scheme "https"))
+      (Ok uri)
+      (Err (InvalidRequest (str "not an http or https url: " (record-ref req url))))))
 
 ;; Sets `content` on `message`, with `content-type` as its Content-Type.
 (: (-> Message Content string (Option Content)))
@@ -174,30 +173,27 @@
      (cond
        ((header-add! (cast HeaderStore (message-headers message)) name value) (Ok unit))
        (else
-        (match content
-          (None
-           (Err (InvalidRequest (str "'" name
-                                     "' is a header about a body, and this request has none"))))
-          ((Some body)
-           (if (header-add! (cast HeaderStore (content-headers body)) name value)
-               (Ok unit)
-               (Err (InvalidRequest (str "not a usable header: " name)))))))))))
+        (def (Some body) content
+          :leave-with (Err (InvalidRequest
+                            (str "'" name
+                                 "' is a header about a body, and this request has none"))))
+        (if (header-add! (cast HeaderStore (content-headers body)) name value)
+            (Ok unit)
+            (Err (InvalidRequest (str "not a usable header: " name)))))))))
 
 (: (-> Request (Result HttpError Message)))
 (defun (message-of req)
-  (match (target-of req)
-    ((Err e) (Err e))
-    ((Ok uri)
-     (def message (Message. (Verb. (method-name (record-ref req method))) uri))
-     (def content (attach-body! message (record-ref req body)))
-     (loop (:for pair (headers->vec (record-ref req headers)))
-           (:acc outcome (folding (Ok message)
-                                  (match outcome
+  (def (Ok uri) (target-of req) :propagate)
+  (def message (Message. (Verb. (method-name (record-ref req method))) uri))
+  (def content (attach-body! message (record-ref req body)))
+  (loop (:for pair (headers->vec (record-ref req headers)))
+        (:acc outcome (folding (Ok message)
+                               (match outcome
+                                 ((Err e) (Err e))
+                                 ((Ok m)
+                                  (match (add-header! message content pair)
                                     ((Err e) (Err e))
-                                    ((Ok m)
-                                     (match (add-header! message content pair)
-                                       ((Err e) (Err e))
-                                       ((Ok added) (Ok m)))))))))))
+                                    ((Ok added) (Ok m)))))))))
 
 ;; Adds every value of every field in `store` to `into`, one field per value.
 (: (-> (Seq (Pairing System.String (Seq System.String))) Headers Headers))
@@ -492,11 +488,11 @@
                 retry-status?))
   (match (sync (inner req))
     ((Ok r)
-     (if (and (> attempts 1) (retry-status? (response-status r)))
-         (let ()
-           (response-close r)
-           (again))
-         (Ok r)))
+     (cond
+       ((and (> attempts 1) (retry-status? (response-status r)))
+        (response-close r)
+        (again))
+       (else (Ok r))))
     ((Err e)
      (if (and (> attempts 1) (transient? e))
          (again)

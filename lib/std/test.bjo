@@ -333,11 +333,10 @@
 ;; test runs. Shrinking stops early when this gets low.
 (: (-> long))
 (defun (test-time-left)
-  (match (box-ref running-box)
-    (None 86400000L)
-    ((Some _)
-     (match (box-ref running-clock)
-       ((Tuple started within) (- (+ started within) (monotonic-ms)))))))
+  (def (Some _) (box-ref running-box)
+    :leave-with 86400000L)
+  (match (box-ref running-clock)
+    ((Tuple started within) (- (+ started within) (monotonic-ms)))))
 
 ;; The port a capturing test writes to, and how far `take-test-output!` has
 ;; read it.
@@ -826,12 +825,11 @@
 ;; and the test would otherwise pass, slowly.
 (: (-> (Box (Option Scope)) bool))
 (defun (overran? holder)
-  (match (box-ref holder)
-    (None #f)
-    ((Some s)
-     (match (cancel-reason (scope-token s))
-       ((Some Deadline) #t)
-       (_ #f)))))
+  (def (Some s) (box-ref holder)
+    :leave-with #f)
+  (match (cancel-reason (scope-token s))
+    ((Some Deadline) #t)
+    (_ #f)))
 
 ;; Runs one test in a scope of its own and answers what it came to. Prints
 ;; nothing. A `#:skip` test does not run.

@@ -184,17 +184,17 @@
 (: (-> (-> Style Style) Block Block))
 (defun (restyled change b)
   (BRun (fun (out col)
-          (if (color-on?)
-              (let ()
-                (def outer (parameter-ref current-style))
-                (def inner (change outer))
-                (out (sgr inner))
-                (def after
-                  (parameterize ((current-style inner))
-                    (run-block out col b)))
-                (out (sgr outer))
-                after)
-              (run-block out col b)))))
+          (cond
+            ((color-on?)
+             (def outer (parameter-ref current-style))
+             (def inner (change outer))
+             (out (sgr inner))
+             (def after
+               (parameterize ((current-style inner))
+                 (run-block out col b)))
+             (out (sgr outer))
+             after)
+            (else (run-block out col b))))))
 
 (: (-> string Block Block))
 (defun (in-fg code b)
@@ -397,9 +397,9 @@
     (cond
       ((string-cursor-end? s c) (ignore 0))
       ((escape-at? s c)
-       (let ((e (after-escape s c)))
-         (stringbuilder-add-string! b (substring s c e))
-         (lp e)))
+       (def e (after-escape s c))
+       (stringbuilder-add-string! b (substring s c e))
+       (lp e))
       (else (lp (string-cursor-next s c)))))
   (stringbuilder->string b))
 
@@ -413,19 +413,19 @@
     (cond
       ((string-cursor-end? line c) open)
       ((escape-at? line c)
-       (let* ((e (after-escape line c))
-              (seq (substring line c e))
-              (n (string-length seq)))
-         (cond
-           ((not (and (>= n 3) (string-starts-with? seq (str esc "[")) (string-ends-with? seq "m")))
-            (lp e open))
-           (:def params
-                 (substring seq
-                            (string-cursor-forward seq (string-cursor-start seq) 2)
-                            (string-cursor-prev seq (string-cursor-end seq))))
-           ((or (= params "") (= params "0")) (lp e ""))
-           ((string-starts-with? params "0;") (lp e seq))
-           (else (lp e (str open seq))))))
+       (def e (after-escape line c))
+       (def seq (substring line c e))
+       (def n (string-length seq))
+       (cond
+         ((not (and (>= n 3) (string-starts-with? seq (str esc "[")) (string-ends-with? seq "m")))
+          (lp e open))
+         (:def params
+               (substring seq
+                          (string-cursor-forward seq (string-cursor-start seq) 2)
+                          (string-cursor-prev seq (string-cursor-end seq))))
+         ((or (= params "") (= params "0")) (lp e ""))
+         ((string-starts-with? params "0;") (lp e seq))
+         (else (lp e (str open seq)))))
       (else (lp (string-cursor-next line c) open)))))
 
 ;; `lines` each with the style it starts in opened before it, and closed
@@ -522,9 +522,9 @@
         (cond
           ((string-cursor-end? s c) (stringbuilder->string kept))
           ((escape-at? s c)
-           (let ((e (after-escape s c)))
-             (stringbuilder-add-string! kept (substring s c e))
-             (loop e dropped)))
+           (def e (after-escape s c))
+           (stringbuilder-add-string! kept (substring s c e))
+           (loop e dropped))
           ((>= dropped need)
            (string-append (stringbuilder->string kept) (substring s c (string-cursor-end s))))
           (else

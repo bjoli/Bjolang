@@ -183,29 +183,25 @@
 ;; Read all text.
 (: (-> %p (Result FsError string)) (where (AsPath %p)))
 (defun (file-read-text path)
-  (match (open-input-file path)
-    ((Ok opened)
-     (fs-result (as-path path)
-                (try
-                  (with-open ((p opened))
-                    (read-all p))
-                  #:catch (System.IO.IOException System.UnauthorizedAccessException))))
-    ((Err e) (Err e))))
+  (def (Ok opened) (open-input-file path) :propagate)
+  (fs-result (as-path path)
+             (try
+               (with-open ((p opened))
+                 (read-all p))
+               #:catch (System.IO.IOException System.UnauthorizedAccessException))))
 
 ;; The flush is explicit so that the suspending copy awaits it. Closing would
 ;; flush too, but synchronously, on whatever thread runs the close.
 (: (-> Path string WriteMode (Result FsError Unit)))
 (defun (write-whole-file path contents mode)
-  (match (open-output-file path #:mode mode)
-    ((Ok opened)
-     (fs-result (as-path path)
-                (try
-                  (with-open ((p opened))
-                    (write-string p contents)
-                    (flush-port p)
-                    unit)
-                  #:catch (System.IO.IOException System.UnauthorizedAccessException))))
-    ((Err e) (Err e))))
+  (def (Ok opened) (open-output-file path #:mode mode) :propagate)
+  (fs-result (as-path path)
+             (try
+               (with-open ((p opened))
+                 (write-string p contents)
+                 (flush-port p)
+                 unit)
+               #:catch (System.IO.IOException System.UnauthorizedAccessException))))
 
 ;; Write text.
 (: (-> %p string (Result FsError Unit)) (where (AsPath %p)))
@@ -352,12 +348,10 @@
 ;; followed.
 (: (-> Path FsKind (Result FsError (Vec Path))))
 (defun (entries-of-kind path kind)
-  (match (fs-list path)
-    ((Ok entries)
-     (Ok (loop (:for entry entries)
-               (:when (= (followed-kind entry) (Some kind)))
-               (:acc found (vecing (record-ref entry entry-path))))))
-    ((Err e) (Err e))))
+  (def (Ok entries) (fs-list path) :propagate)
+  (Ok (loop (:for entry entries)
+            (:when (= (followed-kind entry) (Some kind)))
+            (:acc found (vecing (record-ref entry entry-path))))))
 
 (: (-> %p (Result FsError (Vec Path))) (where (AsPath %p)))
 (defun (directory-files path)
@@ -445,17 +439,15 @@
 ;; filesystem made - the port is owned the same way.
 (: (-> (Result FsError ClrStream) (Result FsError InputPort)))
 (defun (stream->input-port opened)
-  (match opened
-    ((Ok s) (Ok (owned-port-over s)))
-    ((Err e) (Err e))))
+  (def (Ok s) opened :propagate)
+  (Ok (owned-port-over s)))
 
 ;; The same for an output port: a file port is buffered a block at a time, and
 ;; closing it, or its scope ending, writes what is left.
 (: (-> (Result FsError ClrStream) (Result FsError OutputPort)))
 (defun (stream->output-port opened)
-  (match opened
-    ((Ok s) (Ok (owned-port-out s)))
-    ((Err e) (Err e))))
+  (def (Ok s) opened :propagate)
+  (Ok (owned-port-out s)))
 
 ;; Open input string: a port over the string's own UTF-8 bytes, shared rather
 ;; than copied. Memory only, so nothing registers it.
@@ -612,17 +604,16 @@
 ;; Whether `p`, or else the nearest ancestor of `p` that exists, is a file.
 (: (-> Path bool))
 (defun (ancestor-is-file? p)
-  (match (path->string p)
-    ((Err _) #f)
-    ((Ok name)
-     (cond
-       ((clr-file-exists name) #t)
-       ((clr-dir-exists name) #f)
-       ((= name "") #f)
-       (else
-        (match (path-parent p)
-          (None #f)
-          ((Some parent) (ancestor-is-file? parent))))))))
+  (def (Ok name) (path->string p)
+    :leave-with #f)
+  (cond
+    ((clr-file-exists name) #t)
+    ((clr-dir-exists name) #f)
+    ((= name "") #f)
+    (else
+     (match (path-parent p)
+       (None #f)
+       ((Some parent) (ancestor-is-file? parent))))))
 
 (: (-> FsError Path))
 (defun (fs-error-path e)
@@ -701,9 +692,8 @@
 ;; exception in the `Err` of `f` is made an `FsError` for `p`.
 (: (-> Path (-> string (Result Exception %a)) (Result FsError %a)))
 (defun (with-os-path p f)
-  (match (os-path p)
-    ((Ok name) (fs-result p (f name)))
-    ((Err e) (Err e))))
+  (def (Ok name) (os-path p) :propagate)
+  (fs-result p (f name)))
 
 ;; Read-only, and other readers allowed alongside, as `StreamReader`'s own
 ;; path constructor opens.
@@ -772,19 +762,20 @@
 ;; - The empty path is `None`: the `FileInfo` constructor raises for it.
 (: (-> string (Option FsInfo)))
 (defun (os-info path)
-  (if (string-empty? path)
-      None
-      (let ((own (FileInfo. path)))
-        (def class (clr-classify own))
-        (cond
-          ((< class 0) None)
-          ((>= class 4)
-           (def end (FileInfo. (link-end path)))
-           (def end-class (clr-classify end))
-           (if (or (< end-class 0) (>= end-class 4))
-               (info-of own 0 #t)
-               (info-of end end-class #t)))
-          (else (info-of own class #f))))))
+  (cond
+    ((string-empty? path) None)
+    (else
+     (def own (FileInfo. path))
+     (def class (clr-classify own))
+     (cond
+       ((< class 0) None)
+       ((>= class 4)
+        (def end (FileInfo. (link-end path)))
+        (def end-class (clr-classify end))
+        (if (or (< end-class 0) (>= end-class 4))
+            (info-of own 0 #t)
+            (info-of end end-class #t)))
+       (else (info-of own class #f))))))
 
 ;; The info of `f`, whose kind `clr-classify` gave as `class`, 0 or 1.
 (: (-> FileInfo int bool (Option FsInfo)))
@@ -809,14 +800,12 @@
 ;; about. See `Bjolang.Runtime.FsListing`.
 (: (-> Path (Result FsError (Vec FsEntry))))
 (defun (fs-list/raw path)
-  (match (fs-result path (clr-list (bytestring->bytes (path->bytestring path))))
-    ((Ok listed)
-     (Ok (loop (:for l listed)
-               (:let name (bytes->bytestring (clr-listed-name l)))
-               (:acc found (vecing (FsEntry (entry-path (path-join path name))
-                                            (entry-name name)
-                                            (entry-kind (listed-kind (clr-listed-kind l)))))))))
-    ((Err e) (Err e))))
+  (def (Ok listed) (fs-result path (clr-list (bytestring->bytes (path->bytestring path)))) :propagate)
+  (Ok (loop (:for l listed)
+            (:let name (bytes->bytestring (clr-listed-name l)))
+            (:acc found (vecing (FsEntry (entry-path (path-join path name))
+                                         (entry-name name)
+                                         (entry-kind (listed-kind (clr-listed-kind l)))))))))
 
 (: (-> int FsKind))
 (defun (listed-kind k)
@@ -838,9 +827,8 @@
 ;; What a guarded `void` call answers, as the `Unit` an operation declares.
 (: (-> (Result Exception %a) (Result Exception Unit)))
 (defun (unit-result r)
-  (match r
-    ((Ok _) (Ok unit))
-    ((Err e) (Err e))))
+  (def (Ok _) r :propagate)
+  (Ok unit))
 
 ;; A missing file is not an error.
 (: (-> Path (Result FsError Unit)))
@@ -860,29 +848,24 @@
 ;; that is `AlreadyExists` when something is at `to`.
 (: (-> Path Path MoveMode (Result FsError Unit)))
 (defun (fs-move/raw from to mode)
-  (match (os-path from)
-    ((Err e) (Err e))
-    ((Ok from-name)
-     (match (os-path to)
-       ((Err e) (Err e))
-       ((Ok to-name)
-        (match (unit-result (if (clr-dir-exists from-name)
-                                (clr-dir-move from-name to-name)
-                                (clr-file-move from-name
-                                               to-name
-                                               (match mode
-                                                 (MoveNew #f)
-                                                 (MoveReplace #t)))))
-          ((Ok _) (Ok unit))
-          ((Err e)
-           (Err (cond
-                  ((not (or (clr-file-exists from-name) (clr-dir-exists from-name)))
-                   (fs-error-of from e))
-                  ((or (clr-file-exists to-name) (clr-dir-exists to-name))
-                   (match (fs-error-of to e)
-                     ((Io p x) (AlreadyExists p x))
-                     (other other)))
-                  (else (fs-error-of to e)))))))))))
+  (def (Ok from-name) (os-path from) :propagate)
+  (def (Ok to-name) (os-path to) :propagate)
+  (match (unit-result (if (clr-dir-exists from-name)
+                          (clr-dir-move from-name to-name)
+                          (clr-file-move from-name
+                                         to-name
+                                         (match mode
+                                           (MoveNew #f)
+                                           (MoveReplace #t)))))
+    ((Ok _) (Ok unit))
+    ((Err e)
+     (Err (cond
+            ((not (or (clr-file-exists from-name) (clr-dir-exists from-name))) (fs-error-of from e))
+            ((or (clr-file-exists to-name) (clr-dir-exists to-name))
+             (match (fs-error-of to e)
+               ((Io p x) (AlreadyExists p x))
+               (other other)))
+            (else (fs-error-of to e)))))))
 
 (defeffect FS
   (open-read-stream    (-> Path (Result FsError ClrStream)))
@@ -942,19 +925,15 @@
 ;; variants are compiled, ensuring suspending bodies receive identical cleanup.
 (: (-> %p (-?-> InputPort %a) (Result FsError %a)) (where (AsPath %p)))
 (defun (call-with-input-file path proc)
-  (match (open-input-file path)
-    ((Ok p)
-     (with-open ((it p))
-       (Ok (proc it))))
-    ((Err e) (Err e))))
+  (def (Ok p) (open-input-file path) :propagate)
+  (with-open ((it p))
+    (Ok (proc it))))
 
 (: (-> %p (-?-> OutputPort %a) (#:mode WriteMode) (Result FsError %a)) (where (AsPath %p)))
 (defun (call-with-output-file path proc #:mode Truncate)
-  (match (open-output-file path #:mode mode)
-    ((Ok p)
-     (with-open ((it p))
-       (Ok (proc it))))
-    ((Err e) (Err e))))
+  (def (Ok p) (open-output-file path #:mode mode) :propagate)
+  (with-open ((it p))
+    (Ok (proc it))))
 
 ;; --- Bytes, copies and lines ---
 ;;
@@ -1129,29 +1108,25 @@
 
 (: (-> %p (Result FsError (Array byte))) (where (AsPath %p)))
 (defun (file-read-bytes path)
-  (match (open-read-stream (as-path path))
-    ((Ok opened)
-     (fs-result (as-path path)
-                (try
-                  (with-open ((in opened))
-                    (def buffer (MemoryStream.))
-                    (stream-copy! in (cast ClrStream buffer))
-                    (.ToArray buffer))
-                  #:catch (System.IO.IOException System.UnauthorizedAccessException))))
-    ((Err e) (Err e))))
+  (def (Ok opened) (open-read-stream (as-path path)) :propagate)
+  (fs-result (as-path path)
+             (try
+               (with-open ((in opened))
+                 (def buffer (MemoryStream.))
+                 (stream-copy! in (cast ClrStream buffer))
+                 (.ToArray buffer))
+               #:catch (System.IO.IOException System.UnauthorizedAccessException))))
 
 (: (-> Path (Array byte) WriteMode (Result FsError Unit)))
 (defun (write-whole-bytes path bytes mode)
-  (match (open-write-stream path mode)
-    ((Ok opened)
-     (fs-result (as-path path)
-                (try
-                  (with-open ((out opened))
-                    (stream-write! out bytes)
-                    (stream-flush! out)
-                    unit)
-                  #:catch (System.IO.IOException System.UnauthorizedAccessException))))
-    ((Err e) (Err e))))
+  (def (Ok opened) (open-write-stream path mode) :propagate)
+  (fs-result (as-path path)
+             (try
+               (with-open ((out opened))
+                 (stream-write! out bytes)
+                 (stream-flush! out)
+                 unit)
+               #:catch (System.IO.IOException System.UnauthorizedAccessException))))
 
 (: (-> %p (Array byte) (Result FsError Unit)) (where (AsPath %p)))
 (defun (file-write-bytes path bytes)
@@ -1166,37 +1141,33 @@
 ;; final line end makes no empty line after it.
 (: (-> %p (#:mode LineMode) (Result FsError (Vec string))) (where (AsPath %p)))
 (defun (file-read-lines path #:mode Any)
-  (match (open-input-file path)
-    ((Ok opened)
-     (fs-result (as-path path)
-                (try
-                  (with-open ((p opened))
-                    (def lines (vecbuilder-empty))
-                    (let next ()
-                      (unless (port-eof? p)
-                        (vecbuilder-add! lines (read-line p #:mode mode))
-                        (next)))
-                    (vecbuilder->vec lines))
-                  #:catch (System.IO.IOException System.UnauthorizedAccessException))))
-    ((Err e) (Err e))))
+  (def (Ok opened) (open-input-file path) :propagate)
+  (fs-result (as-path path)
+             (try
+               (with-open ((p opened))
+                 (def lines (vecbuilder-empty))
+                 (let next ()
+                   (unless (port-eof? p)
+                     (vecbuilder-add! lines (read-line p #:mode mode))
+                     (next)))
+                 (vecbuilder->vec lines))
+               #:catch (System.IO.IOException System.UnauthorizedAccessException))))
 
 ;; Each line followed by "\n", the last one too, on every OS: the same lines
 ;; make the same bytes wherever they are written, and `file-read-lines` gives
 ;; them back as long as none holds a line end of its own.
 (: (-> %p (Vec string) (Result FsError Unit)) (where (AsPath %p)))
 (defun (file-write-lines path lines)
-  (match (open-output-file path)
-    ((Ok opened)
-     (fs-result (as-path path)
-                (try
-                  (with-open ((p opened))
-                    (loop (:for line lines)
-                          (:do (write-string p line)
-                               (write-string p "\n")))
-                    (flush-port p)
-                    unit)
-                  #:catch (System.IO.IOException System.UnauthorizedAccessException))))
-    ((Err e) (Err e))))
+  (def (Ok opened) (open-output-file path) :propagate)
+  (fs-result (as-path path)
+             (try
+               (with-open ((p opened))
+                 (loop (:for line lines)
+                       (:do (write-string p line)
+                            (write-string p "\n")))
+                 (flush-port p)
+                 unit)
+               #:catch (System.IO.IOException System.UnauthorizedAccessException))))
 
 ;; Returns a lazy `Seq` of items produced by repeatedly calling `(reader port)`.
 ;;

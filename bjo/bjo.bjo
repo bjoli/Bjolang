@@ -768,12 +768,11 @@
 
 (: cmd-build (-> string bool bool bool Against int) #:sync)
 (defun (cmd-build file debug? lib? force? roots)
-  (match (ensure-built file debug? lib? force? roots)
-    ((Err status) status)
-    ((Ok (Tuple rec built?))
-     (def what (if built? "Built" "Up to date"))
-     (println #"${what}: ${(record-ref rec output)}")
-     0)))
+  (def (Ok (Tuple rec built?)) (ensure-built file debug? lib? force? roots)
+    :leave ((Err status) status))
+  (def what (if built? "Built" "Up to date"))
+  (println #"${what}: ${(record-ref rec output)}")
+  0)
 
 ;; Nothing is written, so no record is read and none is left. A dependency is
 ;; still built — checking a module against an import means reading that import's
@@ -939,14 +938,13 @@
 ;; console; and a source file found.
 (: build-bench (-> string bool bool (Result int BenchProgram)) #:sync)
 (defun (build-bench file force? locked?)
-  (match (roots-for-file file locked?)
-    ((Err why) (Err (fail why)))
-    ((Ok roots)
-     (match (ensure-built file #f #f force? roots)
-       ((Err status) (Err status))
-       ((Ok (Tuple rec _)) #:when (string-ends-with? (record-ref rec output) ".dll")
-        (Err (fail #"bjo bench: ${file} has no main. End a benchmark file with (run-benches).")))
-       ((Ok (Tuple rec _)) (Ok (BenchProgram (source file) (exe (record-ref rec output)))))))))
+  (def (Ok roots) (roots-for-file file locked?)
+    :leave ((Err why) (Err (fail why))))
+  (match (ensure-built file #f #f force? roots)
+    ((Err status) (Err status))
+    ((Ok (Tuple rec _)) #:when (string-ends-with? (record-ref rec output) ".dll")
+     (Err (fail #"bjo bench: ${file} has no main. End a benchmark file with (run-benches).")))
+    ((Ok (Tuple rec _)) (Ok (BenchProgram (source file) (exe (record-ref rec output)))))))
 
 (: (-> bool bool BenchTools))
 (defun (bench-tools force? locked?)
@@ -995,11 +993,10 @@
 ;; The project a directory is inside, if it is inside one.
 (: project-around (-> string (Result string (Option Project))) #:sync)
 (defun (project-around where)
-  (match (find-project-dir where)
-    (None (Ok None))
-    ((Some dir)
-     (def (Ok project) (project-at dir) :propagate)
-     (Ok (Some project)))))
+  (def (Some dir) (find-project-dir where)
+    :leave-with (Ok None))
+  (def (Ok project) (project-at dir) :propagate)
+  (Ok (Some project)))
 
 ;; The project a command that named no file was run in. Not finding one is an
 ;; error here, because the command had nothing else to work on.
@@ -1492,14 +1489,12 @@
 ;; `None` when it is outside it or there is no project.
 (: (-> (Option string) string (Option string)))
 (defun (record-key project file)
-  (match project
-    ((Some dir)
-     (def full (path-absolute file))
-     (def prefix (if (string-ends-with? dir "/") dir (str dir "/")))
-     (if (and (string-starts-with? full prefix) (not (string-contains? full "\n")))
-         (Some (string-drop full (string-length prefix)))
-         None))
-    (None None)))
+  (def (Some dir) project :propagate)
+  (def full (path-absolute file))
+  (def prefix (if (string-ends-with? dir "/") dir (str dir "/")))
+  (if (and (string-starts-with? full prefix) (not (string-contains? full "\n")))
+      (Some (string-drop full (string-length prefix)))
+      None))
 
 ;; What laying out one file comes to, before anything is said or written:
 ;; - `AsItIs`: it is laid out already. The mark is what to record of it, when
@@ -1534,17 +1529,16 @@
                                            (= (record-ref m modified-ms) (record-ref i modified-ms)))
      (AsItIs recorded))
     (_
-     (match (file-read-text file)
-       ((Err e) (Fails (fs-error-message e)))
-       ((Ok source)
-        (def hash (if recordable? (text-hash source) ""))
-        (match recorded
-          ((Some m) #:when (= (record-ref m hash) hash) (AsItIs (mark hash)))
-          (_
-           (match (format-source rewrite? source #:file (as-seen-from-here file))
-             ((Err why) (Fails why))
-             ((Ok (Tuple text _)) #:when (= text source) (AsItIs (mark hash)))
-             ((Ok (Tuple text long)) (Changes source text long))))))))))
+     (def (Ok source) (file-read-text file)
+       :leave ((Err e) (Fails (fs-error-message e))))
+     (def hash (if recordable? (text-hash source) ""))
+     (match recorded
+       ((Some m) #:when (= (record-ref m hash) hash) (AsItIs (mark hash)))
+       (_
+        (match (format-source rewrite? source #:file (as-seen-from-here file))
+          ((Err why) (Fails why))
+          ((Ok (Tuple text _)) #:when (= text source) (AsItIs (mark hash)))
+          ((Ok (Tuple text long)) (Changes source text long))))))))
 
 ;; Says and writes what `result` is for `file`. Returns 1 when that fails the
 ;; command, and the mark to record of the file.
@@ -1772,13 +1766,13 @@
 (: bjo-version (-> string) #:sync)
 (defun (bjo-version)
   (def errors (path-combine (temp-directory) "bjo-version-errors"))
-  (match (run/output '(errors-into-file ,errors
-                                        (git ,(list->vec (list "-C" root "describe" "--tags"
-                                                               "--always" "--dirty")))))
-    ((Ok (Tuple 0 out))
-     (def v (string-trim out))
-     (if (string-starts-with? v "v") (string-drop v 1) v))
-    (_ "unknown")))
+  (def (Ok (Tuple 0 out)) (run/output '(errors-into-file ,errors
+                                                         (git ,(list->vec (list "-C" root "describe"
+                                                                                "--tags" "--always"
+                                                                                "--dirty")))))
+    :leave-with "unknown")
+  (def v (string-trim out))
+  (if (string-starts-with? v "v") (string-drop v 1) v))
 
 ;; `bjo version`: the versions of bjo and .NET, the system, and where bjo is.
 (: cmd-version (-> int) #:sync)
@@ -2079,13 +2073,12 @@
         (fail "bjo completions: builds nothing, so it takes no build flags."))
        ((= rest (list "--tasks")) (print-task-names))
        (else
-        (match (match rest
-                 ((Cons shell Nil) (completion-script shell))
-                 (_ None))
-          ((Some script)
-           (print script)
-           0)
-          (None (fail "bjo completions: name the shell: bash, fish or zsh."))))))
+        (def (Some script) (match rest
+                             ((Cons shell Nil) (completion-script shell))
+                             (_ None))
+          :leave-with (fail "bjo completions: name the shell: bash, fish or zsh."))
+        (print script)
+        0)))
 
     (else (fail #"bjo: '${command}' is not a command. Try 'bjo help'."))))
 

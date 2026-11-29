@@ -1004,27 +1004,28 @@
     (if (< r0 0L)
         (+ r0 u)
         r0))
-  (if (= r 0L)
-      (Some v)
-      (let ((down (- v r))
-            (nearer (compare r (- u r))))
-        (def up?
-          (match mode
-            (TimeFloor #f)
-            (TimeCeil #t)
-            (TimeTrunc (< v 0L))
-            (TimeExpand (> v 0L))
-            (TimeHalfExpand
-             (if (= nearer 0)
-                 (> v 0L)
-                 (> nearer 0)))
-            (TimeHalfEven
-             (if (= nearer 0)
-                 (not (= (% (/ down u) 2L) 0L))
-                 (> nearer 0)))))
-        (if up?
-            (checked-add down u)
-            (Some down)))))
+  (cond
+    ((= r 0L) (Some v))
+    (else
+     (def down (- v r))
+     (def nearer (compare r (- u r)))
+     (def up?
+       (match mode
+         (TimeFloor #f)
+         (TimeCeil #t)
+         (TimeTrunc (< v 0L))
+         (TimeExpand (> v 0L))
+         (TimeHalfExpand
+          (if (= nearer 0)
+              (> v 0L)
+              (> nearer 0)))
+         (TimeHalfEven
+          (if (= nearer 0)
+              (not (= (% (/ down u) 2L) 0L))
+              (> nearer 0)))))
+     (if up?
+         (checked-add down u)
+         (Some down)))))
 
 ;; d's ticks, which have to be positive.
 (: (-> Duration long))
@@ -1046,12 +1047,11 @@
 ;; A tick count of the calendar rounded, or OverflowException outside it.
 (: (-> long long TimeRounding string long))
 (defun (round-calendar-ticks t u mode what)
-  (match (round-ticks t u mode)
-    ((Some r)
-     (if (in-calendar? r)
-         r
-         (calendar-error what)))
-    (None (calendar-error what))))
+  (def (Some r) (round-ticks t u mode)
+    :leave-with (calendar-error what))
+  (if (in-calendar? r)
+      r
+      (calendar-error what)))
 
 ;; The first moment of the day whose local midnight is `midnight`, in z: after
 ;; a gap that covers midnight, its end; in an overlap, the earlier of the two.
@@ -1066,16 +1066,18 @@
   (def start (day-start z midnight))
   (def next-midnight (+ midnight ticks-per-day))
   (def passed (- (moment-instant-ticks m) (moment-instant-ticks start)))
-  (if (in-calendar? next-midnight)
-      (let ((next (day-start z next-midnight)))
-        (def length (- (moment-instant-ticks next) (moment-instant-ticks start)))
-        (match (round-ticks passed length mode)
-          ((Some 0L) start)
-          (_ next)))
-      ;; 9999-12-31 has no next day: rounding up leaves the calendar.
-      (match (round-ticks passed ticks-per-day mode)
-        ((Some 0L) start)
-        (_ (calendar-error "a moment rounded up to the next day")))))
+  (cond
+    ((in-calendar? next-midnight)
+     (def next (day-start z next-midnight))
+     (def length (- (moment-instant-ticks next) (moment-instant-ticks start)))
+     (match (round-ticks passed length mode)
+       ((Some 0L) start)
+       (_ next)))
+    ;; 9999-12-31 has no next day: rounding up leaves the calendar.
+    (else
+     (match (round-ticks passed ticks-per-day mode)
+       ((Some 0L) start)
+       (_ (calendar-error "a moment rounded up to the next day"))))))
 
 (: (-> Moment Duration TimeRounding Moment))
 (defun (moment-round m d mode)
@@ -1200,12 +1202,10 @@
 ;; Standard Time", which HasIanaId refuses.
 (: (-> string (Option TimeZone)))
 (defun (timezone id)
-  (match (clr-tz-try-find id)
-    ((Some z)
-     (if (clr-tz-has-iana-id z)
-         (Some (TimeZone (tz z)))
-         None))
-    (None None)))
+  (def (Some z) (clr-tz-try-find id) :propagate)
+  (if (clr-tz-has-iana-id z)
+      (Some (TimeZone (tz z)))
+      None))
 
 (: (-> TimeZone string))
 (defun (timezone-id z)
@@ -2091,19 +2091,20 @@
              (next 0)
              (p (date-period))
              (count 0))
-    (if (or (string-cursor-end? s c) (starts-with-char? s c #\T))
-        (Some (Tuple (Tuple p count) c))
-        (let ((signed (read-sign s c)))
-          (def (Tuple own c1) signed)
-          (def (Some (Tuple n c2)) (read-number s c1) :propagate)
-          (def value (* (* sign own) n))
-          (def unit (date-unit s c2))
-          (if (or (< unit next) (> value 2147483647L) (< value -2147483648L))
-              None
-              (loop (string-cursor-next s c2)
-                    (+ unit 1)
-                    (set-date-part p unit (int-of value))
-                    (+ count 1)))))))
+    (cond
+      ((or (string-cursor-end? s c) (starts-with-char? s c #\T)) (Some (Tuple (Tuple p count) c)))
+      (else
+       (def signed (read-sign s c))
+       (def (Tuple own c1) signed)
+       (def (Some (Tuple n c2)) (read-number s c1) :propagate)
+       (def value (* (* sign own) n))
+       (def unit (date-unit s c2))
+       (if (or (< unit next) (> value 2147483647L) (< value -2147483648L))
+           None
+           (loop (string-cursor-next s c2)
+                 (+ unit 1)
+                 (set-date-part p unit (int-of value))
+                 (+ count 1)))))))
 
 (: (-> DatePeriod int int DatePeriod))
 (defun (set-date-part p unit n)
@@ -2121,25 +2122,26 @@
              (next 0)
              (total 0L)
              (count 0))
-    (if (string-cursor-end? s c)
-        (Some (Tuple (Tuple total count) c))
-        (let ((signed (read-sign s c)))
-          (def (Tuple own c1) signed)
-          (def* ((Some (Tuple n c2)) (read-number s c1) :propagate)
-                ((Some (Tuple f c3)) (read-optional-fraction s c2) :propagate))
-          (def unit (time-unit s c3))
-          (def per
-            (cond
-              ((= unit 0) ticks-per-hour)
-              ((= unit 1) ticks-per-minute)
-              (else ticks-per-second)))
-          (cond
-            ((< unit next) None)
-            ((and (> f 0L) (not (= unit 2))) None)
-            (:def (Some whole-ticks) (checked-mul n per) :propagate)
-            (:def (Some magnitude) (checked-add whole-ticks f) :propagate)
-            (:def (Some sum) (checked-add total (* (* sign own) magnitude)) :propagate)
-            (else (loop (string-cursor-next s c3) (+ unit 1) sum (+ count 1))))))))
+    (cond
+      ((string-cursor-end? s c) (Some (Tuple (Tuple total count) c)))
+      (else
+       (def signed (read-sign s c))
+       (def (Tuple own c1) signed)
+       (def* ((Some (Tuple n c2)) (read-number s c1) :propagate)
+             ((Some (Tuple f c3)) (read-optional-fraction s c2) :propagate))
+       (def unit (time-unit s c3))
+       (def per
+         (cond
+           ((= unit 0) ticks-per-hour)
+           ((= unit 1) ticks-per-minute)
+           (else ticks-per-second)))
+       (cond
+         ((< unit next) None)
+         ((and (> f 0L) (not (= unit 2))) None)
+         (:def (Some whole-ticks) (checked-mul n per) :propagate)
+         (:def (Some magnitude) (checked-add whole-ticks f) :propagate)
+         (:def (Some sum) (checked-add total (* (* sign own) magnitude)) :propagate)
+         (else (loop (string-cursor-next s c3) (+ unit 1) sum (+ count 1))))))))
 
 ;; [sign] P [date parts] [T time parts]: the date period, the ticks, and
 ;; whether each part was there. A struct, so reading one allocates nothing.
@@ -2154,15 +2156,17 @@
   (def (Tuple sign c0) (read-sign s (string-cursor-start s)))
   (def* ((Some c1) (skip-char s c0 #\P) :propagate)
         ((Some (Tuple (Tuple dates date-count) c2)) (read-date-parts s c1 sign) :propagate))
-  (if (string-cursor-end? s c2)
-      (Some (PeriodText (dates dates) (date-count date-count) (ticks 0L) (time-count 0) (has-t #f)))
-      (let ((after-t (string-cursor-next s c2)))
-        (def (Some (Tuple (Tuple t time-count) c3)) (read-time-parts s after-t sign) :propagate)
-        (Some (PeriodText (dates dates)
-                          (date-count date-count)
-                          (ticks t)
-                          (time-count time-count)
-                          (has-t #t))))))
+  (cond
+    ((string-cursor-end? s c2)
+     (Some (PeriodText (dates dates) (date-count date-count) (ticks 0L) (time-count 0) (has-t #f))))
+    (else
+     (def after-t (string-cursor-next s c2))
+     (def (Some (Tuple (Tuple t time-count) c3)) (read-time-parts s after-t sign) :propagate)
+     (Some (PeriodText (dates dates)
+                       (date-count date-count)
+                       (ticks t)
+                       (time-count time-count)
+                       (has-t #t))))))
 
 ;; PT26H30M. Days are a calendar amount, so P1D is not a duration.
 (: (-> string (Option Duration)))
@@ -3134,23 +3138,24 @@
              (bits 0)
              (taken 0)
              (before (text-field "")))
-    (if (list-empty? ps)
-        bits
-        (let ((f (part-field (list-head ps))))
-          (def k (struct-ref f kind))
-          (when (name-kind? k)
-            (ignore (name-table names k)))
-          (when (and (> taken 0) (starts-within? f names taken))
-            (two-readings-error before f))
-          (def own (field-takes f))
-          (loop (list-tail ps)
-                (bitwise-ior bits (field-bits k))
-                (if (can-be-empty? f)
-                    (bitwise-ior taken own)
-                    own)
-                (if (> own 0)
-                    f
-                    before))))))
+    (cond
+      ((list-empty? ps) bits)
+      (else
+       (def f (part-field (list-head ps)))
+       (def k (struct-ref f kind))
+       (when (name-kind? k)
+         (ignore (name-table names k)))
+       (when (and (> taken 0) (starts-within? f names taken))
+         (two-readings-error before f))
+       (def own (field-takes f))
+       (loop (list-tail ps)
+             (bitwise-ior bits (field-bits k))
+             (if (can-be-empty? f)
+                 (bitwise-ior taken own)
+                 own)
+             (if (> own 0)
+                 f
+                 before))))))
 
 ;; An offset or a Unix time not read, which no reading can be.
 (: long)

@@ -162,12 +162,11 @@
 ;; The clause's values that are strings or symbols: `(tags web http)`.
 (: meta-strings (-> Document string (Vec string)))
 (defun (meta-strings doc name)
-  (match (meta-values doc name)
-    ((Some values)
-     (loop (:for v values)
-           (:when-let (Some s) (textual v))
-           (:acc (vecing s))))
-    (None (vec-empty))))
+  (def (Some values) (meta-values doc name)
+    :leave-with (vec-empty))
+  (loop (:for v values)
+        (:when-let (Some s) (textual v))
+        (:acc (vecing s))))
 
 ;; ---------------------------------------------------------------------------
 ;; Text
@@ -273,25 +272,26 @@
 (defun (number-block b depth top counters)
   (match b
     ((Heading level id xs)
-     (if (> level depth)
-         b
-         (let ((k (- level top))
-               (last (box-ref counters)))
-           (def now
-             (loop (:for i (range 0 (+ k 1)))
-                   (:acc (vecing (let ((n (if (< i (vec-length last))
-                                              (vec-ref last i)
-                                              0)))
-                                   (if (= i k)
-                                       (+ n 1)
-                                       n))))))
-           (box-set! counters now)
-           (Heading level
-                    id
-                    (vec-append [(Span "heading-number"
-                                       [(Str (string-join (vec-map int->string now) "."))])
-                                 (Str " ")]
-                                xs)))))
+     (cond
+       ((> level depth) b)
+       (else
+        (def k (- level top))
+        (def last (box-ref counters))
+        (def now
+          (loop (:for i (range 0 (+ k 1)))
+                (:acc (vecing (let ((n (if (< i (vec-length last))
+                                           (vec-ref last i)
+                                           0)))
+                                (if (= i k)
+                                    (+ n 1)
+                                    n))))))
+        (box-set! counters now)
+        (Heading level
+                 id
+                 (vec-append [(Span "heading-number"
+                                    [(Str (string-join (vec-map int->string now) "."))])
+                              (Str " ")]
+                             xs)))))
     ((Quote inner) (Quote (number-in inner depth top counters)))
     ((Div c inner) (Div c (number-in inner depth top counters)))
     ((ItemList numbered start items)

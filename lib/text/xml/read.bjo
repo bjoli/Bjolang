@@ -284,12 +284,10 @@
 
 (: (-> (Option IXmlLineInfo) (Option XmlPos)))
 (defun (line-info-pos info)
-  (match info
-    ((Some li)
-     (if (clr-has-line-info li)
-         (Some (XmlPos (line (clr-line-number li)) (column (clr-line-position li))))
-         None))
-    (None None)))
+  (def (Some li) info :propagate)
+  (if (clr-has-line-info li)
+      (Some (XmlPos (line (clr-line-number li)) (column (clr-line-position li))))
+      None))
 
 ;; Where the exception says. A DOCTYPE refused, a limit reached and a resource
 ;; refused are thrown with no position, and by then the reader has reset its

@@ -282,19 +282,15 @@
   (def answer
     (run/output '(from-file ,commands (dotnet [,(program-exe p) "--serve" ,@(list->vec passed)]))))
   (raise-err (file-delete commands))
-  (match answer
-    ((Ok (Tuple 0 text))
-     (match (parse-bjodat (string-trim text))
-       ((Ok reply)
-        (match (listed-cases-of reply)
-          ((Some ls) (Ok ls))
-          (None
-           (Err
-            #"bjo bench: ${(program-source p)} did not list its benchmarks: ${(string-trim text)}"))))
-       (_
-        (Err
-         #"bjo bench: ${(program-source p)} did not list its benchmarks: ${(string-trim text)}"))))
-    (_ (Err #"bjo bench: ${(program-source p)} could not be asked for its benchmarks."))))
+  (def (Ok (Tuple 0 text)) answer
+    :leave-with (Err #"bjo bench: ${(program-source p)} could not be asked for its benchmarks."))
+  (def (Ok reply) (parse-bjodat (string-trim text))
+    :leave-with (Err
+                 #"bjo bench: ${(program-source p)} did not list its benchmarks: ${(string-trim text)}"))
+  (match (listed-cases-of reply)
+    ((Some ls) (Ok ls))
+    (None
+     (Err #"bjo bench: ${(program-source p)} did not list its benchmarks: ${(string-trim text)}"))))
 
 ;; ---------------------------------------------------------------------------
 ;; One menu over several files
@@ -380,18 +376,16 @@
             per-file))
     (: (-> Bench BenchCase int))
     (defun (number-of b c)
-      (match (find (fun (pl)
-                     (match pl
-                       ((Tuple p _) (= (program-exe p) (bench-module b)))))
-                   per-file)
-        ((Some (Tuple _ ls))
-         (match (find (fun (l)
-                        (and (= (listed-name l) (bench-name b))
-                             (= (listed-labels l) (case-labels c))))
-                      ls)
-           ((Some l) (listed-index l))
-           (None -1)))
-        (None -1)))
+      (def (Some ls) {finding ls
+                              (:for pl per-file)
+                              (:let (Tuple p ls) pl)
+                              (:when (= (program-exe p) (bench-module b)))}
+        :leave-with -1)
+      (option-ref-or {finding (listed-index l)
+                              (:for l ls)
+                              (:when (and (= (listed-name l) (bench-name b))
+                                          (= (listed-labels l) (case-labels c))))}
+                     -1))
     (: (-> (List Selection) void))
     (defun (run-choice chosen)
       (loop (:for pl per-file)
@@ -522,17 +516,16 @@
                        (worktree None))))
        ((Err _) (Ok (OtherSide (file (path-combine ref (clr-file-name file))) (worktree None))))))
     (else
-     (match (git-out (list "-C" (file-directory file) "rev-parse" "--show-toplevel"))
-       ((Err why)
-        (Err
-         #"bjo bench: --against ${ref}: not a path, and ${file} is not in a git repository (${why})."))
-       ((Ok top)
-        (def tmp (path-combine (clr-temp-path) #"bjo-against-${clr-process-id}-${clr-tick-count}"))
-        (match (git-out (list "-C" top "worktree" "add" "--detach" "--quiet" tmp ref))
-          ((Err why) (Err #"bjo bench: --against ${ref}: ${why}; is it a commit, a branch or a tag?"))
-          ((Ok _)
-           (Ok (OtherSide (file (path-combine tmp (clr-relative-path top (clr-full-path file))))
-                          (worktree (Some (Tuple top tmp))))))))))))
+     (def (Ok top) (git-out (list "-C" (file-directory file) "rev-parse" "--show-toplevel"))
+       :leave ((Err why)
+               (Err
+                #"bjo bench: --against ${ref}: not a path, and ${file} is not in a git repository (${why}).")))
+     (def tmp (path-combine (clr-temp-path) #"bjo-against-${clr-process-id}-${clr-tick-count}"))
+     (match (git-out (list "-C" top "worktree" "add" "--detach" "--quiet" tmp ref))
+       ((Err why) (Err #"bjo bench: --against ${ref}: ${why}; is it a commit, a branch or a tag?"))
+       ((Ok _)
+        (Ok (OtherSide (file (path-combine tmp (clr-relative-path top (clr-full-path file))))
+                       (worktree (Some (Tuple top tmp))))))))))
 
 (: remove-worktree (-> OtherSide void) #:sync)
 (defun (remove-worktree side)
@@ -544,21 +537,18 @@
 ;; file's directory, after which its program is where `bjo` would put it.
 (: build-other (-> BenchTools Against string (Result int BenchProgram)) #:sync)
 (defun (build-other tools a file)
-  (match (record-ref a build)
-    (None ((record-ref tools build) file))
-    ((Some command)
-     (println #"bjo bench: building ${file} with: ${command}")
-     (flush!)
-     (def status
-       ((record-ref tools exec) "sh"
-                                ["-c"
-                                 (str "cd " (shell-quote (file-directory file)) " && " command)]))
-     (def exe (clr-change-extension file ".exe"))
-     (cond
-       ((not (= status 0))
-        (Err (fail #"bjo bench: --against-build failed, with exit code ${status}.")))
-       ((not (file-exists? exe)) (Err (fail #"bjo bench: --against-build left no ${exe}.")))
-       (else (Ok (BenchProgram (source file) (exe exe))))))))
+  (def (Some command) (record-ref a build)
+    :leave-with ((record-ref tools build) file))
+  (println #"bjo bench: building ${file} with: ${command}")
+  (flush!)
+  (def status
+    ((record-ref tools exec) "sh"
+                             ["-c" (str "cd " (shell-quote (file-directory file)) " && " command)]))
+  (def exe (clr-change-extension file ".exe"))
+  (cond
+    ((not (= status 0)) (Err (fail #"bjo bench: --against-build failed, with exit code ${status}.")))
+    ((not (file-exists? exe)) (Err (fail #"bjo bench: --against-build left no ${exe}.")))
+    (else (Ok (BenchProgram (source file) (exe exe))))))
 
 (: (-> string string))
 (defun (shell-quote s)
@@ -574,12 +564,11 @@
 
 (: start-server (-> BenchProgram (List string) string (Result string Server)) #:sync)
 (defun (start-server p passed what)
-  (match (run '(dotnet [,(program-exe p) "--serve" ,@(list->vec passed)]))
-    ((Err e) (Err #"bjo bench: could not start ${what}: ${(run-error-message e)}"))
-    ((Ok proc)
-     (match (Tuple (proc-input proc) (proc-output proc))
-       ((Tuple (Some in) (Some out)) (Ok (Server (proc proc) (input in) (output out) (what what))))
-       (_ (Err #"bjo bench: ${what} has no pipes to talk to it over."))))))
+  (def (Ok proc) (run '(dotnet [,(program-exe p) "--serve" ,@(list->vec passed)]))
+    :leave ((Err e) (Err #"bjo bench: could not start ${what}: ${(run-error-message e)}")))
+  (match (Tuple (proc-input proc) (proc-output proc))
+    ((Tuple (Some in) (Some out)) (Ok (Server (proc proc) (input in) (output out) (what what))))
+    (_ (Err #"bjo bench: ${what} has no pipes to talk to it over."))))
 
 ;; One command and its reply. A reply that is `(error ...)`, or no reply, is
 ;; an `Err`.
@@ -587,16 +576,15 @@
 (defun (ask s command)
   (write-string (record-ref s input) (str command "\n"))
   (flush-port (record-ref s input))
-  (match (read-line/opt (record-ref s output))
-    (None (Err #"bjo bench: ${(record-ref s what)} stopped answering, after ${command}"))
-    ((Some line)
-     (match (parse-bjodat line)
-       ((Ok (BjoList (Cons (BjoSym head) (Cons (BjoStr why) Nil))))
-        (if (= (symbol->string head) "error")
-            (Err #"bjo bench: ${(record-ref s what)}: ${why}")
-            (Err #"bjo bench: ${(record-ref s what)} answered ${line}")))
-       ((Ok reply) (Ok reply))
-       ((Err why) (Err #"bjo bench: ${(record-ref s what)} answered what is not bjodat: ${line}"))))))
+  (def (Some line) (read-line/opt (record-ref s output))
+    :leave-with (Err #"bjo bench: ${(record-ref s what)} stopped answering, after ${command}"))
+  (match (parse-bjodat line)
+    ((Ok (BjoList (Cons (BjoSym head) (Cons (BjoStr why) Nil))))
+     (if (= (symbol->string head) "error")
+         (Err #"bjo bench: ${(record-ref s what)}: ${why}")
+         (Err #"bjo bench: ${(record-ref s what)} answered ${line}")))
+    ((Ok reply) (Ok reply))
+    ((Err why) (Err #"bjo bench: ${(record-ref s what)} answered what is not bjodat: ${line}"))))
 
 (: stop-server (-> Server void) #:sync)
 (defun (stop-server s)
@@ -629,22 +617,19 @@
 ;; got steady while it warmed up.
 (: prepare-on (-> Server int Against (Result string (Tuple long bool))) #:sync)
 (defun (prepare-on s i a)
-  (match (ask
-          s
-          #"(prepare ${i} :warmup ${(record-ref a warmup-ms)} :sample ${(record-ref a sample-ms)})")
-    ((Ok reply)
-     (Ok (Tuple (reply-long reply "k")
-                (match (reply-arg reply "steady")
-                  ((Some (BjoBool b)) b)
-                  (_ #t)))))
-    ((Err why) (Err why))))
+  (def (Ok reply)
+    (ask s #"(prepare ${i} :warmup ${(record-ref a warmup-ms)} :sample ${(record-ref a sample-ms)})")
+    :propagate)
+  (Ok (Tuple (reply-long reply "k")
+             (match (reply-arg reply "steady")
+               ((Some (BjoBool b)) b)
+               (_ #t)))))
 
 ;; One sample of `k` calls of case `i`, as nanoseconds per call.
 (: sample-on (-> Server int long (Result string double)) #:sync)
 (defun (sample-on s i k)
-  (match (ask s #"(sample ${i} :k ${k})")
-    ((Ok reply) (Ok (/ (cast System.Double (reply-long reply "ns")) (cast System.Double k))))
-    ((Err why) (Err why))))
+  (def (Ok reply) (ask s #"(sample ${i} :k ${k})") :propagate)
+  (Ok (/ (cast System.Double (reply-long reply "ns")) (cast System.Double k))))
 
 ;; --- The rounds ----------------------------------------------------------------
 

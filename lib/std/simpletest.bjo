@@ -112,12 +112,11 @@
 ;; scope is kept in a box and the reason read after it has closed.
 (: (-> (Box (Option Scope)) bool))
 (defun (overran? holder)
-  (match (box-ref holder)
-    (None #f)
-    ((Some s)
-     (match (cancel-reason (scope-token s))
-       ((Some Deadline) #t)
-       (_ #f)))))
+  (def (Some s) (box-ref holder)
+    :leave-with #f)
+  (match (cancel-reason (scope-token s))
+    ((Some Deadline) #t)
+    (_ #f)))
 
 (: (-> Syntax Syntax bool (List Syntax) Syntax))
 (defun (test-expansion name ms check body)
@@ -339,9 +338,8 @@
 
 (: (-> FakeFs string (Option (Array byte))))
 (defun (fake-bytes-at fs path)
-  (match (map-try-ref (fake-entries fs) path)
-    ((Some entry) (fake-entry-bytes entry))
-    (None None)))
+  (def (Some entry) (map-try-ref (fake-entries fs) path) :propagate)
+  (fake-entry-bytes entry))
 
 ;; In bytes, as a file on a disk would be.
 (: (-> FakeEntry long))
@@ -384,9 +382,8 @@
 ;; What a file holds, whether it was seeded or written.
 (: (-> FakeFs string (Option string)))
 (defun (fake-fs-contents fs path)
-  (match (map-try-ref (fake-entries fs) (fake-path path))
-    ((Some entry) (fake-entry-text entry))
-    (None None)))
+  (def (Some entry) (map-try-ref (fake-entries fs) (fake-path path)) :propagate)
+  (fake-entry-text entry))
 
 (: (-> (Array byte) MemoryStream))
 (defun (fake-memory-stream bytes)

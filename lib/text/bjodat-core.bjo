@@ -1539,18 +1539,15 @@
      (def c (peek rd))
      (cond
        ((char=? c #\()
-        (match (read-sequence rd depth 41 #\) "list")
-          ((Err e) (Err e))
-          ((Ok v) (Ok (BjoList (vec->list v))))))
+        (def (Ok v) (read-sequence rd depth 41 #\) "list") :propagate)
+        (Ok (BjoList (vec->list v))))
        ((char=? c #\[)
-        (match (read-sequence rd depth 93 #\] "vec")
-          ((Err e) (Err e))
-          ((Ok v) (Ok (BjoVec v)))))
+        (def (Ok v) (read-sequence rd depth 93 #\] "vec") :propagate)
+        (Ok (BjoVec v)))
        ((char=? c #\{) (read-map rd depth))
        ((char=? c #\")
-        (match (read-text rd)
-          ((Err e) (Err e))
-          ((Ok s) (Ok (BjoStr s)))))
+        (def (Ok s) (read-text rd) :propagate)
+        (Ok (BjoStr s)))
        ((char=? c #\#) (read-hash rd))
        ((char=? c #\:) (read-keyword rd))
        ((char=? c #\)) (Err (at rd "')' closes nothing here")))
@@ -1609,13 +1606,11 @@
 (: (-> Reader (Result string Bjodat)))
 (defun (one-value rd)
   (skip-bom! rd)
-  (match (read-value rd 1)
-    ((Err e) (Err e))
-    ((Ok v)
-     (skip-space! rd)
-     (if (at-end? rd)
-         (Ok v)
-         (Err (at rd (str "the value ended here, and then there is " (found rd))))))))
+  (def (Ok v) (read-value rd 1) :propagate)
+  (skip-space! rd)
+  (if (at-end? rd)
+      (Ok v)
+      (Err (at rd (str "the value ended here, and then there is " (found rd))))))
 
 ;; A reader of a string has no port, and thus does not wait.
 (: (-> string (Result string Bjodat)) #:non-blocking)
@@ -1710,11 +1705,9 @@
          (Err (at rd (str owner ": a keyword needs a name after its colon, and this is " (found rd))))
          (Ok #t)))
     (else
-     (match (read-key rd 1)
-       ((Err e) (Err e))
-       ((Ok _)
-        (stringbuilder-clear! (record-ref rd scratch))
-        (Ok #t))))))
+     (def (Ok _) (read-key rd 1) :propagate)
+     (stringbuilder-clear! (record-ref rd scratch))
+     (Ok #t))))
 
 ;; `#t` when a key is in the buffer and the reader stands at its value; `#f`
 ;; when the map closed.
@@ -1739,13 +1732,11 @@
     (else
      (when paired
        (step! rd))
-     (match (take-key! rd owner)
-       ((Err e) (Err e))
-       ((Ok _)
-        (skip-space! rd)
-        (if (or (at-end? rd) (= (held-code rd) 125))
-            (Err (at rd (str owner ": this map has a key with no value")))
-            (Ok #t)))))))
+     (def (Ok _) (take-key! rd owner) :propagate)
+     (skip-space! rd)
+     (if (or (at-end? rd) (= (held-code rd) 125))
+         (Err (at rd (str owner ": this map has a key with no value")))
+         (Ok #t)))))
 
 ;; The `)` of a parenthesised entry. Nothing at all in the flat form.
 (: (-> Reader string bool (Result string bool)))
@@ -1778,9 +1769,8 @@
 ;; a token, and finding where it ends means parsing it.
 (: (-> Reader (Result string bool)))
 (defun (skip-value! rd)
-  (match (read-value rd 1)
-    ((Err e) (Err e))
-    ((Ok _) (Ok #t))))
+  (def (Ok _) (read-value rd 1) :propagate)
+  (Ok #t))
 
 ;; ---------------------------------------------------------------------------
 ;; Reading a record written as a tagged form
@@ -1963,13 +1953,11 @@
 (: (-> Reader (-?-> Reader (Result string %a)) (Result string %a)))
 (defun (one-record rd decode)
   (skip-bom! rd)
-  (match (decode rd)
-    ((Err e) (Err e))
-    ((Ok v)
-     (skip-space! rd)
-     (if (at-end? rd)
-         (Ok v)
-         (Err (at rd (str "the value ended here, and then there is " (found rd))))))))
+  (def (Ok v) (decode rd) :propagate)
+  (skip-space! rd)
+  (if (at-end? rd)
+      (Ok v)
+      (Err (at rd (str "the value ended here, and then there is " (found rd))))))
 
 (: (-> string (-?-> Reader (Result string %a)) (Result string %a)))
 (defun (parse-one-pass text decode)

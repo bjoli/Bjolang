@@ -269,12 +269,12 @@
   (ignore (pull! st 15))
   (def entry (array-ref (record-ref h fast) (cast int (bitwise-and (record-ref st bits) 1023L))))
   (def len (bitwise-and entry 15))
-  (if (and (> len 0) (<= len (record-ref st nbits)))
-      (let ()
-        (record-set! st (bits (shift-right (record-ref st bits) len))
-                        (nbits (- (record-ref st nbits) len)))
-        (shift-right entry 4))
-      (decode-slow! st h)))
+  (cond
+    ((and (> len 0) (<= len (record-ref st nbits)))
+     (record-set! st (bits (shift-right (record-ref st bits) len))
+                     (nbits (- (record-ref st nbits) len)))
+     (shift-right entry 4))
+    (else (decode-slow! st h))))
 
 (: (-> Inflater Huffman int) #:no-inline)
 (defun (decode-slow! st h)
@@ -514,11 +514,11 @@
        (match (record-ref st mode)
          (StreamEnd StreamDone)
          (BlockHeader
-          (if (or (record-ref st eof) (>= (available st) header-room))
-              (let ()
-                (block-header! st)
-                (go))
-              (NeedBytes header-room)))
+          (cond
+            ((or (record-ref st eof) (>= (available st) header-room))
+             (block-header! st)
+             (go))
+            (else (NeedBytes header-room))))
          (Stored
           (def before (record-ref st wpos))
           (stored! st limit)

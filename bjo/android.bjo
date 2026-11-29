@@ -883,14 +883,13 @@
 ;; The uid of the installed app `id`, from `cmd package list packages -U`.
 (: app-uid (-> string string (Option string)) #:sync)
 (defun (app-uid adb id)
-  (match (adb-output adb (list "shell" "cmd" "package" "list" "packages" "-U" id))
-    ((Ok out)
-     (def prefix (str "package:" id " uid:"))
-     (match (find (fun (line) (string-starts-with? line prefix))
-                  (vec-map string-trim (string-split out "\n")))
-       ((Some line) (Some (string-drop line (string-length prefix))))
-       (None None)))
-    ((Err _) None)))
+  (def (Ok out) (adb-output adb (list "shell" "cmd" "package" "list" "packages" "-U" id))
+    :leave-with None)
+  (def prefix (str "package:" id " uid:"))
+  {finding (string-drop line (string-length prefix))
+           (:for raw (string-split out "\n"))
+           (:let line (string-trim raw))
+           (:when (string-starts-with? line prefix))})
 
 ;; Installs `apk`, starts the app `id` afresh, and shows its log until its
 ;; process ends. Returns the exit code for `bjo`: 0 when the log ends.

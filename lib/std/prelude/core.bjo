@@ -2420,9 +2420,8 @@
 ;; The `Ok` value through `f`, which may suspend; an `Err` returns itself.
 (: (-> (-?-> %a %b) (Result %e %a) (Result %e %b)))
 (defun (result-map f r)
-  (match r
-    ((Ok v) (Ok (f v)))
-    ((Err e) (Err e))))
+  (def (Ok v) r :propagate)
+  (Ok (f v)))
 
 ;; An error that can be raised: an exception, or an error type that keeps the
 ;; exception it was made from, such as the prelude's `FsError`.
@@ -2445,9 +2444,8 @@
 ;; `Err` returns itself.
 (: (-> (-?-> %a (Result %e %b)) (Result %e %a) (Result %e %b)))
 (defun (result-and-then f r)
-  (match r
-    ((Ok v) (f v))
-    ((Err e) (Err e))))
+  (def (Ok v) r :propagate)
+  (f v))
 
 ;; The `Err` value through `f`, which may suspend; an `Ok` returns itself.
 (: (-> (-?-> %e %f) (Result %e %a) (Result %f %a)))
@@ -2485,19 +2483,16 @@
 ;; The `Some` value through `f`, which may suspend; `None` returns itself.
 (: (-> (-?-> %a %b) (Option %a) (Option %b)))
 (defun (option-map f opt)
-  (match opt
-    ((Some v) (Some (f v)))
-    (None None)))
+  (def (Some v) opt :propagate)
+  (Some (f v)))
 
 ;; `opt` if `pred` holds for its value, else `None`. `pred` may suspend.
 (: (-> (-?-> %a bool) (Option %a) (Option %a)))
 (defun (option-filter pred opt)
-  (match opt
-    ((Some v)
-     (if (pred v)
-         opt
-         None))
-    (None None)))
+  (def (Some v) opt :propagate)
+  (if (pred v)
+      opt
+      None))
 
 ;; `opt` if it is a `Some`, else `other`. Both are evaluated, as for any
 ;; call.
@@ -3770,9 +3765,9 @@
 ;; `test`, or `(if ,cond ,test ,otherwise)` with a condition.
 (: (-> (Option Syntax) Syntax Syntax Syntax))
 (defun (acc-gated when test otherwise)
-  (match when
-    ((Some c) #'(if ,c ,test ,otherwise))
-    (None test)))
+  (def (Some c) when
+    :leave-with test)
+  #'(if ,c ,test ,otherwise))
 
 ;; `(:acc found (someing expr))`: the first `(Some v)` that `expr`, an
 ;; Option, evaluates to, which ends the loop, or `None` when the loop ends
@@ -3923,12 +3918,11 @@
   (defun (collector-init c)
     None)
   (defun (collector-step c acc x)
-    (match acc
-      ((Some best)
-       (if (greater? x best)
-           (Some x)
-           acc))
-      (None (Some x))))
+    (def (Some best) acc
+      :leave-with (Some x))
+    (if (greater? x best)
+        (Some x)
+        acc))
   (defun (collector-finish c acc)
     acc))
 
@@ -3942,12 +3936,11 @@
   (defun (collector-init c)
     None)
   (defun (collector-step c acc x)
-    (match acc
-      ((Some best)
-       (if (less? x best)
-           (Some x)
-           acc))
-      (None (Some x))))
+    (def (Some best) acc
+      :leave-with (Some x))
+    (if (less? x best)
+        (Some x)
+        acc))
   (defun (collector-finish c acc)
     acc))
 
@@ -3963,12 +3956,11 @@
   (defun (collector-init c)
     None)
   (defun (collector-step c acc kv)
-    (match acc
-      ((Some best)
-       (if (greater? (fst kv) (fst best))
-           (Some kv)
-           acc))
-      (None (Some kv))))
+    (def (Some best) acc
+      :leave-with (Some kv))
+    (if (greater? (fst kv) (fst best))
+        (Some kv)
+        acc))
   (defun (collector-finish c acc)
     (match acc
       ((Some (Tuple _ v)) (Some v))
@@ -3984,12 +3976,11 @@
   (defun (collector-init c)
     None)
   (defun (collector-step c acc kv)
-    (match acc
-      ((Some best)
-       (if (less? (fst kv) (fst best))
-           (Some kv)
-           acc))
-      (None (Some kv))))
+    (def (Some best) acc
+      :leave-with (Some kv))
+    (if (less? (fst kv) (fst best))
+        (Some kv)
+        acc))
   (defun (collector-finish c acc)
     (match acc
       ((Some (Tuple _ v)) (Some v))

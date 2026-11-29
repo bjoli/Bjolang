@@ -473,14 +473,13 @@
 ;; case is left out.
 (: (-> string (List StoredCase)))
 (defun (parse-stored text)
-  (match (parse-bjodat text)
-    ((Ok (BjoList (Cons (BjoSym head) cases)))
-     (if (= (symbol->string head) "failed")
-         (loop (:for c cases)
-               (:when-let (Some sc) (bjodat->case c))
-               (:acc out (listing sc)))
-         (list)))
-    (_ (list))))
+  (def (Ok (BjoList (Cons (BjoSym head) cases))) (parse-bjodat text)
+    :leave-with (list))
+  (if (= (symbol->string head) "failed")
+      (loop (:for c cases)
+            (:when-let (Some sc) (bjodat->case c))
+            (:acc out (listing sc)))
+      (list)))
 
 ;; The cases of each file that was read, by its path: the text it had, and the
 ;; cases now.

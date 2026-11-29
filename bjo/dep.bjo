@@ -151,12 +151,10 @@
 ;; The one form of the clause `key` of `entry`, as in `(id "X")`.
 (: (-> Syntax string (Option Syntax)))
 (defun (field-of entry key)
-  (match (clause-of (items-of entry) key)
-    ((Some c)
-     (match (items-of c)
-       ((Cons v Nil) (Some v))
-       (_ None)))
-    (None None)))
+  (def (Some c) (clause-of (items-of entry) key) :propagate)
+  (match (items-of c)
+    ((Cons v Nil) (Some v))
+    (_ None)))
 
 ;; Whether `entry` is `(package (name NAME) ...)`.
 (: (-> (List string) Syntax bool))
@@ -251,19 +249,18 @@
 (defun (without-entry text key wanted?)
   (def (Ok m) (manifest-of text) :propagate)
   (def b (record-ref m bytes))
-  (match (clause-of (record-ref m clauses) key)
-    (None (Ok None))
-    ((Some clause)
-     (def items (items-of clause))
-     (match (list-filter wanted? items)
-       (Nil (Ok None))
-       ((Cons entry _)
-        (def gone
-          (if (= (list-length items) 1)
-              clause
-              entry))
-        (def (Tuple from to) (cut-range b (start-of gone) (end-of gone)))
-        (Ok (Some (str (cut b 0 from) (cut b to (array-length b))))))))))
+  (def (Some clause) (clause-of (record-ref m clauses) key)
+    :leave-with (Ok None))
+  (def items (items-of clause))
+  (match (list-filter wanted? items)
+    (Nil (Ok None))
+    ((Cons entry _)
+     (def gone
+       (if (= (list-length items) 1)
+           clause
+           entry))
+     (def (Tuple from to) (cut-range b (start-of gone) (end-of gone)))
+     (Ok (Some (str (cut b 0 from) (cut b to (array-length b))))))))
 
 ;; ---------------------------------------------------------------------------
 ;; Versions to write
@@ -439,12 +436,11 @@
      (fail
       #"bjo dep ${verb}: the edited manifest does not say what was asked, so it is not written. This is a bug in bjo."))
     ((Ok _)
-     (match (file-write-text temp text)
-       ((Err e) (fail #"bjo dep ${verb}: could not write ${temp}: ${(fs-error-message e)}"))
-       ((Ok _)
-        (match (file-move temp file #:mode MoveReplace)
-          ((Err e) (fail #"bjo dep ${verb}: could not replace ${file}: ${(fs-error-message e)}"))
-          ((Ok _) 0)))))))
+     (def (Ok _) (file-write-text temp text)
+       :leave ((Err e) (fail #"bjo dep ${verb}: could not write ${temp}: ${(fs-error-message e)}")))
+     (match (file-move temp file #:mode MoveReplace)
+       ((Err e) (fail #"bjo dep ${verb}: could not replace ${file}: ${(fs-error-message e)}"))
+       ((Ok _) 0)))))
 
 ;; The dependency clause that `o` names: `depends` unless `--dev` or `--task`.
 (: (-> string Options (Result string string)))
@@ -637,12 +633,11 @@
   (match (list-filter #(= (locked-name &) (record-ref d name)) locked)
     ((Cons l _) (version->string (locked-version l)))
     (Nil
-     (match (record-ref d source)
-       ((Some (FromPath p))
-        (match (read-package (path-combine (project-dir project) (record-ref p dir) manifest-name))
-          ((Ok there) (version->string (record-ref there version)))
-          ((Err _) "")))
-       (_ "")))))
+     (def (Some (FromPath p)) (record-ref d source)
+       :leave-with "")
+     (match (read-package (path-combine (project-dir project) (record-ref p dir) manifest-name))
+       ((Ok there) (version->string (record-ref there version)))
+       ((Err _) "")))))
 
 ;; The directory of the dependency `d` of the package at `base`: where
 ;; `bjo.lock`'s version of it is unpacked, or its path. `None` for one that has

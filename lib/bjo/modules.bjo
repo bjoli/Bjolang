@@ -155,19 +155,18 @@
   (see lib-directory))
 (: (-> (List PackageRoot)))
 (defun (standard-roots)
-  (match (lib-directory)
-    (None Nil)
-    ((Some lib)
-     (loop (:for dir (result-ref-or (directory-subdirectories lib) []))
-           (:acc out (listing
-                      (PackageRoot
-                       (name (Cons (string->symbol (option-ref-or (option-map bytestring->string/lossy
-                                                                              (path-name dir))
-                                                                  ""))
-                                   Nil))
-                       (directory (path-absolute dir))
-                       (standard #t))))
-       => out))))
+  (def (Some lib) (lib-directory)
+    :leave-with Nil)
+  (loop (:for dir (result-ref-or (directory-subdirectories lib) []))
+        (:acc out (listing
+                   (PackageRoot
+                    (name (Cons (string->symbol (option-ref-or (option-map bytestring->string/lossy
+                                                                           (path-name dir))
+                                                               ""))
+                                Nil))
+                    (directory (path-absolute dir))
+                    (standard #t))))
+    => out))
 
 ;; ---------------------------------------------------------------------------
 ;; A roots file
@@ -282,11 +281,10 @@
   (see find-module-source))
 (: (-> (List PackageRoot) (List Symbol) (Result string string)))
 (defun (find-module-assembly roots name)
-  (match (find-module-source roots name)
-    (None (Err #"no package provides ${(module-name->string name)}"))
-    ((Some source)
-     (def dll (clr-change-ext source ".dll"))
-     (cond
-       ((file-exists? dll) (Ok dll))
-       ((file-exists? source) (Err #"${(module-name->string name)} is not compiled: no ${dll}"))
-       (else (Err #"no module ${(module-name->string name)}: no ${source}"))))))
+  (def (Some source) (find-module-source roots name)
+    :leave-with (Err #"no package provides ${(module-name->string name)}"))
+  (def dll (clr-change-ext source ".dll"))
+  (cond
+    ((file-exists? dll) (Ok dll))
+    ((file-exists? source) (Err #"${(module-name->string name)} is not compiled: no ${dll}"))
+    (else (Err #"no module ${(module-name->string name)}: no ${source}"))))

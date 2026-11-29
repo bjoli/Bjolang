@@ -114,27 +114,25 @@
 (: (-> string int string void))
 (defun (expect-output-check! file line wanted)
   (def where #"${(shown-name file)}:${line}")
-  (match (take-test-output!)
-    (None
-     (test-failed!
-      #"  ${where}: expect-output has no output to read. It reads the output of a test whose deftest body names it."))
-    ((Some got)
-     (def w (compared-lines wanted))
-     (def g (compared-lines got))
-     (unless (= w g)
-       (if (record-ref (current-test-options) promote)
-           (begin
-             (box-set! promotions
-                       (cons (Tuple file (Promotion (line line) (wanted wanted) (got got)))
-                             (box-ref promotions)))
-             (at-run-end! "std test expect: promote" promote-all!))
-           (test-failed!
-            (string-join
-             (list->vec
-              (cons
-               #"  ${where}: the output is not the expected text (- expected, + written; --promote updates the text):"
-               (list-map (fun (l) (str "    " l)) (diff-lines w g))))
-             "\n")))))))
+  (def (Some got) (take-test-output!)
+    :leave-with (test-failed!
+                 #"  ${where}: expect-output has no output to read. It reads the output of a test whose deftest body names it."))
+  (def w (compared-lines wanted))
+  (def g (compared-lines got))
+  (unless (= w g)
+    (if (record-ref (current-test-options) promote)
+        (begin
+          (box-set! promotions
+                    (cons (Tuple file (Promotion (line line) (wanted wanted) (got got)))
+                          (box-ref promotions)))
+          (at-run-end! "std test expect: promote" promote-all!))
+        (test-failed!
+         (string-join
+          (list->vec
+           (cons
+            #"  ${where}: the output is not the expected text (- expected, + written; --promote updates the text):"
+            (list-map (fun (l) (str "    " l)) (diff-lines w g))))
+          "\n")))))
 
 ;; `(expect-output text)` — the output since the test started, or since the
 ;; previous `expect-output`, is the text.

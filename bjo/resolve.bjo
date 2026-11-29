@@ -468,20 +468,19 @@
 ;; would then compile under a name its author never wrote.
 (: (-> (List Symbol) string string (Result string Package)))
 (defun (package-at-tag wanted text shown)
-  (match (bjodat-parse-Package text)
-    ((Err why) (Err (str "bjo: " manifest-name " at " shown ": " why)))
-    ((Ok package)
-     (if (not (= (key-of (record-ref package name)) (key-of wanted)))
-         (Err (str "bjo: "
-                   shown
-                   " was asked for as "
-                   (name->string wanted)
-                   ", but its "
-                   manifest-name
-                   " says the package there is "
-                   (name->string (record-ref package name))
-                   "."))
-         (Ok package)))))
+  (def (Ok package) (bjodat-parse-Package text)
+    :leave ((Err why) (Err (str "bjo: " manifest-name " at " shown ": " why))))
+  (if (not (= (key-of (record-ref package name)) (key-of wanted)))
+      (Err (str "bjo: "
+                shown
+                " was asked for as "
+                (name->string wanted)
+                ", but its "
+                manifest-name
+                " says the package there is "
+                (name->string (record-ref package name))
+                "."))
+      (Ok package)))
 
 ;; What a name is called, where it comes from and where its clone is. Written
 ;; down when the first requirement on it is seen, and read again when the

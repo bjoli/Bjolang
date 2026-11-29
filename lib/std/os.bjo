@@ -278,12 +278,11 @@
     ((windows?) (data-directory))
     ((macos?) (path-combine (home-directory) "Library" "Caches"))
     (else
-     (match (get-environment-variable "XDG_CACHE_HOME")
-       ((Some p)
-        (if (clr-rooted? p)
-            p
-            (path-combine (home-directory) ".cache")))
-       (None (path-combine (home-directory) ".cache"))))))
+     (def (Some p) (get-environment-variable "XDG_CACHE_HOME")
+       :leave-with (path-combine (home-directory) ".cache"))
+     (if (clr-rooted? p)
+         p
+         (path-combine (home-directory) ".cache")))))
 
 ;; The folder for temporary files: `TMPDIR` on Unix, `TMP` or `TEMP` on
 ;; Windows, else the system's. Without the separator .NET ends it with.
@@ -599,12 +598,11 @@
   (match outcome
     ((Ok v) (Ok v))
     ((Err e)
-     (match (cancel-reason token)
-       ((Some (Requested who))
-        (match (find (fun (s) (= (signal-name s) who)) signals)
-          ((Some s)
-           (if (clr-cancellation? e)
-               (Err s)
-               (raise e)))
-          (None (raise e))))
-       (_ (raise e))))))
+     (def (Some (Requested who)) (cancel-reason token)
+       :leave-with (raise e))
+     (match {finding s (:for s signals) (:when (= (signal-name s) who))}
+       ((Some s)
+        (if (clr-cancellation? e)
+            (Err s)
+            (raise e)))
+       (None (raise e))))))

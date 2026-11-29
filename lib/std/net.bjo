@@ -141,9 +141,8 @@
 (defbjo (tcp-connect host port)
   ;; Raises here if there is no scope, before a socket exists to leak.
   (ignore (current-scope))
-  (match (clr-connect host port)
-    ((Ok c) (Ok (connection->ports (clr-own-connection c))))
-    ((Err e) (Err e))))
+  (def (Ok c) (clr-connect host port) :propagate)
+  (Ok (connection->ports (clr-own-connection c))))
 
 ;; ---------------------------------------------------------------------------
 ;; A connection somebody else made
@@ -180,9 +179,8 @@
 (: (-> string int (#:backlog int) (Result Exception Listener)))
 (defun (tcp-listen host port #:backlog 128)
   (ignore (current-scope))
-  (match (clr-listen host port backlog)
-    ((Ok l) (Ok (clr-own-listener l)))
-    ((Err e) (Err e))))
+  (def (Ok l) (clr-listen host port backlog) :propagate)
+  (Ok (clr-own-listener l)))
 
 ;; The port actually bound, which is the interesting question when 0 was asked
 ;; for. Still answerable after the listener is closed.

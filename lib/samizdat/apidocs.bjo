@@ -74,21 +74,19 @@
 (: roots-for (-> Ctx Call (List PackageRoot)))
 (defun (roots-for cx c)
   (def here (path-absolute (relative-path cx ".")))
-  (match (roots-above here)
-    (None (standard-roots))
-    ((Some file)
-     (match (read-roots-file file)
-       ((Err why) (refuse cx c why))
-       ((Ok roots) (list-append (standard-roots) roots))))))
+  (def (Some file) (roots-above here)
+    :leave-with (standard-roots))
+  (match (read-roots-file file)
+    ((Err why) (refuse cx c why))
+    ((Ok roots) (list-append (standard-roots) roots))))
 
 (: symbols-of (-> (List Bjodat) (Option (List Symbol))))
 (defun (symbols-of xs)
   (match xs
     (Nil (Some Nil))
     ((Cons (BjoSym s) rest)
-     (match (symbols-of rest)
-       ((Some more) (Some (Cons s more)))
-       (None None)))
+     (def (Some more) (symbols-of rest) :propagate)
+     (Some (Cons s more)))
     (_ None)))
 
 ;; `(std random)`, or "lib/thing.bjo" relative to the document.
@@ -99,20 +97,19 @@
      (def source (path-absolute (relative-path cx path)))
      (ApiModule (dll (change-extension source ".dll")) (shown path) (prefix (file-stem source))))
     ((BjoList parts)
-     (match (symbols-of parts)
-       ((Some (Cons first rest))
-        (def name (Cons first rest))
-        (match (find-module-assembly (roots-for cx c) name)
-          ((Err why) (refuse cx c why))
-          ((Ok dll)
-           (ApiModule (dll dll)
-                      (shown (module-name->string name))
-                      (prefix (string-join (list->vec (list-map symbol->string name)) " "))))))
-       (_
-        (refuse cx
-                c
-                (str "a module is a name, (std random), or the path of its source, and not "
-                     (bjodat->string written))))))
+     (def (Some (Cons first rest)) (symbols-of parts)
+       :leave-with (refuse
+                    cx
+                    c
+                    (str "a module is a name, (std random), or the path of its source, and not "
+                         (bjodat->string written))))
+     (def name (Cons first rest))
+     (match (find-module-assembly (roots-for cx c) name)
+       ((Err why) (refuse cx c why))
+       ((Ok dll)
+        (ApiModule (dll dll)
+                   (shown (module-name->string name))
+                   (prefix (string-join (list->vec (list-map symbol->string name)) " "))))))
     (_
      (refuse cx
              c
@@ -166,11 +163,10 @@
   (match cached
     ((Some docs) docs)
     (None
-     (match (assembly-docs dll)
-       ((Err why) (refuse cx c why))
-       ((Ok docs)
-        (box-set! read-cache (map-set (box-ref read-cache) dll (Tuple stamp docs)))
-        docs)))))
+     (def (Ok docs) (assembly-docs dll)
+       :leave ((Err why) (refuse cx c why)))
+     (box-set! read-cache (map-set (box-ref read-cache) dll (Tuple stamp docs)))
+     docs)))
 
 ;; A definition's name as written in a command: a symbol, or a string, which
 ;; is how a reader extension is named: "#pair".
@@ -540,28 +536,28 @@
   ;; to its group's place in the index, an anchor there.
   (def groups
     (loop (:for g group-names)
-          (:acc out (folding
-                     (vec-empty)
-                     (let ((members (vec-filter (fun (d) (= (group-of d) g)) docs)))
-                       (if (vec-empty? members)
-                           out
-                           (let ((id (unique-id! cx g))
-                                 (listed (unique-id! cx (str "index " g))))
-                             (def up
-                               [(Str " ")
-                                (Span "doc-up" [(Link (str "#" listed) [(Str (str "↑ " g))])])])
-                             ;; A loop rather than a vec-map: an ordinary
-                             ;; lambda would call the ordinary copy of
-                             ;; entry-blocks from a bjoroutine's copy of
-                             ;; this, and that copy reaches a reader.
-                             (vec-add
-                              out
-                              (Tuple g
-                                     (Tuple id listed)
-                                     (loop (:for d members)
-                                           (:acc entries
-                                                 (vecing
-                                                  (entry-blocks cx c m d 3 up (vec-empty))))))))))))))
+          (:acc out
+                (folding
+                 (vec-empty)
+                 (let ((members (vec-filter (fun (d) (= (group-of d) g)) docs)))
+                   (cond
+                     ((vec-empty? members) out)
+                     (else
+                      (def id (unique-id! cx g))
+                      (def listed (unique-id! cx (str "index " g)))
+                      (def up
+                        [(Str " ") (Span "doc-up" [(Link (str "#" listed) [(Str (str "↑ " g))])])])
+                      ;; A loop rather than a vec-map: an ordinary
+                      ;; lambda would call the ordinary copy of
+                      ;; entry-blocks from a bjoroutine's copy of
+                      ;; this, and that copy reaches a reader.
+                      (vec-add
+                       out
+                       (Tuple g
+                              (Tuple id listed)
+                              (loop (:for d members)
+                                    (:acc entries
+                                          (vecing (entry-blocks cx c m d 3 up (vec-empty))))))))))))))
   (def index
     (loop (:for group groups)
           (:acc out (folding (vec-empty)

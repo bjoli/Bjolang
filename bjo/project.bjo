@@ -275,11 +275,10 @@
   (match name
     (Nil #f)
     ((Cons first _)
-     (match (lib-dir)
-       (None #f)
-       ((Some lib)
-        (def head (symbol->string first))
-        (any? #(path-has-name? & head) (raise-err (directory-subdirectories lib))))))))
+     (def (Some lib) (lib-dir)
+       :leave-with #f)
+     (def head (symbol->string first))
+     (any? #(path-has-name? & head) (raise-err (directory-subdirectories lib))))))
 
 ;; The characters a name segment may be written with.
 ;;

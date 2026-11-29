@@ -82,17 +82,16 @@
 ;; Takes one free place, or retries when there is none.
 (: (-> Tx (Option Room) void))
 (defun (take-place! tx room)
-  (match room
-    (None unit)
-    ((Some r)
-     (def w (tx-ref tx (record-ref r write)))
-     (cond
-       ((> w 0) (tx-set! tx (record-ref r write) (- w 1)))
-       (:def f (tx-ref tx (record-ref r freed)))
-       ((= f 0) (tx-retry tx))
-       (else
-        (tx-set! tx (record-ref r freed) 0)
-        (tx-set! tx (record-ref r write) (- f 1)))))))
+  (def (Some r) room
+    :leave-with unit)
+  (def w (tx-ref tx (record-ref r write)))
+  (cond
+    ((> w 0) (tx-set! tx (record-ref r write) (- w 1)))
+    (:def f (tx-ref tx (record-ref r freed)))
+    ((= f 0) (tx-retry tx))
+    (else
+     (tx-set! tx (record-ref r freed) 0)
+     (tx-set! tx (record-ref r write) (- f 1)))))
 
 (: (-> Tx (Option Room) int void))
 (defun (free-places! tx room n)

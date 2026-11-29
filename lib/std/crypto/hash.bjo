@@ -292,9 +292,8 @@
       (2 (Some (str text "==")))
       (3 (Some (str text "=")))
       (_ None)))
-  (match padded
-    ((Some t) (result->option (try (clr-from-base64 t) #:catch (System.FormatException))))
-    (None None)))
+  (def (Some t) padded :propagate)
+  (result->option (try (clr-from-base64 t) #:catch (System.FormatException))))
 
 ;; One or more ASCII digits, as an int of at least 1. `None` for anything
 ;; else: a sign, a space, or a number too big for an int.

@@ -197,10 +197,10 @@
     ((FilterFailed x) #"a filter of the form failed: ${(.-Message x)}")
     ((PortFailed x) #"the output of the form could not be read: ${(.-Message x)}")
     ((Exited stage code tail)
-     (let ((head #"${(string-join (record-ref stage stage-argv) " ")} exited with code ${code}"))
-       (match tail
-         ((Some text) #"${head}:\n${text}")
-         (None head))))))
+     (def head #"${(string-join (record-ref stage stage-argv) " ")} exited with code ${code}")
+     (match tail
+       ((Some text) #"${head}:\n${text}")
+       (None head)))))
 
 ;; The exception the error holds, or one made with its message:
 ;; - `NotFound`: `FileNotFoundException`, a condition.
@@ -357,9 +357,8 @@
     (Nil (Err (run-error "(pipe ...) needs at least one thing to run")))
     ((Cons only Nil) (form->node only))
     (_
-     (match (form->each forms)
-       ((Err e) (Err e))
-       ((Ok nodes) (Ok (NPipe nodes)))))))
+     (def (Ok nodes) (form->each forms) :propagate)
+     (Ok (NPipe nodes)))))
 
 (: (-> (List Form) (Result RunError (List Node))))
 (defun (form->each forms)
@@ -373,9 +372,8 @@
 ;; A redirection is its file name and the one form it wraps.
 (: (-> Redirection string Form (Result RunError Node)))
 (defun (form->redirect how path inner)
-  (match (form->node inner)
-    ((Err e) (Err e))
-    ((Ok node) (Ok (NRedirect (Redirected (how how) (path path) (inner node)))))))
+  (def (Ok node) (form->node inner) :propagate)
+  (Ok (NRedirect (Redirected (how how) (path path) (inner node)))))
 
 ;; The words of one command, flattened. The first is the program and the rest
 ;; are its arguments, each one argument whatever it contains — nothing here
@@ -609,9 +607,8 @@
   (match nodes
     (Nil (Err (run-error "a pipeline with no stages")))
     ((Cons first rest)
-     (match (wire first errors)
-       ((Err e) (Err e))
-       ((Ok head) (join-onto head rest errors))))))
+     (def (Ok head) (wire first errors) :propagate)
+     (join-onto head rest errors))))
 
 (: (-> Wired (List Node) (Option OutputPort) (Result RunError Wired)))
 (defun (join-onto joined nodes errors)
@@ -649,20 +646,18 @@
 ;; command, records whether the next stage stopped reading.
 (: (-> (Option InputPort) (Option OutputPort) (Option PipeLink) (Result RunError (Promise Unit))))
 (defun (junction upstream downstream link)
-  (match upstream
+  (def (Some from) upstream
+    :leave-with (Err
+                 (run-error
+                  "the stage before this one has its output redirected to a file, so there is nothing to pipe onwards")))
+  (match downstream
     (None
-     (Err
-      (run-error
-       "the stage before this one has its output redirected to a file, so there is nothing to pipe onwards")))
-    ((Some from)
-     (match downstream
-       (None
-        (Err (run-error
-              "this stage has its input redirected from a file, so nothing can be piped into it")))
-       ((Some to)
-        (match link
-          ((Some l) (Ok (bjo (pump-link from to l))))
-          (None (Ok (bjo (pump from to))))))))))
+     (Err (run-error
+           "this stage has its input redirected from a file, so nothing can be piped into it")))
+    ((Some to)
+     (match link
+       ((Some l) (Ok (bjo (pump-link from to l))))
+       (None (Ok (bjo (pump from to))))))))
 
 ;; Through the prelude's `FS` effect, as every file is opened, so a handler
 ;; that answers for the disk answers for a redirect too.
@@ -830,20 +825,21 @@
   (def commands (record-ref p commands))
   (def last (- (vec-length children) 1))
   (let go ((i last))
-    (if (< i 0)
-        (Ok unit)
-        (let ((code (process-code (vec-ref children i)))
-              (command (vec-ref commands i)))
-          (if (or (= code 0)
-                  (and (< i last) (or (= code 141) (reader-gone? (record-ref command command-link)))))
-              (go (- i 1))
-              (Err (Exited (Stage (stage-index i) (stage-argv (record-ref command command-argv)))
-                           code
-                           (match (record-ref command command-tail)
-                             ((Some t)
-                              (let ((text (tail-text t)))
-                                (if (string-empty? text) None (Some text))))
-                             (None None)))))))))
+    (cond
+      ((< i 0) (Ok unit))
+      (:def code (process-code (vec-ref children i)))
+      (:def command (vec-ref commands i))
+      ((or (= code 0)
+           (and (< i last) (or (= code 141) (reader-gone? (record-ref command command-link)))))
+       (go (- i 1)))
+      (else
+       (Err (Exited (Stage (stage-index i) (stage-argv (record-ref command command-argv)))
+                    code
+                    (match (record-ref command command-tail)
+                      ((Some t)
+                       (def text (tail-text t))
+                       (if (string-empty? text) None (Some text)))
+                      (None None))))))))
 
 (: (-> Proc (Result RunError (Vec int))))
 (defbjo (waiting/all p)
@@ -905,11 +901,9 @@
 
 (: (-> Form (Result RunError string)) #:sync)
 (defun (run/string form)
-  (match (run form)
-    ((Err e) (Err e))
-    ((Ok p)
-     (close-input p)
-     (blocking-result (bjo (collecting p))))))
+  (def (Ok p) (run form) :propagate)
+  (close-input p)
+  (blocking-result (bjo (collecting p))))
 
 ;; Read the output, then wait. The order is what matters: a last stage blocked
 ;; on a full pipe never exits, so waiting first would wait forever.
@@ -933,11 +927,9 @@
 ;; not have to run the thing twice to get them.
 (: (-> Form (Result RunError (Tuple int string))) #:sync)
 (defun (run/output form)
-  (match (run form)
-    ((Err e) (Err e))
-    ((Ok p)
-     (close-input p)
-     (blocking-result (bjo (collecting/code p))))))
+  (def (Ok p) (run form) :propagate)
+  (close-input p)
+  (blocking-result (bjo (collecting/code p))))
 
 (: (-> Proc (Result RunError (Tuple int string))))
 (defbjo (collecting/code p)
@@ -945,9 +937,8 @@
                    ((Some out) (read-result (try (read-rest out) #:catch (System.IO.IOException))))
                    (None (Ok "")))
     :propagate)
-  (match (waiting p)
-    ((Err e) (Err e))
-    ((Ok code) (Ok (Tuple code text)))))
+  (def (Ok code) (waiting p) :propagate)
+  (Ok (Tuple code text)))
 ;; (: (-> Form (-> InputPort (Option string)) (Result string (Vec string))))
 ;; (defun (run/vec form reader)
 ;;   (def (Ok proc) (run form) :leave-with (Err "Could not run form"))
@@ -961,11 +952,9 @@
 
 (: (-> Form (Result RunError (Vec string))) #:sync)
 (defun (run/strings form)
-  (match (run form)
-    ((Err e) (Err e))
-    ((Ok p)
-     (close-input p)
-     (blocking-result (bjo (collecting/lines p))))))
+  (def (Ok p) (run form) :propagate)
+  (close-input p)
+  (blocking-result (bjo (collecting/lines p))))
 
 (: (-> Proc (Result RunError (Vec string))))
 (defbjo (collecting/lines p)
@@ -984,11 +973,9 @@
 ;; Runs for status code.
 (: (-> Form (Result RunError int)) #:sync)
 (defun (run/status form)
-  (match (run form)
-    ((Err e) (Err e))
-    ((Ok p)
-     (close-input p)
-     (blocking-result (bjo (draining p))))))
+  (def (Ok p) (run form) :propagate)
+  (close-input p)
+  (blocking-result (bjo (draining p))))
 
 (: (-> Proc (Result RunError int)))
 (defbjo (draining p)
@@ -1008,18 +995,15 @@
 ;; Runs and streams to channel.
 (: (-> Form (Reader %a) (Result RunError (Tuple (Chan %a) Proc))))
 (defun (run/channel form read)
-  (match (run form)
-    ((Err e) (Err e))
-    ((Ok p)
-     (def items (make-chan))
-     (match (proc-output p)
-       ;; Handles redirect output.
-       (None
-        (kill p)
-        (Err
-         (run-error
-          "this form sends its output to a file, so there is nothing left to read onto a channel")))
-       ((Some out) (Ok (Tuple items (with-wait p (bjo (read out items))))))))))
+  (def (Ok p) (run form) :propagate)
+  (def items (make-chan))
+  (match (proc-output p)
+    ;; Handles redirect output.
+    (None
+     (kill p)
+     (Err (run-error
+           "this form sends its output to a file, so there is nothing left to read onto a channel")))
+    ((Some out) (Ok (Tuple items (with-wait p (bjo (read out items))))))))
 
 ;; The stock `Reader`: one item per line, `\r\n` and a missing last newline
 ;; handled by `read-line`'s default mode rather than by guessing. Each line is
@@ -1054,25 +1038,24 @@
 
 (: (-> Form (-bjo-> InputPort %a) (Emitter %a) void))
 (defbjo (stream-form form reader out)
-  (match (run form)
-    ((Err e) (raise (as-exception e)))
-    ((Ok p)
-     (close-input p)
-     (try
-       (match (proc-output p)
-         (None
-          (raise (as-exception
-                  (run-error
-                   "this form sends its output to a file, so there is nothing left to stream"))))
-         ((Some port)
-          (let go ()
-            (unless (port-eof? port)
-              (emit! out (reader port))
-              (go)))
-          (match (result-and-then (fun (_) (exit-failure p)) (waiting p))
-            ((Err e) (raise (as-exception e)))
-            ((Ok _) unit))))
-       #:finally (reaping p)))))
+  (def (Ok p) (run form)
+    :leave ((Err e) (raise (as-exception e))))
+  (close-input p)
+  (try
+    (match (proc-output p)
+      (None
+       (raise (as-exception
+               (run-error
+                "this form sends its output to a file, so there is nothing left to stream"))))
+      ((Some port)
+       (let go ()
+         (unless (port-eof? port)
+           (emit! out (reader port))
+           (go)))
+       (match (result-and-then (fun (_) (exit-failure p)) (waiting p))
+         ((Err e) (raise (as-exception e)))
+         ((Ok _) unit))))
+    #:finally (reaping p)))
 
 ;; The longest time `reaping` waits for a killed form's processes to exit.
 (def reap-grace (seconds 5))

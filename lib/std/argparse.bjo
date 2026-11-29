@@ -660,12 +660,11 @@
   (defun (version)
     (Err (VersionWanted #"${program} ${(.version info)}")))
   (defun (done positional command)
-    (match (settle info occs positional)
-      ((Err p) (fail p))
-      ((Ok _)
-       (if (and (>= sub 0) (none? command))
-           (fail (Missing (command-label (vec-ref specs sub))))
-           (Ok (Scanned (info info) (program program) (occs occs) (command command)))))))
+    (def (Ok _) (settle info occs positional)
+      :leave ((Err p) (fail p)))
+    (if (and (>= sub 0) (none? command))
+        (fail (Missing (command-label (vec-ref specs sub))))
+        (Ok (Scanned (info info) (program program) (occs occs) (command command)))))
   ;; `pos` holds the arguments so far, the latest first.
   (let go ((ws words)
            (pos Nil)
@@ -815,23 +814,22 @@
 (: (-> Scanned (-> string (List string) string (Option (Result ArgError %a))) (Result ArgError %a)))
 (defun (cmdline-subcommand sc dispatch)
   (def info (.info sc))
-  (match (.command sc)
+  (def (Some (Tuple name rest)) (.command sc)
+    :leave-with (Err (bad info
+                          (.program sc)
+                          (Missing (option-ref-or {finding (command-label s)
+                                                           (:for s (.specs info))
+                                                           (:when (subcommand-spec? s))}
+                                                  "COMMAND")))))
+  (match (dispatch name rest #"${(.program sc)} ${name}")
+    ((Some r) r)
     (None
-     (Err (bad info
-               (.program sc)
-               (Missing (match (find subcommand-spec? (vec->list (.specs info)))
-                          ((Some s) (command-label s))
-                          (None "COMMAND"))))))
-    ((Some (Tuple name rest))
-     (match (dispatch name rest #"${(.program sc)} ${name}")
-       ((Some r) r)
-       (None
-        (def names
-          (list-map (fun (c)
-                      (match c
-                        ((Tuple n _) n)))
-                    (.commands info)))
-        (Err (bad info (.program sc) (UnknownCommand name (nearest-name name names)))))))))
+     (def names
+       (list-map (fun (c)
+                   (match c
+                     ((Tuple n _) n)))
+                 (.commands info)))
+     (Err (bad info (.program sc) (UnknownCommand name (nearest-name name names)))))))
 
 (: (-> (List string) (Result string %a)) (where (ArgValue %a)))
 (defun (cmdline-word ws)
@@ -1189,24 +1187,23 @@
 ;; A default as the help shows it.
 (: (-> CField string))
 (defun (cl-default-text c)
-  (match (.default c)
-    (None "")
-    ((Some d)
-     (cond
-       ((= (.shape c) "flag")
-        (if (cl-is? d "#t")
-            "on"
-            ""))
-       (:def t (cl-text d))
-       ((match d
-          ((SSym _) #t)
-          (_ #f))
-        (if (char-alphabetic? (list-head (string->list t)))
-            (if (= (string-downcase t) t)
-                t
-                (cl-kebab t))
-            t))
-       (else t)))))
+  (def (Some d) (.default c)
+    :leave-with "")
+  (cond
+    ((= (.shape c) "flag")
+     (if (cl-is? d "#t")
+         "on"
+         ""))
+    (:def t (cl-text d))
+    ((match d
+       ((SSym _) #t)
+       (_ #f))
+     (if (char-alphabetic? (list-head (string->list t)))
+         (if (= (string-downcase t) t)
+             t
+             (cl-kebab t))
+         t))
+    (else t)))
 
 (: (-> CField Syntax))
 (defun (cl-spec c)
@@ -1275,12 +1272,11 @@
                                  (: (cmdline-dispatch ,n ,r ,p) (Option (Result ArgError
                                                                                 ,(.ty c)))))))
     (else
-     (match (.default c)
-       (None #'(cmdline-value ,sc ,idx ,(cl-conv c)))
-       ((Some d)
-        #'(if (cmdline-given? ,sc ,idx)
-              (cmdline-value ,sc ,idx ,(cl-conv c))
-              (Ok ,d)))))))
+     (def (Some d) (.default c)
+       :leave-with #'(cmdline-value ,sc ,idx ,(cl-conv c)))
+     #'(if (cmdline-given? ,sc ,idx)
+           (cmdline-value ,sc ,idx ,(cl-conv c))
+           (Ok ,d)))))
 
 (: (-> CField Syntax))
 (defun (cl-strip c)

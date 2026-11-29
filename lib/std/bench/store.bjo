@@ -225,9 +225,8 @@
   (match rs
     (Nil (Ok (list)))
     ((Cons (Ok x) more)
-     (match (results more)
-       ((Ok rest) (Ok (cons x rest)))
-       ((Err e) (Err e))))
+     (def (Ok rest) (results more) :propagate)
+     (Ok (cons x rest)))
     ((Cons (Err e) _) (Err e))))
 
 (def not-a-run "it is not a saved benchmark run: that is one (bench-run ...) form")
@@ -264,9 +263,8 @@
                             ((BjoList (Cons (BjoSym _) (Cons (BjoStr _) Nil))) #t)
                             (_ #f)))))
       (Nil (list))))
-  (match (results (list-map bjodat->case (forms-named clauses "case")))
-    ((Ok cases) (Ok (SavedRun (saved saved) (machine machine) (header header) (cases cases))))
-    ((Err e) (Err e))))
+  (def (Ok cases) (results (list-map bjodat->case (forms-named clauses "case"))) :propagate)
+  (Ok (SavedRun (saved saved) (machine machine) (header header) (cases cases))))
 
 ;; The run saved in `path`, or what is wrong with it.
 (: (-> string (Result string SavedRun)))

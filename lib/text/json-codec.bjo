@@ -141,9 +141,8 @@
     (match j
       (JsonNull (Ok None))
       (_
-       (match (json-> j)
-         ((Err e) (Err e))
-         ((Ok v) (Ok (Some v))))))))
+       (def (Ok v) (json-> j) :propagate)
+       (Ok (Some v))))))
 
 ;; ---------------------------------------------------------------------------
 ;; Arrays

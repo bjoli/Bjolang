@@ -122,9 +122,8 @@
 
 (: (-> Url (Option int)))
 (defun (url-port u)
-  (match (record-ref u authority)
-    ((Some a) (record-ref a port))
-    (None None)))
+  (def (Some a) (record-ref u authority) :propagate)
+  (record-ref a port))
 
 ;; Has a scheme: `https://example.com/`, `mailto:a@b`, and not `/a` or `//h/a`.
 (: (-> Url bool))

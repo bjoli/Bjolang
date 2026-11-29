@@ -509,9 +509,8 @@
                      (str "a quoted field ends at its closing quote, and then there is "
                           (found rd)))))
     (else
-     (match (read-plain rd field)
-       ((Ok tail) (Ok (str content tail)))
-       ((Err e) (Err e))))))
+     (def (Ok tail) (read-plain rd field) :propagate)
+     (Ok (str content tail)))))
 
 ;; A field that starts with the quote, at `next`. `from` is where the search
 ;; for the closing quote continues, `escaped` whether a doubled quote was
@@ -809,13 +808,12 @@
 ;; The quote's byte, or -1 without quoting.
 (: (-> (Option char) int))
 (defun (quote-byte quote-char)
-  (match quote-char
-    (None -1)
-    ((Some c)
-     (def q (char->int c))
-     (when (or (>= q 128) (= q 10) (= q 13))
-       (argument-error "#:quote-char has to be an ASCII character that does not end a line"))
-     q)))
+  (def (Some c) quote-char
+    :leave-with -1)
+  (def q (char->int c))
+  (when (or (>= q 128) (= q 10) (= q 13))
+    (argument-error "#:quote-char has to be an ASCII character that does not end a line"))
+  q)
 
 ;; The index just after the first line feed from `from` that is not inside
 ;; quotes, when `from` is inside quotes or not; None when there is none.

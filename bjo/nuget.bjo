@@ -461,14 +461,13 @@
                                 (list "-p:RestoreLockedMode=true")
                                 Nil))))
   (set-environment-variable! "DOTNET_NOLOGO" "1")
-  (match (run/output '(errors-into-file ,errors (dotnet ,arguments)))
-    ((Err e) (Err (str "bjo: could not run dotnet: " (run-error-message e))))
-    ((Ok (Tuple code out))
-     (def said
-       (if (file-exists? errors)
-           (raise-err (file-read-text errors))
-           ""))
-     (Ok (Tuple code (string-trim (str out "\n" said)))))))
+  (def (Ok (Tuple code out)) (run/output '(errors-into-file ,errors (dotnet ,arguments)))
+    :leave ((Err e) (Err (str "bjo: could not run dotnet: " (run-error-message e)))))
+  (def said
+    (if (file-exists? errors)
+        (raise-err (file-read-text errors))
+        ""))
+  (Ok (Tuple code (string-trim (str out "\n" said)))))
 
 ;; Every distinct `NUxxxx: message` MSBuild reported with `code`, from the code
 ;; to the end of the line.

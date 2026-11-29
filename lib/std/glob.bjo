@@ -163,31 +163,26 @@
 (: (-> string (Result string (List string))))
 (defun (expand-braces s)
   (def cs (string->vec s))
-  (match (first-brace cs)
-    (None (Ok (list s)))
-    ((Some open)
-     (match (closing-brace cs open)
-       (None (Err "a { has no }"))
-       ((Some close)
-        (def prefix (chars->string cs 0 open))
-        (def suffix (chars->string cs (+ close 1) (vec-length cs)))
-        (match (expand-braces suffix)
-          ((Err e) (Err e))
-          ((Ok rests)
-           (let go ((pieces (split-commas cs (+ open 1) close))
-                    (out Nil))
-             (match pieces
-               (Nil (Ok (list-reverse out)))
-               ((Cons piece more)
-                (match (expand-braces piece)
-                  ((Err e) (Err e))
-                  ((Ok middles)
-                   (go more
-                       (list-foldl
-                        (fun (m acc)
-                          (list-foldl (fun (r acc2) (Cons (str prefix m r) acc2)) acc rests))
-                        out
-                        middles))))))))))))))
+  (def (Some open) (first-brace cs)
+    :leave-with (Ok (list s)))
+  (def (Some close) (closing-brace cs open)
+    :leave-with (Err "a { has no }"))
+  (def prefix (chars->string cs 0 open))
+  (def suffix (chars->string cs (+ close 1) (vec-length cs)))
+  (def (Ok rests) (expand-braces suffix) :propagate)
+  (let go ((pieces (split-commas cs (+ open 1) close))
+           (out Nil))
+    (match pieces
+      (Nil (Ok (list-reverse out)))
+      ((Cons piece more)
+       (match (expand-braces piece)
+         ((Err e) (Err e))
+         ((Ok middles)
+          (go more
+              (list-foldl (fun (m acc)
+                            (list-foldl (fun (r acc2) (Cons (str prefix m r) acc2)) acc rests))
+                          out
+                          middles))))))))
 
 ;; The parts of one expansion, split at each `/` that is not escaped.
 (: (-> string (List string)))
@@ -275,23 +270,20 @@
     ((or (string-empty? s) (= s ".")) (Ok None))
     ((= s "**") (Ok (Some Deep)))
     (else
-     (match (parse-toks s)
-       ((Err e) (Err e))
-       ((Ok toks)
-        (if (all? (fun (t)
-                    (match t
-                      ((One-char _) #t)
-                      (_ #f)))
-                  toks)
-            (Ok (Some (Literal (string->bytestring
-                                (list->string (loop (:for t toks)
-                                                    (:acc (listing (match t
-                                                                     ((One-char c) c)
-                                                                     (_ #\?))))))))))
-            (Ok (Some (Wild toks
-                            (match (vec-ref toks 0)
-                              ((One-char c) (= c #\.))
-                              (_ #f)))))))))))
+     (def (Ok toks) (parse-toks s) :propagate)
+     (if (all? (fun (t)
+                 (match t
+                   ((One-char _) #t)
+                   (_ #f)))
+               toks)
+         (Ok (Some (Literal (string->bytestring (list->string (loop (:for t toks)
+                                                                    (:acc (listing (match t
+                                                                                     ((One-char c) c)
+                                                                                     (_ #\?))))))))))
+         (Ok (Some (Wild toks
+                         (match (vec-ref toks 0)
+                           ((One-char c) (= c #\.))
+                           (_ #f)))))))))
 
 (: (-> string (Result string Alternative)))
 (defun (parse-alternative s)
@@ -309,17 +301,16 @@
 (defun (glob-parse text #:dot? #f)
   (defun (fail reason)
     (Err (GlobError (pattern text) (reason reason))))
-  (match (expand-braces text)
-    ((Err e) (fail e))
-    ((Ok expansions)
-     (let go ((xs expansions)
-              (alts []))
-       (match xs
-         (Nil (Ok (Glob (text text) (alternatives alts) (dot? dot?))))
-         ((Cons x more)
-          (match (parse-alternative x)
-            ((Err e) (fail e))
-            ((Ok alt) (go more (vec-add alts alt))))))))))
+  (def (Ok expansions) (expand-braces text)
+    :leave ((Err e) (fail e)))
+  (let go ((xs expansions)
+           (alts []))
+    (match xs
+      (Nil (Ok (Glob (text text) (alternatives alts) (dot? dot?))))
+      ((Cons x more)
+       (match (parse-alternative x)
+         ((Err e) (fail e))
+         ((Ok alt) (go more (vec-add alts alt))))))))
 
 (: (-> GlobError string))
 (defun (glob-error-message e)
@@ -356,13 +347,12 @@
     (Any-char #t)
     (Any-run #t)
     ((Class negated ranges)
-     (match unit
-       ((Some c)
-        (def inside (any? (fun (r) (and (char<=? (fst r) c) (char<=? c (snd r)))) ranges))
-        (if negated
-            (not inside)
-            inside))
-       (None #f)))))
+     (def (Some c) unit
+       :leave-with #f)
+     (def inside (any? (fun (r) (and (char<=? (fst r) c) (char<=? c (snd r)))) ranges))
+     (if negated
+         (not inside)
+         inside))))
 
 (: (-> Tok bool))
 (defun (run? tok)
@@ -505,13 +495,12 @@
 ;; directory that cannot be listed has none.
 (: (-> (Option Path) (Vec (Tuple ByteString (Option FsKind)))))
 (defun (listed-names base)
-  (match (fs-list (match base
-                    ((Some b) b)
-                    (None (path "."))))
-    ((Ok entries)
-     (loop (:for e entries)
-           (:acc (vecing (Tuple (record-ref e entry-name) (Some (record-ref e entry-kind)))))))
-    ((Err _) [])))
+  (def (Ok entries) (fs-list (match base
+                               ((Some b) b)
+                               (None (path "."))))
+    :leave-with [])
+  (loop (:for e entries)
+        (:acc (vecing (Tuple (record-ref e entry-name) (Some (record-ref e entry-kind)))))))
 
 ;; The names that a literal part of a state asks for.
 (: (-> Glob (Vec State) (Vec ByteString)))

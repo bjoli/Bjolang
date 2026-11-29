@@ -393,22 +393,22 @@
   (def b (record-ref lx bytes))
   (def x (byte-at b (+ i 1)))
   (case x
-    ((110)
+    (110
      (stringbuilder-add! sb #\newline)
      (+ i 2))
-    ((116)
+    (116
      (stringbuilder-add! sb #\tab)
      (+ i 2))
-    ((114)
+    (114
      (stringbuilder-add! sb #\return)
      (+ i 2))
-    ((34)
+    (34
      (stringbuilder-add! sb #\")
      (+ i 2))
-    ((92)
+    (92
      (stringbuilder-add! sb #\\)
      (+ i 2))
-    ((36)
+    (36
      (if allow-dollar
          (begin
            (stringbuilder-add! sb #\$)
@@ -418,7 +418,7 @@
           line
           col
           "\\$ escapes nothing in a plain string: $ opens a hole only in #\"...\". Write the $ alone.")))
-    ((117)
+    (117
      (def shape
        "\\u is written \\u{...}, with 1 to 6 hex digits between the braces, as in \\u{E9} or \\u{1F600}.")
      (def first (+ i 3))
@@ -855,13 +855,13 @@
 (: (-> string int))
 (defun (named-char lower)
   (case lower
-    (("space") 32)
+    ("space" 32)
     (("newline" "linefeed") 10)
-    (("tab") 9)
-    (("return") 13)
+    ("tab" 9)
+    ("return" 13)
     (("null" "nul") 0)
-    (("alarm") 7)
-    (("backspace") 8)
+    ("alarm" 7)
+    ("backspace" 8)
     (("delete" "rubout") 127)
     (("escape" "esc") 27)
     (else -1)))
@@ -1078,8 +1078,8 @@
          (cond
            ((and (< (+ pos 2) limit) (= next 46) (= (byte-at b (+ pos 2)) 46)) (emit! TSpread 3))
            ((and (>= next 0) (symbol-char? next))
-            (let ((end (symbol-end b (+ pos 1) limit)))
-              (emit! (TSym (text-of b pos end)) (- end pos))))
+            (def end (symbol-end b (+ pos 1) limit))
+            (emit! (TSym (text-of b pos end)) (- end pos)))
            (else (emit! TDot 1))))
         ((= x 34)
          (if (three-quotes? b pos limit)
@@ -1094,14 +1094,14 @@
                             (else (scan (+ k 1)))))))
                (emit! (TStr (unescape lx pos (- end 1) line col)) (- end pos)))))
         ((and (= x 37) (>= next 0) (symbol-char? next))
-         (let ((end (symbol-end b (+ pos 1) limit)))
-           (emit! (TDatum (text-of b (+ pos 1) end)) (- end pos))))
+         (def end (symbol-end b (+ pos 1) limit))
+         (emit! (TDatum (text-of b (+ pos 1) end)) (- end pos)))
         ((= x 39)
          (cond
            ((= next 40) (emit! TQuote 1))
            ((and (>= next 0) (symbol-char? next))
-            (let ((end (symbol-end b (+ pos 1) limit)))
-              (emit! (TDatum (text-of b (+ pos 1) end)) (- end pos))))
+            (def end (symbol-end b (+ pos 1) limit))
+            (emit! (TDatum (text-of b (+ pos 1) end)) (- end pos)))
            (else (emit! TQuote 1))))
         ((or (digit? (code-at b pos)) (and (= x 45) (>= next 0) (digit? next)))
          (def end
@@ -1137,8 +1137,8 @@
            ((= y 34) (read-interpolated! lx out cur))
            ((= y 39) (emit! TSynQuote 2))
            ((= y 58)
-            (let ((end (symbol-end b (+ pos 2) limit)))
-              (emit! (TKey (text-of b (+ pos 2) end)) (- end pos))))
+            (def end (symbol-end b (+ pos 2) limit))
+            (emit! (TKey (text-of b (+ pos 2) end)) (- end pos)))
            ((= y 92) (read-char-literal! lx out cur emit!))
            (else
             (def end (symbol-end b pos limit))
@@ -1267,15 +1267,15 @@
 (: (-> int string))
 (defun (open-text kind)
   (case kind
-    ((1) "(")
-    ((2) "[")
+    (1 "(")
+    (2 "[")
     (else "{")))
 
 (: (-> int string))
 (defun (close-text kind)
   (case kind
-    ((1) ")")
-    ((2) "]")
+    (1 ")")
+    (2 "]")
     (else "}")))
 
 (: (-> Syntax string bool))
@@ -1530,16 +1530,17 @@
 ;; `Lexer.fileLabel`: the name after the last `/` or `\`.
 (: (-> string string))
 (defun (file-label file)
-  (if (string-empty? file)
-      "<unknown>"
-      (let ((b (string->bytes file)))
-        (def after
-          (let go ((i (- (array-length b) 1)))
-            (cond
-              ((< i 0) 0)
-              ((or (= (byte-at b i) 47) (= (byte-at b i) 92)) (+ i 1))
-              (else (go (- i 1))))))
-        (text-of b after (array-length b)))))
+  (cond
+    ((string-empty? file) "<unknown>")
+    (else
+     (def b (string->bytes file))
+     (def after
+       (let go ((i (- (array-length b) 1)))
+         (cond
+           ((< i 0) 0)
+           ((or (= (byte-at b i) 47) (= (byte-at b i) 92)) (+ i 1))
+           (else (go (- i 1))))))
+     (text-of b after (array-length b)))))
 
 ;; The forms of the text of `lx` from the byte `start`. Raises `ReadFailure`
 ;; at an error.
@@ -1589,19 +1590,18 @@
 
 (: (-> string (Result ReadError (List Syntax))))
 (defun (read-source-file path)
-  (match (file-read-bytes path)
-    ((Err e) (Err (FileError e)))
-    ((Ok raw)
-     ;; A byte order mark is skipped, so that the offsets are the file's.
-     ;; A text that is not UTF-8 is read as its lossy decoding, and the
-     ;; offsets are that decoding's.
-     (def n (array-length raw))
-     (def bom (and (>= n 3) (= (byte-at raw 0) 239) (= (byte-at raw 1) 187) (= (byte-at raw 2) 191)))
-     (if (bytes-utf-8? raw 0 n)
-         (read-bytes raw (if bom 3 0) path)
-         (read-bytes (string->bytes (bytes->string/lossy (if bom (copy-bytes raw 3 (- n 3)) raw)))
-                     0
-                     path)))))
+  (def (Ok raw) (file-read-bytes path)
+    :leave ((Err e) (Err (FileError e))))
+  ;; A byte order mark is skipped, so that the offsets are the file's.
+  ;; A text that is not UTF-8 is read as its lossy decoding, and the
+  ;; offsets are that decoding's.
+  (def n (array-length raw))
+  (def bom (and (>= n 3) (= (byte-at raw 0) 239) (= (byte-at raw 1) 187) (= (byte-at raw 2) 191)))
+  (if (bytes-utf-8? raw 0 n)
+      (read-bytes raw (if bom 3 0) path)
+      (read-bytes (string->bytes (bytes->string/lossy (if bom (copy-bytes raw 3 (- n 3)) raw)))
+                  0
+                  path)))
 
 ;; ---------------------------------------------------------------------------
 ;; Ranges
@@ -1750,9 +1750,8 @@
 
 (: (-> string (#:file string) (Result ReadError (List SourceToken))))
 (defun (read-tokens text #:file "")
-  (match (fold-tokens text Cons Nil #:file file)
-    ((Ok tokens) (Ok (list-reverse tokens)))
-    ((Err e) (Err e))))
+  (def (Ok tokens) (fold-tokens text Cons Nil #:file file) :propagate)
+  (Ok (list-reverse tokens)))
 
 ;; ---------------------------------------------------------------------------
 ;; The dump

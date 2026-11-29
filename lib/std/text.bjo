@@ -2362,13 +2362,11 @@
 ;; The text before the first `sep` and the text after it, or None.
 (: (-> Text string (Option (Tuple Text Text))))
 (defun (text-split-once r sep)
-  (match (index-of r sep)
-    ((Some k)
-     (def o (owner-next))
-     (def (Tuple l rest) (split-with r k "text-split-once" o))
-     (def (Tuple _ after) (split-with rest (string-length sep) "text-split-once" o))
-     (Some (Tuple l after)))
-    (None None)))
+  (def (Some k) (index-of r sep) :propagate)
+  (def o (owner-next))
+  (def (Tuple l rest) (split-with r k "text-split-once" o))
+  (def (Tuple _ after) (split-with rest (string-length sep) "text-split-once" o))
+  (Some (Tuple l after)))
 
 ;; The texts of `parts` in order, with `sep` between each two.
 (: (-> (Vec Text) string Text))
@@ -2432,23 +2430,21 @@
 ;; `r` without the white space at its start.
 (: (-> Text Text))
 (defun (text-trim-left r)
-  (match (text-find not-space? r)
-    ((Some c)
-     (if (at-start? c)
-         r
-         (range->text r (.at c) (.bytes r))))
-    (None empty-text)))
+  (def (Some c) (text-find not-space? r)
+    :leave-with empty-text)
+  (if (at-start? c)
+      r
+      (range->text r (.at c) (.bytes r))))
 
 ;; `r` without the white space at its end.
 (: (-> Text Text))
 (defun (text-trim-right r)
-  (match (text-cursor-find-backward not-space? r (text-cursor-end r))
-    ((Some c)
-     (def e (step-next c))
-     (if (at-end? e)
-         r
-         (range->text r 0 (.at e))))
-    (None empty-text)))
+  (def (Some c) (text-cursor-find-backward not-space? r (text-cursor-end r))
+    :leave-with empty-text)
+  (def e (step-next c))
+  (if (at-end? e)
+      r
+      (range->text r 0 (.at e))))
 
 ;; `r` without the white space at both ends.
 (: (-> Text Text))

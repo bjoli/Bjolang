@@ -268,19 +268,20 @@
 
 (: (-> (List (Tuple int int)) (List (Tuple int int)) (List (Tuple int int))))
 (defun (ranges-inter a b)
-  (if (or (list-empty? a) (list-empty? b))
-      Nil
-      (let ((x (list-head a))
-            (y (list-head b)))
-        (def lo (imax (range-lo x) (range-lo y)))
-        (def hi (imin (range-hi x) (range-hi y)))
-        (def rest
-          (if (< (range-hi x) (range-hi y))
-              (ranges-inter (list-tail a) b)
-              (ranges-inter a (list-tail b))))
-        (if (<= lo hi)
-            (Cons (Tuple lo hi) rest)
-            rest))))
+  (cond
+    ((or (list-empty? a) (list-empty? b)) Nil)
+    (else
+     (def x (list-head a))
+     (def y (list-head b))
+     (def lo (imax (range-lo x) (range-lo y)))
+     (def hi (imin (range-hi x) (range-hi y)))
+     (def rest
+       (if (< (range-hi x) (range-hi y))
+           (ranges-inter (list-tail a) b)
+           (ranges-inter a (list-tail b))))
+     (if (<= lo hi)
+         (Cons (Tuple lo hi) rest)
+         rest))))
 
 ;; Normalizing and clipping to the universe here is what lets every other
 ;; operation assume both. What does that even mean, Claude?
@@ -554,24 +555,23 @@
 (: (-> Syntax Cset))
 (defun (parse-set-form form)
   (def args (form-args form))
-  (match (head-name form)
-    (None (ignore-cset (syntax-error form "A character set form is headed by a name.")))
-    ((Some name)
-     (cond
-       ((= name "in") (union-of args))
-       ((= name "or") (union-of args))
-       ((= name "/") (pairs->cset form (chars-of form args)))
-       ((= name "~") (cs-complement (union-of args)))
-       ((= name "-") (set-difference form args))
-       ((= name "&") (set-intersection form args))
-       (else
-        (ignore-cset
-         (syntax-error
-          form
-          (str
-           "'"
-           name
-           "' is not a character set operation. Use (in ...), (/ ...), (~ ...), (- ...) or (& ...)."))))))))
+  (def (Some name) (head-name form)
+    :leave-with (ignore-cset (syntax-error form "A character set form is headed by a name.")))
+  (cond
+    ((= name "in") (union-of args))
+    ((= name "or") (union-of args))
+    ((= name "/") (pairs->cset form (chars-of form args)))
+    ((= name "~") (cs-complement (union-of args)))
+    ((= name "-") (set-difference form args))
+    ((= name "&") (set-intersection form args))
+    (else
+     (ignore-cset
+      (syntax-error
+       form
+       (str
+        "'"
+        name
+        "' is not a character set operation. Use (in ...), (/ ...), (~ ...), (- ...) or (& ...)."))))))
 
 (: (-> Syntax (List Syntax) Cset))
 (defun (set-difference form args)
@@ -649,42 +649,39 @@
 (: (-> Syntax Rxn))
 (defun (parse-form form)
   (def args (form-args form))
-  (match (head-name form)
-    (None
-     (ignore-node
-      (syntax-error
-       form
-       "An rx form is headed by a name: (seq ...), (or ...), (+ ...), (in ...) and so on.")))
-    ((Some name)
-     (cond
-       ((= name "seq") (RxSeq (parse-all args)))
-       ((= name "or") (RxAlt (parse-all args)))
-       ((= name "lit") (RxLit (literal-text form args)))
-       ((= name "*") (RxRep (one-arg form args) 0 -1 #t))
-       ((= name "+") (RxRep (one-arg form args) 1 -1 #t))
-       ((= name "?") (RxRep (one-arg form args) 0 1 #t))
-       ((= name "*?") (RxRep (one-arg form args) 0 -1 #f))
-       ((= name "+?") (RxRep (one-arg form args) 1 -1 #f))
-       ((= name "??") (RxRep (one-arg form args) 0 1 #f))
-       ((= name "**") (bounded form args))
-       ((= name "=") (exactly form args))
-       ((= name ">=") (at-least form args))
-       ((= name "$") (RxGroup "" (RxSeq (parse-all args))))
-       ((= name "=>") (named-group form args))
-       ((= name "in") (set-node form (union-of args)))
-       ((= name "/") (set-node form (pairs->cset form (chars-of form args))))
-       ((= name "~") (set-node form (cs-complement (union-of args))))
-       ((= name "-") (set-node form (set-difference form args)))
-       ((= name "&") (set-node form (set-intersection form args)))
-       (else
-        (ignore-node
-         (syntax-error
-          form
-          (str "'"
-               name
-               "' is not an rx form. If you meant a set or an anchor, those are keywords: :"
-               name
-               "."))))))))
+  (def (Some name) (head-name form)
+    :leave-with (ignore-node
+                 (syntax-error
+                  form
+                  "An rx form is headed by a name: (seq ...), (or ...), (+ ...), (in ...) and so on.")))
+  (cond
+    ((= name "seq") (RxSeq (parse-all args)))
+    ((= name "or") (RxAlt (parse-all args)))
+    ((= name "lit") (RxLit (literal-text form args)))
+    ((= name "*") (RxRep (one-arg form args) 0 -1 #t))
+    ((= name "+") (RxRep (one-arg form args) 1 -1 #t))
+    ((= name "?") (RxRep (one-arg form args) 0 1 #t))
+    ((= name "*?") (RxRep (one-arg form args) 0 -1 #f))
+    ((= name "+?") (RxRep (one-arg form args) 1 -1 #f))
+    ((= name "??") (RxRep (one-arg form args) 0 1 #f))
+    ((= name "**") (bounded form args))
+    ((= name "=") (exactly form args))
+    ((= name ">=") (at-least form args))
+    ((= name "$") (RxGroup "" (RxSeq (parse-all args))))
+    ((= name "=>") (named-group form args))
+    ((= name "in") (set-node form (union-of args)))
+    ((= name "/") (set-node form (pairs->cset form (chars-of form args))))
+    ((= name "~") (set-node form (cs-complement (union-of args))))
+    ((= name "-") (set-node form (set-difference form args)))
+    ((= name "&") (set-node form (set-intersection form args)))
+    (else
+     (ignore-node (syntax-error
+                   form
+                   (str "'"
+                        name
+                        "' is not an rx form. If you meant a set or an anchor, those are keywords: :"
+                        name
+                        "."))))))
 
 (: (-> Syntax (List Syntax) Rxn))
 (defun (one-arg form args)

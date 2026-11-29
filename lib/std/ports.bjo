@@ -134,12 +134,10 @@
 ;;   which raises on the first pull.
 (: file->seq (-> (-> InputPort %a) string (Result FsError (Seq %a))) #:sync)
 (defun (file->seq reader path)
-  (match (open-input-file path)
-    ((Ok probe)
-     ;; First we just check if the file exists
-     (close-input-port probe)
-     (Ok (file-read/seq reader path)))
-    ((Err e) (Err e))))
+  (def (Ok probe) (open-input-file path) :propagate)
+  ;; First we just check if the file exists
+  (close-input-port probe)
+  (Ok (file-read/seq reader path)))
 
 (:deprecated file->seq "use `file-read/seq`, which raises on the first pull")
 

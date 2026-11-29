@@ -210,13 +210,11 @@
 ;; - Otherwise -o is a directory, with each output under its file name.
 (: targets (-> (List string) (Option string) OutputFormat (List (Tuple string string))))
 (defun (targets files output format)
-  (match output
-    (None (list-map (fun (f) (Tuple f (output-path f format))) files))
-    ((Some out)
-     (if (and (= (length files) 1) (not (directory-exists? out)))
-         (list-map (fun (f) (Tuple f out)) files)
-         (list-map (fun (f) (Tuple f (path-combine out (output-path (file-name f) format))))
-                   files)))))
+  (def (Some out) output
+    :leave-with (list-map (fun (f) (Tuple f (output-path f format))) files))
+  (if (and (= (length files) 1) (not (directory-exists? out)))
+      (list-map (fun (f) (Tuple f out)) files)
+      (list-map (fun (f) (Tuple f (path-combine out (output-path (file-name f) format)))) files)))
 
 ;; `-o -`: writes the one document of `files` to standard output.
 (: write-stdout (-> Setup OutputFormat (List string) bool int))

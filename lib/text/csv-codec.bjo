@@ -300,16 +300,16 @@
    (where (CsvSource %s) (CsvRecord %a)))
 (defun (parse-csv-records source #:header? #t #:separator #\, #:quote-char (Some #\") #:strict? #t)
   (def out (transientvec-empty))
-  (match (call-with-csv-reader source
-                               (fun (rd)
-                                 (fold-records rd header? unit (fun (v u)
-                                                                 (transientvec-add! out v)
-                                                                 u)))
-                               #:separator separator
-                               #:quote-char quote-char
-                               #:strict? strict?)
-    ((Ok _) (Ok (transientvec->vec out)))
-    ((Err e) (Err e))))
+  (def (Ok _) (call-with-csv-reader source
+                                    (fun (rd)
+                                      (fold-records rd header? unit (fun (v u)
+                                                                      (transientvec-add! out v)
+                                                                      u)))
+                                    #:separator separator
+                                    #:quote-char quote-char
+                                    #:strict? strict?)
+    :propagate)
+  (Ok (transientvec->vec out)))
 
 ;; ===========================================================================
 ;; Writing
