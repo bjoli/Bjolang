@@ -45,6 +45,7 @@
   (hm-node-kind      (: Bjolang.Runtime.HashTries.NodeOps.Kind          (-> (TrieNode %a) int) #:no-raise))
   (hm-node-size      (: Bjolang.Runtime.HashTries.NodeOps.Size          (-> (TrieNode %a) int) #:no-raise))
   (hm-child-count    (: Bjolang.Runtime.HashTries.NodeOps.ChildCount    (-> (TrieNode %a) int) #:no-raise))
+  (hm-trailing-zero-count (: System.Numerics.BitOperations.TrailingZeroCount (-> int int) #:no-raise))
   (hm-element        (: Bjolang.Runtime.HashTries.NodeOps.Element       (-> (TrieNode %a) int %a) #:no-raise))
   (hm-value-at       (: Bjolang.Runtime.HashTries.NodeOps.ValueAt       (-> (TrieNode (Tuple %k %v)) int %v) #:no-raise))
   (hm-child          (: Bjolang.Runtime.HashTries.NodeOps.Child         (-> (TrieNode %a) int (TrieNode %a)) #:no-raise))
@@ -184,7 +185,14 @@
 
 (: (-> (Map %k %v) bool))
 (defun (map-empty? m)
-  (= (map-length m) 0))
+  ;; - A part from `map-split` has no count yet. Its root then tells, as a
+  ;;   node with no entries and no children has nothing under it.
+  (def n (.count m))
+  (if (>= n 0)
+      (= n 0)
+      (begin
+        (def root (.root m))
+        (and (= (hm-node-size root) 0) (= (hm-child-count root) 0)))))
 
 ;; ---------------------------------------------------------------------------
 ;; Lookup
@@ -333,9 +341,11 @@
 ;; Adds a key that must be new, and raises `ArgumentException` when it is not.
 (: (-> (Map %k %v) %k %v (Map %k %v)))
 (defun (map-add-new m k v)
-  (if (map-contains? m k)
-      (hm-key-present)
-      (map-set m k v)))
+  (def cmp (.comparer m))
+  (def (Tuple r added?) (hm-insert (.root m) k v (hm-hash-of cmp k) 0 cmp hm-no-owner))
+  (if added?
+      (Map (root r) (count (+ (map-length m) 1)) (comparer cmp))
+      (hm-key-present)))
 
 (: (-> (Map %k %v) %k (Map %k %v)))
 (defun (map-remove m k)
@@ -1134,9 +1144,12 @@
 (: (-> (Array int) int int bool))
 (defun (hm-one-hash? hs from n)
   (def h (array-ref hs from))
-  (loop (:for i (range (+ from 1) (+ from n)))
-        (:acc ok (folding #t (and ok (= (array-ref hs i) h))))
-    => ok))
+  (def end (+ from n))
+  (let same ((i (+ from 1)))
+    (cond
+      ((= i end) #t)
+      ((= (array-ref hs i) h) (same (+ i 1)))
+      (else #f))))
 
 ;; The entries of `xs` from `from`, `n` of them, into the start of `out`,
 ;; one for each key. Of entries of one key the last one is kept. Returns how
@@ -1300,7 +1313,7 @@
         (:do (def j (hm-run-end hs i end shift))
              (def c (- j i))
              (cond
-               ((or (= c 1) (hm-one-key? cmp hs xs i c))
+               ((hm-has? em (shift-left 1 (hm-fragment (array-ref hs i) shift)))
                 (array-set! own oi (array-ref xs (- j 1)))
                 (set! oi (+ oi 1))
                 (set! total (+ total 1)))
@@ -1390,7 +1403,7 @@
                 (def s (array-ref counters (+ 32 f)))
                 (cond
                   ((= c 0) unit)
-                  ((or (= c 1) (hm-one-key? cmp to-hs to-xs s c))
+                  ((hm-has? em (shift-left 1 f))
                    (array-set! own oi (array-ref to-xs (+ s (- c 1))))
                    (set! oi (+ oi 1))
                    (set! total (+ total 1)))
@@ -1523,13 +1536,6 @@
              (set! i (+ i 1))
              (set! m (bitwise-and m (- m 1))))))
 
-(: (-> int int))
-(defun (hm-trailing-zero-count m)
-  (let go ((m m)
-           (k 0))
-    (if (= (bitwise-and m 1) 1)
-        k
-        (go (shift-right-logical m 1) (+ k 1)))))
 
 (: (-> long int int))
 (defun (hm-fragment-of path depth)
