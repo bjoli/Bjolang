@@ -1603,11 +1603,9 @@
   (match (record-ref c advance-ticks)
     ((Some advance) (advance (duration-ticks d)))
     (None
-     (raise
-      (cast
-       Exception
-       (ArgumentException.
-        "(std datetime): clock-advance! moves a clock made with #:advance, as a manual clock is, and this one has none."))))))
+     (raise (cast Exception
+                  (ArgumentException. "(std datetime): clock-advance! moves a clock made with \
+                                       #:advance, as a manual clock is, and this one has none."))))))
 
 (: (-> (#:clock Clock) TimeZone))
 (defun (clock-timezone #:clock (parameter-ref current-clock))
@@ -3581,11 +3579,11 @@
   (unless (or year? week-year?)
     (argument-error "a format read as a date needs year, (roman year) or week-year."))
   (when (and in-year? (not year?) (not week?))
-    (argument-error
-     "month, day and yday count within year, and this format has week-year instead: write year, or read a week date with week-year and week."))
+    (argument-error "month, day and yday count within year, and this format has week-year instead: \
+                     write year, or read a week date with week-year and week."))
   (when (and week? (not week-year?) (not in-year?))
-    (argument-error
-     "week counts within week-year, and this format has year instead: write week-year, or read a calendar date with year, month and day.")))
+    (argument-error "week counts within week-year, and this format has year instead: write \
+                     week-year, or read a calendar date with year, month and day.")))
 
 ;; A time needs its hours: hours, or hours12 with am-pm, since 1:05 on a
 ;; twelve-hour clock could be either. A datetime's format may leave the time
@@ -3598,8 +3596,8 @@
   (unless (or hours? optional)
     (argument-error "a format read as a time needs hours, or hours12 with am-pm."))
   (when (and (not hours?) (has? bits (bitwise-ior b-in-hour b-am-pm)))
-    (argument-error
-     "minutes, seconds, fraction and am-pm count within hours, and this format has no hours or hours12.")))
+    (argument-error "minutes, seconds, fraction and am-pm count within hours, and this format has no \
+                     hours or hours12.")))
 
 ;; An instant is its Unix time alone, or a date and a time. A Unix time
 ;; beside another field of the instant could say another instant, so a
@@ -3612,7 +3610,8 @@
     (argument-error "unix and unix-ms each say the whole instant, so a format reads one of them."))
   (when (and (has? bits unix) (> others 0))
     (argument-error
-     "unix and unix-ms say the whole instant, and a field beside them could say another, so a format that reads one has no other field but text and a moment's zone."))
+     "unix and unix-ms say the whole instant, and a field beside them could say another, so a format \
+      that reads one has no other field but text and a moment's zone."))
   (unless (has? bits unix)
     (check-date-bits bits)
     (check-time-bits bits #t)))
@@ -3621,8 +3620,8 @@
 (: (-> int void))
 (defun (check-moment-bits bits)
   (unless (has? bits b-zone)
-    (argument-error
-     "a format read as a moment needs zone. A text with an offset and no zone is read with text->instant, and put in a zone with instant->moment."))
+    (argument-error "a format read as a moment needs zone. A text with an offset and no zone is read \
+                     with text->instant, and put in a zone with instant->moment."))
   (check-instant-bits bits))
 
 (: (-> int int))

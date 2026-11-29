@@ -465,8 +465,8 @@
          (else (Cons m (go (list-tail ms)))))))))
 
 (: string)
-(def ct-shape
-  "a field is written (: name type), then any of #:mutable, #:optional, #:default <expr>, #:csv \"column\".")
+(def ct-shape "a field is written (: name type), then any of #:mutable, #:optional, #:default \
+               <expr>, #:csv \"column\".")
 
 ;; `syntax-error` has the type Syntax, so this is how a list is answered.
 (: (-> Syntax string (List Syntax)))

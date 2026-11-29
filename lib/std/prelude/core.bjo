@@ -557,18 +557,18 @@
     ((_ target) #'(deref ,target))
     ((_ target first rest ...) (path-reads target (Cons first rest)))
     (bad
-     (syntax-error
-      bad
-      "get needs a target: (get target step ...), where a step is .field or a key, or (get target) to read a Box or a Param."))))
+     (syntax-error bad
+                   "get needs a target: (get target step ...), where a step is .field or a key, or \
+                    (get target) to read a Box or a Param."))))
 
 ;; `(try-get target step ...)`
 (def/macro (try-get form inject compare)
   (syntax-match form
     ((_ target first rest ...) (path-tries target (Cons first rest)))
     (bad
-     (syntax-error
-      bad
-      "try-get reads along a path and needs at least one step: (try-get target step ...), where a step is .field or a key."))))
+     (syntax-error bad
+                   "try-get reads along a path and needs at least one step: \
+                    (try-get target step ...), where a step is .field or a key."))))
 
 ;; `(set target step ... value)`
 (def/macro (set form inject compare)
@@ -723,13 +723,13 @@
     ((Cons step rest)
      (if (path-dotted? (path-check step))
          (if (and copying? (path-property? step))
-             (Cons
-              (syntax-error
-               step
-               (str
-                (syntax->string step)
-                " is a .NET property. set and update copy along the path with record-set, which only copies a Bjolang record or struct; set the property itself, or build the new value with get."))
-              Nil)
+             (Cons (syntax-error step
+                                 (str
+                                  (syntax->string step)
+                                  " is a .NET property. set and update copy along the path with \
+                                   record-set, which only copies a Bjolang record or struct; set the \
+                                   property itself, or build the new value with get."))
+                   Nil)
              (Cons step (path-key-names rest (+ i 1) copying?)))
          (Cons (path-temp "key" i) (path-key-names rest (+ i 1) copying?))))))
 
@@ -784,9 +784,9 @@
   (syntax-match form
     ((_ target first second rest ...) (path-write! inject target (Cons first (Cons second rest))))
     (bad
-     (syntax-error
-      bad
-      "set! writes a variable, (set! name value), or along a path in place, (set! target step ... value), where a step is .field or a key."))))
+     (syntax-error bad
+                   "set! writes a variable, (set! name value), or along a path in place, \
+                    (set! target step ... value), where a step is .field or a key."))))
 
 (: (-> (-> Symbol Syntax) Syntax (List Syntax) Syntax))
 (defun (path-write! inject target items)
@@ -818,23 +818,24 @@
      (match rest
        (Nil
         ;; cond is not available here.
-        (syntax-at
-         (cond
-           ((not field?) #'(ref-set! ,acc ,key ,new))
-           ((path-property? step)
-            (syntax-error
-             step
-             (str
-              (syntax->string step)
-              " is a .NET property, and set! writes the last step with record-set!, which writes a field of a Bjolang record. Call the property's setter, (.set_Name obj value), instead.")))
-           ;; The write carries the step's position, which is also
-           ;; what makes it the writing module's: `record-set!` may
-           ;; write only the fields of a record its own module declared.
-           (else
-            (let ((dest (path-temp "dest" 0)))
-              #'(let ((,dest ,acc))
-                  ,(syntax-at #'(record-set! ,dest (,(path-field inject step) ,new)) step)))))
-         step))
+        (syntax-at (cond
+                     ((not field?) #'(ref-set! ,acc ,key ,new))
+                     ((path-property? step)
+                      (syntax-error step
+                                    (str
+                                     (syntax->string step)
+                                     " is a .NET property, and set! writes the last step with \
+                                      record-set!, which writes a field of a Bjolang record. Call \
+                                      the property's setter, (.set_Name obj value), instead.")))
+                     ;; The write carries the step's position, which is also
+                     ;; what makes it the writing module's: `record-set!` may
+                     ;; write only the fields of a record its own module declared.
+                     (else
+                      (let ((dest (path-temp "dest" 0)))
+                        #'(let ((,dest ,acc))
+                            ,(syntax-at #'(record-set! ,dest (,(path-field inject step) ,new))
+                                        step)))))
+                   step))
        (_
         (def read
           (syntax-at (if field?
@@ -3778,17 +3779,17 @@
 ;; - `expr` is evaluated once a round. With `#:when cond`, a round `cond` does
 ;;   not hold for does not evaluate it.
 (def/acc-clause (someing form inject compare)
-  (expand-acc-clause
-   form
-   "someing takes one Option: (:acc found (someing (map-try-ref m k))), or {someing (map-try-ref m k) (:for k ks)}"
-   (fun (name args when)
-     (match args
-       ((Cons expr Nil)
-        (Some #'(begin
-                  (:let got ,(acc-gated when expr #'None))
-                  (:acc ,@name (folding None got))
-                  (:finish (some? got)))))
-       (_ None)))))
+  (expand-acc-clause form
+                     "someing takes one Option: (:acc found (someing (map-try-ref m k))), or \
+                      {someing (map-try-ref m k) (:for k ks)}"
+                     (fun (name args when)
+                       (match args
+                         ((Cons expr Nil)
+                          (Some #'(begin
+                                    (:let got ,(acc-gated when expr #'None))
+                                    (:acc ,@name (folding None got))
+                                    (:finish (some? got)))))
+                         (_ None)))))
 
 ;; `(:acc found (finding x))`: `(Some x)` for the first round that reaches it,
 ;; which ends the loop, or `None` when the loop ends first.
@@ -4537,9 +4538,9 @@
 ;; Shape error.
 (: (-> Syntax (List Syntax)))
 (defun (derive-shape-error bad)
-  (derive-fail
-   bad
-   "a type that derives has to be a Record, a Struct or a Union. An alias is a second spelling of a type rather than a type of its own — derive for the type it names."))
+  (derive-fail bad
+               "a type that derives has to be a Record, a Struct or a Union. An alias is a second \
+                spelling of a type rather than a type of its own — derive for the type it names."))
 
 ;; Eq methods.
 (: (-> Syntax Syntax (List Syntax)))
@@ -4599,9 +4600,9 @@
          (type ,@typedef)
          ,@(derive-impls trait typedef)))
     (bad
-     (syntax-error
-      bad
-      "type/derive takes a list of traits and one or more type declarations, as in (type/derive (Eq) (: Point (Record (: x int))))."))))
+     (syntax-error bad
+                   "type/derive takes a list of traits and one or more type declarations, as in \
+                    (type/derive (Eq) (: Point (Record (: x int))))."))))
 
 ;; ---------------------------------------------------------------------------
 ;; Patterns

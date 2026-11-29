@@ -118,26 +118,23 @@
 (defun (text-pieces md s)
   (def parts (string-split s token-open))
   (loop (:for part (in-vec parts #:from 1))
-        (:acc out
-              (folding
-               (add-str (vec-empty) (vec-ref parts 0))
-               (let ((halves (string-split part token-close)))
-                 (match (string->int (vec-ref halves 0))
-                   ;; Not a placeholder: the document has the character itself.
-                   (None (add-str out (str token-open part)))
-                   ((Some n)
-                    (def rest (string-join (vec-remove-at halves 0) token-close))
-                    (def made (command-pieces md n))
-                    (loop (:for p made)
-                          (:do
-                           (match p
-                             ((PBlock b)
-                              (refuse
-                               (record-ref md cx)
-                               (vec-ref (record-ref md calls) n)
-                               "makes a block, and stands in running Markdown text; give it a paragraph of its own"))
-                             (_ unit))))
-                    (add-str (vec-append out made) rest))))))))
+        (:acc out (folding (add-str (vec-empty) (vec-ref parts 0))
+                           (let ((halves (string-split part token-close)))
+                             (match (string->int (vec-ref halves 0))
+                               ;; Not a placeholder: the document has the character itself.
+                               (None (add-str out (str token-open part)))
+                               ((Some n)
+                                (def rest (string-join (vec-remove-at halves 0) token-close))
+                                (def made (command-pieces md n))
+                                (loop (:for p made)
+                                      (:do (match p
+                                             ((PBlock b)
+                                              (refuse (record-ref md cx)
+                                                      (vec-ref (record-ref md calls) n)
+                                                      "makes a block, and stands in running Markdown \
+                                                       text; give it a paragraph of its own"))
+                                             (_ unit))))
+                                (add-str (vec-append out made) rest))))))))
 
 ;; Text where only text will do — code, an address: a command's text.
 (: plain (-> Md string string))

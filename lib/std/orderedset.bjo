@@ -1368,15 +1368,14 @@
   (def/mutable (: last (Option %a)) None)
   (loop (:for s sets)
         (:when (> (.count s) 0))
-        (:do
-         (def lo (first-key (.root s)))
-         (when (and (some? last) (>= (compare-keys cmp (option-ref-or last lo) lo) 0))
-           (bad-argument
-            "The sets are not in order: an element of one is not less than every element of the next."))
-         (def hi (key-of (rightmost (.root s)) (- (node-count (rightmost (.root s))) 1)))
-         (set! last (Some hi))
-         (set! leaves (leaves-of (.root s) leaves))
-         (set! count (+ count (.count s)))))
+        (:do (def lo (first-key (.root s)))
+             (when (and (some? last) (>= (compare-keys cmp (option-ref-or last lo) lo) 0))
+               (bad-argument "The sets are not in order: an element of one is not less than every \
+                              element of the next."))
+             (def hi (key-of (rightmost (.root s)) (- (node-count (rightmost (.root s))) 1)))
+             (set! last (Some hi))
+             (set! leaves (leaves-of (.root s) leaves))
+             (set! count (+ count (.count s)))))
   (def joined (join-small (list-reverse leaves)))
   (if (list-empty? joined)
       (empty-with cmp)

@@ -238,9 +238,9 @@
                      ,first
                      ,@body))))
     (bad
-     (syntax-error
-      bad
-      "gen-let takes bindings and a body: (gen-let ((x gen-int) (y (gen-int-range 0 x))) (Tuple x y))."))))
+     (syntax-error bad
+                   "gen-let takes bindings and a body: \
+                    (gen-let ((x gen-int) (y (gen-int-range 0 x))) (Tuple x y))."))))
 
 ;; Retries until `pred` holds. After 100 tries the run is discarded, since a
 ;; generator that rarely satisfies `pred` tests little.

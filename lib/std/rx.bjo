@@ -547,10 +547,9 @@
          (syntax-error form (str "There is no character set called " (keyword->string k) "."))))))
     ((SList _) (parse-set-form form))
     (_
-     (ignore-cset
-      (syntax-error
-       form
-       "A character set is a character, a string, a named set like :digit, or a form like (in ...), (/ ...), (~ ...), (- ...) or (& ...).")))))
+     (ignore-cset (syntax-error form
+                                "A character set is a character, a string, a named set like :digit, \
+                                 or a form like (in ...), (/ ...), (~ ...), (- ...) or (& ...).")))))
 
 (: (-> Syntax Cset))
 (defun (parse-set-form form)
@@ -565,13 +564,12 @@
     ((= name "-") (set-difference form args))
     ((= name "&") (set-intersection form args))
     (else
-     (ignore-cset
-      (syntax-error
-       form
-       (str
-        "'"
-        name
-        "' is not a character set operation. Use (in ...), (/ ...), (~ ...), (- ...) or (& ...)."))))))
+     (ignore-cset (syntax-error form
+                                (str
+                                 "'"
+                                 name
+                                 "' is not a character set operation. Use (in ...), (/ ...), \
+                                  (~ ...), (- ...) or (& ...)."))))))
 
 (: (-> Syntax (List Syntax) Cset))
 (defun (set-difference form args)
@@ -620,10 +618,9 @@
                         (symbol->string s)
                         "?"))))
     ((SPunct _)
-     (ignore-node
-      (syntax-error
-       form
-       "An rx is built at compile time, so it cannot splice a value in. Dynamically built patterns are not supported.")))
+     (ignore-node (syntax-error form
+                                "An rx is built at compile time, so it cannot splice a value in. \
+                                 Dynamically built patterns are not supported.")))
     (_ (ignore-node (syntax-error form "This is not an rx.")))))
 
 (: (-> Syntax string Rxn))
@@ -650,10 +647,9 @@
 (defun (parse-form form)
   (def args (form-args form))
   (def (Some name) (head-name form)
-    :leave-with (ignore-node
-                 (syntax-error
-                  form
-                  "An rx form is headed by a name: (seq ...), (or ...), (+ ...), (in ...) and so on.")))
+    :leave-with (ignore-node (syntax-error form
+                                           "An rx form is headed by a name: (seq ...), (or ...), \
+                                            (+ ...), (in ...) and so on.")))
   (cond
     ((= name "seq") (RxSeq (parse-all args)))
     ((= name "or") (RxAlt (parse-all args)))

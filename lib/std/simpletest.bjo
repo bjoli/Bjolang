@@ -150,9 +150,9 @@
      (test-expansion name #'(default-test-deadline) #f (cons first body)))
     ((_ name first body ...) (test-expansion name #'(default-test-deadline) #t (cons first body)))
     (bad
-     (syntax-error
-      bad
-      "with-test takes a name and a body: (with-test \"name\" body ...), optionally #:within d, a Duration, and #:open-ok."))))
+     (syntax-error bad
+                   "with-test takes a name and a body: (with-test \"name\" body ...), optionally \
+                    #:within d, a Duration, and #:open-ok."))))
 
 ;; ---------------------------------------------------------------------------
 ;; A filesystem that is not one
@@ -619,6 +619,6 @@
          ,first
          ,@body))
     (bad
-     (syntax-error
-      bad
-      "with-fake-fs takes a list of (path contents) pairs and a body: (with-fake-fs ((\"a.txt\" \"hello\")) body ...)"))))
+     (syntax-error bad
+                   "with-fake-fs takes a list of (path contents) pairs and a body: \
+                    (with-fake-fs ((\"a.txt\" \"hello\")) body ...)"))))

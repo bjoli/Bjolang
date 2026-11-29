@@ -1071,15 +1071,13 @@
           ((and (> at-least 0) (not (or (= shape "list") (= shape "vec"))))
            (Err (Tuple f "#:at-least is for a List or Vec field.")))
           ((and (.last-wins field) (not (= shape "one")))
-           (Err
-            (Tuple
-             f
-             "#:last-wins is for an option that takes a value; a flag, a counter and a list have no use for it.")))
+           (Err (Tuple f
+                       "#:last-wins is for an option that takes a value; a flag, a counter and a \
+                        list have no use for it.")))
           ((and (some? default) (not (or (= shape "one") (= shape "flag"))))
-           (Err
-            (Tuple
-             f
-             "#:default is for a field that is not an Option, a List or a Vec: those are empty when absent.")))
+           (Err (Tuple f
+                       "#:default is for a field that is not an Option, a List or a Vec: those are \
+                        empty when absent.")))
           ((and (= shape "flag")
                 (some? default)
                 (not (cl-is? (option-ref-or default ty) "#t"))
@@ -1138,18 +1136,16 @@
                    (go (Cons q more))))
               (_ None))))
     ((some? early-list)
-     (Some
-      (Tuple
-       (.form (option-ref-or early-list (list-head fields)))
-       "a positional List or Vec takes the rest of the arguments, so it is the last positional field.")))
+     (Some (Tuple (.form (option-ref-or early-list (list-head fields)))
+                  "a positional List or Vec takes the rest of the arguments, so it is the last \
+                   positional field.")))
     ((> (list-length subcommands) 1)
      (Some (Tuple (.form (list-head (list-tail subcommands)))
                   "a record has at most one #:subcommand field.")))
     ((and (not (list-empty? subcommands)) (not (list-empty? positionals)))
-     (Some
-      (Tuple
-       (.form (list-head positionals))
-       "a record with a #:subcommand field has no positional fields: the words after the command's name are the command's.")))
+     (Some (Tuple (.form (list-head positionals))
+                  "a record with a #:subcommand field has no positional fields: the words after the \
+                   command's name are the command's.")))
     (:def lonely (find (fun (g) (= (list-length (list-filter (fun (o) (= o g)) groups)) 1)) groups))
     ((some? lonely)
      (def g (option-ref-or lonely ""))
@@ -1158,10 +1154,9 @@
                   #"the exclusive group \"${g}\" has one field; a group needs two.")))
     (:def unknown (find (fun (g) (not (list-contains? groups g))) require-one))
     ((some? unknown)
-     (Some
-      (Tuple
-       (.form (list-head fields))
-       #"#:require-one names \"${(option-ref-or unknown "")}\", and no field has #:exclusive \"${(option-ref-or unknown "")}\".")))
+     (Some (Tuple (.form (list-head fields))
+                  #"#:require-one names \"${(option-ref-or unknown "")}\", and no field has \
+                    #:exclusive \"${(option-ref-or unknown "")}\".")))
     (else None)))
 
 ;; The placeholder of an option, as an expression: `#:value`, else each word's
@@ -1418,9 +1413,9 @@
      (syntax-match typedef
        ((colon head ('Record field ...)) (cl-expand inject colon head field))
        (bad
-        (syntax-error
-         bad
-         "def/cmdline takes a record: (def/cmdline (: Name (Record (: field type marker ...) ...)))"))))
+        (syntax-error bad
+                      "def/cmdline takes a record: \
+                       (def/cmdline (: Name (Record (: field type marker ...) ...)))"))))
     (bad (syntax-error bad "def/cmdline takes exactly one record declaration."))))
 
 ;; The name of a union case: `Fast`, or the `Build` of `(: Build BuildOptions)`.
@@ -1458,9 +1453,9 @@
               (defun (arg-value-placeholder _)
                 ,(SStr (string-join (list->vec names) "|"))))))))
     (bad
-     (syntax-error
-      bad
-      "def/cmdline-choices takes a union of plain cases: (def/cmdline-choices (: Level (Union Fast Safe)))"))))
+     (syntax-error bad
+                   "def/cmdline-choices takes a union of plain cases: \
+                    (def/cmdline-choices (: Level (Union Fast Safe)))"))))
 
 (def/macro (def/cmdline-commands form inject compare)
   (syntax-match form
@@ -1473,9 +1468,9 @@
              case))
      (match bad-case
        ((Some c)
-        (syntax-error
-         c
-         "def/cmdline-commands takes cases that each hold one def/cmdline record: (: Build BuildOptions)."))
+        (syntax-error c
+                      "def/cmdline-commands takes cases that each hold one def/cmdline record: \
+                       (: Build BuildOptions)."))
        (None
         (def n (cl-sym "__cl-n"))
         (def ws (cl-sym "__cl-ws"))
@@ -1506,6 +1501,6 @@
                                        (cmdline-info (: None (Option ,(record-of c))))))
                                   case))))))))
     (bad
-     (syntax-error
-      bad
-      "def/cmdline-commands takes a union: (def/cmdline-commands (: Command (Union (: Build BuildOptions) ...)))"))))
+     (syntax-error bad
+                   "def/cmdline-commands takes a union: \
+                    (def/cmdline-commands (: Command (Union (: Build BuildOptions) ...)))"))))

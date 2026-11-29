@@ -413,14 +413,14 @@
          (begin
            (stringbuilder-add! sb #\$)
            (+ i 2))
-         (escape-error
-          lx
-          line
-          col
-          "\\$ escapes nothing in a plain string: $ opens a hole only in #\"...\". Write the $ alone.")))
+         (escape-error lx
+                       line
+                       col
+                       "\\$ escapes nothing in a plain string: $ opens a hole only in #\"...\". \
+                        Write the $ alone.")))
     (117
-     (def shape
-       "\\u is written \\u{...}, with 1 to 6 hex digits between the braces, as in \\u{E9} or \\u{1F600}.")
+     (def shape "\\u is written \\u{...}, with 1 to 6 hex digits between the braces, as in \\u{E9} \
+                 or \\u{1F600}.")
      (def first (+ i 3))
      (when (or (>= first end) (not (= (byte-at b (+ i 2)) 123)))
        (escape-error lx line col shape))
@@ -438,27 +438,28 @@
              (go (+ k 1) (+ (* v 16) (hex-value (byte-at b k))))
              v)))
      (when (or (> value 1114111) (and (>= value 55296) (<= value 57343)))
-       (escape-error
-        lx
-        line
-        col
-        (str "\\u{" (text-of b first j)
-             "} is not a Unicode scalar value. A surrogate, D800 to DFFF, is half of a UTF-16 pair, and nothing is above 10FFFF.")))
+       (escape-error lx
+                     line
+                     col
+                     (str "\\u{" (text-of b first j)
+                          "} is not a Unicode scalar value. A surrogate, D800 to DFFF, is half of a \
+                           UTF-16 pair, and nothing is above 10FFFF.")))
      (stringbuilder-add! sb (int->char value))
      (+ j 1))
     (else
      (if (space? (code-at b (+ i 1)))
-         (escape-error
-          lx
-          line
-          col
-          "a backslash before a space is an escape only at the end of a line, where it continues the string on the next. For a backslash, write \\\\.")
-         (escape-error
-          lx
-          line
-          col
-          (str "\\" (first-grapheme (text-of b (+ i 1) end))
-               " is not an escape. A string's escapes are \\n, \\t, \\r, \\\", \\\\ and \\u{...}, and \\$ in #\"...\". For a backslash, write \\\\, or write the text as a raw string, \"\"\"...\"\"\"."))))))
+         (escape-error lx
+                       line
+                       col
+                       "a backslash before a space is an escape only at the end of a line, where it \
+                        continues the string on the next. For a backslash, write \\\\.")
+         (escape-error lx
+                       line
+                       col
+                       (str "\\" (first-grapheme (text-of b (+ i 1) end))
+                            " is not an escape. A string's escapes are \\n, \\t, \\r, \\\", \\\\ and \
+                             \\u{...}, and \\$ in #\"...\". For a backslash, write \\\\, or write \
+                             the text as a raw string, \"\"\"...\"\"\"."))))))
 
 ;; `continuationEnd`: when the backslash at `i` ends its line, perhaps with
 ;; spaces or tabs after it, the index past the line break and past the next
@@ -577,7 +578,8 @@
               line
               col
               (str "The raw string at " here
-                   " begins on the line of its opening quotes, so it ends on that line, and it does not. A raw string over several lines begins on the line after its opening "
+                   " begins on the line of its opening quotes, so it ends on that line, and it does \
+                    not. A raw string over several lines begins on the line after its opening "
                    delimiter ".")))
             ((= (byte-at b p) 34)
              (def k (quotes-at b p limit))
@@ -662,7 +664,8 @@
                                                                                                   l
                                                                                                   c)
                    ". The whitespace before the closing " delimiter
-                   " is removed from every line, so every line with text in it begins with that whitespace."))))))
+                   " is removed from every line, so every line with text in it begins with that \
+                    whitespace."))))))
        (go more #f)))))
 
 ;; ---------------------------------------------------------------------------
@@ -1039,12 +1042,12 @@
          (def close (index-of b 62 (+ pos 1) limit))
          (def line-end (index-of b 10 (+ pos 1) limit))
          (when (or (< close 0) (and (>= line-end 0) (< line-end close)))
-           (fail
-            lx
-            line
-            col
-            (str "Syntax error at " (at lx line col)
-                 ": a quantity literal starting with '<' has no '>' on its line. Write it as <9.81 m/s^2>; a comparison is (< a b), with a space.")))
+           (fail lx
+                 line
+                 col
+                 (str "Syntax error at " (at lx line col)
+                      ": a quantity literal starting with '<' has no '>' on its line. Write it as \
+                       <9.81 m/s^2>; a comparison is (< a b), with a space.")))
          (def body (text-of b (+ pos 1) close))
          (move-to! b cur (+ close 1))
          (defun (mk t)
@@ -1117,12 +1120,13 @@
                (else k))))
          (def text (text-of b pos end))
          (unless (rx-match? number-spelling text)
-           (fail
-            lx
-            line
-            col
-            (str "Syntax error at " (at lx line col) ": '" text
-                 "' is not a number. A number is digits, with a fraction and an exponent if it is a real, as in 1.5 or 2e-3, or 0x or 0b and hex or binary digits, and one of the type suffixes. Separate it from what follows with a space.")))
+           (fail lx
+                 line
+                 col
+                 (str "Syntax error at " (at lx line col) ": '" text
+                      "' is not a number. A number is digits, with a fraction and an exponent if it \
+                       is a real, as in 1.5 or 2e-3, or 0x or 0b and hex or binary digits, and one \
+                       of the type suffixes. Separate it from what follows with a space.")))
          (emit! (TNum text) (- end pos)))
         ((and (= x 35) (< (+ pos 1) limit))
          (def y (byte-at b (+ pos 1)))
@@ -1149,12 +1153,12 @@
               ((= text "#f") (emit! (TBool #f) 2))
               ((and (> end (+ pos 1)) bracket-follows) (emit! (TSym text) (- end pos)))
               (else
-               (fail
-                lx
-                line
-                col
-                (str "Unknown reader syntax '" text "' at " (at lx line col)
-                     ". '#' begins a reader form — #t, #f, #\\c, #:keyword, #'template, #(...), #[...], #name(...) or #\"...\" — and is not part of a name.")))))))
+               (fail lx
+                     line
+                     col
+                     (str "Unknown reader syntax '" text "' at " (at lx line col)
+                          ". '#' begins a reader form — #t, #f, #\\c, #:keyword, #'template, #(...), \
+                           #[...], #name(...) or #\"...\" — and is not part of a name.")))))))
         ((= x 35) (emit! THash 1))
         (else
          (def end (symbol-end b pos limit))

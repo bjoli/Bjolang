@@ -83,7 +83,8 @@
   (: BuildOptions
      (Record
       #:summary "Writes every .sz file below a directory."
-      #:after "Skips directories whose names begin with a dot. A link to a .sz file goes to the file that it gives. A file is written only when its text changes."
+      #:after "Skips directories whose names begin with a dot. A link to a .sz file goes to the file \
+               that it gives. A file is written only when its text changes."
       (: to string #:default "html" #:value "html|md" #:help "The format to write.")
       (: output (Option string)
          #:short #\o #:value "DIR"
@@ -97,11 +98,10 @@
       (: dir (Option string) #:positional #:value "DIR"))))
 
 (def/cmdline
-  (: CheckOptions
-     (Record
-      #:summary "Reads documents and runs their commands. Writes nothing."
-      #:after "Each error is FILE:LINE:COLUMN: @command: why. Exits with 1 if a document has an error."
-      (: files (List string) #:positional #:at-least 1 #:value "FILE"))))
+  (: CheckOptions (Record #:summary "Reads documents and runs their commands. Writes nothing."
+                          #:after "Each error is FILE:LINE:COLUMN: @command: why. Exits with 1 if a \
+                                   document has an error."
+                          (: files (List string) #:positional #:at-least 1 #:value "FILE"))))
 
 (def/cmdline
   (: OutlineOptions (Record #:summary "Shows the headings, with the id that @ref and a #link take."
@@ -111,17 +111,20 @@
   (: LinksOptions
      (Record
       #:summary "Shows the links and images of documents. With --check, the ones that go nowhere."
-      #:after "--check reads each relative link. Its file must exist, and a #id must be a heading or an anchor of the document it goes to. A link to FILE.html or FILE.md goes to FILE.sz when that is there, so the outputs need not be written yet. A link such as https://... or /style.css is not checked."
+      #:after "--check reads each relative link. Its file must exist, and a #id must be a heading or \
+               an anchor of the document it goes to. A link to FILE.html or FILE.md goes to FILE.sz \
+               when that is there, so the outputs need not be written yet. A link such as \
+               https://... or /style.css is not checked."
       (: check bool
-         #:help "Show only the links that go nowhere. Exit with 1 if there is one, or if a document has an error.")
+         #:help "Show only the links that go nowhere. Exit with 1 if there is one, or if a document \
+                 has an error.")
       (: files (List string) #:positional #:at-least 1 #:value "FILE"))))
 
 (def/cmdline
-  (: DepsOptions
-     (Record
-      #:summary "Shows the files that documents are made from, one to a line."
-      #:after "The documents themselves, and each file a command reads, such as an @include. For a build tool."
-      (: files (List string) #:positional #:at-least 1 #:value "FILE"))))
+  (: DepsOptions (Record #:summary "Shows the files that documents are made from, one to a line."
+                         #:after "The documents themselves, and each file a command reads, such as \
+                                  an @include. For a build tool."
+                         (: files (List string) #:positional #:at-least 1 #:value "FILE"))))
 
 (def/cmdline
   (: TreeOptions (Record #:summary "Shows the document after its commands ran, as s-expressions."
@@ -142,12 +145,12 @@
                       (: Commands CommandsOptions))))
 
 (def/cmdline
-  (: SzLine
-     (Record
-      #:program "bjo sz"
-      #:summary "Reads samizdat documents, and writes them as HTML or Markdown."
-      #:after "A project adds commands of its own with an sz.bjo in its root. It exports (configure setup), a function from Setup to Setup of (samizdat author). Options on the command line override it."
-      (: command SzCommand #:subcommand))))
+  (: SzLine (Record #:program "bjo sz"
+                    #:summary "Reads samizdat documents, and writes them as HTML or Markdown."
+                    #:after "A project adds commands of its own with an sz.bjo in its root. It \
+                             exports (configure setup), a function from Setup to Setup of \
+                             (samizdat author). Options on the command line override it."
+                    (: command SzCommand #:subcommand))))
 
 ;; ---------------------------------------------------------------------------
 ;; Saying things

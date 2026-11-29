@@ -475,8 +475,8 @@
          (else (Cons m (go (list-tail ms)))))))))
 
 (: string)
-(def jt-shape
-  "a field is written (: name type), then any of #:mutable, #:optional, #:default <expr>, #:json \"key\".")
+(def jt-shape "a field is written (: name type), then any of #:mutable, #:optional, #:default \
+               <expr>, #:json \"key\".")
 
 ;; `syntax-error` has the type Syntax, so this is how we work around it.
 (: (-> Syntax string (List Syntax)))

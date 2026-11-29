@@ -53,9 +53,9 @@
 (defun (cond-arms clauses whole)
   (match clauses
     (Nil
-     (syntax-error
-      whole
-      "cond needs a final (else ...) clause: every arm answers something, so there has to be a last answer."))
+     (syntax-error whole
+                   "cond needs a final (else ...) clause: every arm answers something, so there has \
+                    to be a last answer."))
     ((Cons clause rest)
      (syntax-match clause
        ;; Binds. The rest of the cond is the body the `def` swallows, which is
@@ -65,9 +65,9 @@
             (def ,pattern ,expr ,@fail)
             ,(cond-arms rest whole)))
        ((:def junk ...)
-        (syntax-error
-         clause
-         "(:def ...) binds: (:def name expr), or (:def pattern expr failure-part), such as :default value or :propagate."))
+        (syntax-error clause
+                      "(:def ...) binds: (:def name expr), or (:def pattern expr failure-part), such \
+                       as :default value or :propagate."))
        ;; Answers when `expr` matches, and falls through to the next clause
        ;; when it does not. Unlike `:def` it swallows nothing: what it binds
        ;; is in scope in its guard and body only. The rest of the cond is the
@@ -81,9 +81,9 @@
             (,pattern ,(one-form body clause))
             (,(SSym (string->symbol "_")) ,(cond-arms rest whole))))
        ((:match junk ...)
-        (syntax-error
-         clause
-         "(:match ...) is (:match pattern expr body ...), or (:match pattern expr #:when guard body ...)."))
+        (syntax-error clause
+                      "(:match ...) is (:match pattern expr body ...), or \
+                       (:match pattern expr #:when guard body ...)."))
        ;; Runs.
        ((:do first body ...)
         #'(let ()
@@ -97,17 +97,18 @@
         (match rest
           (Nil (one-form body clause))
           ((Cons after _)
-           (syntax-error
-            after
-            "This clause comes after (else ...), so it is never reached. Move it above the else, or remove it."))))
+           (syntax-error after
+                         "This clause comes after (else ...), so it is never reached. Move it above \
+                          the else, or remove it."))))
        ((test body ...)
         #'(if ,test
               ,(one-form body clause)
               ,(cond-arms rest whole)))
        (bad
-        (syntax-error
-         bad
-         "A cond clause is (test body ...), (:match pattern expr body ...) to answer on a match, (:def pattern expr) to bind, (:do body ...) to run something, or (else body ...) for the last one."))))))
+        (syntax-error bad
+                      "A cond clause is (test body ...), (:match pattern expr body ...) to answer on \
+                       a match, (:def pattern expr) to bind, (:do body ...) to run something, or \
+                       (else body ...) for the last one."))))))
 
 ;; Several forms as one.
 (: (-> (List Syntax) Syntax Syntax))

@@ -415,6 +415,6 @@
          #'(match ,subject
              ,@(arms clauses))))
     (_
-     (syntax-error
-      form
-      "syntax-match takes a subject and at least one clause: (syntax-match form (pattern body ...) ...)"))))
+     (syntax-error form
+                   "syntax-match takes a subject and at least one clause: \
+                    (syntax-match form (pattern body ...) ...)"))))

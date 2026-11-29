@@ -862,9 +862,8 @@
         (None (current-directory))))
     (def file (path-combine dir tasks-file-name))
     (unless (file-exists? file)
-      (ret
-       (fail
-        #"bjo task: there is no ${tasks-file-name} in ${dir}. Write one: each function it exports is a task.")))
+      (ret (fail #"bjo task: there is no ${tasks-file-name} in ${dir}. Write one: each function it \
+                   exports is a task.")))
     (def (Ok roots) (roots-near dir locked?)
       :leave ((Err why) (fail why)))
     (def (Ok (Tuple built _)) (ensure-built file debug? #t force? roots)
@@ -1193,8 +1192,8 @@
             ;; builds stay IL, so that a rebuild after an edit runs no crossgen2.
             (def status (exec "dotnet" (list->vec (list compiler-dll "--precompile-published" dir))))
             (unless (= status 0)
-              (println
-               #"bjo publish: precompiling the published modules failed (exit code ${(int->string status)}). They are left as IL."))
+              (println #"bjo publish: precompiling the published modules failed \
+                         (exit code ${(int->string status)}). They are left as IL."))
             (println #"Published ${program} to ${dir}: ${n} files.")
             (println #"Run it with: dotnet ${(path-combine dir name)}"))
            (else

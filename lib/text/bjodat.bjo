@@ -654,8 +654,8 @@
       (else (Cons m (go (list-tail ms)))))))
 
 (: string)
-(def jb-shape
-  "a field is written (: name type), then any of #:mutable, #:optional, #:default <expr>, #:key :name, #:rest.")
+(def jb-shape "a field is written (: name type), then any of #:mutable, #:optional, #:default \
+               <expr>, #:key :name, #:rest.")
 
 (: (-> Syntax string (List Syntax)))
 (defun (jb-fail-list form message)

@@ -285,8 +285,8 @@
   (def (Ok (Tuple 0 text)) answer
     :leave-with (Err #"bjo bench: ${(program-source p)} could not be asked for its benchmarks."))
   (def (Ok reply) (parse-bjodat (string-trim text))
-    :leave-with (Err
-                 #"bjo bench: ${(program-source p)} did not list its benchmarks: ${(string-trim text)}"))
+    :leave-with (Err #"bjo bench: ${(program-source p)} did not list its benchmarks: \
+                       ${(string-trim text)}"))
   (match (listed-cases-of reply)
     ((Some ls) (Ok ls))
     (None
@@ -518,8 +518,8 @@
     (else
      (def (Ok top) (git-out (list "-C" (file-directory file) "rev-parse" "--show-toplevel"))
        :leave ((Err why)
-               (Err
-                #"bjo bench: --against ${ref}: not a path, and ${file} is not in a git repository (${why}).")))
+               (Err #"bjo bench: --against ${ref}: not a path, and ${file} is not in a git \
+                      repository (${why}).")))
      (def tmp (path-combine (clr-temp-path) #"bjo-against-${clr-process-id}-${clr-tick-count}"))
      (match (git-out (list "-C" top "worktree" "add" "--detach" "--quiet" tmp ref))
        ((Err why) (Err #"bjo bench: --against ${ref}: ${why}; is it a commit, a branch or a tag?"))
@@ -886,16 +886,16 @@
                       #"${pairs} process pairs (t-test on their log ratios); ")
                   (comparisons-text (list-length shared))))
     (when (= pairs 1)
-      (println
-       "bench: one process per side: a difference between processes is not in the p-values (--processes P measures it)"))
+      (println "bench: one process per side: a difference between processes is not in the p-values \
+                (--processes P measures it)"))
     (println (str "bench: seed " (displayed (record-ref a seed))
                   " (--seed repeats the order of the cases)"))
     (unless (list-empty? (box-ref unsteady))
-      (println
-       (str
-        "bench: warning: not steady after warming up, so the JIT may have changed them during the rounds: "
-        (string-join (list->vec (distinct-strings (list-reverse (box-ref unsteady)))) ", ")
-        ". --against-warmup S gives them longer.")))
+      (println (str
+                "bench: warning: not steady after warming up, so the JIT may have changed them \
+                 during the rounds: "
+                (string-join (list->vec (distinct-strings (list-reverse (box-ref unsteady)))) ", ")
+                ". --against-warmup S gives them longer.")))
     (def shown
       (if (file-exists? ref)
           (file-name-of ref)

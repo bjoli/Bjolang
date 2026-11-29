@@ -430,9 +430,8 @@
        ((WFilter f) (stage-alone (NFilter f) rest "a filter"))
        ((WCmd c) (stage-alone (NCmd c) rest "an unquoted ,(cmd ...)"))
        ((WForm ws)
-        (Err
-         (run-error
-          "this form begins with another form. To run several things in turn, name it: (pipe (cat \"a\") (wc -l))")))
+        (Err (run-error "this form begins with another form. To run several things in turn, name it: \
+                         (pipe (cat \"a\") (wc -l))")))
        ((WSym s) (parse-command ws))
        ((WStr s) (parse-command ws))
        ((WArgv v) (parse-command ws))
@@ -447,11 +446,10 @@
   (match rest
     (Nil (Ok node))
     (_
-     (Err
-      (run-error
-       (str
-        what
-        " is a whole stage on its own, so nothing may follow it here. To run several things in turn, name it: (pipe ...)"))))))
+     (Err (run-error (str
+                      what
+                      " is a whole stage on its own, so nothing may follow it here. To run several \
+                       things in turn, name it: (pipe ...)"))))))
 
 ;; ===========================================================================
 ;; Running it
@@ -647,9 +645,8 @@
 (: (-> (Option InputPort) (Option OutputPort) (Option PipeLink) (Result RunError (Promise Unit))))
 (defun (junction upstream downstream link)
   (def (Some from) upstream
-    :leave-with (Err
-                 (run-error
-                  "the stage before this one has its output redirected to a file, so there is nothing to pipe onwards")))
+    :leave-with (Err (run-error "the stage before this one has its output redirected to a file, so \
+                                 there is nothing to pipe onwards")))
   (match downstream
     (None
      (Err (run-error

@@ -697,16 +697,16 @@
   (match failing
     ((Cons (Tuple c (Tuple failures (Tuple shown signature))) _)
      (def best
-       (shrink-and-report!
-        prop
-        (record-ref c size)
-        open-ok
-        names
-        (record-ref c draws)
-        failures
-        shown
-        signature
-        #"  for-all at ${where} failed on a case stored in ${(where-text path 1)} (seed ${(record-ref c seed)})"))
+       (shrink-and-report! prop
+                           (record-ref c size)
+                           open-ok
+                           names
+                           (record-ref c draws)
+                           failures
+                           shown
+                           signature
+                           #"  for-all at ${where} failed on a case stored in ${(where-text path 1)} \
+                             (seed ${(record-ref c seed)})"))
      ;; The case keeps its place in the file, so a run that changes nothing
      ;; writes nothing.
      (set-stored-cases! path
@@ -731,8 +731,8 @@
       ((= ran total) (finish-stats o where ran (box-ref counts)))
       ((> discarded (* 10 total))
        (finish-stats o where ran (box-ref counts))
-       (test-failed!
-        #"  for-all at ${where} ran only ${ran} of ${total} run(s): ${discarded} were discarded, by assume or gen-such-that, so the property was hardly tested"))
+       (test-failed! #"  for-all at ${where} ran only ${ran} of ${total} run(s): ${discarded} were \
+                       discarded, by assume or gen-such-that, so the property was hardly tested"))
       (else
        (def size (gen-size-of-run ran total))
        (def c (recording-choices (random-split root) size))
@@ -769,14 +769,11 @@
             (_
              (test-failed!
               (string-join
-               (list->vec
-                (list-append
-                 (cons
-                  heading
-                  (cons
-                   "  and passed when run again with the same values, so it depends on something besides them:"
-                   (shown-lines names shown)))
-                 failures))
+               (list->vec (list-append (cons heading
+                                             (cons "  and passed when run again with the same \
+                                                    values, so it depends on something besides them:"
+                                                   (shown-lines names shown)))
+                                       failures))
                "\n"))))))))))
 
 (: (-> TestOptions string int (Map string int) void))
@@ -869,7 +866,8 @@
        ((type-variable-in? type)
         (syntax-error
          type
-         "for-all draws values of a type it knows, and this type has a type variable, such as %a, in it. Write a type such as (List int), or give a generator: (name gen)."))
+         "for-all draws values of a type it knows, and this type has a type variable, such as %a, in \
+          it. Write a type such as (List int), or give a generator: (name gen)."))
        (else #'(def (: ,name ,type) (prop-arbitrary ,choices)))))
     ((SList (Cons name (Cons g Nil))) #'(def ,name (prop-draw ,g ,choices)))
     (_ (syntax-error b "A binding of for-all is (name generator) or (: name Type)."))))
@@ -919,4 +917,5 @@
     (bad
      (syntax-error
       bad
-      "for-all takes bindings and a body: (for-all ((xs (gen-list gen-int))) (check ...)), optionally #:runs n before the bindings."))))
+      "for-all takes bindings and a body: (for-all ((xs (gen-list gen-int))) (check ...)), \
+       optionally #:runs n before the bindings."))))

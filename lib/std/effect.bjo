@@ -240,10 +240,9 @@
   (syntax-match clause
     ((name arrow)
      (if (not (arrow? arrow))
-         (list
-          (syntax-error
-           arrow
-           "an operation's type is an arrow: (-> ...) for one performable anywhere, (-bjo-> ...) for one only a bjoroutine may perform."))
+         (list (syntax-error arrow
+                             "an operation's type is an arrow: (-> ...) for one performable \
+                              anywhere, (-bjo-> ...) for one only a bjoroutine may perform."))
          (let ((cell (op-cell inject name))
                (args (wrapper-args 0 (arrow-arity arrow))))
            (list #'(: ,cell (Param ,arrow))
@@ -327,9 +326,9 @@
                              (cold-clauses clause)
                              (adopt-clauses clause)))))
     (bad
-     (syntax-error
-      bad
-      "defeffect takes an effect name and one or more operations: (defeffect Log (log (-> string void)) #:default ((log write-it)))"))))
+     (syntax-error bad
+                   "defeffect takes an effect name and one or more operations: \
+                    (defeffect Log (log (-> string void)) #:default ((log write-it)))"))))
 
 ;; `(with-handler ((op handler) ...) body ...)` — install handlers for the
 ;; extent of the body.
@@ -407,9 +406,9 @@
              ,first
              ,@body)))
     (bad
-     (syntax-error
-      bad
-      "with-handler takes a list of (operation handler) pairs and a body: (with-handler ((log collect)) body ...)"))))
+     (syntax-error bad
+                   "with-handler takes a list of (operation handler) pairs and a body: \
+                    (with-handler ((log collect)) body ...)"))))
 
 (: (-> (-> Symbol Syntax) (List Syntax) (List Syntax) (List Syntax)))
 (defun (handler-bindings inject ops handlers)

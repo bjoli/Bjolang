@@ -430,11 +430,11 @@
   (def temp (str file ".tmp"))
   (match (bjodat-parse-Package text)
     ((Err why)
-     (fail
-      #"bjo dep ${verb}: the edited manifest does not read (${why}), so it is not written. This is a bug in bjo."))
+     (fail #"bjo dep ${verb}: the edited manifest does not read (${why}), so it is not written. This \
+             is a bug in bjo."))
     ((Ok package) #:when (not (holds? package))
-     (fail
-      #"bjo dep ${verb}: the edited manifest does not say what was asked, so it is not written. This is a bug in bjo."))
+     (fail #"bjo dep ${verb}: the edited manifest does not say what was asked, so it is not written. \
+             This is a bug in bjo."))
     ((Ok _)
      (def (Ok _) (file-write-text temp text)
        :leave ((Err e) (fail #"bjo dep ${verb}: could not write ${temp}: ${(fs-error-message e)}")))
@@ -462,8 +462,8 @@
        (parts (Ok parts))))
     (Nil (Err #"bjo dep ${verb}: name the package, as in 'bjo dep ${verb} bjoweb'."))
     (_
-     (Err
-      #"bjo dep ${verb}: one package at a time. A name of several parts is quoted, as in \"bjolang http\"."))))
+     (Err #"bjo dep ${verb}: one package at a time. A name of several parts is quoted, as in \
+            \"bjolang http\"."))))
 
 ;; The source clause of a new dependency, and the least version to write.
 ;; With `--git` and no `--version`, that is the newest tag.

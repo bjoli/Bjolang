@@ -101,8 +101,12 @@
   (str
    "  <Target Name=\"BjoResolve\" DependsOnTargets=\"ResolveReferences\">\n"
    "    <ItemGroup>\n"
-   "      <_BjoCompile Include=\"@(ReferencePath)\" Condition=\"'%(ReferencePath.NuGetPackageId)' != '' and '%(ReferencePath.FrameworkReferenceName)' == ''\" />\n"
-   "      <_BjoRuntime Include=\"@(ReferenceCopyLocalPaths)\" Condition=\"'%(ReferenceCopyLocalPaths.NuGetPackageId)' != '' and '%(ReferenceCopyLocalPaths.Extension)' == '.dll' and '%(ReferenceCopyLocalPaths.DestinationSubDirectory)' == ''\" />\n"
+   "      <_BjoCompile Include=\"@(ReferencePath)\" Condition=\"'%(ReferencePath.NuGetPackageId)' != \
+    '' and '%(ReferencePath.FrameworkReferenceName)' == ''\" />\n"
+   "      <_BjoRuntime Include=\"@(ReferenceCopyLocalPaths)\" \
+    Condition=\"'%(ReferenceCopyLocalPaths.NuGetPackageId)' != '' and \
+    '%(ReferenceCopyLocalPaths.Extension)' == '.dll' and \
+    '%(ReferenceCopyLocalPaths.DestinationSubDirectory)' == ''\" />\n"
    (string-join (list->vec (list-map #(str "      <_BjoCompile Include=\""
                                            (xml-escape &)
                                            "\" />\n"
@@ -113,10 +117,15 @@
                 "")
    "      <_BjoNative Include=\"@(NativeCopyLocalItems);@(RuntimeTargetsCopyLocalItems)\" />\n"
    "    </ItemGroup>\n"
-   "    <WriteLinesToFile File=\"$(MSBuildProjectDirectory)/compile.txt\" Lines=\"@(_BjoCompile->'%(FullPath)')\" Overwrite=\"true\" WriteOnlyWhenDifferent=\"true\" />\n"
-   "    <WriteLinesToFile File=\"$(MSBuildProjectDirectory)/runtime.txt\" Lines=\"@(_BjoRuntime->'%(FullPath)')\" Overwrite=\"true\" WriteOnlyWhenDifferent=\"true\" />\n"
-   "    <WriteLinesToFile File=\"$(MSBuildProjectDirectory)/native.txt\" Lines=\"@(_BjoNative->'%(NuGetPackageId)&#9;%(AssetType)&#9;%(RuntimeIdentifier)&#9;%(FullPath)')\" Overwrite=\"true\" WriteOnlyWhenDifferent=\"true\" />\n"
-   "    <WriteLinesToFile File=\"$(MSBuildProjectDirectory)/packages.txt\" Lines=\"@(_BjoRuntime->'%(NuGetPackageId)&#9;%(FullPath)')\" Overwrite=\"true\" WriteOnlyWhenDifferent=\"true\" />\n"
+   "    <WriteLinesToFile File=\"$(MSBuildProjectDirectory)/compile.txt\" \
+    Lines=\"@(_BjoCompile->'%(FullPath)')\" Overwrite=\"true\" WriteOnlyWhenDifferent=\"true\" />\n"
+   "    <WriteLinesToFile File=\"$(MSBuildProjectDirectory)/runtime.txt\" \
+    Lines=\"@(_BjoRuntime->'%(FullPath)')\" Overwrite=\"true\" WriteOnlyWhenDifferent=\"true\" />\n"
+   "    <WriteLinesToFile File=\"$(MSBuildProjectDirectory)/native.txt\" \
+    Lines=\"@(_BjoNative->'%(NuGetPackageId)&#9;%(AssetType)&#9;%(RuntimeIdentifier)&#9;%(FullPath)')\" Overwrite=\"true\" WriteOnlyWhenDifferent=\"true\" />\n"
+   "    <WriteLinesToFile File=\"$(MSBuildProjectDirectory)/packages.txt\" \
+    Lines=\"@(_BjoRuntime->'%(NuGetPackageId)&#9;%(FullPath)')\" Overwrite=\"true\" \
+    WriteOnlyWhenDifferent=\"true\" />\n"
    "  </Target>\n"))
 
 (: (-> (List NuGetPackage) (List string) string))
@@ -499,19 +508,18 @@
 (defun (failure-message output locked? lock-file)
   (def not-found "Check the package name and version, and the NuGet sources in your NuGet.config.")
   (def explained
-    (loop (:for answer
-                (list
-                 (explain output "NU1101" not-found)
-                 (explain output "NU1102" not-found)
-                 (explain
-                  output
-                  "NU1301"
-                  "The first restore of a package needs network access, or a local feed in NuGet.config.")
-                 (explain output
-                          "NU1004"
-                          (if locked?
-                              (str "Run 'bjo build' without --locked to update " lock-file ".")
-                              (str lock-file " does not match the manifest.")))))
+    (loop (:for answer (list (explain output "NU1101" not-found)
+                             (explain output "NU1102" not-found)
+                             (explain output
+                                      "NU1301"
+                                      "The first restore of a package needs network access, or a \
+                                       local feed in NuGet.config.")
+                             (explain output
+                                      "NU1004"
+                                      (if locked?
+                                          (str "Run 'bjo build' without --locked to update " lock-file
+                                               ".")
+                                          (str lock-file " does not match the manifest.")))))
           (:when-let (Some text) answer)
           (:acc out (listing text))
       => out))

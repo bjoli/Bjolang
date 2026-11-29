@@ -527,7 +527,8 @@
    ",\n"
    "          Theme = \"@style/AppTheme\", MainLauncher = true, Exported = true,\n"
    "          LaunchMode = LaunchMode.SingleTask,\n"
-   "          ConfigurationChanges = ConfigChanges.Orientation | ConfigChanges.ScreenSize | ConfigChanges.UiMode)]\n"
+   "          ConfigurationChanges = ConfigChanges.Orientation | ConfigChanges.ScreenSize | \
+    ConfigChanges.UiMode)]\n"
    (if share-target
        (str
         "[IntentFilter(new[] { Intent.ActionSend }, Categories = new[] { Intent.CategoryDefault },\n"
@@ -579,7 +580,8 @@
    "    private static readonly (string Package, bool Extra)[] PrivateBrowsers =\n"
    "    {\n"
    "        (\"org.mozilla.firefox\", true), (\"org.mozilla.firefox_beta\", true),\n"
-   "        (\"org.mozilla.fenix\", true), (\"org.mozilla.focus\", false), (\"org.mozilla.klar\", false),\n"
+   "        (\"org.mozilla.fenix\", true), (\"org.mozilla.focus\", false), \
+    (\"org.mozilla.klar\", false),\n"
    "    };\n"
    "\n"
    "    private bool OpenPrivate(string address)\n"
@@ -603,7 +605,8 @@
    ")]\n"
    "public class MainApplication : AvaloniaAndroidApplication<App>\n"
    "{\n"
-   "    protected MainApplication(nint javaReference, JniHandleOwnership transfer) : base(javaReference, transfer)\n"
+   "    protected MainApplication(nint javaReference, JniHandleOwnership transfer) : \
+    base(javaReference, transfer)\n"
    "    {\n"
    "    }\n"
    "}\n"

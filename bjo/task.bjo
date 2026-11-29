@@ -286,8 +286,8 @@
      (def (Ok more) acc :propagate)
      (match (doc-named docs name)
        (None
-        (Err
-         #"${tasks-file-name}: ${name} is exported and has no (:doc ${name} ...). Every task has docs."))
+        (Err #"${tasks-file-name}: ${name} is exported and has no (:doc ${name} ...). Every task has \
+               docs."))
        ((Some doc)
         (match (record-ref doc kind)
           (KindFunction
@@ -297,8 +297,8 @@
           (KindUnion (Ok more))
           (KindAlias (Ok more))
           (_
-           (Err
-            #"${tasks-file-name}: ${name} is exported and is not a task. tasks.bjo exports tasks, and the types their arguments have. Put helpers in another module."))))))
+           (Err #"${tasks-file-name}: ${name} is exported and is not a task. tasks.bjo exports \
+                  tasks, and the types their arguments have. Put helpers in another module."))))))
    (Ok Nil)
    names))
 
@@ -396,7 +396,8 @@
      (list-append
       (list-map (fun (r) (str r "\n")) records)
       (list
-       (str "(def/cmdline-commands (: TaskCommand (Union " (string-join (list->vec cases) " ") ")))")
+       (str "(def/cmdline-commands (: TaskCommand (Union " (string-join (list->vec cases) " ")
+            ")))")
        ""
        "(def/cmdline (: TaskLine (Record #:program \"bjo task\" (: command TaskCommand #:subcommand #:value \"TASK\"))))"
        ""

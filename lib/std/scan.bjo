@@ -531,28 +531,27 @@
 (: (-> string bool (List Syntax) Syntax Item))
 (defun (set-item form until? parts whole)
   (def text
-    (fold
-     (fun (part acc)
-       (match part
-         ((SStr s) (str acc (with-ranges s form part)))
-         ((SKey k)
-          (match (char-class (displayed k))
-            ((Some cs) (str acc cs))
-            (None
-             (ret-error
-              part
-              (str form
-                   " knows the classes :digit, :lower, :upper, :alpha, :alnum and :hex, not :"
-                   (displayed k)
-                   ".")))))
-         (_
-          (ret-error
-           part
-           (str
-            form
-            " takes strings of characters and class keywords, such as (chars \".#\"), (chars \"a-z\" \"_\") or (until \",\").")))))
-     ""
-     parts))
+    (fold (fun (part acc)
+            (match part
+              ((SStr s) (str acc (with-ranges s form part)))
+              ((SKey k)
+               (match (char-class (displayed k))
+                 ((Some cs) (str acc cs))
+                 (None
+                  (ret-error
+                   part
+                   (str form
+                        " knows the classes :digit, :lower, :upper, :alpha, :alnum and :hex, not :"
+                        (displayed k)
+                        ".")))))
+              (_
+               (ret-error part
+                          (str
+                           form
+                           " takes strings of characters and class keywords, such as (chars \".#\"), \
+                            (chars \"a-z\" \"_\") or (until \",\").")))))
+          ""
+          parts))
   (when (string-empty? text)
     (ignore (ret-error whole (str form " needs at least one character."))))
   (string-for-each (fun (c)
@@ -589,8 +588,8 @@
     ((SKey k) (= (displayed k) name))
     (_ #f)))
 
-(def items-are
-  "The items are strings, int, long, double, char, word, rest, (chars ...), (until ...), a group (...), (:? ...), (:or ...) and (:skip ...).")
+(def items-are "The items are strings, int, long, double, char, word, rest, (chars ...), \
+                (until ...), a group (...), (:? ...), (:or ...) and (:skip ...).")
 
 ;; One item, without what follows it.
 (: (-> Syntax Item))
@@ -675,10 +674,10 @@
          (Nil (ret-error whole "A '...' repeats the item before it, and there is none."))
          ((Cons prev before)
           (when (not (valued? prev))
-            (ignore
-             (ret-error
-              whole
-              "A '...' repeats an item that reads a value, and a string reads none. Put the string in a group with something that does, as in (\"(\" int \")\") ...")))
+            (ignore (ret-error
+                     whole
+                     "A '...' repeats an item that reads a value, and a string reads none. Put the \
+                      string in a group with something that does, as in (\"(\" int \")\") ...")))
           (match rest
             ((Cons k (Cons sep more)) #:when (keyword? k "sep")
              (go more (Cons (IRep prev (Some (parse-item sep))) before)))

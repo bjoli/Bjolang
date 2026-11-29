@@ -401,9 +401,9 @@
                        ((Ok got) (response-close got))
                        ((Err failed) unit)))))
     (bad
-     (syntax-error
-      bad
-      "with-response names a response and takes a body: (with-response (r (fetch (http-get url))) body ...)"))))
+     (syntax-error bad
+                   "with-response names a response and takes a body: \
+                    (with-response (r (fetch (http-get url))) body ...)"))))
 
 ;; ===========================================================================
 ;; Reading

@@ -667,13 +667,10 @@
   (match (path->string p)
     ((Ok s) (Ok s))
     ((Err e)
-     (Err
-      (InvalidPath
-       p
-       (cast
-        Exception
-        (ArgumentException.
-         #"the path ${(path->string/lossy p)} cannot be given to .NET: ${(decode-error-message e)}")))))))
+     (Err (InvalidPath p
+                       (cast Exception
+                             (ArgumentException. #"the path ${(path->string/lossy p)} cannot be \
+                                                   given to .NET: ${(decode-error-message e)}")))))))
 
 ;; The .NET name of `p`, or the `ArgumentException` of `os-path` raised, for a
 ;; function that raises rather than returns an `Err`.
@@ -682,11 +679,9 @@
   (match (path->string p)
     ((Ok s) s)
     ((Err e)
-     (raise
-      (cast
-       Exception
-       (ArgumentException.
-        #"the path ${(path->string/lossy p)} cannot be given to .NET: ${(decode-error-message e)}"))))))
+     (raise (cast Exception
+                  (ArgumentException. #"the path ${(path->string/lossy p)} cannot be given to .NET: \
+                                        ${(decode-error-message e)}"))))))
 
 ;; `(f name)` with the .NET name of `p`, or the error of `os-path`. An
 ;; exception in the `Err` of `f` is made an `FsError` for `p`.
@@ -1569,7 +1564,8 @@
     (bad
      (syntax-error
       bad
-      "scope-form takes an opener, a cancel thunk name and a body. It is what with-scope, with-cancel, with-deadline and with-shield expand to; write one of those."))))
+      "scope-form takes an opener, a cancel thunk name and a body. It is what with-scope, \
+       with-cancel, with-deadline and with-shield expand to; write one of those."))))
 
 ;; `(with-scope body ...)` - a scope with no cancel thunk.
 ;;
@@ -1665,9 +1661,9 @@
          ,first
          ,@body))
     (bad
-     (syntax-error
-      bad
-      "with-shield takes a body and an optional deadline: (with-shield #:within (seconds 5) body ...)"))))
+     (syntax-error bad
+                   "with-shield takes a body and an optional deadline: \
+                    (with-shield #:within (seconds 5) body ...)"))))
 
 ;; ---------------------------------------------------------------------------
 ;; Scope Resource Management
@@ -1922,7 +1918,8 @@
     ((_)
      (syntax-error
       form
-      "select takes branches: (select (event pattern body ...) ... (#:timeout duration body ...) (#:else body ...))"))
+      "select takes branches: \
+       (select (event pattern body ...) ... (#:timeout duration body ...) (#:else body ...))"))
     ((_ (#:else body ...))
      (syntax-error
       form
@@ -1931,7 +1928,8 @@
     (bad
      (syntax-error
       bad
-      "select takes branches: (select (event pattern body ...) ... (#:timeout duration body ...) (#:else body ...))"))))
+      "select takes branches: \
+       (select (event pattern body ...) ... (#:timeout duration body ...) (#:else body ...))"))))
 
 ;; One branch of a `select`: its event, its pattern and its body as one form.
 (type (: SelectArm (Union (: Arm Syntax Syntax Syntax))))
@@ -1947,10 +1945,9 @@
         (match rest
           (Nil (list (Arm #'(always unit) (SSym (string->symbol "_")) (one-form body branch))))
           ((Cons after _)
-           (list
-            (select-arm-error
-             after
-             "(#:else ...) must be the last branch of a select: it runs only when no branch above it can commit at once.")))))
+           (list (select-arm-error after
+                                   "(#:else ...) must be the last branch of a select: it runs only \
+                                    when no branch above it can commit at once.")))))
        ((#:timeout duration body ...)
         (Cons (Arm #'(timeout ,duration) (SSym (string->symbol "_")) (one-form body branch))
               (select-arms rest)))
@@ -1963,10 +1960,9 @@
                                    "A select branch starts with an event, #:timeout or #:else.")))
           (_ (Cons (Arm event pattern (one-form body branch)) (select-arms rest)))))
        (bad
-        (list
-         (select-arm-error
-          bad
-          "A select branch is (event pattern body ...), (#:timeout duration body ...) or (#:else body ...).")))))))
+        (list (select-arm-error bad
+                                "A select branch is (event pattern body ...), \
+                                 (#:timeout duration body ...) or (#:else body ...).")))))))
 
 ;; Raises the syntax error. Typed as an arm, for the lists above.
 (: (-> Syntax string SelectArm))

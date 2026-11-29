@@ -565,9 +565,9 @@
             #:catch (System.Exception))
           (scope-token scope))))
     (bad
-     (syntax-error
-      bad
-      "with-signal-cancel takes a Vec of signals and a body: (with-signal-cancel [Interrupt Terminate] body ...)"))))
+     (syntax-error bad
+                   "with-signal-cancel takes a Vec of signals and a body: \
+                    (with-signal-cancel [Interrupt Terminate] body ...)"))))
 
 ;; Subscribes the scope that `cancel` cancels to `signals`. The first signal
 ;; ends the subscription and then cancels the scope, so the signals do their

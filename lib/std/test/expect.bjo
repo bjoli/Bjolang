@@ -115,8 +115,8 @@
 (defun (expect-output-check! file line wanted)
   (def where #"${(shown-name file)}:${line}")
   (def (Some got) (take-test-output!)
-    :leave-with (test-failed!
-                 #"  ${where}: expect-output has no output to read. It reads the output of a test whose deftest body names it."))
+    :leave-with (test-failed! #"  ${where}: expect-output has no output to read. It reads the output \
+                                of a test whose deftest body names it."))
   (def w (compared-lines wanted))
   (def g (compared-lines got))
   (unless (= w g)
@@ -127,12 +127,10 @@
                           (box-ref promotions)))
           (at-run-end! "std test expect: promote" promote-all!))
         (test-failed!
-         (string-join
-          (list->vec
-           (cons
-            #"  ${where}: the output is not the expected text (- expected, + written; --promote updates the text):"
-            (list-map (fun (l) (str "    " l)) (diff-lines w g))))
-          "\n")))))
+         (string-join (list->vec (cons #"  ${where}: the output is not the expected text \
+                                         (- expected, + written; --promote updates the text):"
+                                       (list-map (fun (l) (str "    " l)) (diff-lines w g))))
+                      "\n")))))
 
 ;; `(expect-output text)` — the output since the test started, or since the
 ;; previous `expect-output`, is the text.
@@ -390,12 +388,11 @@
        (loop (:for q here)
              (:acc out (listing (Tuple q (find-form cs line (record-ref q wanted)))))))
      (loop (:for f found)
-           (:do
-            (match f
-              ((Tuple q None)
-               (println
-                #"promote: the expect-output at ${(shown-name file)}:${line} no longer holds the text the test ran with, so it was left alone"))
-              (_ unit))))
+           (:do (match f
+                  ((Tuple q None)
+                   (println #"promote: the expect-output at ${(shown-name file)}:${line} no longer \
+                              holds the text the test ran with, so it was left alone"))
+                  (_ unit))))
      (def placed
        (sort-by-start-desc (loop (:for f found)
                                  (:when-let (Tuple q (Some place)) f)

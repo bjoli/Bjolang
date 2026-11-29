@@ -314,18 +314,16 @@
     (syntax-match (SList items)
       ((#:setup ((name e) ...) more ...) (go more (record-set o (setup (zip-bindings name e)))))
       ((#:setup bad more ...)
-       (ignore
-        (syntax-error
-         bad
-         "#:setup takes bindings, made once before the benchmark runs: #:setup ((deck (full-deck))). The body then names them."))
+       (ignore (syntax-error bad
+                             "#:setup takes bindings, made once before the benchmark runs: #:setup \
+                              ((deck (full-deck))). The body then names them."))
        o)
       ((#:setup-every ((name e) ...) more ...)
        (go more (record-set o (setup-every (zip-bindings name e)))))
       ((#:setup-every bad more ...)
-       (ignore
-        (syntax-error
-         bad
-         "#:setup-every takes bindings, made again before every call: #:setup-every ((cards (vec->list deck)))."))
+       (ignore (syntax-error bad
+                             "#:setup-every takes bindings, made again before every call: \
+                              #:setup-every ((cards (vec->list deck)))."))
        o)
       ((#:params ((name values) ...) more ...)
        (go more (record-set o (params (zip-syntax name values)))))
@@ -337,17 +335,17 @@
          ("'thread" (go more (record-set o (alloc #'"thread"))))
          ("'process" (go more (record-set o (alloc #'"process"))))
          (else
-          (ignore
-           (syntax-error
-            mode
-            "#:alloc takes 'thread or 'process: what alloc/op counts, this thread's allocation or every thread's."))
+          (ignore (syntax-error mode
+                                "#:alloc takes 'thread or 'process: what alloc/op counts, this \
+                                 thread's allocation or every thread's."))
           o)))
       ((first more ...) (record-set o (body (cons first more))))
       (_
        (ignore
         (syntax-error
          form
-         "def/bench takes a name and a body: (def/bench \"name\" body ...), with options such as #:setup, #:setup-every, #:params, #:once, #:group, #:skip and #:alloc after the name."))
+         "def/bench takes a name and a body: (def/bench \"name\" body ...), with options such as \
+          #:setup, #:setup-every, #:params, #:once, #:group, #:skip and #:alloc after the name."))
        o))))
 
 (: (-> (List Syntax) (List Syntax) (List (Tuple Syntax Syntax))))
@@ -627,7 +625,10 @@
          (else
           (if (string-starts-with? a "--")
               (Err
-               #"unknown flag ${a}. The flags are --all, --list, --quick, --long, --detail, --min-samples N, --max-time S, --params P=V,..., --save FILE, --compare FILE, --alpha P, --threshold PCT, --p-raw, --fail-slower PCT, --serve, --cases I,J,..., --scaling, --compare-within, -N ROUNDS, --seed N and --alloc thread|process")
+               #"unknown flag ${a}. The flags are --all, --list, --quick, --long, --detail, \
+                 --min-samples N, --max-time S, --params P=V,..., --save FILE, --compare FILE, \
+                 --alpha P, --threshold PCT, --p-raw, --fail-slower PCT, --serve, --cases I,J,..., \
+                 --scaling, --compare-within, -N ROUNDS, --seed N and --alloc thread|process")
               (go more (record-set o (filters (vec-add (record-ref o filters) a)))))))))))
 
 ;; Every text a number, or none of them.
@@ -1168,8 +1169,8 @@
          (list #"bench: alloc/op counts ${(what default)}")
          (list)))
     (else
-     (list
-      #"bench: alloc/op counts ${(what default)}, and ${(what (if (= default "process") "thread" "process"))} for ${names} (#:alloc)"))))
+     (list #"bench: alloc/op counts ${(what default)}, and \
+             ${(what (if (= default "process") "thread" "process"))} for ${names} (#:alloc)"))))
 
 ;; What a run is asked to measure: benchmarks, each with the cases chosen.
 (type (: Selection (Record (: bench Bench)
@@ -1591,8 +1592,8 @@
   (def other (record-ref result other-machine))
   (def n (list-length comparisons))
   (when other
-    (say
-     "bench: warning: the saved run is from another machine: the numbers are shown, and no verdict is to be believed"))
+    (say "bench: warning: the saved run is from another machine: the numbers are shown, and no \
+          verdict is to be believed"))
   (loop (:for w (record-ref result warnings))
         (:do (say (str "bench: warning: " w))))
   (when (> n 0)
@@ -1928,8 +1929,8 @@
              (def named (list-filter (fun (b) (string-contains? (record-ref b name) t)) benches))
              (cond
                ((some? (parse-int t))
-                (Err
-                 #"There is no benchmark ${t}: they are numbered 0 to ${(- (list-length benches) 1)}."))
+                (Err #"There is no benchmark ${t}: they are numbered 0 to \
+                       ${(- (list-length benches) 1)}."))
                ((list-empty? named) (Err #"Nothing is called ${t}, and it is not a number of one."))
                (else (go more (list-append acc last) (list-map all-of named))))))))))))
 
@@ -2127,8 +2128,8 @@
              ((Err e) (serve-error #"case ${i} failed: ${(.-Message e)}"))))
           (_ (serve-error "sample takes a case number, and :k"))))
        (else
-        (serve-error
-         #"unknown command ${(symbol->string head)}: the commands are list, prepare, sample and quit"))))
+        (serve-error #"unknown command ${(symbol->string head)}: the commands are list, prepare, \
+                       sample and quit"))))
     (_ (serve-error "a command is a form: (list), (prepare i ...), (sample i ...) or (quit)"))))
 
 (: (-> Bench (List BenchCase)))

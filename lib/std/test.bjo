@@ -261,8 +261,8 @@
          ("--no-store" (go more filters seed runs shrink stats quick promote #f junit))
          (else
           (if (string-starts-with? a "--")
-              (Err
-               #"unknown flag ${a}. The flags are --seed, --runs, --shrink-limit, --junit, --stats, --quick, --promote and --no-store.")
+              (Err #"unknown flag ${a}. The flags are --seed, --runs, --shrink-limit, --junit, \
+                     --stats, --quick, --promote and --no-store.")
               (go more (cons a filters) seed runs shrink stats quick promote store junit))))))))
 
 ;; The options of a run with no arguments, for tests run with `run-test`
@@ -519,9 +519,10 @@
                                       (str "answered " (displayed value) " and raised nothing")))))
          ((Err _) unit)))
     (bad
-     (syntax-error
-      bad
-      "check-raises takes an exception type and an expression: (check-raises System.FormatException (parse-int \"x\")), optionally #:message \"part\" after them."))))
+     (syntax-error bad
+                   "check-raises takes an exception type and an expression: \
+                    (check-raises System.FormatException (parse-int \"x\")), optionally #:message \
+                    \"part\" after them."))))
 
 ;; `(check-fail "why")` fails where it stands: for a branch a test must not
 ;; reach.
@@ -560,9 +561,9 @@
     ((_ a b #:eps eps) (check-approx-expansion form a b eps))
     ((_ a b) (check-approx-expansion form a b #'1e-9))
     (bad
-     (syntax-error
-      bad
-      "check-approx takes two doubles: (check-approx (sqrt 2.0) 1.4142135623730951), optionally #:eps 1e-6 after them."))))
+     (syntax-error bad
+                   "check-approx takes two doubles: (check-approx (sqrt 2.0) 1.4142135623730951), \
+                    optionally #:eps 1e-6 after them."))))
 
 ;; `(check-output expr "text")` passes when what `expr` writes to
 ;; `current-output-port` is the text.
@@ -631,10 +632,10 @@
       ((#:cases ((column ...) row ...) more ...) (go more (with-cases form column row o)))
       ((first more ...) (record-set o (body (cons first more))))
       (_
-       (ignore
-        (syntax-error
-         form
-         "deftest takes a name and a body: (deftest \"name\" body ...), with options such as #:within (seconds 2), #:open-ok, #:skip \"why\", #:todo \"why\", #:slow and #:cases after the name."))
+       (ignore (syntax-error form
+                             "deftest takes a name and a body: (deftest \"name\" body ...), with \
+                              options such as #:within (seconds 2), #:open-ok, #:skip \"why\", \
+                              #:todo \"why\", #:slow and #:cases after the name."))
        o))))
 
 ;; `#:cases ((a b) row ...)`: the first list names the columns, and each row
@@ -643,22 +644,19 @@
 (defun (with-cases form columns rows o)
   (def width (list-length columns))
   (when (list-empty? rows)
-    (ignore
-     (syntax-error
-      form
-      "#:cases has no rows. It is the column names, then rows of as many values: #:cases ((input expected) (\"1\" 1) (\"2\" 2)).")))
+    (ignore (syntax-error form
+                          "#:cases has no rows. It is the column names, then rows of as many values: \
+                           #:cases ((input expected) (\"1\" 1) (\"2\" 2)).")))
   (loop (:for row rows)
-        (:do
-         (match row
-           ((SList items)
-            (unless (= (list-length items) width)
-              (ignore
-               (syntax-error
-                row
-                #"This row of #:cases has ${(list-length items)} values, and there are ${width} columns."))))
-           (_
-            (ignore (syntax-error row
-                                  "A row of #:cases is a list of values, one for each column."))))))
+        (:do (match row
+               ((SList items)
+                (unless (= (list-length items) width)
+                  (ignore (syntax-error row
+                                        #"This row of #:cases has ${(list-length items)} values, and \
+                                          there are ${width} columns."))))
+               (_
+                (ignore
+                 (syntax-error row "A row of #:cases is a list of values, one for each column."))))))
   (record-set o (cases (Some (Tuple columns rows)))))
 
 ;; The name of one row of a `#:cases` test, and its values, for its report.
@@ -951,29 +949,30 @@
                                   (_ #f)))
                               results)))
   (def cases
-    (list-map
-     (fun (r)
-       (def t (record-ref r test))
-       (def head
-         #"    <testcase name=\"${(xml-escape (record-ref t name))}\" classname=\"${(xml-escape module)}\" file=\"${(xml-escape (record-ref t file))}\" line=\"${(record-ref t line)}\"")
-       (match (record-ref r status)
-         (Failed
-          (str head
-               ">\n      <failure message=\"failed\">"
-               (xml-escape (string-join (list->vec (record-ref r failures)) "\n"))
-               "</failure>\n    </testcase>"))
-         (Skipped
-          (str head
-               ">\n      <skipped message=\""
-               (xml-escape (record-ref t skip))
-               "\"/>\n    </testcase>"))
-         (Todo
-          (str head
-               ">\n      <skipped message=\"todo: "
-               (xml-escape (record-ref t todo))
-               "\"/>\n    </testcase>"))
-         (_ (str head "/>"))))
-     results))
+    (list-map (fun (r)
+                (def t (record-ref r test))
+                (def head
+                  #"    <testcase name=\"${(xml-escape (record-ref t name))}\" \
+                    classname=\"${(xml-escape module)}\" \
+                    file=\"${(xml-escape (record-ref t file))}\" line=\"${(record-ref t line)}\"")
+                (match (record-ref r status)
+                  (Failed
+                   (str head
+                        ">\n      <failure message=\"failed\">"
+                        (xml-escape (string-join (list->vec (record-ref r failures)) "\n"))
+                        "</failure>\n    </testcase>"))
+                  (Skipped
+                   (str head
+                        ">\n      <skipped message=\""
+                        (xml-escape (record-ref t skip))
+                        "\"/>\n    </testcase>"))
+                  (Todo
+                   (str head
+                        ">\n      <skipped message=\"todo: "
+                        (xml-escape (record-ref t todo))
+                        "\"/>\n    </testcase>"))
+                  (_ (str head "/>"))))
+              results))
   (str "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n"
        "<testsuites>\n"
        "  <testsuite name=\""
@@ -1041,19 +1040,19 @@
   (def results
     (loop (:for t tests)
           (:let result (run-test t))
-          (:do
-           (match (record-ref result status)
-             (Failed
-              (show
-               [(as-bold (as-red "FAIL"))
-                #" ${(record-ref t name)} (${(shown-file (record-ref t file))}:${(record-ref t line)})\n"])
-              (loop (:for f (record-ref result failures))
-                    (:do (println f))))
-             (Fixed
-              (show
-               [(as-bold (as-yellow "FIXED"))
-                #" ${(record-ref t name)} (${(shown-file (record-ref t file))}:${(record-ref t line)}): it passes, so its #:todo can go\n"]))
-             (_ unit)))
+          (:do (match (record-ref result status)
+                 (Failed
+                  (show [(as-bold (as-red "FAIL"))
+                         #" ${(record-ref t name)} \
+                           (${(shown-file (record-ref t file))}:${(record-ref t line)})\n"])
+                  (loop (:for f (record-ref result failures))
+                        (:do (println f))))
+                 (Fixed
+                  (show [(as-bold (as-yellow "FIXED"))
+                         #" ${(record-ref t name)} \
+                           (${(shown-file (record-ref t file))}:${(record-ref t line)}): it passes, \
+                           so its #:todo can go\n"]))
+                 (_ unit)))
           (:acc out (listing result))))
   (loop (:for h (list-reverse (box-ref run-end-hooks)))
         (:do (match h
