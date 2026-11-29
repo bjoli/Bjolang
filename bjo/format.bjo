@@ -212,9 +212,8 @@
 ;; The tokens of `source`, read as from `file` (see `fold-toks`).
 (: tokenize (-> string string (Result string (List Tok))))
 (defun (tokenize source file)
-  (match (fold-toks source file Cons Nil)
-    ((Err why) (Err why))
-    ((Ok toks) (Ok (list-reverse toks)))))
+  (def (Ok toks) (fold-toks source file Cons Nil) :propagate)
+  (Ok (list-reverse toks)))
 
 ;; Whether the tokens of `source` are `wanted`, as `significant` writes them.
 ;; It compares them as it reads them, and makes no list of them.
@@ -817,15 +816,12 @@
 ;; it, `outer`: the list after the head, or after the name of a named `let`.
 (: binding-list? (-> Frame (Option Frame) bool))
 (defun (binding-list? f outer)
-  (match outer
-    ((Some o)
-     (def head (raw-of (record-ref o first)))
-     (def named? (and (= head "let") (let-name? (raw-of (record-ref o second)))))
-     ;; `f` is open inside `o`, so it is the last of `o`'s forms so far.
-     (and (= (record-ref f bracket) "(")
-          (binding-form? head)
-          (= (record-ref o count) (if named? 3 2))))
-    (None #f)))
+  (def (Some o) outer
+    :leave-with #f)
+  (def head (raw-of (record-ref o first)))
+  (def named? (and (= head "let") (let-name? (raw-of (record-ref o second)))))
+  ;; `f` is open inside `o`, so it is the last of `o`'s forms so far.
+  (and (= (record-ref f bracket) "(") (binding-form? head) (= (record-ref o count) (if named? 3 2))))
 
 ;; Whether `bjo--calculate-indent` stops the column being kept: in a `def`
 ;; clause and in a `loop` or a `seql`, where the next line may indent
@@ -1880,6 +1876,9 @@
 ;;   the last body become `def`s in the `else`.
 ;; - An `if` whose then branch is a `(let () ...)` becomes a `cond`.
 ;; - A `let` that ends a body becomes `def`s.
+;; - An `if` with a branch that is a `let` with a `def` in its body becomes a
+;;   `cond`, and the `let` `def`s.
+;; - A two-arm `match` that ends a body in return position becomes a `def`.
 ;;
 ;; A `let` is kept (see `defs-of`) if it binds a function, or if a `def` might
 ;; not mean the same. Names are not resolved: a name is taken to be used
@@ -1888,13 +1887,14 @@
 ;; have no place.
 ;;
 ;; Every rewrite keeps the order of what is written, which `kept-by-rewrite`
-;; checks.
+;; checks, but a match as a `def` (see "A match in return position"), which
+;; `rewrite-kept?` checks.
 
 ;; What the rewrites may add or remove, besides brackets.
 (: rewritable? (-> string bool))
 (defun (rewritable? s)
   (match s
-    ((or "if" "cond" "else" "let" "let*" "def" ":def" "begin") #t)
+    ((or "if" "cond" "else" "let" "let*" "def" ":def" "begin" ":propagate" ":leave-with" ":leave") #t)
     (_ #f)))
 
 ;; The tokens a rewrite keeps, in order.
@@ -1907,6 +1907,31 @@
                                 ((TAtom s) (not (rewritable? s)))
                                 (_ #t)))
                             toks)))
+
+;; Whether `--rewrite` may rewrite the tokens: they have `(std prelude)` in
+;; code, or no `import` or `export` at all, as a snippet has. A module under
+;; the prelude may have no `cond`, or one whose clauses are not bodies, so it
+;; is left as it is.
+(: rewritable-module? (-> (List Tok) bool))
+(defun (rewritable-module? toks)
+  (let go ((ts (list-filter meaningful? toks))
+           (module? #f))
+    (match ts
+      ((Cons (TOpen "(") (Cons (TAtom "std") (Cons (TAtom "prelude") (Cons (TClose _) _)))) #t)
+      ((Cons (TOpen "(") (Cons (TAtom (or "import" "export")) rest)) (go rest #t))
+      ((Cons _ rest) (go rest module?))
+      (Nil (not module?)))))
+
+;; Whether the tokens `wanted` keep those of `toks` that a rewrite must keep,
+;; with `dropped` the ones it dropped. With none dropped the order is kept too.
+;; A match that is a `def` drops its `match` and moves its failure arm ahead of
+;; the body it keeps, so then the tokens are compared as a multiset.
+(: rewrite-kept? (-> (List Tok) (List string) (List Tok) bool))
+(defun (rewrite-kept? wanted dropped toks)
+  (if (empty? dropped)
+      (= (kept-by-rewrite wanted) (kept-by-rewrite toks))
+      (= (list-sort (list-append dropped (kept-by-rewrite wanted)))
+         (list-sort (kept-by-rewrite toks)))))
 
 ;; The comment of the note `n`.
 (: note-comment (-> Note Tok))
@@ -2209,7 +2234,23 @@
            (def unled (record-set it (lead Nil) (blank #f)))
            (led-by it (list (clause-of next-id #t (new-atom "else") unled))))))))))
 
-;; `g` as a `cond`, if it is an `if` that is to be one.
+;; Whether `it` is a `let` with bindings and a `def` in its body, which mixes
+;; the two ways of binding. A `def` of a name the `let` binds keeps it a `let`.
+(: mixed-let? (-> Item bool))
+(defun (mixed-let? it)
+  (def (Some ds) (defs-of it)
+    :leave-with #f)
+  (def defs (list-filter #(= (head-atom (record-ref & node)) "def") (record-ref ds body)))
+  (and (not (empty? (record-ref ds bindings)))
+       (not (empty? defs))
+       (not (any? (fun (d)
+                    (match (record-ref d node)
+                      ((Branch dg) (any? #(mentions? (item-at dg 1) &) (record-ref ds names)))
+                      (_ #t)))
+                  defs))))
+
+;; `g` as a `cond`, if it is an `if` that is to be one: its else branch leads
+;; to another test, or a branch is a `(let () ...)` or a `mixed-let?`.
 (: if->cond (-> (-> int) Group (Option Node)))
 (defun (if->cond next-id g)
   (def (Some (Tuple test a b)) (if-parts g)
@@ -2218,10 +2259,11 @@
     (match (defs-of a)
       ((Some ds) (empty? (record-ref ds bindings)))
       (None #f)))
-  (if (or block? (leads-to-test? b))
+  (def mixed? (mixed-let? a))
+  (if (or block? mixed? (mixed-let? b) (leads-to-test? b))
       (Some (new-list next-id
                       (Cons (new-atom "cond")
-                            (Cons (clause-of next-id #f test a) (else-clauses next-id b)))
+                            (Cons (clause-of next-id mixed? test a) (else-clauses next-id b)))
                       Nil))
       None))
 
@@ -2255,24 +2297,273 @@
   (def (Some start) (body-start g place kind)
     :leave-with None)
   (def last (- (vec-length (record-ref g items)) 1))
-  (if (< last start)
-      None
-      (let ((it (vec-ref (record-ref g items) last)))
-        (def (Some ds) (defs-of it)
-          :leave-with None)
-        (def before (items-between g start last))
-        (def clash?
-          (any? (fun (name) (any? #(mentions? (record-ref & node) name) before))
-                (record-ref ds names)))
-        (if (or clash? (and (not (empty? before)) (empty? (record-ref ds bindings))))
-            None
-            (let ((forms (led-by it
-                                 (list-append (written-defs next-id "def" ds) (record-ref ds body)))))
-              (Some (make-group (next-id)
-                                (record-ref g prefix)
-                                (record-ref g open)
-                                (list->vec (list-append (items-between g 0 last) forms))
-                                (list-append (record-ref ds tail) (record-ref g tail)))))))))
+  (cond
+    ((< last start) None)
+    (else
+     (def it (vec-ref (record-ref g items) last))
+     (def (Some ds) (defs-of it)
+       :leave-with None)
+     (def before (items-between g start last))
+     (def clash?
+       (any? (fun (name) (any? #(mentions? (record-ref & node) name) before)) (record-ref ds names)))
+     (if (or clash? (and (not (empty? before)) (empty? (record-ref ds bindings))))
+         None
+         (let ((forms (led-by it (list-append (written-defs next-id "def" ds) (record-ref ds body)))))
+           (Some (make-group (next-id)
+                             (record-ref g prefix)
+                             (record-ref g open)
+                             (list->vec (list-append (items-between g 0 last) forms))
+                             (list-append (record-ref ds tail) (record-ref g tail)))))))))
+
+;; ---------------------------------------------------------------------------
+;; A match in return position as a `def`
+;;
+;; A `match` of two arms that ends a body in the function's return position
+;; becomes a `def` of the one arm's pattern, and that arm's body after it. That
+;; arm unwraps a success, `(Ok ...)` or `(Some ...)`. The other arm is the
+;; failure part:
+;; - an arm that rebuilds its own case, `((Err e) (Err e))`: `:propagate`;
+;; - a single short form that uses none of its arm's names: `:leave-with`;
+;; - any other: `:leave` and the arm.
+;;
+;; The return position is the body of a `defun`, and from there the last form
+;; of an arm of a `match` or a clause of a `cond`. A lambda's body and a loop's
+;; are not: a match reads better there. A `def`'s failure part gives the
+;; innermost body its value, so the rewrite means the same wherever a match
+;; ends a body.
+
+;; Whether `s` is a constructor: it starts with a capital.
+(: constructor? (-> string bool))
+(defun (constructor? s)
+  (match (string->list s)
+    ((Cons c _) (char-upper-case? c))
+    (Nil #f)))
+
+;; Whether `s` is a name a pattern binds.
+(: pattern-name? (-> string bool))
+(defun (pattern-name? s)
+  (match (string->list s)
+    ((Cons c _) (and (char-alphabetic? c) (not (char-upper-case? c))))
+    (Nil #f)))
+
+;; The names a pattern binds, as they are written.
+(: pattern-names (-> Node (List string)))
+(defun (pattern-names n)
+  (match n
+    ((Leaf _)
+     (def s (node-atom n))
+     (if (pattern-name? s)
+         (list s)
+         Nil))
+    ((Branch g)
+     (list-foldl (fun (it out) (list-append (pattern-names (record-ref it node)) out))
+                 Nil
+                 (items-from g 1)))))
+
+;; Whether a pattern is a constructor and fields that are names or `_`: a whole
+;; case, which `:propagate` can rebuild.
+(: whole-case? (-> Node bool))
+(defun (whole-case? n)
+  (match n
+    ((Leaf _) (constructor? (node-atom n)))
+    ((Branch g)
+     (and (bare-group? g)
+          (empty? (record-ref g tail))
+          (constructor? (head-of g))
+          (all? (fun (it)
+                  (def s (node-atom (record-ref it node)))
+                  (and (uncommented? it) (or (= s "_") (pattern-name? s))))
+                (items-from g 1))))))
+
+;; Whether a pattern unwraps a success, `(Ok ...)` or `(Some ...)`: the only
+;; ones a `def` keeps. Another union's cases, such as `Cons` and `Nil`, are a
+;; case analysis, which reads better as a match.
+(: success-pattern? (-> Node bool))
+(defun (success-pattern? n)
+  (match n
+    ((Branch g) (and (bare-group? g) (any? #(= & (head-of g)) (list "Ok" "Some"))))
+    (_ #f)))
+
+;; The tokens of `it` as `kept-by-rewrite` counts them. None if a comment is in
+;; it, which a rewrite that drops it would lose.
+(: dropped-toks (-> Item (Option (List string))))
+(defun (dropped-toks it)
+  (def toks (all-toks (list->vec (list it)) Nil Nil))
+  (if (and (uncommented? it)
+           (not (any? (fun (t)
+                        (match t
+                          ((TComment _) #t)
+                          (_ #f)))
+                      toks)))
+      (Some (kept-by-rewrite toks))
+      None))
+
+;; The text of a node, without the spacing.
+(: node-text (-> Item (List string)))
+(defun (node-text it)
+  (significant (all-toks (list->vec (list (record-set it (lead Nil) (trail None)))) Nil Nil)))
+
+;; A two-arm match's arm: its pattern and its body.
+(type (: MatchArm (Record (: whole Item)
+                          (: pattern Item)
+                          (: body (List Item)))))
+
+(: arm-of (-> Item (Option MatchArm)))
+(defun (arm-of it)
+  (def (Some g) (bare-list it)
+    :leave-with None)
+  (match (items-from g 0)
+    ((Cons pat (Cons first rest)) #:when (and (uncommented? it)
+                                              (empty? (record-ref g tail))
+                                              (uncommented? pat)
+                                              (not (= (node-atom (record-ref first node)) "#:when")))
+     (Some (MatchArm (whole it) (pattern pat) (body (Cons first rest)))))
+    (_ None)))
+
+;; Whether the arm rebuilds its own case: `((Err e) (Err e))`, `(None None)`.
+(: passes-through? (-> MatchArm bool))
+(defun (passes-through? a)
+  (def pat (record-ref a pattern))
+  (match (record-ref a body)
+    ((Cons only Nil)
+     (and (whole-case? (record-ref pat node))
+          (not (any? #(= & "_") (node-text pat)))
+          (= (node-text pat) (node-text only))))
+    (_ #f)))
+
+;; Whether the arm is a single short form: an atom, or a list that is not a
+;; form of its own body or branches.
+(: short-arm? (-> MatchArm bool))
+(defun (short-arm? a)
+  (match (record-ref a body)
+    ((Cons only Nil)
+     (match (head-atom (record-ref only node))
+       ((or "match" "case" "cond" "if" "let" "let*" "when" "unless" "begin" "def" "def*" "loop") #f)
+       (_ #t)))
+    (_ #f)))
+
+;; The `def` that a match becomes: the arm it keeps, and the failure part.
+(type (: Kept (Record (: arm MatchArm)
+                      (: failure (List Item))
+                      (: dropped (List string)))))
+
+;; The arm of the two that the `def` keeps, and its failure part.
+(: kept-arm (-> MatchArm MatchArm (Option Kept)))
+(defun (kept-arm a b)
+  (defun (leaving (: keep MatchArm) (: other MatchArm))
+    (cond
+      ((not (success-pattern? (record-ref (record-ref keep pattern) node))) None)
+      ((passes-through? other)
+       (def (Some gone) (dropped-toks (record-ref other whole))
+         :leave-with None)
+       (if (whole-case? (record-ref (record-ref keep pattern) node))
+           (Some (Kept (arm keep) (failure (list (new-atom ":propagate"))) (dropped gone)))
+           None))
+      (else
+       (def names (pattern-names (record-ref (record-ref other pattern) node)))
+       (def (Cons value Nil) (record-ref other body)
+         :leave-with None)
+       (if (any? #(mentions? (record-ref value node) &) names)
+           (Some (Kept (arm keep)
+                       (failure (list (new-atom ":leave") (record-ref other whole)))
+                       (dropped Nil)))
+           (match (dropped-toks (record-ref other pattern))
+             ((Some gone)
+              (Some (Kept (arm keep) (failure (list (new-atom ":leave-with") value)) (dropped gone))))
+             (None None))))))
+  (def a-through? (passes-through? a))
+  (def b-through? (passes-through? b))
+  (cond
+    ((and a-through? b-through?) None)
+    (b-through? (leaving a b))
+    (a-through? (leaving b a))
+    ((and (short-arm? b) (not (short-arm? a))) (leaving a b))
+    ((and (short-arm? a) (not (short-arm? b))) (leaving b a))
+    (else None)))
+
+;; Whether `g` is a body in the function's return position: a `defun`'s, or
+;; with `tail?` an arm's or a clause's.
+(: return-body? (-> Group Place Kind bool bool))
+(defun (return-body? g place kind tail?)
+  (match kind
+    ((KBody _) (and (= place Code) (any? #(= & (head-of g)) (list "defun" "defbjo" "defbjouble"))))
+    (KArm tail?)
+    (_ #f)))
+
+;; Whether item `k` of `g`, which is `kind` and in return position with
+;; `tail?`, is in return position too.
+(: tail-at? (-> Group Place Kind bool int bool))
+(defun (tail-at? g place kind tail? k)
+  (def last? (= k (- (vec-length (record-ref g items)) 1)))
+  (cond
+    ((return-body? g place kind tail?)
+     (match (body-start g place kind)
+       ((Some start) (and last? (>= k start)))
+       (None #f)))
+    ((not tail?) #f)
+    (else
+     (match kind
+       (KMatch (and (> k 1) (any? #(= & (head-of g)) (list "match" "case"))))
+       (KCond (> k 0))
+       (_ #f)))))
+
+;; `g` with the two-arm `match` that ends its body as a `def`, if it is a body
+;; in return position (see `return-body?`). What the rewrite drops is given to
+;; `drop!`.
+(: with-tail-match (-> (-> int) (-> (List string) Unit) Group Place Kind bool (Option Group)))
+(defun (with-tail-match next-id drop! g place kind tail?)
+  (def (Some start) (if (return-body? g place kind tail?)
+                        (body-start g place kind)
+                        None)
+    :leave-with None)
+  (def last (- (vec-length (record-ref g items)) 1))
+  (def it (vec-ref (record-ref g items) last))
+  (def (Some m) (if (>= last start)
+                    (bare-list it)
+                    None)
+    :leave-with None)
+  (def parts (items-from m 0))
+  (def (Cons _ (Cons scrutinee (Cons first (Cons second Nil)))) parts
+    :leave-with None)
+  (def (Some a) (arm-of first)
+    :leave-with None)
+  (def (Some b) (arm-of second)
+    :leave-with None)
+  (def (Some k) (if (and (= (head-of m) "match") (empty? (record-ref m tail)))
+                    (kept-arm a b)
+                    None)
+    :leave-with None)
+  (def keep (record-ref k arm))
+  (def body (record-ref keep body))
+  (def before (items-between g start last))
+  (def names
+    (list-append (pattern-names (record-ref (record-ref keep pattern) node))
+                 (list-foldl (fun (d out)
+                               (match (record-ref d node)
+                                 ((Branch dg) #:when (= (head-of dg) "def")
+                                  (list-append (pattern-names (item-at dg 1)) out))
+                                 (_ out)))
+                             Nil
+                             body)))
+  (cond
+    ((any? #(= (head-atom (record-ref & node)) "defun") body) None)
+    ((any? (fun (n)
+             (or (mentions? (record-ref scrutinee node) n)
+                 (any? #(mentions? (record-ref & node) n) before)))
+           names)
+     None)
+    (else
+     (drop! (Cons "match" (record-ref k dropped)))
+     (def made
+       (new-item (new-list next-id
+                           (list-append (list (new-atom "def") (record-ref keep pattern) scrutinee)
+                                        (record-ref k failure))
+                           Nil)))
+     (Some (make-group (next-id)
+                       (record-ref g prefix)
+                       (record-ref g open)
+                       (list->vec (list-append (items-between g 0 last) (led-by it (Cons made body))))
+                       (record-ref g tail))))))
 
 ;; Whether `n` is a literal that may be a datum of a `case`.
 (: literal? (-> Node bool))
@@ -2305,9 +2596,10 @@
        (Nil it)))
     (_ it)))
 
-;; `g` with the rewrites of the list itself made, as many as there are.
-(: rewritten-list (-> (-> int) Group Place Group))
-(defun (rewritten-list next-id g place)
+;; `g` with the rewrites of the list itself made, as many as there are. With
+;; `tail?` it is in the function's return position (see `tail-at?`).
+(: rewritten-list (-> (-> int) (-> (List string) Unit) Group Place bool Group))
+(defun (rewritten-list next-id drop! g place tail?)
   (def kind (kind-of g place))
   (match (if (= place Code)
              (if->cond next-id g)
@@ -2315,18 +2607,24 @@
     ((Some (Branch made)) made)
     (_
      (match (with-last-let next-id g place kind)
-       ((Some made) (rewritten-list next-id made place))
+       ((Some made) (rewritten-list next-id drop! made place tail?))
        (None
-        (match kind
-          (KMatch #:when (= (head-of g) "case")
-                  (make-group (next-id)
-                              (record-ref g prefix)
-                              (record-ref g open)
-                              (list->vec (list-append (items-between g 0 2)
-                                                      (list-map #(bare-datum next-id &)
-                                                                (items-from g 2))))
-                              (record-ref g tail)))
-          (_ g)))))))
+        (match (with-tail-match next-id drop! g place kind tail?)
+          ((Some made) (rewritten-list next-id drop! made place tail?))
+          (None (rewritten-case next-id g kind))))))))
+
+;; A `case` with its single data out of their brackets.
+(: rewritten-case (-> (-> int) Group Kind Group))
+(defun (rewritten-case next-id g kind)
+  (match kind
+    (KMatch #:when (= (head-of g) "case")
+            (make-group (next-id)
+                        (record-ref g prefix)
+                        (record-ref g open)
+                        (list->vec (list-append (items-between g 0 2)
+                                                (list-map #(bare-datum next-id &) (items-from g 2))))
+                        (record-ref g tail)))
+    (_ g)))
 
 ;; Whether what is in `g` is code to rewrite.
 (: rewritable-list? (-> Group Place bool))
@@ -2346,21 +2644,26 @@
       (_ #t)))
   (and code? in-code? head?))
 
-(: rewritten (-> (-> int) Node Place Node))
-(defun (rewritten next-id n place)
+;; `n` rewritten. With `tail?` it is in the function's return position, and
+;; what a rewrite drops is given to `drop!`.
+(: rewritten (-> (-> int) (-> (List string) Unit) Node Place bool Node))
+(defun (rewritten next-id drop! n place tail?)
   (match n
     ((Branch g) #:when (rewritable-list? g place)
      (def made
        (if (bare-group? g)
-           (rewritten-list next-id g place)
+           (rewritten-list next-id drop! g place tail?)
            g))
      (def kind (kind-of made place))
      (def items
        (loop (:for k (range 0 (vec-length (record-ref made items))))
              (:acc out (listing (let ((it (vec-ref (record-ref made items) k)))
-                                  (record-set it (node (rewritten next-id
-                                                                  (record-ref it node)
-                                                                  (place-of made place kind k)))))))
+                                  (record-set it (node (rewritten
+                                                        next-id
+                                                        drop!
+                                                        (record-ref it node)
+                                                        (place-of made place kind k)
+                                                        (tail-at? made place kind tail? k)))))))
          => out))
      (Branch (make-group (next-id)
                          (record-ref made prefix)
@@ -3034,9 +3337,14 @@
      (Cons (TClose (partner (record-ref g open))) filled))))
 
 ;; The tokens with their line breaks chosen again, after the tokens the result
-;; must have. These are `toks`, or with `rewrite?` those of the rewritten tree.
-(: rebroken (-> bool (List Tok) (Tuple (List Tok) (List Tok))))
+;; must have, and what the rewrites dropped. The tokens are `toks`, or with
+;; `rewrite?` those of the rewritten tree.
+(: rebroken (-> bool (List Tok) (Tuple (List Tok) (List Tok) (List string))))
 (defun (rebroken rewrite? toks)
+  (def gone (mutablemap))
+  (defun (drop! (: ts (List string)))
+    (mutablemap-set! gone 0 (list-append ts (mutablemap-ref-or gone 0 Nil)))
+    unit)
   (def ids (mutablemap))
   (defun (next-id)
     (def id (+ (mutablemap-ref-or ids 0 0) 1))
@@ -3051,11 +3359,14 @@
   (def p (parse written next-id))
   (def tail (record-ref p tail))
   (if rewrite?
-      (let ((items (vec-map (fun (it)
-                              (record-set it (node (rewritten next-id (record-ref it node) Code))))
-                            (record-ref p items))))
-        (Tuple (list-reverse (all-toks items tail Nil)) (printed items tail)))
-      (Tuple toks (printed (record-ref p items) tail))))
+      (let ((items (vec-map
+                    (fun (it)
+                      (record-set it (node (rewritten next-id drop! (record-ref it node) Code #f))))
+                    (record-ref p items))))
+        (Tuple (list-reverse (all-toks items tail Nil))
+               (printed items tail)
+               (mutablemap-ref-or gone 0 Nil)))
+      (Tuple toks (printed (record-ref p items) tail) Nil)))
 
 ;; ---------------------------------------------------------------------------
 ;; Tables as written
@@ -3142,7 +3453,7 @@
     :leave ((Err why) (Err why)))
   (def (Ok _) (balanced toks)
     :leave ((Err why) (Err why)))
-  (def (Tuple wanted broken) (rebroken rewrite? toks))
+  (def (Tuple wanted broken dropped) (rebroken (and rewrite? (rewritable-module? toks)) toks))
   (def (Tuple laid notes) (layout broken))
   (def result
     (if (string-contains? source "import/extern")
@@ -3151,7 +3462,7 @@
   (def (Ok same?) (tokens-are? result file (significant wanted))
     :leave ((Err why) (Err #"formatting made it unreadable: ${why}")))
   (cond
-    ((not (= (kept-by-rewrite wanted) (kept-by-rewrite toks)))
+    ((not (rewrite-kept? wanted dropped toks))
      (Err "rewriting would change more than it may, which is a bug in bjo fmt"))
     (same? (Ok (Tuple result (list-sort (list-append notes (width-notes source result))))))
     (else (Err "formatting would change its tokens, which is a bug in bjo fmt"))))

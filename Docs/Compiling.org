@@ -289,8 +289,18 @@ bjo [-q] COMMAND [FLAGS...] [FILE] [ARGS...]
 - ~--check~ writes nothing, names each file that is not laid out, and exits
   with 1 if there is one.
 - ~--diff~ writes nothing, and prints the changes as a unified diff.
-- ~--rewrite~ also rewrites ~if~ and ~let~ as ~cond~ and ~def~, and
-  ~(case k ((5) ...))~ as ~(5 ...)~.
+- ~--rewrite~ also rewrites the forms, in a program or in a module that
+  imports ~(std prelude)~:
+  - ~if~ and ~let~ as ~cond~ and ~def~: an ~if~ chain, a branch that is a
+    ~(let () ...)~ or a ~let~ with a ~def~ in its body, and a ~let~ that
+    ends a body.
+  - A two-arm ~match~ that ends a function's body, or an arm or a clause in
+    its return position, as a ~def~ of its ~(Ok ...)~ or ~(Some ...)~ arm.
+    The other arm is ~:propagate~ when it rebuilds its own case, as
+    ~((Err e) (Err e))~ does, ~:leave-with~ when it is one short form that
+    uses none of its names, and ~:leave~ otherwise. A match in a loop or a
+    lambda, with two short arms, a guard or more arms, is kept.
+  - ~(case k ((5) ...))~ as ~(5 ...)~.
 
 *** Flags
 

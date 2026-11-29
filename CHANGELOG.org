@@ -3,6 +3,21 @@
 
 What each change guarantees, and what it leaves open.
 
+* ~bjo fmt --rewrite~ flattens matches in return position
+
+- *A two-arm ~match~ that ends a function's body* is a ~def~ of its
+  ~(Ok ...)~ or ~(Some ...)~ arm, with the other arm as ~:propagate~,
+  ~:leave-with~ or ~:leave~. It is done again down the arms and clauses in
+  return position, so a staircase of matches is a list of ~def~s. A match
+  in a loop or a lambda is kept, as is one with two short arms.
+- *An ~if~ with a branch that mixes ~let~ and ~def~* is a ~cond~, and the
+  ~let~ is ~def~s.
+- *A module under the prelude* is not rewritten: it may have no ~cond~, or
+  one whose clauses are not bodies. ~(let () ...)~ as ~cond~ broke
+  ~(std eq)~ and ~(std syntax-match)~.
+- *The library and ~bjo~* are rewritten so, and a ~find~ the rewrite showed
+  is a ~{finding ...}~.
+
 * A function returns its failures or raises them, not both
 
 - *A mixed function warns:* one that returns a failure in the ~Err~ of a
