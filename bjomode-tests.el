@@ -423,6 +423,18 @@
   (should (eq (bjo-tests--face-of "(: int)\n(def seven 7)" ":") 'font-lock-keyword-face))
   (should-not (eq (bjo-tests--face-of "(: int)\n(def seven 7)" "int") 'font-lock-function-name-face)))
 
+(ert-deftest bjo-accessor-faces ()
+  "Path and mutation forms highlight as keywords, without matching longer names."
+  (should (eq (bjo-tests--face-of "(get team .players 0)" "get") 'font-lock-keyword-face))
+  (should (eq (bjo-tests--face-of "(try-get team .tags \"a\")" "try-get") 'font-lock-keyword-face))
+  (should (eq (bjo-tests--face-of "(set team .name \"Bea\")" "set") 'font-lock-keyword-face))
+  (should (eq (bjo-tests--face-of "(set! team .score 10)" "set!") 'font-lock-keyword-face))
+  (should (eq (bjo-tests--face-of "(update team .score f)" "update") 'font-lock-keyword-face))
+  (should-not (eq (bjo-tests--face-of "(get-environment-variable \"PATH\")" "get")
+                  'font-lock-keyword-face))
+  (should-not (eq (bjo-tests--face-of "(set-current-directory! \"/tmp\")" "set")
+                  'font-lock-keyword-face)))
+
 (ert-deftest bjo-failure/def ()
   "A `def''s failure part has the face, and the binding has not."
   (should (equal (bjo-tests--failure-text

@@ -544,6 +544,7 @@ is not decided here; see `bjo--calculate-indent'."
     ;; Makron biblioteket skriver. En som skriver bjolang ser ingen skillnad
     ;; mot det parsern kan, så de står här.
     "cond" "when-let" "if-let" "some->" "time-it" "syntax-match"
+    "get" "try-get" "set" "update"
     "with-cancel" "with-deadline" "with-shield" "with-response" "with-run"
     "def/json-type"
     ;; `record' och `struct' står inte här: konstruktion namnger sin typ, så
