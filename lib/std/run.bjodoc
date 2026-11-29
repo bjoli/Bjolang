@@ -105,6 +105,7 @@
   (case CannotStart "The program is there, and the OS did not start it: the name and the exception.")
   (case Redirect "The file of a redirection could not be opened: the path and the @code{FsError}.")
   (case FilterFailed "A filter, or a copy between stages, raised: the exception.")
+  (case PortFailed "Reading the form's output raised: the exception.")
   (case Exited "A command exited with a code other than 0: the @code{Stage}, the code, and the end of its standard error.")
   (see run-error-message Stage run/string)
   (example """

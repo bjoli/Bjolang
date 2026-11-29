@@ -237,7 +237,11 @@ type private Context =
       Rethrows: Map<string, string list * TypedExpr>
       Record: bool }
 
-let private scanBody (registry: TraitRegistry) (body: TypedExpr) : Scan =
+/// - `tasks`: whether a `(bjo ...)` body counts toward the definition it is
+///   written in. Its failure is on its promise, and `promise-join` returns
+///   it as a value; a scope does not raise it. It is counted for the sets so
+///   that raising the joined `Exception` again stays counted.
+let private scanBody (registry: TraitRegistry) (tasks: bool) (body: TypedExpr) : Scan =
     let sources = ResizeArray<Source>()
     let calls = ResizeArray<Call>()
     let undeclared = ResizeArray<string * Range>()
@@ -423,6 +427,8 @@ let private scanBody (registry: TraitRegistry) (body: TypedExpr) : Scan =
             walk' receiver
             walk' value
 
+        | TBjo(_, Ast.SpawnScoped) when not tasks -> ()
+
         | _ -> TypeVisitor.children expr |> List.iter walk'
 
     walk
@@ -436,16 +442,18 @@ let private scanBody (registry: TraitRegistry) (body: TypedExpr) : Scan =
       Calls = List.ofSeq calls
       Undeclared = List.ofSeq undeclared }
 
-let rec private collectNodes (registry: TraitRegistry) (decl: TDecl) : (string * Scan) list =
+let rec private collectNodes (registry: TraitRegistry) (tasks: bool) (decl: TDecl) : (string * Scan) list =
     match decl with
     | TDefun(name, _, _, kwDefaults, _, _, _, body, _) ->
-        let scans = scanBody registry body :: (kwDefaults |> List.map (fun (_, _, e) -> scanBody registry e))
+        let scans =
+            scanBody registry tasks body
+            :: (kwDefaults |> List.map (fun (_, _, e) -> scanBody registry tasks e))
 
         [ name,
           { Sources = scans |> List.collect (fun s -> s.Sources)
             Calls = scans |> List.collect (fun s -> s.Calls)
             Undeclared = scans |> List.collect (fun s -> s.Undeclared) } ]
-    | TModule(_, decls, _) -> decls |> List.collect (collectNodes registry)
+    | TModule(_, decls, _) -> decls |> List.collect (collectNodes registry tasks)
     | _ -> []
 
 /// The module's declarations as the type checker left them, before
@@ -454,10 +462,9 @@ let rec private collectNodes (registry: TraitRegistry) (decl: TDecl) : (string *
 /// `as-exception` spliced in, no longer says which `Err` type it raises.
 let checkedDecls: TDecl list ref = ref []
 
-/// For each definition of the module, each condition that can leave it, with
-/// a witness. A definition that raises none is not in the map.
-let raisingDefinitions (registry: TraitRegistry) (decls: TDecl list) : Map<string, Map<string, Witness>> =
-    let nodes = decls |> List.collect (collectNodes registry)
+/// `raisingDefinitions`, with `tasks` as `scanBody` takes it.
+let private definitionSets (registry: TraitRegistry) (tasks: bool) (decls: TDecl list) : Map<string, Map<string, Witness>> =
+    let nodes = decls |> List.collect (collectNodes registry tasks)
     let own = nodes |> List.map fst |> Set.ofList
     let marked = markedDefects registry
 
@@ -511,6 +518,11 @@ let raisingDefinitions (registry: TraitRegistry) (decls: TDecl list) : Map<strin
 
     sets |> Map.filter (fun _ s -> not s.IsEmpty)
 
+/// For each definition of the module, each condition that can leave it, with
+/// a witness. A definition that raises none is not in the map.
+let raisingDefinitions (registry: TraitRegistry) (decls: TDecl list) : Map<string, Map<string, Witness>> =
+    definitionSets registry true decls
+
 /// What the module publishes in `RaisingDefs`: for each of `exported` that
 /// can raise a condition, the types. A name the module re-exports is
 /// published with the set its own module published, since an importer reads
@@ -529,7 +541,7 @@ let publishedSets (registry: TraitRegistry) (decls: TDecl list) (exported: Set<s
 /// no declaration of what they raise, and where.
 let undeclaredCalls (registry: TraitRegistry) (decls: TDecl list) : Map<string, (string * Range) list> =
     decls
-    |> List.collect (collectNodes registry)
+    |> List.collect (collectNodes registry true)
     |> List.choose (fun (name, scan) -> if scan.Undeclared.IsEmpty then None else Some(name, scan.Undeclared))
     |> Map.ofList
 
@@ -618,10 +630,10 @@ let isUnderType (t: string) (catcher: string) = isUnder t catcher
 let isUncounted (registry: TraitRegistry) (t: string) =
     isCancellation t || not (isCondition (markedDefects registry) t)
 
-/// `raisingDefinitions`, under the names the source writes: a definition and
-/// its copies are one, with the first witness of each type.
-let bySourceName (registry: TraitRegistry) (decls: TDecl list) : Map<string, Map<string, Witness>> =
-    raisingDefinitions registry decls
+/// Sets under the names the source writes: a definition and its copies are
+/// one, with the first witness of each type.
+let private mergedBySource (sets: Map<string, Map<string, Witness>>) : Map<string, Map<string, Witness>> =
+    sets
     |> Map.toList
     |> List.fold
         (fun acc (name, set) ->
@@ -634,6 +646,57 @@ let bySourceName (registry: TraitRegistry) (decls: TDecl list) : Map<string, Map
 
             Map.add key merged acc)
         Map.empty
+
+/// `raisingDefinitions`, under the names the source writes: a definition and
+/// its copies are one, with the first witness of each type.
+let bySourceName (registry: TraitRegistry) (decls: TDecl list) : Map<string, Map<string, Witness>> =
+    mergedBySource (raisingDefinitions registry decls)
+
+/// The module's mixed functions: each definition that returns a failure as
+/// the `Err` of a `Result` and raises a failure of the same kind as well.
+///
+/// - The same kind is a condition under one that the `Err` type carries
+///   (`carriedBy`): `IOException` for an `FsError`. An `Err` of
+///   `System.Exception` carries any.
+/// - An `Option`, and an `Err` of another kind than what is raised, are not
+///   mixed: `None` is often the end of a stream, and a parser over a port
+///   returns what it cannot parse and lets the port's failure through.
+/// - Returns each once, under the name the source writes: the name, the
+///   types it raises that its `Err` could hold, and where it is defined. A
+///   suspending copy or a copy for one instantiation is its source's
+///   definition, as in `bySourceName`.
+/// - A `(bjo ...)` body is not counted: its failure is a value, the `Err` of
+///   `promise-join`.
+let mixedFunctions
+    (registry: TraitRegistry)
+    (decls: TDecl list)
+    : (string * HMType * Map<string, Witness> * Range) list =
+    let sets = mergedBySource (definitionSets registry false decls)
+
+    let rec defuns (d: TDecl) =
+        match d with
+        | TDefun(name, _, _, _, _, ret, _, _, r) -> [ name, ret, r ]
+        | TModule(_, ds, _) -> List.collect defuns ds
+        | _ -> []
+
+    decls
+    |> List.collect defuns
+    |> List.choose (fun (name, ret, r) ->
+        let key = sourceName name
+
+        match Unification.prune registry ret, Map.tryFind key sets with
+        | TCon("Result", [ err; _ ]), Some set ->
+            let holds =
+                match Unification.prune registry err with
+                | TCon("System.Exception", []) -> fun (_: string) -> true
+                | _ ->
+                    let carried = carriedBy registry err
+                    fun t -> carried |> List.exists (isUnder t)
+
+            let same = set |> Map.filter (fun t _ -> holds t)
+            if same.IsEmpty then None else Some(key, Unification.prune registry err, same, r)
+        | _ -> None)
+    |> List.distinctBy (fun (key, _, _, _) -> key)
 
 /// A witness as the report writes it: `f -> g -> raise (file.bjo:3:5)`.
 let pathText (w: Witness) =

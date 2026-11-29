@@ -1046,17 +1046,10 @@
 ;;     (replacing any symlink rather than writing through it).
 ;;   * `Append` copies only the source's initial byte length, preventing an
 ;;     infinite loop when appending a file to itself.
-;; - What `copy-file` does not return as an `Err` itself, such as a failure to
-;;   read the current directory or the length of `from`, is an `Err` for
-;;   `from`: this raises no I/O failure.
+;; - Returns every I/O failure as an `Err`, and raises none.
 (: (-> %p %q (#:mode WriteMode) (Result FsError Unit)) (where (AsPath %p) (AsPath %q)))
 (defun (file-copy from to #:mode CreateNew)
-  (match (fs-result (as-path from)
-                    (try
-                      (copy-file (as-path from) (as-path to) mode)
-                      #:catch (System.IO.IOException System.UnauthorizedAccessException)))
-    ((Ok r) r)
-    ((Err e) (Err e))))
+  (copy-file (as-path from) (as-path to) mode))
 
 ;; `p` from the root, without `.` and `..`, as `Path.GetFullPath` gives it.
 (: (-> Path Path))
@@ -1074,7 +1067,14 @@
 
 (: (-> Path Path WriteMode (Result FsError Unit)))
 (defun (copy-file from to mode)
-  (if (= (full-path from) (full-path to))
+  ;; Reading the current directory and the length of `from` can fail too: an
+  ;; `Err` for `from`.
+  (def (Ok same) (fs-result from
+                            (try
+                              (= (full-path from) (full-path to))
+                              #:catch (System.IO.IOException System.UnauthorizedAccessException)))
+    :propagate)
+  (if same
       (Err (Io from
                (cast Exception
                      (IOException. (string-append "cannot copy a file onto itself: "
@@ -1083,7 +1083,12 @@
         ((Err e) (Err e))
         ((Ok opened)
          (with-open ((in opened))
-           (def count (clr-stream-length in))
+           (def (Ok count)
+             (fs-result from
+                        (try
+                          (clr-stream-length in)
+                          #:catch (System.IO.IOException System.UnauthorizedAccessException)))
+             :propagate)
            (match mode
              (Truncate
               (def fresh

@@ -27,6 +27,7 @@
     ((Err (Redirect path (NotFound _ _))) "redirect not found")
     ((Err (Redirect path _)) "redirect")
     ((Err (FilterFailed _)) "filter failed")
+    ((Err (PortFailed _)) "port failed")
     ((Err (Exited stage code tail))
      (str "exited " (int->string (record-ref stage stage-index))
           " " (string-join (record-ref stage stage-argv) " ")

@@ -53,7 +53,7 @@
 
     @strong{Draining and streaming.} @code{port->list}, @code{port->vec},
     and @code{port->lines} eagerly consume a port until EOF. @code{port->seq}
-    and @code{file->seq} provide lazy evaluation sequences.
+    and @code{file-read/seq} provide lazy evaluation sequences.
     @code{port->stream} is the lazy one for a bjoroutine: a loop over it
     suspends at each read.
 
@@ -125,7 +125,7 @@
   (arg p "The input port.")
   (returns "A lazy sequence that reads from the port as elements are evaluated.")
   (raises System.IO.IOException "When reading the port fails.")
-  (see port->vec port->stream file->seq)
+  (see port->vec port->stream file-read/seq)
   (reference """
     Items are read on demand during sequence iteration, not at sequence
     creation time. The port is not closed upon completion. Reading mutates
@@ -137,7 +137,7 @@
     """))
 
 (:doc file->seq
-  (summary "Returns a lazy sequence of items read from a file path.")
+  (summary "Deprecated: use @code{file-read/seq}. Returns a lazy sequence of items read from a file path.")
   (arg reader "Reader function invoked on the file's input port.")
   (arg path "Path to the target file.")
   (returns "@code{(Ok seq)} on success, or @code{(Err e)} if the file cannot be opened.")
@@ -149,6 +149,10 @@
     The file is initially opened to verify accessibility and immediately
     closed. Each sequence iteration opens the file anew, reads from the
     beginning, and closes it upon reaching EOF.
+
+    Deprecated because the @code{Err} covers only the probe: a traversal
+    that cannot open or read the file raises, so a caller handles both.
+    @code{file-read/seq} raises on the first pull and returns no @code{Result}.
     """))
 
 ;; ---------------------------------------------------------------------------

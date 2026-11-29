@@ -1,0 +1,64 @@
+;; A function that returns a kind of failure in its Err, and raises the same
+;; kind as well, warns: the kind is what the Err type carries. A failure of
+;; another kind, an Option, and a failure that is caught are not mixed.
+
+;; EXPECT-WARNING: read-size at mixed_function.bjo:
+;; EXPECT-WARNING: returns a failure as an Err of prelude/FsError, and raises System.IO.IOException, which that Err holds, as well: by read-size -> Length
+;; EXPECT-WARNING: any-failure at mixed_function.bjo:
+;; EXPECT-NO-WARNING: parse-then-read at
+;; EXPECT-NO-WARNING: first-line at
+;; EXPECT-NO-WARNING: caught-size at
+;; EXPECT-NO-WARNING: joined-size at
+
+(import (std prelude))
+
+(export read-size any-failure parse-then-read first-line caught-size joined-size)
+
+(import/class
+  (FileInfo (: System.IO.FileInfo (-> string FileInfo) #:no-raise))
+  (FileNotFound (: System.IO.FileNotFoundException (-> string FileNotFound) #:no-raise)))
+
+(import/extern
+  (clr-length (: System.IO.FileInfo.Length (-> FileInfo long) #:get #:raises (System.IO.IOException))))
+
+;; Mixed: an FsError carries IOException, and this raises one.
+(: (-> string (Result FsError long)))
+(defun (read-size path)
+  (if (string-empty? path)
+      (Err (NotFound (as-path path) (cast Exception (FileNotFound. "no path"))))
+      (Ok (clr-length (FileInfo. path)))))
+
+;; Mixed: an Err of Exception holds anything.
+(: (-> string (Result Exception long)))
+(defun (any-failure path)
+  (Ok (clr-length (FileInfo. path))))
+
+;; Not mixed: the Err is a parse failure, and the IOException another kind.
+(: (-> string (Result string long)))
+(defun (parse-then-read path)
+  (match (string->int path)
+    (None (Err "not a number"))
+    ((Some _) (Ok (clr-length (FileInfo. path))))))
+
+;; Not mixed: an Option is not a failure that carries an exception.
+(: (-> string (Option long)))
+(defun (first-line path)
+  (if (string-empty? path)
+      None
+      (Some (clr-length (FileInfo. path)))))
+
+;; Not mixed: the failure is caught and returned.
+(: (-> string (Result FsError long)))
+(defun (caught-size path)
+  (match (try
+           (clr-length (FileInfo. path))
+           #:catch (System.IO.IOException System.UnauthorizedAccessException))
+    ((Ok n) (Ok n))
+    ((Err e) (Err (Io (as-path path) e)))))
+;; Not mixed: a `bjo` task's failure is on its promise, and the join returns
+;; it as a value.
+(: (-> string (Result Exception long)))
+(defbjo (joined-size path)
+  (sync (promise-join (bjo (clr-length (FileInfo. path))))))
+
+(defun (main) 0)

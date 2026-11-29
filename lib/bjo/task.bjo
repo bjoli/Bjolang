@@ -69,13 +69,14 @@
 ;;   order.
 ;; - `#:directory` is the working directory of the program. The default is
 ;;   the working directory of this process.
-;; - Returns the exit code, or `Err` when the program cannot be started.
-;;   Panics on an empty `argv`.
+;; - Returns the exit code, or `Err` when the program cannot be started or
+;;   what this program printed cannot be flushed. Panics on an empty `argv`.
 (: (-> (Vec string) (#:directory (Option string)) (Result Exception int)))
 (defun (task-run argv #:directory None)
   (when (vec-empty? argv)
     (panic! "task-run: the command is empty"))
-  (flush-port (parameter-ref current-output-port))
+  (def (Ok _) (try (flush-port (parameter-ref current-output-port)) #:catch (System.IO.IOException))
+    :propagate)
   (def info (ProcessStartInfo.))
   (info-program! info (vec-ref argv 0))
   (info-use-shell! info #f)

@@ -3891,6 +3891,19 @@ let runFrontend (codegen: bool) (mainFilePath: string) =
             Docs.published.Value <- Docs.publish mainDecls docEntries raised
         | _ -> Docs.published.Value <- ""
 
+        // A function that returns a kind of failure in its `Err` and raises the
+        // same kind as well: the rule is that a failure a caller can rescue is
+        // a value. A deprecated function is skipped: its deprecation names
+        // what to use instead.
+        for name, err, set, r in RaiseGraph.mixedFunctions env.Registry typedAst do
+            if not (Map.containsKey name env.DeprecatedNames) then
+                let types = set |> Map.toList |> List.map fst |> String.concat ", "
+                let first = set |> Map.toList |> List.head |> snd
+                let errName = DotNetInterop.showType err
+
+                Diagnostics.warn
+                    $"%s{name} at %s{Lexer.formatPos r} returns a failure as an Err of %s{errName}, and raises %s{types}, which that Err holds, as well: by %s{RaiseGraph.pathText first}. Return it in the Err, or rescue it in %s{name}."
+
         // The type-check gate. Everything from here down rewrites the checked
         // tree, and a declaration that failed to check contributed none of it:
         // `Monomorphise` reads bodies it would not find, and the placeholder

@@ -114,7 +114,8 @@
                                   System.NotSupportedException
                                   System.ComponentModel.Win32Exception) #:no-raise))
 
-  (make-pipe    (: BjoPipe.Create (-> BjoPipe) #:raises (System.IO.IOException)))
+  ;; In memory: no I/O.
+  (make-pipe    (: BjoPipe.Create (-> BjoPipe) #:no-raise))
   (pipe-input   (: BjoPipe.Reader (-> BjoPipe InputPort) #:get #:no-raise))
   (pipe-output  (: BjoPipe.Writer (-> BjoPipe OutputPort) #:get #:no-raise))
 
@@ -155,6 +156,7 @@
 ;; - `CannotStart`: the program is there, and the OS did not start it.
 ;; - `Redirect`: the file of a redirection could not be opened.
 ;; - `FilterFailed`: a filter, or a copy between stages, raised.
+;; - `PortFailed`: reading the form's output raised.
 ;; - `Exited`: a command exited with a code other than 0. Only the runners
 ;;   that return output make this error. The `string` is the end of the
 ;;   command's standard error, when this module copied it to a file.
@@ -164,7 +166,8 @@
 ;; `#:carries`: what `as-exception` makes of each case, raised. `NotFound` is
 ;; a `FileNotFoundException`, `CannotStart` the `Win32Exception` of
 ;; `Process.Start`, `Redirect` what an `FsError` carries, and `Exited` a
-;; `CommandFailed`. A `FilterFailed` is raised again as it was.
+;; `CommandFailed`. A `FilterFailed` or a `PortFailed` is raised again as it
+;; was.
 (type (: RunError
          #:carries
          (System.IO.FileNotFoundException System.ComponentModel.Win32Exception
@@ -177,6 +180,7 @@
                 (: CannotStart string Exception)
                 (: Redirect string FsError)
                 (: FilterFailed Exception)
+                (: PortFailed Exception)
                 (: Exited Stage int (Option string)))))
 
 (: (-> string RunError))
@@ -191,6 +195,7 @@
     ((CannotStart program x) #"${program} could not be started: ${(.-Message x)}")
     ((Redirect path x) #"the file ${path} could not be opened: ${(fs-error-message x)}")
     ((FilterFailed x) #"a filter of the form failed: ${(.-Message x)}")
+    ((PortFailed x) #"the output of the form could not be read: ${(.-Message x)}")
     ((Exited stage code tail)
      (let ((head #"${(string-join (record-ref stage stage-argv) " ")} exited with code ${code}"))
        (match tail
@@ -208,6 +213,7 @@
       ((CannotStart _ x) x)
       ((Redirect _ x) (fs-error-exception x))
       ((FilterFailed x) x)
+      ((PortFailed x) x)
       ((NotFound _) (cast Exception (ProgramNotFound. (run-error-message e))))
       ((Exited _ _ _) (cast Exception (CommandFailed. (run-error-message e))))
       ((InvalidForm _) (cast Exception (InvalidOperationException. (run-error-message e)))))))
@@ -219,6 +225,22 @@
   (match e
     ((:is Bjolang.Runtime.Cancelled) (raise e))
     (_ (FilterFailed e))))
+
+;; A read of the form's output that raised, as `PortFailed`.
+(: (-> (Result Exception %a) (Result RunError %a)))
+(defun (read-result r)
+  (result-map-err PortFailed r))
+
+;; Closes an end of the form when nothing waits on the close.
+;; - Closing a child's stdin or a pipe's writer signals the end of input; a
+;;   close that fails means the reader has gone, which needs no signal.
+;; - Closing on the way to an `Err` that a stage returned: that `Err` is the
+;;   failure to return.
+;; - Returns nothing, and raises no I/O failure.
+(: (-> OutputPort Unit))
+(defun (close-quietly out)
+  (ignore (try (close-output-port out) #:catch (System.IO.IOException)))
+  unit)
 
 ;; `Process.Start` raised `e` for `program`.
 (: (-> string Exception RunError))
@@ -576,7 +598,7 @@
 (defun (abandon w)
   (kill-all (record-ref w children))
   (when-let (to (record-ref w sink))
-    (close-output-port to))
+    (close-quietly to))
   (when-let (from (record-ref w source))
     (close-input-port from)))
 
@@ -741,7 +763,7 @@
 
   (match (wire inner (Some shared))
     ((Err e)
-     (close-output-port shared)
+     (close-quietly shared)
      (Err e))
     ((Ok w)
      (Ok (record-set w (waits (vec-add (record-ref w waits)
@@ -873,10 +895,12 @@
 ;;
 ;; --- Process runners ---
 
+;; Closes the form's stdin, so that its first stage reads to the end. A close
+;; that fails means the stage stopped reading, as `close-quietly`.
 (: (-> Proc void))
 (defun (close-input p)
   (match (proc-input p)
-    ((Some w) (close-unbuffered w))
+    ((Some w) (ignore (try (close-unbuffered w) #:catch (System.IO.IOException))))
     (None unit)))
 
 (: (-> Form (Result RunError string)) #:sync)
@@ -891,10 +915,10 @@
 ;; on a full pipe never exits, so waiting first would wait forever.
 (: (-> Proc (Result RunError string)))
 (defbjo (collecting p)
-  (def text
-    (match (proc-output p)
-      ((Some out) (read-rest out))
-      (None "")))
+  (def (Ok text) (match (proc-output p)
+                   ((Some out) (read-result (try (read-rest out) #:catch (System.IO.IOException))))
+                   (None (Ok "")))
+    :propagate)
   (def (Ok _) (waiting p) :propagate)
   (def (Ok _) (exit-failure p) :propagate)
   (Ok text))
@@ -917,10 +941,10 @@
 
 (: (-> Proc (Result RunError (Tuple int string))))
 (defbjo (collecting/code p)
-  (def text
-    (match (proc-output p)
-      ((Some out) (read-rest out))
-      (None "")))
+  (def (Ok text) (match (proc-output p)
+                   ((Some out) (read-result (try (read-rest out) #:catch (System.IO.IOException))))
+                   (None (Ok "")))
+    :propagate)
   (match (waiting p)
     ((Err e) (Err e))
     ((Ok code) (Ok (Tuple code text)))))
@@ -945,12 +969,14 @@
 
 (: (-> Proc (Result RunError (Vec string))))
 (defbjo (collecting/lines p)
-  (def lines
-    (match (proc-output p)
-      ((Some out)
-       (loop (:for l (read-lines out))
-             (:acc v (vecing l))))
-      (None (vec-empty))))
+  (def (Ok lines) (match (proc-output p)
+                    ((Some out)
+                     (read-result (try
+                                    (loop (:for l (read-lines out))
+                                          (:acc v (vecing l)))
+                                    #:catch (System.IO.IOException))))
+                    (None (Ok (vec-empty))))
+    :propagate)
   (def (Ok _) (waiting p) :propagate)
   (def (Ok _) (exit-failure p) :propagate)
   (Ok lines))
@@ -966,9 +992,10 @@
 
 (: (-> Proc (Result RunError int)))
 (defbjo (draining p)
-  (match (proc-output p)
-    ((Some out) (ignore (read-rest out)))
-    (None unit))
+  (def (Ok _)
+    (match (proc-output p)
+      ((Some out) (read-result (try (ignore (read-rest out)) #:catch (System.IO.IOException))))
+      (None (Ok unit))) :propagate)
   (waiting p))
 
 ;; ===========================================================================

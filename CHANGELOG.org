@@ -3,13 +3,38 @@
 
 What each change guarantees, and what it leaves open.
 
+* A function returns its failures or raises them, not both
+
+- *A mixed function warns:* one that returns a failure in the ~Err~ of a
+  ~Result~ and raises one of the same kind as well. The same kind is a
+  type the ~Err~ type carries (~#:carries~, or any for an ~Err~ of
+  ~Exception~). An ~Option~ and an ~Err~ of another kind are not mixed: a
+  parser over a port returns what it cannot parse, and lets the port's
+  ~IOException~ through. A deprecated function does not warn. The library
+  builds with none.
+- *A ~(bjo ...)~ body is not counted for it:* its failure is on its
+  promise, and ~promise-join~ returns it. A scope raises only the failures
+  of ~spawn~. ~bjo raises~ and the doc check still count it at the ~bjo~, so
+  that raising the joined ~Exception~ again stays counted.
+- *Fixed, to return the failure:*
+  - ~file-copy~: reading the current directory or the length of the source
+    is an ~Err~ for the source, where it raised.
+  - ~task-run~: a failure to flush what the program printed is its ~Err~.
+  - ~(std run)~: ~RunError~ has a case ~PortFailed~, for a read of the
+    form's output that raised, in ~run/string~, ~run/strings~, ~run/output~
+    and ~run/status~. A failed close of a child's stdin, or of an end that
+    is closed on the way to an ~Err~, is ignored: the reader has gone, or
+    the ~Err~ is the failure.
+- *~file->seq~ is deprecated:* its ~Err~ covers only the probe, and a
+  traversal raises. Use ~file-read/seq~, which raises on the first pull.
+- *No longer declared to raise:* ~(std run)~'s in-memory pipe.
+- Tests: ~warnings/mixed_function~. ~606_run_errors~ matches ~PortFailed~.
+
 * The library documents what it raises
 
 - *Every documented function* of the library has a ~(raises T ...)~ for
-  each condition it can raise, but two: ~node->xml-string~ and
-  ~document->xml-string~ share their writing with the port writers, whose
-  ~XmlWriter~ calls declare ~IOException~. The library builds with 2
-  warnings of a missing ~(raises ...)~, from 399.
+  each condition it can raise. The library builds with no warning of a
+  missing ~(raises ...)~, from 399.
 - *No longer raised, by code that could not fail or returns its failure:*
   - ~file-copy~ returns an I/O failure in its ~Err~.
   - ~easy~'s readers of a body return a failure to read it as
@@ -23,8 +48,9 @@ What each change guarantees, and what it leaves open.
     readers of ~(text bjodat-core)~ and ~(text json)~, ~rational->decimal~,
     a Markdown entity, and the number in a placeholder's class in
     ~(samizdat expand)~.
-  - ~node->xml-string~ and ~document->xml-string~ flush to memory with an
-    import that raises nothing.
+  - ~node->xml-string~ and ~document->xml-string~: the ~XmlWriter~ calls
+    raise nothing. The I/O failure of a writer to a port is counted on its
+    flush, which only the port writers call.
   - ~(std simpletest)~'s fake streams set the position of a
     ~MemoryStream~ with an import that raises nothing.
 - *A reader over bytes* in ~(text bjodat-core)~, ~(text json)~ and

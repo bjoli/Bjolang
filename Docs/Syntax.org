@@ -1340,6 +1340,14 @@ Each module publishes the sets of its exports, so a function of an importer coun
 
 A function's doc is checked against its set, and the set is published with it: see Documentation.org, "What a function raises".
 
+*A mixed function warns:* one that returns a failure in the ~Err~ of a ~Result~ and raises one of the same kind as well. A caller that matches the ~Err~ believes it has handled the failure, and the raise passes it by.
+- *The same kind:* a type that the ~Err~ type carries (~#:carries~, below), or under one. An ~Err~ of ~System.Exception~ carries any.
+- *Not mixed:* an ~Option~, whose ~None~ is often the end of a stream, and an ~Err~ of another kind than what is raised, such as a parser over a port that returns what it cannot parse and lets the port's ~IOException~ through.
+- *A ~(bjo ...)~ body is not counted:* its failure is on its promise, and ~promise-join~ returns it as a value.
+- *A deprecated function* does not warn: its deprecation names what to use instead.
+
+Return the failure in the ~Err~, with ~(try ... #:catch (T ...))~ where it starts, or rescue it in the function.
+
 *** Generic types and generic methods
 Generic types are applied aliases:
 #+BEGIN_SRC scheme

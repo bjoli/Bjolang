@@ -129,6 +129,9 @@
                      (go))))))
 
 ;; Streams file contents as Seq.
+;; - Deprecated: the probe only reports a failure to open at the call, while
+;;   each traversal opens the file again and raises. Use `file-read/seq`,
+;;   which raises on the first pull.
 (: file->seq (-> (-> InputPort %a) string (Result FsError (Seq %a))) #:sync)
 (defun (file->seq reader path)
   (match (open-input-file path)
@@ -137,6 +140,8 @@
      (close-input-port probe)
      (Ok (file-read/seq reader path)))
     ((Err e) (Err e))))
+
+(:deprecated file->seq "use `file-read/seq`, which raises on the first pull")
 
 ;; ===========================================================================
 ;; Bytes

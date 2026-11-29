@@ -67,16 +67,20 @@
                                  (-> XmlWriterSettings bool void) #:set #:no-raise))
   (clr-conformance-document (: System.Xml.ConformanceLevel.Document #:get #:no-raise))
   (clr-conformance-fragment (: System.Xml.ConformanceLevel.Fragment #:get #:no-raise))
-  (clr-start-element (: System.Xml.XmlWriter.WriteStartElement (-> XmlWriter string string string void) #:raises (System.IO.IOException)))
-  (clr-end-element (: System.Xml.XmlWriter.WriteEndElement (-> XmlWriter void) #:raises (System.IO.IOException)))
-  (clr-attribute (: System.Xml.XmlWriter.WriteAttributeString (-> XmlWriter string string string string void) #:raises (System.IO.IOException)))
-  (clr-string (: System.Xml.XmlWriter.WriteString (-> XmlWriter string void) #:raises (System.IO.IOException)))
-  (clr-comment (: System.Xml.XmlWriter.WriteComment (-> XmlWriter string void) #:raises (System.IO.IOException)))
-  (clr-pi (: System.Xml.XmlWriter.WriteProcessingInstruction (-> XmlWriter string string void) #:raises (System.IO.IOException)))
-  (clr-whitespace (: System.Xml.XmlWriter.WriteWhitespace (-> XmlWriter string void) #:raises (System.IO.IOException)))
-  (clr-raw (: System.Xml.XmlWriter.WriteRaw (-> XmlWriter string void) #:raises (System.IO.IOException)))
+  ;; The writes below raise no I/O failure of their own: what can fail is the
+  ;; port under the writer, when the writer passes its buffer on. That is
+  ;; counted once, on `clr-flush`, which the writers to a port pass to
+  ;; `run-writer`; a writer over a StringBuilder cannot fail.
+  (clr-start-element (: System.Xml.XmlWriter.WriteStartElement (-> XmlWriter string string string void) #:no-raise))
+  (clr-end-element (: System.Xml.XmlWriter.WriteEndElement (-> XmlWriter void) #:no-raise))
+  (clr-attribute (: System.Xml.XmlWriter.WriteAttributeString (-> XmlWriter string string string string void) #:no-raise))
+  (clr-string (: System.Xml.XmlWriter.WriteString (-> XmlWriter string void) #:no-raise))
+  (clr-comment (: System.Xml.XmlWriter.WriteComment (-> XmlWriter string void) #:no-raise))
+  (clr-pi (: System.Xml.XmlWriter.WriteProcessingInstruction (-> XmlWriter string string void) #:no-raise))
+  (clr-whitespace (: System.Xml.XmlWriter.WriteWhitespace (-> XmlWriter string void) #:no-raise))
+  (clr-raw (: System.Xml.XmlWriter.WriteRaw (-> XmlWriter string void) #:no-raise))
   (clr-flush (: System.Xml.XmlWriter.Flush (-> XmlWriter void) #:raises (System.IO.IOException)))
-  ;; The same, for a writer over a StringBuilder, which nothing can make fail.
+  ;; The same, for a writer over a StringBuilder.
   (clr-flush-memory (: System.Xml.XmlWriter.Flush (-> XmlWriter void) #:no-raise))
   (clr-verify-ncname (: System.Xml.XmlConvert.VerifyNCName (-> string string)
                         #:exceptions (System.Xml.XmlException System.ArgumentNullException) #:no-raise))

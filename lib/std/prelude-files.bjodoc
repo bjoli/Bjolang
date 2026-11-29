@@ -222,9 +222,7 @@
     program, so put such a walk in a @code{with-scope} to close it sooner.
 
     A sequence has no place for a @code{Result}, so a missing file raises on
-    the first pull, unlike @code{file-read-lines}. @code{(std ports)}'
-    @code{file->seq}, which is built on this, reports it as a @code{Result}
-    at the call instead.
+    the first pull, unlike @code{file-read-lines}.
 
     A @code{seq} body cannot await, so a bjoroutine pulling from this parks
     its thread on every pull. In a bjoroutine, read the whole file with

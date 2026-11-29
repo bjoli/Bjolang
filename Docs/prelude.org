@@ -365,9 +365,9 @@ All of these have suspending copies, so a bjoroutine calling one awaits the file
 
 Everything in this section and under Directories below reaches the disk through the ~FS~ effect (see "Files, and the ~FS~ effect"), so a handler — ~with-fake-fs~, say — answers for all of it.
 - ~(file-read-lines/seq path)~ : The lines, pulled lazily.
-- ~(file-read/seq reader path)~ : The same, pulled through any ~(-> InputPort %a)~. Opens the file once per walk and closes it when the walk ends — at the end, or when the walker stops early — so the sequence may be walked more than once. What ~(std ports)~' ~file->seq~ is built on. Prefer ~file->seq~, which reports a missing file as a ~Result~ rather than throwing on the first pull.
+- ~(file-read/seq reader path)~ : The same, pulled through any ~(-> InputPort %a)~. Opens the file once per walk and closes it when the walk ends — at the end, or when the walker stops early — so the sequence may be walked more than once.
 
-*The lazy ones never suspend.* ~file-read/seq~ and ~file-read-lines/seq~ here, ~directory-walk~ below, and ~(std ports)~' ~port->seq~ and ~file->seq~ are ~Seq~s, and a ~seq~ body cannot await: a bjoroutine pulling from one parks its thread on every pull. In a bjoroutine, read the whole file with ~file-read-lines~, or stream it with ~port->stream~.
+*The lazy ones never suspend.* ~file-read/seq~ and ~file-read-lines/seq~ here, ~directory-walk~ below, and ~(std ports)~' ~port->seq~ is ~Seq~s, and a ~seq~ body cannot await: a bjoroutine pulling from one parks its thread on every pull. In a bjoroutine, read the whole file with ~file-read-lines~, or stream it with ~port->stream~.
 
 ** Paths =(std prelude)=
 Textual operations on path strings; none of them touches the file system.
@@ -420,7 +420,7 @@ Standard output is buffered as in Racket: by line when it is a terminal, in bloc
 
 - ~(get-output-bytes port)~ : What ~get-output-string~ answers, as the bytes written: exact, where ~get-output-string~ reads bytes that are not UTF-8 as U+FFFD.
 
-Only the drains — ~port->list~, ~port->vec~, ~port->seq~, ~file->seq~ and ~port->lines~ — are in ~(std ports)~ and have to be imported. The first four take the per-item reader as their first argument; ~port->lines~ is ~port->vec~ with ~read-line~ supplied, giving a ~(Vec string)~. Opening, reading, writing and closing are here.
+Only the drains — ~port->list~, ~port->vec~, ~port->seq~ and ~port->lines~ — are in ~(std ports)~ and have to be imported. The first three take the per-item reader as their first argument; ~port->lines~ is ~port->vec~ with ~read-line~ supplied, giving a ~(Vec string)~. Opening, reading, writing and closing are here.
 
 - ~(open-input-file path)~ : ~(Result FsError InputPort)~. An arm can say ~(NotFound path e)~, and ~e~ is the real .NET exception.
 - ~(open-input-string contents)~ : A string as an input port. Cannot fail, so no ~Result~.
@@ -1151,7 +1151,7 @@ The openers return a ~ClrStream~, not a port. ~open-input-file~ and ~open-output
 
 ~fs-move~'s ~mode~ is a ~MoveMode~, ~MoveNew~ or ~MoveReplace~, as ~file-move~ takes it. Copies, bytes, lines and walks are built over these eight, so a handler answers for them too.
 
-The operations answer a ~Result~; the file and directory functions over them raise the ~Err~. The lazy readers — ~file-read/seq~, ~file-read-lines/seq~ and ~file->seq~ — open the file when the sequence is walked, so it is the handler installed at the walk that answers, not the one installed where the sequence was made.
+The operations answer a ~Result~; the file and directory functions over them raise the ~Err~. The lazy readers — ~file-read/seq~ and ~file-read-lines/seq~ — open the file when the sequence is walked, so it is the handler installed at the walk that answers, not the one installed where the sequence was made.
 
 - A file port is owned. When its scope returns it is closed, said or not.
 - A *string* port is not. It is memory.
