@@ -9,7 +9,12 @@
 ;;     tables (`import/extern`, `import/class`, `defeffect`), the groups of an
 ;;     export list, and how many forms are on the head's line of a macro named
 ;;     `def...` or `with-...`.
-;;   - Strings are never split. A tab becomes a space, or `\t` in a string.
+;;   - A string that runs past the limit where no layout of the lists fits is
+;;     split with line continuations, and one fmt may split has its continued
+;;     lines joined first, so it is split where it now needs to be (see
+;;     `split-string`). A raw string, one with a line break of its own, and
+;;     the strings of a `(:doc ...)` or a table are written as they are. A tab
+;;     becomes a space, or `\t` in a string.
 ;;   - The printer works out where each line starts only to judge what fits.
 ;;     Its line breaks are then indented by the Emacs rules.
 ;;
@@ -918,15 +923,108 @@
       => out))
   (def lines (string-split result "\n"))
   (loop (:for i (range 0 (vec-length lines)))
-        (:acc out
-              (listing
-               (Tuple
-                (+ i 1)
-                #"${(int->string (columns (vec-ref lines i)))} columns, more than ${(int->string wide)}; break the line"))
+        (:acc out (listing (Tuple (+ i 1)
+                                  #"${(int->string (columns (vec-ref lines i)))} columns, more than \
+                                    ${(int->string wide)}; break the line"))
               #:when (let ((l (vec-ref lines i)))
                        (and (> (columns l) wide)
                             (not (any? #(string-contains? & (string-trim l)) wide-before)))))
     => out))
+
+;; Whether fmt may split the string `s` and join it again: a plain or an
+;; interpolated string on one line, continued lines joined. A raw string, and
+;; one with a line break of its own or in a hole, are written as they are.
+(: flowing? (-> string bool))
+(defun (flowing? s)
+  (and (or (string-starts-with? s "#\"") (string-starts-with? s "\""))
+       (not (string-starts-with? s "\"\"\""))
+       (not (string-contains? s "\n"))))
+
+;; The string `s` with its continued lines joined, if it is `flowing?` once
+;; they are; otherwise `s`.
+(: reflowed-string (-> string string))
+(defun (reflowed-string s)
+  (def joined (joined-continuations s))
+  (if (flowing? joined)
+      joined
+      s))
+
+;; The `flowing?` string `s`, written at `col`, split with line continuations
+;; so that each line fits within `wide`, the last with `tail` columns after it.
+;; - A line is split after its last space that leaves room for the backslash,
+;;   with text before it on the line and a word after it. The space stays
+;;   before the backslash and the continued line starts where the text does,
+;;   so the string stands for what it did.
+;; - Never in an escape or in an interpolation's hole, and never inside
+;;   brackets or a `code` span of the text: a message's example of code stays
+;;   on one line.
+;; - A line with no such space is left too wide.
+;; - Returns None when no line is split.
+(: split-string (-> string int int (Option string)))
+(defun (split-string s col tail)
+  (def cs (string->vec s))
+  (def n (vec-length cs))
+  (def interpolated? (string-starts-with? s "#\""))
+  (def opening (if interpolated? 2 1))
+  (def text-col (text-column s col))
+  (def sb (stringbuilder-empty))
+  ;; `from` is where the line being written starts in `cs`, `p` the character
+  ;; looked at, `column` its column, `best` the last space to split after,
+  ;; `seen?` whether the line has had text, and `depth` how many brackets and
+  ;; backticks of the text are open at `p`.
+  (let go ((from 0)
+           (p opening)
+           (column (+ col opening))
+           (best None)
+           (seen? #f)
+           (split? #f)
+           (depth 0)
+           (ticked? #f))
+    (def c (char-at cs p))
+    (def depth-after
+      (match c
+        ((or #\( #\[ #\{) (+ depth 1))
+        ((or #\) #\] #\}) (if (> depth 0) (- depth 1) 0))
+        (_ depth)))
+    ;; The width of what starts at `p`: an escape and a hole are whole.
+    (def step
+      (cond
+        ((>= p n) 0)
+        ((= c #\\) 2)
+        ((and interpolated? (= c #\$) (= (char-at cs (+ p 1)) #\{)) (- (hole-end cs (+ p 2)) p))
+        (else 1)))
+    (def end (+ column step))
+    (def limit
+      (if (>= (+ p step) n)
+          (- wide tail)
+          wide))
+    (cond
+      ((and (> end limit) (some? best))
+       (def at (option-ref-or best 0))
+       (stringbuilder-add-string! sb (text-between cs from (+ at 1)))
+       (stringbuilder-add-string! sb "\\\n")
+       (go (+ at 1) (+ at 1) text-col None #f #t 0 #f))
+      ((>= p n)
+       (stringbuilder-add-string! sb (text-between cs from n))
+       (if split?
+           (Some (stringbuilder->string sb))
+           None))
+      ((= c #\space)
+       (def next (char-at cs (+ p 1)))
+       (def word-after? (and (< (+ p 2) n) (not (or (= next #\space) (= next #\")))))
+       (go from
+           (+ p 1)
+           end
+           (if (and seen? word-after? (<= (+ column 2) wide) (= depth 0) (not ticked?))
+               (Some p)
+               best)
+           seen?
+           split?
+           depth
+           ticked?))
+      ((= c #\`) (go from (+ p 1) end best #t split? depth (not ticked?)))
+      ((= step 1) (go from (+ p 1) end best #t split? depth-after ticked?))
+      (else (go from (+ p step) end best #t split? depth ticked?)))))
 
 (: spaces (-> int string))
 (defun (spaces n)
@@ -1174,8 +1272,8 @@
             ((Cons (Tuple b at) outer)
              (if (= (partner b) c)
                  (go rest outer line)
-                 (Err
-                  #"line ${(int->string line)}: a ${c} where the ${b} of line ${(int->string at)} wants a ${(partner b)}")))))
+                 (Err #"line ${(int->string line)}: a ${c} where the ${b} of line \
+                        ${(int->string at)} wants a ${(partner b)}")))))
          (_ (go rest open line)))))))
 
 ;; ---------------------------------------------------------------------------
@@ -3061,10 +3159,38 @@
   (def (Tuple last breaks) (advance written col))
   (Measure (last last) (over 0) (lines breaks) (style 0) (rope (Text t))))
 
-;; The layouts of `node` at `col`, with `tail` closing brackets after it.
-(: lay (-> Memo Node Place int int (List Measure)))
-(defun (lay memo node place col tail)
+;; A string that `split-string` split, written at `col`. Each line costs its
+;; overflow, and each split costs 1 as well: a split is chosen only where no
+;; layout without one fits, and then over one that runs past the limit.
+(: split-measure (-> string int Measure))
+(defun (split-measure s col)
+  (def lines (string-split (with-continued-indent s col) "\n"))
+  (def n (vec-length lines))
+  (def over
+    (loop (:for k (range 0 n))
+          (:acc o (summing (if (= k 0)
+                               (overflow col (columns (vec-ref lines 0)))
+                               (overflow 0 (columns (vec-ref lines k))))))
+      => o))
+  (Measure (last (if (= n 1)
+                     (+ col (columns (vec-ref lines 0)))
+                     (columns (vec-ref lines (- n 1)))))
+           (over (+ over (- n 1)))
+           (lines (- n 1))
+           (style 0)
+           (rope (Text (TStr s)))))
+
+;; The layouts of `node` at `col`, with `tail` closing brackets after it. With
+;; `frozen?` it is in a `(:doc ...)` or a table, whose strings are not split.
+(: lay (-> Memo Node Place int int bool (List Measure)))
+(defun (lay memo node place col tail frozen?)
   (match node
+    ((Leaf (Cons (TStr s) Nil))
+     #:when (and (not frozen?) (flowing? s) (> (+ col (columns s) tail) wide))
+     (def whole (leaf-measure (list (TStr s)) col))
+     (match (split-string s col tail)
+       ((Some split) (merged (list whole) (list (split-measure split col))))
+       (None (list whole))))
     ((Leaf toks) (list (leaf-measure toks col)))
     ((Branch g)
      (def key
@@ -3092,8 +3218,8 @@
           (if (or (= (vec-length (record-ref g items)) 0) (and flat? (<= (+ col width tail) wide)))
               (if flat?
                   flat
-                  (lay-group memo g place col tail))
-              (merged flat (lay-group memo g place col tail))))
+                  (lay-group memo g place col tail frozen?))
+              (merged flat (lay-group memo g place col tail frozen?))))
         (mutablemap-set! (record-ref memo laid) key found)
         found)))))
 
@@ -3108,8 +3234,8 @@
 
 ;; The layouts of `g` that its plans give. A `str` has its layout as written
 ;; unless filling it overflows less, with the `tail` brackets after it.
-(: lay-group (-> Memo Group Place int int (List Measure)))
-(defun (lay-group memo g place col tail)
+(: lay-group (-> Memo Group Place int int bool (List Measure)))
+(defun (lay-group memo g place col tail frozen?)
   (def kind (kind-of g place))
   (def opening
     (then (leaf-measure (record-ref g prefix) col)
@@ -3119,10 +3245,11 @@
   (def n (vec-length (record-ref g items)))
   (: laid (-> (List Plan) (List Measure)))
   (defun (laid ps)
-    (list-foldl (fun (p found)
-                  (merged found (list-map #(closed g &) (lay-plan memo g place kind p opening tail))))
-                Nil
-                ps))
+    (list-foldl
+     (fun (p found)
+       (merged found (list-map #(closed g &) (lay-plan memo g place kind p opening tail frozen?))))
+     Nil
+     ps))
   (cond
     ((= n 0) (list (closed g opening)))
     ;; A `str` keeps the lines it is written in unless filling it overflows
@@ -3163,9 +3290,10 @@
         (Join (Text (TSpace indent)) (Text (TComment (record-ref c text)))))))
 
 ;; The layouts of `g` according to `p`, up to its closing bracket.
-(: lay-plan (-> Memo Group Place Kind Plan Measure int (List Measure)))
-(defun (lay-plan memo g place kind p opening tail)
+(: lay-plan (-> Memo Group Place Kind Plan Measure int bool (List Measure)))
+(defun (lay-plan memo g place kind p opening tail frozen?)
   (def items (record-ref g items))
+  (def inner-frozen? (or frozen? (frozen-list? g kind)))
   (def n (vec-length items))
   (def bracket (- (record-ref opening last) 1))
   (def gaps (record-ref p gaps))
@@ -3203,7 +3331,7 @@
          (def whole
            (if (and followed? (flat-ok? memo node its-place))
                (list (text-measure at (node-width node) (Flat node)))
-               (lay memo node its-place at its-tail)))
+               (lay memo node its-place at its-tail inner-frozen?)))
          (list-map (fun (x) (trailed it (then m x))) whole))
        (def space
          (match kind
@@ -3280,6 +3408,35 @@
 ;; ---------------------------------------------------------------------------
 ;; Printing
 
+;; Whether the strings in `g`, which is `kind`, are written as they are: a
+;; `(:doc ...)` is published as bjodat, which has no columns to continue a line
+;; by, and a table keeps its lines.
+(: frozen-list? (-> Group Kind bool))
+(defun (frozen-list? g kind)
+  (or (= kind KTable) (= (head-of g) ":doc")))
+
+;; `n` with each string fmt may split joined again (see `reflowed-string`), so
+;; that the layout splits it where it now needs to. With `frozen?` it is in a
+;; `frozen-list?`.
+(: reflowed (-> (-> int) Node Place bool Node))
+(defun (reflowed next-id n place frozen?)
+  (match n
+    ((Leaf (Cons (TStr s) Nil)) #:when (not frozen?) (Leaf (list (TStr (reflowed-string s)))))
+    ((Leaf _) n)
+    ((Branch g)
+     (def kind (kind-of g place))
+     (def inner? (or frozen? (frozen-list? g kind)))
+     (def items
+       (loop (:for k (range 0 (vec-length (record-ref g items))))
+             (:acc out (vecing (let ((it (vec-ref (record-ref g items) k)))
+                                 (record-set it (node (reflowed next-id
+                                                                (record-ref it node)
+                                                                (place-of g place kind k)
+                                                                inner?))))))
+         => out))
+     (Branch
+      (make-group (next-id) (record-ref g prefix) (record-ref g open) items (record-ref g tail))))))
+
 ;; The tokens of `items`, a file's top-level forms, each laid out.
 (: printed (-> (Vec Item) (List Note) (List Tok)))
 (defun (printed items tail)
@@ -3301,7 +3458,7 @@
          (def it (vec-ref items k))
          (def memo (Memo (flat (mutablemap)) (laid (mutablemap))))
          (def start (led it (text-measure 0 0 Empty) 0 #t))
-         (def form (then start (best (lay memo (record-ref it node) Code 0 0))))
+         (def form (then start (best (lay memo (record-ref it node) Code 0 0 #f))))
          (go (+ k 1) (Join out (record-ref (trailed it form) rope)))))))
   (list-reverse (rope-toks rope Nil)))
 
@@ -3358,15 +3515,17 @@
               toks))
   (def p (parse written next-id))
   (def tail (record-ref p tail))
+  (defun (flowed items)
+    (vec-map (fun (it) (record-set it (node (reflowed next-id (record-ref it node) Code #f)))) items))
   (if rewrite?
       (let ((items (vec-map
                     (fun (it)
                       (record-set it (node (rewritten next-id drop! (record-ref it node) Code #f))))
                     (record-ref p items))))
         (Tuple (list-reverse (all-toks items tail Nil))
-               (printed items tail)
+               (printed (flowed items) tail)
                (mutablemap-ref-or gone 0 Nil)))
-      (Tuple toks (printed (record-ref p items) tail) Nil)))
+      (Tuple toks (printed (flowed (record-ref p items)) tail) Nil)))
 
 ;; ---------------------------------------------------------------------------
 ;; Tables as written

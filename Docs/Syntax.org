@@ -65,7 +65,14 @@ string can be written over several lines, each lined up with the first:
   means what it did. A doc's strings may not continue lines: a doc is
   published as written, at another column, where its continued lines would
   line up with something else.
-- ~bjo fmt~ never splits a string.
+- ~bjo fmt~ splits a string that runs past the line width where no layout of
+  the code around it fits, after the last space that leaves room for the ~\~.
+  The space stays before the backslash, so the string means what it did. It
+  never splits inside an escape, a hole, brackets or a ~`code`~ span of the
+  text, so an example of code in a message stays on one line. A string it may
+  split has its continued lines joined first, so it is split again where it
+  now needs to be, or not at all. A raw string, one with a line break of its
+  own, and the strings of a doc or a table are written as they are.
 
 R7RS drops all of a continued line's leading whitespace. Bjolang drops only as
 much as lines the text up, so that spaces can begin a continued line without an

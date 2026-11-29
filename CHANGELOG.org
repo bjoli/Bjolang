@@ -3,6 +3,24 @@
 
 What each change guarantees, and what it leaves open.
 
+* ~bjo fmt~ splits a long string again, as a last resort
+
+- *A string that runs past the line width* is split with a ~\~ line
+  continuation after the last space that fits, when no layout of the code
+  around it fits. A split costs as much as one column of overflow, so a
+  string that fits once it is moved down is moved.
+- *Never inside brackets or a ~`code`~ span* of the text, nor in an escape
+  or a hole: the example of code that cut messages before stays whole. A
+  line with nowhere else to split is left too wide, as before.
+- *A string fmt may split has its continued lines joined first*, so a split
+  moves when the indentation does, and goes when the string fits. A raw
+  string, one with a line break of its own, and the strings of a ~(:doc ...)~
+  or a table are as written.
+- The library and ~bjo~ are laid out so: the strings that ran past the width
+  are split, and no line but generated source runs past it.
+- ~run_bjo_tests.py fmt~: the cases that kept continued strings as written
+  now join them, and eight cases cover splitting.
+
 * ~bjo fmt --rewrite~ flattens matches in return position
 
 - *A two-arm ~match~ that ends a function's body* is a ~def~ of its
