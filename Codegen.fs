@@ -76,6 +76,24 @@ type ReturnScope =
     /// inlined loop's exit, and modelled on it.
     | ExitsToLabel of slot: string option * label: string * used: bool ref
 
+/// A non-recursive local function whose calls all stand in tail position of
+/// its scope, emitted inline rather than as a C# local function.
+type JoinPoint =
+    /// Called from one tail site: emitted directly at that site with its
+    /// parameters bound to the call arguments.
+    | InlineOnce of params_: (string * HMType) list * body: TypedExpr
+    /// Called from several tail sites (or carrying an outer `TRecur`):
+    /// `paramSlots` carries `Some` for parameters that vary across sites and
+    /// `None` for invariant or unused parameters. When `breakLoopName` names
+    /// the directly enclosing flat loop, exits at `NestedSwitches = 0` emit
+    /// `break;` instead of `goto`.
+    | JumpToLabel of
+        paramSlots: (string * HMType) option list *
+        label: string *
+        breakLoopName: string option *
+        gotoUsed: bool ref *
+        breakUsed: bool ref
+
 /// Stores the `#line` directive to be emitted before the next line of C# code.
 ///
 /// Directives are buffered here rather than written immediately. This prevents 
@@ -280,6 +298,12 @@ type CodegenContext = {
     /// with names that differ but mean the same escape. The label is the
     /// identity, and inference is what decided it.
     Returns: Map<string, ReturnScope>
+    /// Tail-only non-recursive local functions in scope, emitted inline or as
+    /// post-scope labels instead of C# local functions.
+    Joins: Map<string, JoinPoint>
+    /// True inside a `try` body (`TTryFinally` or `TTryCatch`), used to avoid
+    /// writing a loop slot before subsequent bindings that might throw.
+    InTry: bool
     /// Type parameters the enclosing method or class already introduced.
     TypeParams: Set<string>
     /// The module function whose body is being emitted, and its C# type
@@ -3858,7 +3882,7 @@ let rec generateExpr (ctx: CodegenContext) (expr: TypedExpr) : unit =
             | TFun(_, ret, _) -> isVoidType ret
             | _ -> isVoidType body.Type
 
-        let inner = { ctx with Prelude = None; Loop = None; InSeq = false; ReturnsVoid = returnsVoid }
+        let inner = { ctx with Prelude = None; Loop = None; Joins = Map.empty; InTry = false; InSeq = false; ReturnsVoid = returnsVoid }
         withIndent inner (fun c -> generateBlock c Return body)
         indent ctx; append ctx "}"
 
@@ -4571,6 +4595,8 @@ and private hoistForm (ctx: CodegenContext) (expr: TypedExpr) (body: TypedExpr) 
             InSeq = false
             ReturnsVoid = false
             Returns = Map.empty
+            Joins = Map.empty
+            InTry = false
             TypeParams = Set.empty
             SelfCall = None
             IndentLevel = 3 }
@@ -5231,7 +5257,219 @@ and private generateApply
 /// a `TRecur` only ever appears in tail position, and a nested loop brings its
 /// own context.
 and private generateBindingValue (ctx: CodegenContext) (target: BlockTarget) (value: TypedExpr) : unit =
-    generateBlock { ctx with Loop = None } target value
+    generateBlock { ctx with Loop = None; Joins = Map.empty } target value
+
+/// Checks whether `expr` contains a `TRecur` that targets a loop outside `expr`.
+and private hasFreeRecur (nestedLoops: int) (expr: TypedExpr) : bool =
+    match expr.Node with
+    | TRecur(depth, _, args) ->
+        depth >= nestedLoops || args |> List.exists (hasFreeRecur nestedLoops)
+    | TLoop(members, bodyOpt) ->
+        (members |> List.exists (fun m -> hasFreeRecur (nestedLoops + 1) m.Body))
+        || (bodyOpt |> Option.exists (hasFreeRecur nestedLoops))
+    | TLambda _
+    | TSeq _
+    | TBjo _ -> false
+    | _ -> TypeVisitor.children expr |> List.exists (hasFreeRecur nestedLoops)
+
+/// Checks whether `name` is referenced anywhere inside `expr`, including
+/// mutations and local function keyword defaults.
+and private mentionsName (name: string) (expr: TypedExpr) : bool =
+    let inKw (fn: LocalFun) =
+        fn.KeywordArgs |> List.exists (fun (_, _, d) -> mentionsName name d)
+
+    match expr.Node with
+    | TIdent(n, _)
+    | TSet(n, _)
+    | TRecordSet(n, _)
+    | TRecordUpdate(n, _) when n = name -> true
+    | TLet(_, _, fn, v, b) -> inKw fn || mentionsName name v || mentionsName name b
+    | TLetRec(bindings, b) ->
+        (bindings |> List.exists (fun (_, _, fn, v) -> inKw fn || mentionsName name v))
+        || mentionsName name b
+    | _ -> TypeVisitor.children expr |> List.exists (mentionsName name)
+
+/// Checks whether `expr` is side-effect-free and can be omitted when its
+/// binding is unused.
+and private isPureUnusedArg (expr: TypedExpr) : bool =
+    match expr.Node with
+    | TIdent _
+    | TInt _
+    | TBool _
+    | TString _
+    | TChar _
+    | TKeyword _
+    | TSymbol _
+    | TLambda _ -> true
+    | _ -> false
+
+/// Returns the `LoopName` if `expr` is a straight-line sequence of bindings
+/// ending directly in a flat single-member `TLoop` (with no calls to `joinName`
+/// ahead of it), so exits from that loop can use `break;` to reach the join.
+and private flatTailLoopName (joinName: string) (expr: TypedExpr) : string option =
+    match expr.Node with
+    | TLet(_, false, fn, v, b) when fn = noParams && not (mentionsName joinName v) ->
+        flatTailLoopName joinName b
+    | TLetMutable(_, v, b)
+    | TLetTuple(_, v, b) when not (mentionsName joinName v) ->
+        flatTailLoopName joinName b
+    | TLoop(members, Some loopBody) ->
+        match LoopLowering.flatLoopEntry members loopBody with
+        | Some(m, initArgs) when not (initArgs |> List.exists (mentionsName joinName)) ->
+            Some m.LoopName
+        | _ -> None
+    | _ -> None
+
+/// Analyzes whether every reference to `name` in `expr` is a tail-position call
+/// with `arity` positional arguments and no keyword arguments.
+/// Returns `Some (argLists, crossedTryFinally)` when valid, or `None` if `name`
+/// escapes, is called non-tail-recursively, or crosses a method boundary.
+and private analyzeJoinCalls (name: string) (arity: int) (expr: TypedExpr) : (TypedExpr list list * bool) option =
+    let combine a b =
+        match a, b with
+        | Some(a1, t1), Some(a2, t2) -> Some(a1 @ a2, t1 || t2)
+        | _ -> None
+
+    let combineAll xs = List.fold combine (Some([], false)) xs
+
+    let rec walk (inTryFinally: bool) (e: TypedExpr) : (TypedExpr list list * bool) option =
+        match e.Node with
+        | TApply({ Node = TIdent(n, _) }, args, []) when n = name ->
+            if args.Length = arity && not (args |> List.exists (mentionsName name)) then
+                Some([ args ], inTryFinally)
+            else
+                None
+
+        | TIf(cond, t, f) ->
+            if mentionsName name cond then None
+            else combine (walk inTryFinally t) (walk inTryFinally f)
+
+        | TLet(_, _, fn, v, b) ->
+            let inKw = fn.KeywordArgs |> List.exists (fun (_, _, d) -> mentionsName name d)
+            if inKw || mentionsName name v then None
+            else walk inTryFinally b
+
+        | TLetMutable(_, v, b)
+        | TLetTuple(_, v, b) ->
+            if mentionsName name v then None
+            else walk inTryFinally b
+
+        | TLetRec(bindings, b) ->
+            let inBindings =
+                bindings
+                |> List.exists (fun (_, _, fn, v) ->
+                    mentionsName name v || (fn.KeywordArgs |> List.exists (fun (_, _, d) -> mentionsName name d)))
+            if inBindings then None
+            else walk inTryFinally b
+
+        | TMatch(scrutinee, clauses) ->
+            let live = liveClauses clauses
+            let dead = clauses |> List.filter (fun c -> not (List.exists (fun l -> LanguagePrimitives.PhysicalEquality l c) live))
+
+            if mentionsName name scrutinee
+               || (clauses |> List.exists (fun c -> c.Guard |> Option.exists (mentionsName name)))
+               || (dead |> List.exists (fun c -> mentionsName name c.Body)) then
+                None
+            else
+                live |> List.map (fun c -> walk inTryFinally c.Body) |> combineAll
+
+        | TDefMatch(_, scrutinee, sequel, arms) ->
+            if mentionsName name scrutinee then None
+            else (walk inTryFinally sequel) :: (arms |> List.map (fun a -> walk inTryFinally a.Body)) |> combineAll
+
+        | TTryFinally(inner, cleanup) ->
+            if mentionsName name cleanup then None
+            else walk true inner
+
+        | TLoop(members, Some loopBody) ->
+            match LoopLowering.flatLoopEntry members loopBody, LoopLowering.mergedLoopEntry members loopBody with
+            | Some(m, initArgs), _ ->
+                if initArgs |> List.exists (mentionsName name) then None
+                else walk inTryFinally m.Body
+            | None, Some(_, initArgs) ->
+                if initArgs |> List.exists (mentionsName name) then None
+                else members |> List.map (fun m -> walk inTryFinally m.Body) |> combineAll
+            | None, None ->
+                if mentionsName name e then None else Some([], false)
+
+        | _ ->
+            if mentionsName name e then None else Some([], false)
+
+    walk false expr
+
+/// Checks whether every tail path of `expr` leaves without falling through
+/// (via a jump to `joinName`, an outer `JumpToLabel`, `TRecur`, `TThrow`, or `TReturn`).
+and private alwaysExitsViaJoin (joins: Map<string, JoinPoint>) (joinName: string) (expr: TypedExpr) : bool =
+    let rec check (e: TypedExpr) =
+        match e.Node with
+        | TApply({ Node = TIdent(n, _) }, _, []) when n = joinName -> true
+        | TApply({ Node = TIdent(n, _) }, _, []) ->
+            match Map.tryFind n joins with
+            | Some(JumpToLabel _) -> true
+            | _ -> false
+        | TRecur _
+        | TThrow _
+        | TReturn _ -> true
+        | TIf(_, t, f) -> check t && check f
+        | TLet(_, _, _, _, b)
+        | TLetMutable(_, _, b)
+        | TLetTuple(_, _, b)
+        | TLetRec(_, b) -> check b
+        | TMatch(_, clauses) -> liveClauses clauses |> List.forall (fun c -> check c.Body)
+        | TDefMatch(_, _, sequel, arms) -> check sequel && (arms |> List.forall (fun a -> check a.Body))
+        | TLoop(members, Some loopBody) ->
+            match LoopLowering.flatLoopEntry members loopBody, LoopLowering.mergedLoopEntry members loopBody with
+            | Some(m, _), _ -> check m.Body
+            | None, Some _ -> members |> List.forall (fun m -> check m.Body)
+            | None, None -> false
+        | _ -> false
+
+    check expr
+
+/// Emits a tail call to a join point: either inlines the body directly or
+/// stores varying arguments into the join parameter locals and jumps via
+/// `break;` or `goto`.
+and private generateJoinCall
+    (ctx: CodegenContext)
+    (target: BlockTarget)
+    (name: string)
+    (args: TypedExpr list)
+    (join: JoinPoint)
+    : unit =
+    match join with
+    | InlineOnce(ps, lambdaBody) ->
+        // Each parameter is a local bound to its argument. One that is the
+        // caller's variable is left to Roslyn, whose optimizer keeps such a
+        // copy on the stack. An argument the body does not read is evaluated
+        // only for its effects.
+        for (pName, pType), arg in List.zip ps args do
+            if mentionsName pName lambdaBody then
+                generateBindingValue ctx (DeclareAndAssign(typeToString pType, sanitizeIdent pName)) arg
+            elif not (isPureUnusedArg arg) then
+                generateBindingValue ctx Effect arg
+
+        generateBlock { ctx with Joins = Map.remove name ctx.Joins } target lambdaBody
+
+    | JumpToLabel(paramSlots, label, breakLoopName, gotoUsed, breakUsed) ->
+        for slotOpt, arg in List.zip paramSlots args do
+            match slotOpt with
+            | Some(pName, _) -> generateBindingValue ctx (Assign(sanitizeIdent pName)) arg
+            | None -> ()
+
+        let canBreak =
+            match breakLoopName, ctx.Loop with
+            | Some targetName, Some { Merged = false; NestedSwitches = 0; Members = [ m ] } when m.LoopName = targetName ->
+                true
+            | _ -> false
+
+        indent ctx
+
+        if canBreak then
+            breakUsed.Value <- true
+            appendLine ctx "break;"
+        else
+            gotoUsed.Value <- true
+            appendLine ctx $"goto %s{label};"
 
 /// Emits one statement, giving `generateExpr` somewhere to hoist statement-shaped
 /// operands to. The statement is built into a scratch buffer first so that the
@@ -5252,6 +5490,9 @@ and generateBlock (ctx: CodegenContext) (target: BlockTarget) (expr: TypedExpr) 
 
     match expr.Node with
     | TRecur (depth, index, args) -> generateRecur ctx target expr depth index args
+
+    | TApply ({ Node = TIdent (n, _) }, args, []) when Map.containsKey n ctx.Joins ->
+        generateJoinCall ctx target n args ctx.Joins[n]
 
     | TLoop (members, bodyOpt) ->
         match bodyOpt with
@@ -5484,18 +5725,187 @@ and generateBlock (ctx: CodegenContext) (target: BlockTarget) (expr: TypedExpr) 
 
         match asLocalFunction with
         | Some (argTypes, retType, lambdaBody) ->
-            generateLocalFunction ctx name fn argTypes retType lambdaBody value.Type
+            let isLoopExit =
+                let rec root (n: string) =
+                    let stripped = Gensym.baseName n
+                    if stripped = n then n else root stripped
+
+                root name = "loopexit"
+
+            let isGenericLocal =
+                collectTypeVars value.Type
+                |> List.exists (fun v -> not (Set.contains (typeParamKey v) ctx.TypeParams))
+
+            let joinPlan =
+                if isLoopExit
+                   && fn.KeywordArgs.IsEmpty
+                   && fn.RestArg.IsNone
+                   && not isGenericLocal
+                   && fn.Params.Length = argTypes.Length then
+                    analyzeJoinCalls name fn.Params.Length body
+                else
+                    None
+
+            match joinPlan with
+            | Some([], _) ->
+                generateBlock ctx target body
+
+            | Some([ _ ], _) when not (hasFreeRecur 0 lambdaBody) ->
+                let ps = List.zip fn.Params argTypes
+                let bodyCtx = { ctx with Joins = Map.add name (InlineOnce(ps, lambdaBody)) ctx.Joins }
+                generateBlock bodyCtx target body
+
+            | Some(argLists, false) ->
+                let ps = List.zip fn.Params argTypes
+
+                // A parameter that the body does not read, and that every
+                // call gives a pure argument, gets no local.
+                let paramSlots =
+                    ps
+                    |> List.mapi (fun i (pName, pType) ->
+                        let argsAtI = argLists |> List.map (fun xs -> xs[i])
+
+                        if not (mentionsName pName lambdaBody) && (argsAtI |> List.forall isPureUnusedArg) then
+                            None
+                        else
+                            Some(pName, pType))
+
+                for slotOpt in paramSlots do
+                    match slotOpt with
+                    | Some(pName, pType) ->
+                        indent ctx
+                        appendLine ctx $"%s{typeToString pType} %s{sanitizeIdent pName} = default!;"
+                    | None -> ()
+
+                let sharedTarget =
+                    match target with
+                    | DeclareAndAssign(varType, varName) ->
+                        indent ctx
+                        appendLine ctx $"%s{varType} %s{varName} = default!;"
+                        Assign varName
+                    | other -> other
+
+                let exitsOuter =
+                    match ctx.Loop, sharedTarget with
+                    | Some { IsInlineLoop = true }, (Assign _ | Discard) -> true
+                    | _ -> false
+
+                let alwaysExits = alwaysExitsViaJoin ctx.Joins name body
+
+                let needsSkip =
+                    not alwaysExits
+                    && sharedTarget <> Return
+                    && not exitsOuter
+
+                let breakLoopName =
+                    if alwaysExits && not exitsOuter then
+                        flatTailLoopName name body
+                    else
+                        None
+
+                let joinLabel = freshName "__join"
+                let gotoUsed = ref false
+                let breakUsed = ref false
+
+                let bodyCtx =
+                    { ctx with
+                        Joins =
+                            Map.add
+                                name
+                                (JumpToLabel(paramSlots, joinLabel, breakLoopName, gotoUsed, breakUsed))
+                                ctx.Joins }
+
+                generateBlock bodyCtx sharedTarget body
+
+                if gotoUsed.Value || breakUsed.Value then
+                    let endLabel = if needsSkip then Some(freshName "__join_end") else None
+
+                    match endLabel with
+                    | Some lbl ->
+                        indent ctx
+                        appendLine ctx $"goto %s{lbl};"
+                    | None -> ()
+
+                    if gotoUsed.Value then
+                        indent ctx
+                        appendLine ctx $"%s{joinLabel}: ;"
+
+                    generateBlock ctx sharedTarget lambdaBody
+
+                    match endLabel with
+                    | Some lbl ->
+                        indent ctx
+                        appendLine ctx $"%s{lbl}: ;"
+                    | None -> ()
+
+            | _ ->
+                generateLocalFunction ctx name fn argTypes retType lambdaBody value.Type
+                generateBlock ctx target body
         | None ->
             if isVoidType value.Type || name = "_" then
                 // `(begin a b)` is `TLet ("_", …, a, b)`: `a` runs, then `b`. The
                 // block is not over, so this is an `Effect`, not a `Discard`.
                 generateBlock ctx Effect value
+                generateBlock ctx target body
             else
-                // The body below *is* terminal, and is generated with the loop
-                // still in scope so that a tail call in it still becomes a jump.
-                generateBindingValue ctx (DeclareAndAssign(typeToString value.Type, sanitizeIdent name)) value
+                let foldedIntoRecur =
+                    if fn <> noParams || ctx.InTry || ctx.Assigned.Contains name then
+                        None
+                    else
+                        let rebuild, last, bound = splitTail body
 
-        generateBlock ctx target body
+                        match last.Node with
+                        | TRecur(depth, index, args) when not (List.contains name bound) ->
+                            match tryOutwardLoop ctx.Loop depth with
+                            | Some loop when index < loop.Members.Length ->
+                                let member_ = loop.Members[index]
+                                let prefixWithoutRecur = rebuild (emptyVoid body.Range)
+
+                                if member_.Slots.Length <> args.Length || mentionsName name prefixWithoutRecur then
+                                    None
+                                else
+                                    let matchingIndices =
+                                        args
+                                        |> List.indexed
+                                        |> List.choose (fun (idx, arg) ->
+                                            if mentionsName name arg then Some idx else None)
+
+                                    match matchingIndices with
+                                    | [ idx ] ->
+                                        let slotOrig, slotType = member_.Slots[idx]
+
+                                        match args[idx].Node with
+                                        | TIdent(n, []) when
+                                            n = name
+                                            && typeToString value.Type = typeToString slotType
+                                            && not (mentionsName slotOrig body) ->
+                                            let newArgs =
+                                                args
+                                                |> List.mapi (fun j a ->
+                                                    if j = idx then { a with Node = TIdent(slotOrig, []) } else a)
+
+                                            Some(slotOrig, rebuild { last with Node = TRecur(depth, index, newArgs) })
+                                        | _ -> None
+                                    | _ -> None
+                            | _ -> None
+                        | _ -> None
+
+                match foldedIntoRecur with
+                | Some(slotOrig, newBody) ->
+                    let isSelfCopy =
+                        match value.Node with
+                        | TIdent(v, []) -> sanitizeIdent v = sanitizeIdent slotOrig
+                        | _ -> false
+
+                    if not isSelfCopy then
+                        generateBindingValue ctx (Assign(sanitizeIdent slotOrig)) value
+
+                    generateBlock ctx target newBody
+                | None ->
+                    // The body below *is* terminal, and is generated with the loop
+                    // still in scope so that a tail call in it still becomes a jump.
+                    generateBindingValue ctx (DeclareAndAssign(typeToString value.Type, sanitizeIdent name)) value
+                    generateBlock ctx target body
 
     | TLetRec (bindings, body) ->
         // A group `LoopLowering` declined to turn into a loop.
@@ -5778,7 +6188,7 @@ and generateBlock (ctx: CodegenContext) (target: BlockTarget) (expr: TypedExpr) 
         | _ ->
             emitTerminal ctx target expr.Type (fun c ->
                 append c $"%s{entryPoint}<%s{payload}>(async () => {{\n"
-                let inner = { c with Prelude = None; Loop = None; InSeq = false; ReturnsVoid = false }
+                let inner = { c with Prelude = None; Loop = None; Joins = Map.empty; InTry = false; InSeq = false; ReturnsVoid = false }
                 withIndent inner (fun b -> generateBlock b Return call)
                 indent c
                 append c "})")
@@ -5843,7 +6253,7 @@ and generateBlock (ctx: CodegenContext) (target: BlockTarget) (expr: TypedExpr) 
         // An iterator method returns `IEnumerable<T>`, and its terminal form is
         // `yield break` rather than a return — so `ReturnsVoid` is false and
         // `InSeq` is what the emitter actually consults.
-        withIndent { ctx with Prelude = None; Loop = None; InSeq = true; ReturnsVoid = false } (fun c ->
+        withIndent { ctx with Prelude = None; Loop = None; Joins = Map.empty; InTry = false; InSeq = true; ReturnsVoid = false } (fun c ->
             generateBlock c Effect body
             // Also what makes this an iterator at all when the body happens to
             // contain no `yield` — without one C# would read it as an ordinary
@@ -5912,17 +6322,19 @@ and generateBlock (ctx: CodegenContext) (target: BlockTarget) (expr: TypedExpr) 
             | other -> other
 
         indent ctx; appendLine ctx "try {"
-        withIndent ctx (fun c -> generateBlock c bodyTarget body)
+        withIndent { ctx with InTry = true } (fun c -> generateBlock c bodyTarget body)
         indent ctx; appendLine ctx "} finally {"
         // Cleanup runs for its effect and control leaves the `finally` on its
         // own; it must not try to break or return out of one.
-        withIndent ctx (fun c -> generateBlock c Effect cleanup)
+        withIndent { ctx with Joins = Map.empty } (fun c -> generateBlock c Effect cleanup)
         indent ctx; appendLine ctx "}"
 
     // `(try body #:catch (...))`: `emitGuard` around an arbitrary expression,
     // so one guard can cover a whole region rather than a single call.
     | TTryCatch (body, exceptions) ->
-        emitGuard ctx target expr.Type exceptions (fun c okOf ->
+        let tryCtx = { ctx with InTry = true }
+
+        emitGuard tryCtx target expr.Type exceptions (fun c okOf ->
             if isVoidType body.Type then
                 generateBindingValue c Effect body
                 indent c; appendLine c (okOf "default(ValueTuple)")
@@ -6048,7 +6460,8 @@ and generateBlock (ctx: CodegenContext) (target: BlockTarget) (expr: TypedExpr) 
             let used = ref false
 
             let bodyCtx =
-                { ctx with Returns = Map.add label (ExitsToLabel(slot, endLabel, used)) ctx.Returns }
+                { ctx with
+                    Returns = Map.add label (ExitsToLabel(slot, endLabel, used)) ctx.Returns }
 
             generateBlock
                 bodyCtx
@@ -6603,6 +7016,45 @@ and private emitTopLabel (ctx: CodegenContext) (label: string) : unit =
         indent ctx
         appendLine ctx $"%s{label}: ;"
 
+/// Resolves the loop scope `steps` levels outward from `scope`.
+and private tryOutwardLoop (scope: LoopScope option) (steps: int) : LoopScope option =
+    match scope, steps with
+    | Some l, 0 -> Some l
+    | Some l, n when n > 0 -> tryOutwardLoop l.Outer (n - 1)
+    | _ -> None
+
+/// Emits parallel assignments into loop slots, skipping self-assignments and
+/// allocating `__next` temporaries only when a later argument reads an earlier
+/// updated slot.
+and private emitSlotMoves (ctx: CodegenContext) (slotPairs: (string * TypedExpr) list) : unit =
+    let moves =
+        slotPairs
+        |> List.filter (fun (slotOrig, arg) ->
+            match arg.Node with
+            | TIdent(n, []) -> sanitizeIdent n <> sanitizeIdent slotOrig
+            | _ -> true)
+
+    let direct =
+        moves
+        |> List.mapi (fun k (slotOrig, _) ->
+            moves |> List.skip (k + 1) |> List.forall (fun (_, later) -> not (occursIn slotOrig later)))
+
+    let temps = moves |> List.map (fun _ -> freshName "__next")
+
+    for ((slotOrig, arg), tmp), isDirect in List.zip (List.zip moves temps) direct do
+        let slot = sanitizeIdent slotOrig
+        let declared = localDeclarationType arg.Type
+
+        emitStatement ctx (fun c ->
+            indent c
+            if isDirect then append c $"%s{slot} = " else append c $"%s{declared} %s{tmp} = "
+            generateExpr c arg
+            appendLine c ";")
+
+    for ((slotOrig, _), tmp), isDirect in List.zip (List.zip moves temps) direct do
+        if not isDirect then
+            indent ctx; appendLine ctx $"%s{sanitizeIdent slotOrig} = %s{tmp};"
+
 and private generateRecur
     (ctx: CodegenContext)
     (target: BlockTarget)
@@ -6612,64 +7064,24 @@ and private generateRecur
     (args: TypedExpr list)
     : unit =
 
-    let rec outward (scope: LoopScope option) (steps: int) =
-        match scope, steps with
-        | Some l, 0 -> l
-        | Some l, n -> outward l.Outer (n - 1)
-        | None, _ ->
+    let loop =
+        match tryOutwardLoop ctx.Loop depth with
+        | Some l -> l
+        | None ->
             codegenError expr.Range "internal error: a loop jump was emitted with no loop in scope at its depth"
-
-    let loop = outward ctx.Loop depth
 
     // A jump discards the enclosing block's remaining work. Under any target
     // (Return, Discard, Assign, DeclareAndAssign), the slot variables are updated
     // and the loop continues to the next iteration.
 
     let member_ = loop.Members[index]
-    let slots = member_.Slots |> List.map (fst >> sanitizeIdent)
 
-    if slots.Length <> args.Length then
+    if member_.Slots.Length <> args.Length then
         codegenError
             expr.Range
-            $"internal error: jump to '%s{member_.LoopName}' carries %d{args.Length} arguments for %d{slots.Length} slots"
+            $"internal error: jump to '%s{member_.LoopName}' carries %d{args.Length} arguments for %d{member_.Slots.Length} slots"
 
-    // An argument that is the slot itself changes nothing: it gets no
-    // temporary and no assignment. Names are unique after `AlphaRename`, so the
-    // name is the slot and not a variable that shadows it.
-    let moves =
-        List.zip slots args
-        |> List.filter (fun (slot, arg) ->
-            match arg.Node with
-            | TIdent(n, []) -> sanitizeIdent n <> slot
-            | _ -> true)
-
-    // The arguments are evaluated in order. A slot that no later argument
-    // reads is assigned as soon as its argument is evaluated. A slot that a
-    // later argument reads gets a temporary, and is assigned after the last
-    // argument, so that the later argument reads the value it had. A slot is
-    // a local of the loop, so nothing else can read it in between.
-    let slotNames = member_.Slots |> List.map fst |> List.map (fun n -> sanitizeIdent n, n) |> Map.ofList
-
-    let direct =
-        moves
-        |> List.mapi (fun k (slot, _) ->
-            let original = slotNames[slot]
-            moves |> List.skip (k + 1) |> List.forall (fun (_, later) -> not (occursIn original later)))
-
-    let temps = moves |> List.map (fun _ -> freshName "__next")
-
-    for ((slot, arg), tmp), isDirect in List.zip (List.zip moves temps) direct do
-        let declared = localDeclarationType arg.Type
-
-        emitStatement ctx (fun c ->
-            indent c
-            if isDirect then append c $"%s{slot} = " else append c $"%s{declared} %s{tmp} = "
-            generateExpr c arg
-            appendLine c ";")
-
-    for ((slot, _), tmp), isDirect in List.zip (List.zip moves temps) direct do
-        if not isDirect then
-            indent ctx; appendLine ctx $"%s{slot} = %s{tmp};"
+    emitSlotMoves ctx (List.zip (member_.Slots |> List.map fst) args)
 
     if depth > 0 then
         // Out of the nested loops to the top of the enclosing one, whose `while`
@@ -7093,6 +7505,8 @@ and private generateSingleLoop
         let inner =
             { c with
                 InSeq = false
+                Joins = Map.empty
+                InTry = false
                 // A suspending one never returns void, for the reason a
                 // bjoroutine does not: `Fiber<Bjoml.Unit>` owes its builder a
                 // result, so the body has to produce a unit rather than fall
@@ -7169,6 +7583,8 @@ and private generateMergedLoop (ctx: CodegenContext) (members: TLoopMember list)
                     let inner =
                         { cb with
                             InSeq = false
+                            Joins = Map.empty
+                            InTry = false
                             ReturnsVoid = isVoidType member_.RetType && effect <> EAsync
                             Loop = Some { Members = members; Merged = true; StateVar = stateVar; NestedSwitches = 0; IsInlineLoop = false; ExitLabel = ""; ExitLabelUsed = ref false; TopLabel = topLabel; Outer = None } }
 
@@ -7406,6 +7822,8 @@ and private generateLocalFunction
     withIndent
         { ctx with
             Loop = None
+            Joins = Map.empty
+            InTry = false
             InSeq = false
             ReturnsVoid = isVoidType retType && effect <> EAsync
             TypeParams = Set.union ctx.TypeParams (typeParams |> List.map typeParamKey |> Set.ofList) }
@@ -10057,6 +10475,8 @@ let generateProgram
           Prelude = None
           Loop = None
           Returns = Map.empty
+          Joins = Map.empty
+          InTry = false
           TypeParams = Set.empty
           SelfCall = None
           InSeq = false

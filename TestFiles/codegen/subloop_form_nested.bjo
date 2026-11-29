@@ -4,7 +4,7 @@
 ;; - No dispatch: the form is not a member of the level's group.
 ;; EXPECT-NO-CS: switch \(__state
 ;; - The form ends with a `break`, and the level's clauses after it follow it.
-;; EXPECT-CS: break;[\s\S]*int s = \(s__\d+ \+ t__\d+\);
+;; EXPECT-CS: break;[\s\S]*s__\d+ = \(s__\d+ \+ t__\d+\);
 ;; - Two levels and the form, three loops.
 ;; EXPECT-CS: while \(true\) \{[\s\S]*while \(true\) \{[\s\S]*while \(true\) \{
 (export form)

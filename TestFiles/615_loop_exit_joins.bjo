@@ -1,0 +1,135 @@
+;; A loop's finish block, reached from several exits, gives the same result
+;; however it is emitted: inlined at a single exit, or jumped to with `break`
+;; or `goto` from several. The accumulators differ at each exit, so the jump
+;; must carry the values they had there.
+
+(import (std prelude))
+(import (std simpletest))
+
+;; Three exits, each with the accumulators in a different state: two
+;; `:finish` tests and running out.
+(: (-> (List int) (Tuple int int)))
+(defun (three-exits xs)
+  (loop (:for x xs)
+        (:finish (< x 0))
+        (:finish (> x 100))
+        (:acc s (summing x))
+        (:acc c (counting x))
+    => (Tuple s c)))
+
+;; An exit from inside a `match`: `:finish-let` ends the loop on the first
+;; element that is not a `Some`. And the exit when the vec runs out.
+(: (-> (Vec (Option int)) (Tuple int int)))
+(defun (exit-in-match xs)
+  (loop (:for o xs)
+        (:finish-let (Some n) o)
+        (:acc s (summing n))
+        (:acc c (counting n))
+    => (Tuple s c)))
+
+;; The leading `None`s: the loop ends at the first `Some`. Its exit is taken
+;; from inside the C# `switch` of the match, so it jumps with `goto`.
+(: (-> (Vec (Option int)) (Tuple int (Vec (Option int)))))
+(defun (leading-nones xs)
+  (loop (:for o xs)
+        (:finish-let None o)
+        (:acc c (counting o))
+        (:acc out (vecing o))
+    => (Tuple c out)))
+
+;; In value position: the loop is emitted inline, and its finish is followed
+;; by the rest of the function.
+(: (-> (List int) int))
+(defun (in-value-position xs)
+  (def got
+    (loop (:for x xs)
+          (:finish (= x 0))
+          (:finish (> x 50))
+          (:acc s (summing x))
+      => (* s 10)))
+  (+ got 1))
+
+;; Inside a `try` with a `#:finally`: every exit runs the cleanup once.
+(: (-> (List int) (Tuple int int)))
+(defun (exit-in-try xs)
+  (def/mutable cleaned 0)
+  (def got
+    (try
+      (loop (:for x xs)
+            (:finish (< x 0))
+            (:finish (> x 100))
+            (:acc s (summing x))
+        => s)
+      #:finally (set! cleaned (+ cleaned 1))))
+  (Tuple got cleaned))
+
+;; Exits from an inner level and from the outer one.
+(: (-> (List int) (List int) (Tuple int int)))
+(defun (exit-from-subloop xs ys)
+  (loop (:for x xs)
+        (:finish (> x 5))
+        (:acc outer (counting x))
+        (:subloop)
+        (:for y ys)
+        (:finish (> (* x y) 20))
+        (:acc inner (summing (* x y)))
+    => (Tuple outer inner)))
+
+;; A loop with several exits inside a sequence.
+(: (-> (List (List int)) (Seq int)))
+(defun (sums-of lists)
+  (seq
+    (let go ((ls lists))
+      (match ls
+        (Nil unit)
+        ((Cons xs rest)
+         (yield (loop (:for x xs)
+                      (:finish (< x 0))
+                      (:finish (> x 100))
+                      (:acc s (summing x))
+                  => s))
+         (go rest))))))
+
+;; Inner loops with several exits, run once per element of an outer loop.
+(: (-> (List (List int)) int))
+(defun (total-of lists)
+  (let go ((ls lists) (acc 0))
+    (match ls
+      (Nil acc)
+      ((Cons xs rest)
+       (go rest
+           (+ acc
+              (loop (:for x xs)
+                    (:finish (< x 0))
+                    (:finish (> x 100))
+                    (:acc s (summing x))
+                => s)))))))
+
+(defun (main)
+  (expect "runs out" (three-exits (list 1 2 3)) (Tuple 6 3))
+  (expect "the first :finish" (three-exits (list 1 2 -1 4)) (Tuple 3 2))
+  (expect "the second :finish" (three-exits (list 5 200 1)) (Tuple 5 1))
+  (expect "empty" (three-exits Nil) (Tuple 0 0))
+
+  (expect "match: runs out" (exit-in-match [(Some 1) (Some 2)]) (Tuple 3 2))
+  (expect "match: the None" (exit-in-match [(Some 1) None (Some 9)]) (Tuple 1 1))
+
+  (expect "goto: runs out" (leading-nones [None None]) (Tuple 2 [None None]))
+  (expect "goto: the first Some" (leading-nones [None (Some 3) None]) (Tuple 1 [None]))
+  (expect "goto: empty" (leading-nones []) (Tuple 0 []))
+
+  (expect "value: runs out" (in-value-position (list 1 2)) 31)
+  (expect "value: the zero" (in-value-position (list 4 0 5)) 41)
+  (expect "value: the large one" (in-value-position (list 2 60)) 21)
+
+  (expect "try: runs out" (exit-in-try (list 1 2)) (Tuple 3 1))
+  (expect "try: the first :finish" (exit-in-try (list 1 -2 3)) (Tuple 1 1))
+  (expect "try: the second :finish" (exit-in-try (list 7 101)) (Tuple 7 1))
+
+  (expect "subloop: runs out" (exit-from-subloop (list 1 2) (list 1 2)) (Tuple 2 9))
+  (expect "subloop: the outer :finish" (exit-from-subloop (list 1 9) (list 1)) (Tuple 1 1))
+  (expect "subloop: the inner :finish" (exit-from-subloop (list 1 5) (list 2 5)) (Tuple 2 17))
+
+  (expect "seq" (->list (sums-of (list (list 1 2) (list 3 -1 9) (list 4 500)))) (list 3 3 4))
+  (expect "outer loop" (total-of (list (list 1 2) (list 3 -1 9) (list 4 500))) 10)
+  0)

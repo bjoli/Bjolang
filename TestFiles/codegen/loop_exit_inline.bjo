@@ -1,0 +1,46 @@
+;; Loop codegen stays compact without synthetic scaffolding:
+;;
+;; - A single-exit loop inlines the finish block at the exit branch directly,
+;;   with no `loopexit` local function and no jump label.
+;; - A multi-exit flat loop exits with `break;`, and runs the finish block
+;;   after the `while` (no `__join__` label). The block's parameters are
+;;   locals bound to the slots: Roslyn keeps such a copy on the stack.
+;; - A multi-exit loop that exits from inside a `match` (`switch`) falls back
+;;   to `goto __join__` + `__join__N: ;` so it does not break out of the switch.
+;; - A filtered accumulator loop updates the accumulator slot directly,
+;;   without a step temp.
+;;
+;; EXPECT-NO-CS: loopexit
+;; EXPECT-NO-CS: int total =
+;; EXPECT-CS: return vecbuildersubgtvec\(@out\)
+;; EXPECT-CS: break;[\s\S]*return vecbuildersubgtvec\(@out\)
+;; EXPECT-CS: goto __join__
+;; EXPECT-CS: __join__\d+: ;
+;; EXPECT-CS: total__\d+ = \(total__\d+ \+ x\);
+(export single-exit multi-exit match-exit filtered-sum)
+
+(import (std prelude))
+
+(: (-> (Vec int) (Vec int)))
+(defun (single-exit xs)
+  (loop (:for x xs)
+        (:acc out (vecing (* x 2)))))
+
+(: (-> (Vec int) (Vec int)))
+(defun (multi-exit xs)
+  (loop (:for x xs)
+        (:finish (< x 0))
+        (:finish (> x 100))
+        (:acc out (vecing x))))
+
+(: (-> (Vec (Option int)) (Vec (Option int))))
+(defun (match-exit xs)
+  (loop (:for o xs)
+        (:finish-let None o)
+        (:acc out (vecing o))))
+
+(: (-> (Vec int) int))
+(defun (filtered-sum xs)
+  (loop (:for x xs)
+        (:when (> x 0))
+        (:acc total (summing x))))
