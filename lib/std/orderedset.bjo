@@ -95,7 +95,8 @@
   (leaf-find    (: Bjolang.Runtime.OrderedTrees.SetNodes.NodeOps.LeafFind    (-> (Leaf %k) %k (Comparer %k) int) #:no-raise))
   (route        (: Bjolang.Runtime.OrderedTrees.SetNodes.NodeOps.Route       (-> (Node %k) %k (Comparer %k) int) #:no-raise))
   (compare-keys (: Bjolang.Runtime.OrderedTrees.SetNodes.NodeOps.Compare     (-> (Comparer %k) %k %k int) #:no-raise))
-  (set-count!   (: Bjolang.Runtime.OrderedTrees.SetNodes.NodeOps.SetCount    (-> (Node %k) int void) #:no-raise))
+  (leaf-set-count!     (: Bjolang.Runtime.OrderedTrees.SetNodes.NodeOps.LeafSetCount     (-> (Leaf %k) int void) #:no-raise))
+  (internal-set-count! (: Bjolang.Runtime.OrderedTrees.SetNodes.NodeOps.InternalSetCount (-> (Node %k) int void) #:no-raise))
   (leaf-set!    (: Bjolang.Runtime.OrderedTrees.SetNodes.NodeOps.LeafSet     (-> (Leaf %k) int %k void) #:no-raise))
   (set-key!     (: Bjolang.Runtime.OrderedTrees.SetNodes.NodeOps.SetKey      (-> (Node %k) int %k void) #:no-raise))
   (set-child!   (: Bjolang.Runtime.OrderedTrees.SetNodes.NodeOps.SetChild    (-> (Node %k) int (Node %k) void) #:no-raise))
@@ -268,14 +269,14 @@
   (when (< i n)
     (leaf-move! l i l (+ i 1) (- n i)))
   (leaf-set! l i key)
-  (set-count! (leaf-node l) (+ n 1)))
+  (leaf-set-count! l (+ n 1)))
 
 (: (-> (Leaf %k) int void))
 (defun (leaf-remove! l i)
   (def n (leaf-count l))
   (when (> (- n i 1) 0)
     (leaf-move! l (+ i 1) l i (- n i 1)))
-  (set-count! (leaf-node l) (- n 1)))
+  (leaf-set-count! l (- n 1)))
 
 ;; Puts `sep` at key slot `i` and `right` at child slot `i + 1`.
 (: (-> (Node %k) int %k (Node %k) void))
@@ -286,7 +287,7 @@
     (child-move! node (+ i 1) node (+ i 2) (- n i)))
   (set-key! node i sep)
   (set-child! node (+ i 1) right)
-  (set-count! node (+ n 1)))
+  (internal-set-count! node (+ n 1)))
 
 ;; ---------------------------------------------------------------------------
 ;; Add
@@ -339,8 +340,8 @@
   (def moving (- total at))
   (when (> moving 0)
     (leaf-move! left at right 0 moving))
-  (set-count! (leaf-node left) at)
-  (set-count! (leaf-node right) moving)
+  (leaf-set-count! left at)
+  (leaf-set-count! right moving)
   (if (or (< i at) (and (= at 0) (= i 0)))
       (leaf-insert! left i key)
       (leaf-insert! right (- i at) key))
@@ -356,8 +357,8 @@
   (def moving (- n at 1))
   (key-move! left (+ at 1) right 0 moving)
   (child-move! left (+ at 1) right 0 (+ moving 1))
-  (set-count! left at)
-  (set-count! right moving)
+  (internal-set-count! left at)
+  (internal-set-count! right moving)
   (if (<= i at)
       (internal-insert! left i sep new-child)
       (internal-insert! right (- i (+ at 1)) sep new-child))
@@ -369,7 +370,7 @@
   (set-key! r 0 sep)
   (set-child! r 0 left)
   (set-child! r 1 right)
-  (set-count! r 1)
+  (internal-set-count! r 1)
   r)
 
 ;; Adds `key` to the tree under `root`. Returns the new root, and whether
@@ -396,66 +397,70 @@
 ;; Remove
 ;; ---------------------------------------------------------------------------
 
-;; Removes `key` under `node`, which `owner` may edit. Returns 0 if the key
-;; is not there, 1 if it is removed, and 2 if it is removed and `node` is
-;; left with fewer than `merge-threshold` keys.
-(: (-> (Comparer %k) (Node %k) %k Owner int))
+;; Removes `key` under `node`, copying only on the way back up if the key is
+;; found. Returns `(Tuple code updated)` where `code` is 0 if absent (`updated`
+;; is `node` unchanged), 1 if removed, and 2 if removed and `updated` has fewer
+;; than `merge-threshold` keys.
+(: (-> (Comparer %k) (Node %k) %k Owner (Tuple int (Node %k))))
 (defun (remove! cmp node key owner)
   (if (leaf? node)
       (begin
         (def l (as-leaf node))
         (def i (leaf-find l key cmp))
-        (cond
-          ((< i 0) 0)
-          (else
-           (leaf-remove! l i)
-           (if (< (leaf-count l) merge-threshold)
-               2
-               1))))
+        (if (< i 0)
+            (Tuple 0 node)
+            (begin
+              (def el (as-leaf (editable node owner)))
+              (leaf-remove! el i)
+              (Tuple (if (< (leaf-count el) merge-threshold)
+                         2
+                         1)
+                     (leaf-node el)))))
       (begin
         (def i (route node key cmp))
-        (def c (editable (child node i) owner))
-        (set-child! node i c)
-        (def r (remove! cmp c key owner))
-        (cond
-          ((< r 2) r)
-          ((underflow! node i owner) 2)
-          (else 1)))))
+        (def (Tuple code c) (remove! cmp (child node i) key owner))
+        (if (= code 0)
+            (Tuple 0 node)
+            (begin
+              (def en (editable node owner))
+              (set-child! en i c)
+              (cond
+                ((< code 2) (Tuple code en))
+                ((underflow! en i owner) (Tuple 2 en))
+                (else (Tuple 1 en))))))))
 
 (: (-> (Node %k) bool))
 (defun (can-lend? node)
   (> (node-count node) (+ merge-threshold 1)))
 
-;; Child `i` of `parent` has too few keys. Takes one from a sibling that has
-;; enough, or else merges with a sibling. Returns whether `parent` has too few
-;; keys after.
+;; Rebalances underflowing child `i` of `parent` by borrowing from a sibling or
+;; merging with it. Returns whether `parent` has fewer than `merge-threshold`
+;; keys afterward.
 (: (-> (Node %k) int Owner bool))
 (defun (underflow! parent i owner)
   (cond
     ((< i (node-count parent))
-     (def right (editable (child parent (+ i 1)) owner))
-     (set-child! parent (+ i 1) right)
-     (balance! parent i (child parent i) right #t))
+     (def right (child parent (+ i 1)))
+     (if (can-lend? right)
+         (begin
+           (def er (editable right owner))
+           (set-child! parent (+ i 1) er)
+           (rotate-left! parent i (child parent i) er)
+           #f)
+         (begin
+           (merge! parent i (child parent i) right)
+           (< (node-count parent) merge-threshold))))
     ((> i 0)
      (def left (editable (child parent (- i 1)) owner))
      (set-child! parent (- i 1) left)
-     (balance! parent (- i 1) left (child parent i) #f))
+     (if (can-lend? left)
+         (begin
+           (rotate-right! parent (- i 1) left (child parent i))
+           #f)
+         (begin
+           (merge! parent (- i 1) left (child parent i))
+           (< (node-count parent) merge-threshold))))
     (else #t)))
-
-;; `left` and `right` are the children on each side of key `s` of `parent`.
-;; The one `from-right?` names lends a key, or the two merge.
-(: (-> (Node %k) int (Node %k) (Node %k) bool bool))
-(defun (balance! parent s left right from-right?)
-  (cond
-    ((and from-right? (can-lend? right))
-     (rotate-left! parent s left right)
-     #f)
-    ((and (not from-right?) (can-lend? left))
-     (rotate-right! parent s left right)
-     #f)
-    (else
-     (merge! parent s left right)
-     (< (node-count parent) merge-threshold))))
 
 ;; Moves the first key of `right` to the end of `left`.
 (: (-> (Node %k) int (Node %k) (Node %k) void))
@@ -474,7 +479,7 @@
         (child-move! right 1 right 0 rn)
         (when (> rn 1)
           (key-move! right 1 right 0 (- rn 1)))
-        (set-count! right (- rn 1)))))
+        (internal-set-count! right (- rn 1)))))
 
 ;; Moves the last key of `left` to the front of `right`.
 (: (-> (Node %k) int (Node %k) (Node %k) void))
@@ -494,9 +499,9 @@
         (set-key! right 0 (node-key parent s))
         (child-move! right 0 right 1 (+ rn 1))
         (set-child! right 0 (child left (+ last 1)))
-        (set-count! right (+ rn 1))
+        (internal-set-count! right (+ rn 1))
         (set-key! parent s (node-key left last))
-        (set-count! left last))))
+        (internal-set-count! left last))))
 
 ;; Moves all of `right` to the end of `left`, and removes key `s` of
 ;; `parent` and the child after it.
@@ -506,26 +511,26 @@
   (def rn (node-count right))
   (if (leaf? left)
       (begin
-        (leaf-move! (as-leaf right) 0 (as-leaf left) ln rn)
-        (set-count! left (+ ln rn)))
+        (def l (as-leaf left))
+        (leaf-move! (as-leaf right) 0 l ln rn)
+        (leaf-set-count! l (+ ln rn)))
       (begin
         (set-key! left ln (node-key parent s))
         (key-move! right 0 left (+ ln 1) rn)
         (child-move! right 0 left (+ ln 1) (+ rn 1))
-        (set-count! left (+ ln 1 rn))))
+        (internal-set-count! left (+ ln 1 rn))))
   (def pn (node-count parent))
   (def moving (- pn s 1))
   (when (> moving 0)
     (key-move! parent (+ s 1) parent s moving)
     (child-move! parent (+ s 2) parent (+ s 1) moving))
-  (set-count! parent (- pn 1)))
+  (internal-set-count! parent (- pn 1)))
 
 ;; Removes `key` from the tree under `root`. Returns the new root, and
 ;; whether the key was there. When it was not, the root is `root`.
 (: (-> (Comparer %k) (Node %k) %k Owner (Tuple (Node %k) bool)))
 (defun (remove-in cmp root key owner)
-  (def r (editable root owner))
-  (def code (remove! cmp r key owner))
+  (def (Tuple code r) (remove! cmp root key owner))
   (cond
     ((= code 0) (Tuple root #f))
     ((and (= code 2) (not (leaf? r)) (= (node-count r) 0)) (Tuple (child r 0) #t))
@@ -774,7 +779,7 @@
                               (set-child! parent c node)
                               (when (> c 0)
                                 (set-key! parent (- c 1) (first-key node)))))
-                   (set-count! parent (- size 1))
+                   (internal-set-count! parent (- size 1))
                    (array-set! up p parent)
                    (set! offset (+ offset size))))
         (over up))))
@@ -793,7 +798,7 @@
                    (def at (* i leaf-capacity))
                    (def size (min leaf-capacity (- n at)))
                    (array-copy! ks at (leaf-keys l) 0 size)
-                   (set-count! (leaf-node l) size)
+                   (leaf-set-count! l size)
                    (array-set! leaves i (leaf-node l))))
         (OrderedSet (root (over leaves)) (count n) (comparer cmp)))))
 
@@ -1424,7 +1429,7 @@
   (def nb (leaf-count lb))
   (leaf-move! la 0 l 0 na)
   (leaf-move! lb 0 l na nb)
-  (set-count! (leaf-node l) (+ na nb))
+  (leaf-set-count! l (+ na nb))
   (leaf-node l))
 
 ;; ---------------------------------------------------------------------------

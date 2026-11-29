@@ -130,6 +130,54 @@ public static class NodeOps
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     public static void SetCount<TK>(Node<TK> node, int count) => node.SetCount(count);
 
+    /// Sets a leaf's count, clearing vacated reference slots without virtual dispatch.
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    public static void LeafSetCount<TK, TV>(LeafNode<TK, TV> leaf, int count)
+    {
+        int old = leaf.Header.Count;
+        if (count < old)
+        {
+            if (RuntimeHelpers.IsReferenceOrContainsReferences<TK>())
+            {
+                if (old - count == 1)
+                    leaf.Keys![count] = default!;
+                else
+                    Array.Clear(leaf.Keys!, count, old - count);
+            }
+            if (RuntimeHelpers.IsReferenceOrContainsReferences<TV>())
+            {
+                if (old - count == 1)
+                    leaf.Values[count] = default!;
+                else
+                    Array.Clear(leaf.Values, count, old - count);
+            }
+        }
+        leaf.Header.Count = (byte)count;
+    }
+
+    /// Sets an internal node's count, clearing vacated key and child slots without virtual dispatch.
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    public static void InternalSetCount<TK>(Node<TK> node, int count)
+    {
+        var inner = node.AsInternal();
+        int old = inner.Header.Count;
+        if (count < old)
+        {
+            if (RuntimeHelpers.IsReferenceOrContainsReferences<TK>())
+            {
+                if (old - count == 1)
+                    inner.Keys[count] = default!;
+                else
+                    ((Span<TK>)inner.Keys).Slice(count, old - count).Clear();
+            }
+            if (old - count == 1)
+                inner.Children[count + 1] = null;
+            else
+                ((Span<Node<TK>?>)inner.Children).Slice(count + 1, old - count).Clear();
+        }
+        inner.Header.Count = (byte)count;
+    }
+
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     public static void LeafSet<TK, TV>(LeafNode<TK, TV> leaf, int i, TK key, TV value)
     {
