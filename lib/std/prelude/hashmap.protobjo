@@ -725,13 +725,46 @@
 ;; Rebuilding
 ;; ---------------------------------------------------------------------------
 
+;; Scratch for a traversal that rebuilds nodes.
+;; - `own` and `kids` hold 32 slots for each level, where a node at that level
+;;   gathers its entries and children before `hm-assemble` copies them out.
+;; - Starts with room for two levels, and grows when a deeper node needs more.
+;;   A recursive call may replace the arrays, so read them from the record
+;;   after one.
+(type (: (RebuildScratch %e %c)
+         #:opaque
+         (Record (: own (Array %e) #:mutable)
+                 (: kids (Array %c) #:mutable))))
+
+(: (-> (RebuildScratch %e %c)))
+(defun (hm-rebuild-scratch)
+  (RebuildScratch (own (make-array 64)) (kids (make-array 64))))
+
+;; Makes room in `sc` for the level at `shift`. Returns where that level's
+;; slots start.
+(: (-> (RebuildScratch %e %c) int int))
+(defun (hm-reserve! sc shift)
+  (def base (* 32 (/ shift 5)))
+  (def size (array-length (.own sc)))
+  (when (> (+ base 32) size)
+    (def bigger (min (* 32 hm-levels) (max (+ base 32) (* 2 size))))
+    (record-set! sc (own (hm-grown (.own sc) bigger)))
+    (record-set! sc (kids (hm-grown (.kids sc) bigger))))
+  base)
+
+;; A copy of `xs` with room for `size` elements.
+(: (-> (Array %a) int (Array %a)))
+(defun (hm-grown xs size)
+  (def (: ys (Array %a)) (make-array size))
+  (array-copy! xs 0 ys 0 (array-length xs))
+  ys)
+
 ;; The subtree `n` at `shift` with each value `v` of key `k` replaced by
 ;; `f k v`. Keys stay, so the shape stays: no key is hashed again.
-;; - `own` and `kids` hold 32 slots for each level, where a node at that
-;;   level gathers its entries and children.
-(: (-> (-?-> %k %v %w) (TrieNode (Tuple %k %v)) int (Array (Tuple %k %w))
-       (Array (TrieNode (Tuple %k %w))) (TrieNode (Tuple %k %w))))
-(defun (hm-map-node f n shift own kids)
+;; - `sc` is the traversal's scratch, as `RebuildScratch` says.
+(: (-> (-?-> %k %v %w) (TrieNode (Tuple %k %v)) int
+       (RebuildScratch (Tuple %k %w) (TrieNode (Tuple %k %w))) (TrieNode (Tuple %k %w))))
+(defun (hm-map-node f n shift sc)
   (def size (hm-node-size n))
   (if (hm-collision? n)
       (begin
@@ -741,23 +774,25 @@
                    (array-set! xs i (Tuple k (f k v)))))
         (hm-collision-of xs size (hm-collision-hash n) hm-no-owner))
       (begin
-        (def base (* 32 (/ shift 5)))
+        (def base (hm-reserve! sc shift))
         (loop (:for i (range 0 size))
               (:do (def (Tuple k v) (hm-element n i))
-                   (array-set! own (+ base i) (Tuple k (f k v)))))
+                   (array-set! (.own sc) (+ base i) (Tuple k (f k v)))))
         (loop (:for i (range 0 (hm-child-count n)))
-              (:do (array-set! kids (+ base i) (hm-map-node f (hm-child n i) (+ shift 5) own kids))))
-        (hm-assemble (hm-element-map n) own (hm-child-map n) kids base hm-no-owner))))
+              (:do (def kid (hm-map-node f (hm-child n i) (+ shift 5) sc))
+                   (array-set! (.kids sc) (+ base i) kid)))
+        (hm-assemble (hm-element-map n) (.own sc) (hm-child-map n) (.kids sc) base hm-no-owner))))
 
 (: (-> (-?-> %k %v %w) (Map %k %v) (Map %k %w)))
 (defun (map-map f m)
-  (Map (root (hm-map-node f (.root m) 0 (make-array (* 32 hm-levels)) (make-array (* 32 hm-levels))))
+  (Map (root (hm-map-node f (.root m) 0 (hm-rebuild-scratch)))
        (count (.count m))
        (comparer (.comparer m))))
 
-(: (-> (-?-> %v %w) (TrieNode (Tuple %k %v)) int (Array (Tuple %k %w))
-       (Array (TrieNode (Tuple %k %w))) (TrieNode (Tuple %k %w))))
-(defun (hm-map-values-node f n shift own kids)
+;; As `hm-map-node`, with `f` given only the value.
+(: (-> (-?-> %v %w) (TrieNode (Tuple %k %v)) int
+       (RebuildScratch (Tuple %k %w) (TrieNode (Tuple %k %w))) (TrieNode (Tuple %k %w))))
+(defun (hm-map-values-node f n shift sc)
   (def size (hm-node-size n))
   (if (hm-collision? n)
       (begin
@@ -767,21 +802,18 @@
                    (array-set! xs i (Tuple k (f v)))))
         (hm-collision-of xs size (hm-collision-hash n) hm-no-owner))
       (begin
-        (def base (* 32 (/ shift 5)))
+        (def base (hm-reserve! sc shift))
         (loop (:for i (range 0 size))
               (:do (def (Tuple k v) (hm-element n i))
-                   (array-set! own (+ base i) (Tuple k (f v)))))
+                   (array-set! (.own sc) (+ base i) (Tuple k (f v)))))
         (loop (:for i (range 0 (hm-child-count n)))
-              (:do (array-set! kids
-                               (+ base i)
-                               (hm-map-values-node f (hm-child n i) (+ shift 5) own kids))))
-        (hm-assemble (hm-element-map n) own (hm-child-map n) kids base hm-no-owner))))
+              (:do (def kid (hm-map-values-node f (hm-child n i) (+ shift 5) sc))
+                   (array-set! (.kids sc) (+ base i) kid)))
+        (hm-assemble (hm-element-map n) (.own sc) (hm-child-map n) (.kids sc) base hm-no-owner))))
 
 (: (-> (-?-> %v %w) (Map %k %v) (Map %k %w)))
 (defun (map-map-values f m)
-  (Map
-   (root
-    (hm-map-values-node f (.root m) 0 (make-array (* 32 hm-levels)) (make-array (* 32 hm-levels))))
+  (Map (root (hm-map-values-node f (.root m) 0 (hm-rebuild-scratch)))
    (count (.count m))
    (comparer (.comparer m))))
 
@@ -790,10 +822,10 @@
 ;; - Returns `n` itself when `keep?` accepts every entry under it.
 ;; - One entry left: a leaf of it, which the parent takes into its own
 ;;   entries. None left: the empty node.
-;; - `own` and `kids` are as for `hm-map-node`.
-(: (-> (-?-> %k %v bool) (TrieNode (Tuple %k %v)) int (Array (Tuple %k %v))
-       (Array (TrieNode (Tuple %k %v))) (Tuple (TrieNode (Tuple %k %v)) int)))
-(defun (hm-filter-node keep? n shift own kids)
+;; - `sc` is as for `hm-map-node`.
+(: (-> (-?-> %k %v bool) (TrieNode (Tuple %k %v)) int
+       (RebuildScratch (Tuple %k %v) (TrieNode (Tuple %k %v))) (Tuple (TrieNode (Tuple %k %v)) int)))
+(defun (hm-filter-node keep? n shift sc)
   (def size (hm-node-size n))
   (if (hm-collision? n)
       (begin
@@ -812,7 +844,7 @@
            (Tuple (hm-leaf-of-one (array-ref xs 0) (hm-collision-hash n) shift hm-no-owner) 1))
           (else (Tuple (hm-collision-of xs k (hm-collision-hash n) hm-no-owner) k))))
       (begin
-        (def base (* 32 (/ shift 5)))
+        (def base (hm-reserve! sc shift))
         (def em (hm-element-map n))
         (def cm (hm-child-map n))
         (def/mutable new-em 0)
@@ -834,7 +866,7 @@
                          (def (Tuple key v) x)
                          (if (keep? key v)
                              (begin
-                               (array-set! own ne x)
+                               (array-set! (.own sc) ne x)
                                (set! ne (+ ne 1))
                                (set! new-em (bitwise-ior new-em bit))
                                (set! total (+ total 1)))
@@ -842,31 +874,31 @@
                        (begin
                          (def c (hm-child n ic))
                          (set! ic (+ ic 1))
-                         (def (Tuple r k) (hm-filter-node keep? c (+ shift 5) own kids))
+                         (def (Tuple r k) (hm-filter-node keep? c (+ shift 5) sc))
                          (set! total (+ total k))
                          (if (not (hm-same-node? r c))
                              (set! changed? #t)
                              unit)
                          (cond
                            ((= k 1)
-                            (array-set! own ne (hm-element r 0))
+                            (array-set! (.own sc) ne (hm-element r 0))
                             (set! ne (+ ne 1))
                             (set! new-em (bitwise-ior new-em bit)))
                            ((> k 1)
-                            (array-set! kids nk r)
+                            (array-set! (.kids sc) nk r)
                             (set! nk (+ nk 1))
                             (set! new-cm (bitwise-ior new-cm bit)))
                            (else unit))))))
         (cond
           ((not changed?) (Tuple n total))
           ((= total 0) (Tuple (hm-empty-node) 0))
-          (else (Tuple (hm-assemble new-em own new-cm kids base hm-no-owner) total))))))
+          (else (Tuple (hm-assemble new-em (.own sc) new-cm (.kids sc) base hm-no-owner) total))))))
 
 ;; The entries `keep?` accepts. Returns `m` when it accepts every entry.
 (: (-> (-?-> %k %v bool) (Map %k %v) (Map %k %v)))
 (defun (map-filter keep? m)
   (def (Tuple r k)
-    (hm-filter-node keep? (.root m) 0 (make-array (* 32 hm-levels)) (make-array (* 32 hm-levels))))
+    (hm-filter-node keep? (.root m) 0 (hm-rebuild-scratch)))
   (if (hm-same-node? r (.root m))
       m
       (Map (root r) (count k) (comparer (.comparer m)))))
@@ -893,14 +925,13 @@
 ;; The merge of the subtrees `a` and `b`, both at `shift`, as `hm-resolved`
 ;; merges an entry. Returns the merge, and how many keys of `b` are in `a`.
 ;; Returns `a` itself when `b` changes nothing in it.
-;; - `xs` and `kids` hold 32 slots for each level, where a node at that level
-;;   gathers its entries and children.
+;; - `sc` is the traversal's scratch, as `RebuildScratch` says.
 ;; - Without `f`, a subtree both share merges to itself. With it, `f` sees
 ;;   every key both have.
 (: (-> (EqualityComparer %k) (Option (-> %k %v %v %v)) (TrieNode (Tuple %k %v))
-       (TrieNode (Tuple %k %v)) int (Array (Tuple %k %v)) (Array (TrieNode (Tuple %k %v)))
+       (TrieNode (Tuple %k %v)) int (RebuildScratch (Tuple %k %v) (TrieNode (Tuple %k %v)))
        (Tuple (TrieNode (Tuple %k %v)) int)))
-(defun (hm-merge-of cmp f a b shift xs kids)
+(defun (hm-merge-of cmp f a b shift sc)
   (cond
     ((and (hm-same-node? a b)
           (match f
@@ -908,7 +939,7 @@
             (None #t)))
      (Tuple a (hm-count-under a)))
     ((or (hm-collision? a) (hm-collision? b)) (hm-merge-entries cmp f a b shift))
-    (else (hm-merge-nodes cmp f a b shift xs kids))))
+    (else (hm-merge-nodes cmp f a b shift sc))))
 
 ;; The merge of `a` and `b` at `shift`, one entry of `b` at a time. For
 ;; collision nodes, which are rare.
@@ -938,20 +969,20 @@
 
 ;; The merge of two leaves or branches, slot by slot.
 (: (-> (EqualityComparer %k) (Option (-> %k %v %v %v)) (TrieNode (Tuple %k %v))
-       (TrieNode (Tuple %k %v)) int (Array (Tuple %k %v)) (Array (TrieNode (Tuple %k %v)))
+       (TrieNode (Tuple %k %v)) int (RebuildScratch (Tuple %k %v) (TrieNode (Tuple %k %v)))
        (Tuple (TrieNode (Tuple %k %v)) int)))
-(defun (hm-merge-nodes cmp f a b shift xs kids)
+(defun (hm-merge-nodes cmp f a b shift sc)
   (def ea (hm-element-map a))
   (def ca (hm-child-map a))
   (def eb (hm-element-map b))
   (def cb (hm-child-map b))
   (def down (+ shift 5))
-  (def base (* 32 (/ shift 5)))
+  (def base (hm-reserve! sc shift))
   (def/mutable ia 0)
   (def/mutable ja 0)
   (def/mutable ib 0)
   (def/mutable jb 0)
-  ;; The next free slots of this level in `xs` and `kids`.
+  ;; The next free slots of this level in the scratch.
   (def/mutable ne base)
   (def/mutable nk base)
   (def/mutable em 0)
@@ -980,12 +1011,12 @@
                   (set! overlap (+ overlap 1))
                   (when e-changed?
                     (set! changed? #t))
-                  (array-set! xs ne e)
+                  (array-set! (.own sc) ne e)
                   (set! ne (+ ne 1))
                   (set! em (bitwise-ior em bit)))
                 (begin
                   (set! changed? #t)
-                  (array-set! kids
+                  (array-set! (.kids sc)
                               nk
                               (hm-join x (hm-hash-of cmp kx) y (hm-hash-of cmp ky) down hm-no-owner))
                   (set! nk (+ nk 1))
@@ -1010,21 +1041,21 @@
                 (else left)))
             (def (Tuple n o)
               (if (and (or ca? ea?) (or cb? eb?))
-                  (hm-merge-of cmp f left right down xs kids)
+                  (hm-merge-of cmp f left right down sc)
                   (Tuple left 0)))
             (set! overlap (+ overlap o))
             (unless (and ca? (hm-same-node? n (hm-child a ja)))
               (set! changed? #t))
-            (array-set! kids nk n)
+            (array-set! (.kids sc) nk n)
             (set! nk (+ nk 1))
             (set! cm (bitwise-ior cm bit)))
            (ea?
-            (array-set! xs ne (hm-element a ia))
+            (array-set! (.own sc) ne (hm-element a ia))
             (set! ne (+ ne 1))
             (set! em (bitwise-ior em bit)))
            (eb?
             (set! changed? #t)
-            (array-set! xs ne (hm-element b ib))
+            (array-set! (.own sc) ne (hm-element b ib))
             (set! ne (+ ne 1))
             (set! em (bitwise-ior em bit)))
            (else unit))
@@ -1037,7 +1068,7 @@
          (when cb?
            (set! jb (+ jb 1)))))
   (if changed?
-      (Tuple (hm-assemble em xs cm kids base hm-no-owner) overlap)
+      (Tuple (hm-assemble em (.own sc) cm (.kids sc) base hm-no-owner) overlap)
       (Tuple a overlap)))
 
 ;; The entries of `m` and of `other`. For a key in both: the key from `m`,
@@ -1067,8 +1098,7 @@
                     (.root m)
                     (.root other)
                     0
-                    (make-array (* 32 hm-levels))
-                    (make-array (* 32 hm-levels))))
+                    (hm-rebuild-scratch)))
      (if (hm-same-node? r (.root m))
          m
          (Map (root r) (count (- (+ (map-length m) (map-length other)) overlap)) (comparer cmp))))))
