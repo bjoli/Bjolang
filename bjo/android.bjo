@@ -635,20 +635,17 @@
       (None unit))
     (raise-err (file-write-text path text))))
 
-;; The adaptive icon (Android 8 and later).
-;; - The foreground is the image, inset by 18dp of the 108dp layer. The image
-;;   thus fills the 72dp that the launcher shows, and the launcher's mask
-;;   gives it its shape: a circle, a rounded square, and so on.
-;; - The background shows only where the image is transparent.
+;; Adaptive icon XML for Android 8+ (API 26+).
+;; The foreground fills the full 108dp adaptive icon canvas with no inset so
+;; full-bleed icons reach the launcher mask edge; keep the subject inside the
+;; center 66dp safe zone. The white background shows only through transparency.
 (: string)
 (def adaptive-icon-text
   (str "<?xml version=\"1.0\" encoding=\"utf-8\" ?>\n"
        "<!-- Made by bjo publish, for Android. -->\n"
        "<adaptive-icon xmlns:android=\"http://schemas.android.com/apk/res/android\">\n"
        "  <background android:drawable=\"@android:color/white\" />\n"
-       "  <foreground>\n"
-       "    <inset android:drawable=\"@drawable/bjo_icon_image\" android:inset=\"18dp\" />\n"
-       "  </foreground>\n"
+       "  <foreground android:drawable=\"@drawable/bjo_icon_image\" />\n"
        "</adaptive-icon>\n"))
 
 ;; Whether `a` and `b` hold the same bytes.

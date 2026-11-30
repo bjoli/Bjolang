@@ -871,11 +871,12 @@ adb install -r publish-android/com.example.todoapp.apk
   message: see [[*The app and its host][The app and its host]].
 - *~android-icon~ is the app's icon*: a square PNG, relative to the
   project's directory. Without it, the app has Android's default icon.
-  - Fill the whole square, without transparent corners. The launcher cuts
-    the icon to its shape: a circle, a rounded square, and so on. Keep what
-    is important away from the corners, because a circle cuts them off.
-  - From Android 8 the icon is an adaptive icon: the image is its
-    foreground, and white shows where the image is transparent.
+  - Fill the whole square, without transparent corners. The launcher masks
+    the center two-thirds (72dp of the 108dp adaptive canvas) to its shape:
+    a circle, a rounded square, and so on. Keep the main subject inside the
+    center 66dp safe circle (~61% of the image width) so nothing is clipped.
+  - From Android 8 the icon is an adaptive icon: the image fills the
+    foreground edge-to-edge, and white shows only where it is transparent.
   - A size of 432×432 pixels is sufficient.
 - *The app's version is the package's.* The version code is
   ~major * 10000 + minor * 100 + patch~.
