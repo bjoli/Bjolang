@@ -1,0 +1,113 @@
+;; `(std run)` with the posix_spawn backend: two commands next to each other in
+;; a pipeline share a kernel pipe. These pin the wiring around that pipe and
+;; the exit-code rule that comes with it.
+;;
+;; - Children get the default SIGPIPE, so a command whose reader went away
+;;   dies with 141, and 141 is the only code excused for a stage before the
+;;   last.
+;; - Where the backend is `Process` (`BJOLANG_RUN_BACKEND=process`, or not
+;;   Linux), the old rule holds: a pump sees the reader go away.
+
+(import (std prelude))
+(import (std simpletest))
+(import (std run))
+
+(import/extern
+  (native-backend? (: Bjolang.Runtime.Spawn.RunChild.Native bool #:get #:no-raise))
+  (temp-directory (: System.IO.Path.GetTempPath (-> string)))
+  (directory-exists? (: System.IO.Directory.Exists (-> string bool) #:no-raise)))
+
+(: Filter)
+(defbjo (shout in out)
+  (write-string out (string-upcase (read-all in)))
+  unit)
+
+(: (-> string string))
+(defun (scratch name)
+  (path-combine (temp-directory) (str "bjo-run-618-" name)))
+
+(: (-> string string))
+(defun (text-of path)
+  (match (open-input-file path)
+    ((Ok p)
+     (let ((s (read-all p)))
+       (close-input-port p)
+       s))
+    ((Err e) "ERR")))
+
+(: (-> (Result RunError string) string))
+(defun (output-or-error r)
+  (match r
+    ((Ok s) s)
+    ((Err (Exited stage code _)) (str "stage " (int->string (record-ref stage stage-index)) " exited " (int->string code)))
+    ((Err e) (run-error-message e))))
+
+(defun (main args)
+  ;; ---- data through kernel pipes ------------------------------------------
+  (expect "three commands"
+          (output-or-error (run/string '(pipe (seq 1 100000) (sort -n -r) (head -n 1))))
+          "100000\n")
+  (expect "a nested pipe reads the command before it"
+          (output-or-error (run/string '(pipe (printf "b\\na\\n") (pipe (sort) (head -n 1)))))
+          "a\n")
+  (expect "a filter between commands"
+          (output-or-error (run/string '(pipe (echo "a") ,shout (tr "A" "B"))))
+          "B\n")
+  (expect "a command after a filter, and one after that"
+          (output-or-error (run/string '(pipe (echo "x") ,shout (cat) (tr "X" "Y"))))
+          "Y\n")
+
+  (def out-file (scratch "into.txt"))
+  (expect "into-file around the second command"
+          (match (run/status '(pipe (echo "kept") (into-file ,out-file (cat))))
+            ((Ok code) (str (int->string code) ":" (text-of out-file)))
+            ((Err e) (run-error-message e)))
+          "0:kept\n")
+  (ignore (file-delete out-file))
+
+  (def err-file (scratch "errors.txt"))
+  (expect "errors-into-file around the second command"
+          (match (run/string '(pipe (echo "in")
+                                    (errors-into-file ,err-file (sh "-c" "cat; echo oops >&2"))))
+            ((Ok s) (str s (text-of err-file)))
+            ((Err e) (run-error-message e)))
+          "in\noops\n")
+  (ignore (file-delete err-file))
+
+  ;; ---- exit codes -----------------------------------------------------------
+  (expect "yes | head is not an error"
+          (output-or-error (run/string '(pipe (yes) (head -n 1))))
+          "y\n")
+  (expect "yes is killed by SIGPIPE on the native backend"
+          (match (run '(pipe (yes) (head -n 1)))
+            ((Ok p)
+             (match (wait/all p)
+               ((Ok codes) (vec-ref codes 0))
+               ((Err e) -1)))
+            ((Err e) -1))
+          (if native-backend? 141 1))
+  (expect "a stage that fails on its own is an error, though the next one did not read"
+          (output-or-error (run/string '(pipe (sh "-c" "sleep 0.2; exit 3") (true))))
+          "stage 0 exited 3")
+  ;; A program that ignores SIGPIPE itself gets EPIPE. With a kernel pipe
+  ;; nothing in this process sees the write fail, so its code counts.
+  (expect "a stage that ignores SIGPIPE and fails on EPIPE"
+          (output-or-error (run/string '(pipe (sh "-c" "trap '' PIPE; exec yes") (head -n 1))))
+          (if native-backend? "stage 0 exited 1" "y\n"))
+
+  ;; ---- no inherited descriptors -------------------------------------------
+  ;; A form whose pipes are still open must not leak them into the next one.
+  ;; The held form keeps two pipe ends open here, so a leak adds at least two
+  ;; descriptors. sh may hold one more for the directory it reads.
+  (when (directory-exists? "/proc/self/fd")
+    (match (run '(pipe (cat) (cat)))
+      ((Ok held)
+       (expect "a child sees only its own three descriptors"
+               (output-or-error
+                (run/string '(sh "-c" "cd /proc/self/fd && set -- * && if [ $# -le 4 ]; then echo ok; else echo \"$*\"; fi")))
+               "ok\n")
+       (kill held)
+       (ignore (wait held)))
+      ((Err e) (fail "the held form starts"))))
+
+  0)

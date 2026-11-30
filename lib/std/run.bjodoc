@@ -118,7 +118,9 @@
     @strong{Which command is the error.} In a pipeline, the rightmost
     command with a code other than 0. A command before the last that exited
     with 141 does not count: SIGPIPE killed it, because a later stage stopped
-    reading, as @code{head} does.
+    reading, as @code{head} does. A command that ignores SIGPIPE itself and
+    exits with an error on the broken pipe counts, except on the
+    @code{Process} backend (see @strong{Backends}).
 
     @strong{The standard error.} The third field of @code{Exited} is the
     last 2 KB that the command wrote to standard error, from the first line
@@ -128,6 +130,24 @@
 
     @strong{Signals.} On Unix, a command killed by a signal exits with 128 +
     the signal number, as a shell shows it. There is no case of its own.
+
+    @strong{Backends.} On Linux (x86-64 and arm64), commands start with
+    @code{posix_spawn}:
+    @itemlist{
+      @item{Two commands next to each other in a pipeline share a kernel
+        pipe. No data passes through this process.}
+      @item{A child gets the default disposition of every signal and an empty
+        signal mask, as a shell gives it. So a command whose reader went
+        away dies with 141.}
+      @item{A child gets descriptors 0, 1 and 2 only.}
+      @item{The program is found as @code{Process.Start} finds it, with the
+        environment as it is now, including changes made in this process.}
+    }
+    Elsewhere, and when the environment variable
+    @code{BJOLANG_RUN_BACKEND} is @code{process}, commands start with
+    @code{Process.Start} and this process copies the data between them. A
+    child then inherits an ignored SIGPIPE, and a command before the last
+    does not count when the stage after it stopped reading.
 
     @strong{Windows.} @code{NotFound} is error code 2 of
     @code{Process.Start}, the same on Windows and Unix. A Windows program has

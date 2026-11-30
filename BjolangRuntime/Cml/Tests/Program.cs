@@ -35,6 +35,7 @@ public static class Program
         RandomTests.RunAll();
         PooledStateTests.RunAll();
         WrapChooseTests.RunAll();
+        SpawnTests.RunAll();
 
         return Harness.Report();
     }

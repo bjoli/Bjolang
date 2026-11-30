@@ -3,6 +3,23 @@
 
 What each change guarantees, and what it leaves open.
 
+* (std run) starts commands with posix_spawn on Linux
+
+- *Two commands next to each other in a pipeline share a kernel pipe.* No
+  data passes through this process. ~cat~ of 1 GB into ~wc -c~ took 550 ms
+  and now takes 97 ms. A filter between commands still uses a pump.
+- *A child gets the default disposition of every signal, an empty signal
+  mask, and descriptors 0, 1 and 2 only.* ~yes | head~ now ends with codes
+  141 and 0, not 1 and 0, and prints no "Broken pipe".
+- *Behavior change:* between two native commands, only 141 excuses a stage
+  before the last. A program that ignores SIGPIPE itself and exits with an
+  error on EPIPE now makes the pipeline fail.
+- The program is found in the same order as ~Process.Start~, with the
+  environment as it is now, including changes made in this process.
+- Linux on x86-64 and arm64 only. Elsewhere, when this process started with
+  SIGCHLD ignored, or with ~BJOLANG_RUN_BACKEND=process~, commands start with
+  ~Process~ as before.
+
 * Strings no longer share backing arrays (~/slice~ forms removed)
 
 - ~Utf8String~ now wraps a single ~byte[]?~ (~null~ for empty) instead of an

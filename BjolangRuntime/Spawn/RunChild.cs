@@ -1,0 +1,148 @@
+// One command of `(std run)`, started by one of two backends.
+
+using System.ComponentModel;
+using System.Diagnostics;
+using BjoString;
+
+namespace Bjolang.Runtime.Spawn;
+
+/// <summary>A program and its arguments, collected before the start.</summary>
+[NonUserCode]
+public sealed class RunStart {
+    internal Utf8String Program { get; }
+    internal List<Utf8String> Arguments { get; } = new();
+
+    private RunStart(Utf8String program) => Program = program;
+
+    public static RunStart Create(Utf8String program) => new(program);
+
+    public static RunStart AddArgument(RunStart start, Utf8String argument) {
+        start.Arguments.Add(argument);
+        return start;
+    }
+}
+
+/// <summary>
+/// A started command of <c>(std run)</c>.
+/// </summary>
+/// <remarks>
+/// <list type="bullet">
+/// <item>Backends: <c>posix_spawn</c> on Linux (x86-64 and arm64), and
+/// <see cref="Process"/> everywhere else. <c>BJOLANG_RUN_BACKEND=process</c>
+/// forces <see cref="Process"/>. The native backend is also not used when
+/// this process started with SIGCHLD ignored, because the runtime then
+/// reaps every child itself.</item>
+/// <item><see cref="Input"/>, <see cref="Output"/> and <see cref="Errors"/>
+/// are our ends of the child's pipes. Each is the caller's to close.</item>
+/// <item><see cref="StartAfter"/> connects the new child's stdin directly to
+/// the upstream child's stdout when both are native. Then
+/// <see cref="TookUpstream"/> is true, the new child has no
+/// <see cref="Input"/>, and the upstream's <see cref="Output"/> is closed and
+/// must not be read.</item>
+/// <item><see cref="Kill"/> never raises.</item>
+/// <item>Start failures raise <see cref="Win32Exception"/> (error 2 when the
+/// program is not found) or <see cref="InvalidOperationException"/>, as
+/// <see cref="Process.Start(ProcessStartInfo)"/> does.</item>
+/// </list>
+/// </remarks>
+[NonUserCode]
+public abstract class RunChild {
+    private static readonly bool UseNative = ChooseNative();
+
+    /// True when this process starts commands with <c>posix_spawn</c>.
+    public static bool Native => UseNative;
+
+    public bool TookUpstream { get; protected init; }
+
+    public abstract Stream Input { get; }
+
+    public abstract Stream Output { get; }
+
+    public abstract Stream Errors { get; }
+
+    public abstract Task WaitForExitAsync(CancellationToken cancel);
+
+    /// The exit code; 128 + n for a child killed by signal n.
+    public abstract int ExitCode { get; }
+
+    public abstract void Kill();
+
+    public static RunChild Start(RunStart start, bool redirectErrors) =>
+        UseNative
+            ? NativeChild.Launch(start, null, redirectErrors)
+            : ProcessChild.Launch(start, redirectErrors);
+
+    public static RunChild StartAfter(RunStart start, RunChild upstream, bool redirectErrors) =>
+        UseNative && upstream is NativeChild n && n.CanHandOverOutput
+            ? NativeChild.Launch(start, n, redirectErrors)
+            : Start(start, redirectErrors);
+
+    private static unsafe bool ChooseNative() {
+        if (Environment.GetEnvironmentVariable("BJOLANG_RUN_BACKEND") == "process") return false;
+        if (!OperatingSystem.IsLinux()) return false;
+        var arch = System.Runtime.InteropServices.RuntimeInformation.ProcessArchitecture;
+        if (arch != System.Runtime.InteropServices.Architecture.X64
+            && arch != System.Runtime.InteropServices.Architecture.Arm64) {
+            return false;
+        }
+        try {
+            // The handler is the first field of `struct sigaction` in glibc
+            // and musl.
+            byte* old = stackalloc byte[SpawnNative.OpaqueSize];
+            if (SpawnNative.sigaction(SpawnNative.SIGCHLD, null, old) != 0) return false;
+            return *(nint*)old != SpawnNative.SIG_IGN;
+        } catch (Exception e) when (e is DllNotFoundException or EntryPointNotFoundException) {
+            return false;
+        }
+    }
+}
+
+/// <summary>A child started with <see cref="Process"/>.</summary>
+[NonUserCode]
+internal sealed class ProcessChild : RunChild {
+    private readonly Process process;
+    private readonly bool redirectErrors;
+
+    private ProcessChild(Process process, bool redirectErrors) {
+        this.process = process;
+        this.redirectErrors = redirectErrors;
+    }
+
+    internal static ProcessChild Launch(RunStart start, bool redirectErrors) {
+        // `UseShellExecute` off is what makes redirection legal, and what makes
+        // the program name resolve against PATH rather than against a desktop
+        // association. `ArgumentList`, not `Arguments`: an argument stays one
+        // argument, whatever it contains.
+        var settings = new ProcessStartInfo(start.Program.ToString()) {
+            UseShellExecute = false,
+            RedirectStandardInput = true,
+            RedirectStandardOutput = true,
+            RedirectStandardError = redirectErrors,
+        };
+        foreach (var a in start.Arguments) settings.ArgumentList.Add(a.ToString());
+        var process = Process.Start(settings)
+            ?? throw new InvalidOperationException($"'{start.Program}' did not start a process.");
+        return new ProcessChild(process, redirectErrors);
+    }
+
+    public override Stream Input => process.StandardInput.BaseStream;
+
+    public override Stream Output => process.StandardOutput.BaseStream;
+
+    public override Stream Errors => redirectErrors
+        ? process.StandardError.BaseStream
+        : throw new InvalidOperationException("The child's standard error is inherited, not a pipe to us.");
+
+    public override Task WaitForExitAsync(CancellationToken cancel) => process.WaitForExitAsync(cancel);
+
+    public override int ExitCode => process.ExitCode;
+
+    public override void Kill() {
+        try {
+            process.Kill();
+        } catch (Exception e) when (e is InvalidOperationException or NotSupportedException or Win32Exception) {
+            // Already exited, which is the ordinary case when a later stage
+            // fails to start.
+        }
+    }
+}

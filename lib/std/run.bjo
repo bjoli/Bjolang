@@ -46,15 +46,14 @@
 ;; ===========================================================================
 
 (import/class
-  (Process (: System.Diagnostics.Process))
-  (ProcessStartInfo (: System.Diagnostics.ProcessStartInfo (-> ProcessStartInfo) #:no-raise))
-  ;; Stream types for Process.
+  ;; A started command, from either backend. See `BjolangRuntime/Spawn/RunChild.cs`.
+  (RunChild (: Bjolang.Runtime.Spawn.RunChild))
+  ;; A program and its arguments, before the start.
+  (RunStart (: Bjolang.Runtime.Spawn.RunStart))
   (ClrStream (: System.IO.Stream))
-  (StreamReader (: System.IO.StreamReader))
   ;; An input port over a stream, registered on no scope: a child's pipes are
   ;; `run`'s to close, not the ambient scope's.
   (PipePort (: Bjolang.Runtime.BjoInputPort (-> ClrStream PipePort) #:no-raise))
-  (StreamWriter (: System.IO.StreamWriter))
   ;; An output port over a stream, registered on no scope, for the same
   ;; reason: a child's stdin and a redirect's file are `run`'s to close.
   (PortOver (: Bjolang.Runtime.BjoOutputPort (-> ClrStream bool PortOver) #:no-raise))
@@ -72,47 +71,36 @@
   (CommandFailed (: Bjolang.Runtime.CommandFailed (-> string CommandFailed) #:no-raise)))
 
 (import/extern
-  (settings-program!  (: System.Diagnostics.ProcessStartInfo.FileName
-                         (-> ProcessStartInfo string void) #:set #:no-raise))
-  (settings-redirect-input!  (: System.Diagnostics.ProcessStartInfo.RedirectStandardInput
-                                (-> ProcessStartInfo bool void) #:set #:no-raise))
-  (settings-redirect-output! (: System.Diagnostics.ProcessStartInfo.RedirectStandardOutput
-                                (-> ProcessStartInfo bool void) #:set #:no-raise))
-  (settings-redirect-errors! (: System.Diagnostics.ProcessStartInfo.RedirectStandardError
-                                (-> ProcessStartInfo bool void) #:set #:no-raise))
-  (settings-use-shell!       (: System.Diagnostics.ProcessStartInfo.UseShellExecute
-                                (-> ProcessStartInfo bool void) #:set #:no-raise))
-  ;; Add process arguments.
-  (settings-argument  (: BjoProc.AddArgument
-                         (-> ProcessStartInfo string ProcessStartInfo) #:no-raise))
+  (start-of     (: Bjolang.Runtime.Spawn.RunStart.Create (-> string RunStart) #:no-raise))
+  (add-argument (: Bjolang.Runtime.Spawn.RunStart.AddArgument (-> RunStart string RunStart) #:no-raise))
 
-  ;; Starts process.
-  (process-start (: System.Diagnostics.Process.Start
-                    (-> ProcessStartInfo Process)
-                    #:exceptions (System.ComponentModel.Win32Exception
-                                  System.InvalidOperationException) #:no-raise))
-  ;; Awaits process exit.
-  (process-await (: System.Diagnostics.Process.WaitForExitAsync (-> Process void) #:async #:no-raise))
-  (process-code  (: System.Diagnostics.Process.ExitCode (-> Process int) #:get #:no-raise))
-  (process-stdin (: System.Diagnostics.Process.StandardInput (-> Process StreamWriter) #:get #:no-raise))
-  ;; The pipe under a child's input writer, written by nothing yet.
-  (writer-bytes  (: System.IO.StreamWriter.BaseStream (-> StreamWriter ClrStream) #:get #:no-raise))
+  ;; Starts a command. Raises as `Process.Start` does, on both backends.
+  (child-start (: Bjolang.Runtime.Spawn.RunChild.Start
+                  (-> RunStart bool RunChild)
+                  #:exceptions (System.ComponentModel.Win32Exception
+                                System.InvalidOperationException) #:no-raise))
+  ;; Starts a command whose input is the output of `upstream`. On the native
+  ;; backend the two share a kernel pipe, and `child-took-upstream?` is true.
+  (child-start-after (: Bjolang.Runtime.Spawn.RunChild.StartAfter
+                        (-> RunStart RunChild bool RunChild)
+                        #:exceptions (System.ComponentModel.Win32Exception
+                                      System.InvalidOperationException) #:no-raise))
+  (child-took-upstream? (: Bjolang.Runtime.Spawn.RunChild.TookUpstream (-> RunChild bool) #:get #:no-raise))
+  (child-await  (: Bjolang.Runtime.Spawn.RunChild.WaitForExitAsync (-> RunChild void) #:async #:no-raise))
+  (child-code   (: Bjolang.Runtime.Spawn.RunChild.ExitCode (-> RunChild int) #:get #:no-raise))
+  ;; Our ends of the child's pipes.
+  (child-stdin  (: Bjolang.Runtime.Spawn.RunChild.Input (-> RunChild ClrStream) #:get #:no-raise))
+  (child-stdout (: Bjolang.Runtime.Spawn.RunChild.Output (-> RunChild ClrStream) #:get #:no-raise))
+  (child-stderr (: Bjolang.Runtime.Spawn.RunChild.Errors (-> RunChild ClrStream) #:get #:no-raise))
+  ;; Does nothing for a child that has already exited, which is the ordinary
+  ;; case when a later stage fails to start.
+  (child-kill   (: Bjolang.Runtime.Spawn.RunChild.Kill (-> RunChild void) #:no-raise))
   (port-mode!    (: Bjolang.Runtime.BjoOutputPort.Mode (-> OutputPort BufferMode void) #:set #:no-raise))
   ;; The synchronous close. What `run` closes on a caller's behalf is a child's
   ;; stdin or a pipe's writer, both unbuffered, so there is nothing left to
   ;; write and no reason for the close to suspend.
   (close-unbuffered (: BjolangRuntime.CloseOutput (-> OutputPort void) #:raises (System.IO.IOException)))
   (unbuffered    (: Bjolang.Runtime.BufferMode.None BufferMode #:get #:no-raise))
-  (process-stdout (: System.Diagnostics.Process.StandardOutput (-> Process StreamReader) #:get #:no-raise))
-  (process-stderr (: System.Diagnostics.Process.StandardError (-> Process StreamReader) #:get #:no-raise))
-  ;; The pipe under a child's output reader, read by nothing yet.
-  (reader-bytes   (: System.IO.StreamReader.BaseStream (-> StreamReader ClrStream) #:get #:no-raise))
-  ;; Killing something that has already exited is the ordinary case when a
-  ;; later stage fails to start, so the raise is turned into a value here.
-  (process-kill  (: System.Diagnostics.Process.Kill (-> Process void)
-                    #:exceptions (System.InvalidOperationException
-                                  System.NotSupportedException
-                                  System.ComponentModel.Win32Exception) #:no-raise))
 
   ;; In memory: no I/O.
   (make-pipe    (: BjoPipe.Create (-> BjoPipe) #:no-raise))
@@ -138,11 +126,10 @@
   (read-rest    (: Bjolang.Runtime.BjoInputPort.ReadToEndUtf8Async (-> InputPort string) #:async #:raises (System.IO.IOException))))
 
 ;; A child's output as an input port over the pipe's own bytes, as Racket's
-;; subprocess ports are: its text reads decode UTF-8, whatever encoding .NET
-;; would have guessed the child writes.
-(: (-> StreamReader InputPort))
-(defun (output-port reader)
-  (cast InputPort (PipePort. (reader-bytes reader))))
+;; subprocess ports are: its text reads decode UTF-8.
+(: (-> ClrStream InputPort))
+(defun (output-port stream)
+  (cast InputPort (PipePort. stream)))
 
 ;; One command of a form: its place among the form's commands, from 0 in the
 ;; order they start, and its program and arguments. Filters do not count.
@@ -465,7 +452,7 @@
          #:opaque
          (Record (: input (Option OutputPort))
                  (: output (Option InputPort))
-                 (: children (Vec Process))
+                 (: children (Vec RunChild))
                  (: commands (Vec Command))
                  (: exits (Vec (Promise Unit)))
                  (: waits (Vec (Promise Unit))))))
@@ -473,45 +460,53 @@
 ;; One node, wired but not yet connected to its neighbours. A command and a
 ;; filter differ only in where `sink` and `source` come from, which is what
 ;; makes the pipeline loop have no cases in it.
+;;
+;; - `source-child`: the command whose standard output `source` is, when
+;;   `source` is exactly that. The next command can then read it directly.
+;; - `piped-in`: the node's input is already the output of the node before
+;;   it, through a kernel pipe, so `sink` is `None` and there is no junction
+;;   to make.
 (type (: Wired
          #:opaque
          (Record (: sink (Option OutputPort))
                  (: source (Option InputPort))
                  ;; The link of the command that `source` is the output of.
                  (: source-link (Option PipeLink))
-                 (: children (Vec Process))
+                 (: source-child (Option RunChild))
+                 (: piped-in bool)
+                 (: children (Vec RunChild))
                  (: commands (Vec Command))
                  (: exits (Vec (Promise Unit)))
                  (: waits (Vec (Promise Unit))))))
 
 ;; Waits for child exit once.
-(: (-> Process Unit))
+(: (-> RunChild Unit))
 (defbjo (awaiting-exit child)
-  (process-await child)
+  (child-await child)
   unit)
 
-(: (-> Cmd (Option OutputPort) (Result RunError Wired)))
-(defun (start-command c errors)
-  (def settings (ProcessStartInfo.))
-  (settings-program! settings (record-ref c program))
+;; Starts a command. When `upstream` is the command before it, the two are
+;; connected by a kernel pipe if the backend can do that; otherwise the new
+;; command has a `sink` and the caller pumps into it.
+(: (-> Cmd (Option OutputPort) (Option RunChild) (Result RunError Wired)))
+(defun (start-command c errors upstream)
+  (def start (start-of (record-ref c program)))
   (loop (:for arg (record-ref c arguments))
-        (:do (ignore (settings-argument settings arg))))
-  ;; `UseShellExecute` off is what makes redirection legal at all, and also
-  ;; what makes the program name resolve against PATH rather than against a
-  ;; desktop association.
-  (settings-use-shell! settings #f)
-  (settings-redirect-input! settings #t)
-  (settings-redirect-output! settings #t)
-  (when (some? errors)
-    (settings-redirect-errors! settings #t))
+        (:do (ignore (add-argument start arg))))
   (def tail (make-tail))
   (def link (make-link))
-  (match (process-start settings)
+  (def started (match upstream
+                 ((Some u) (child-start-after start u (some? errors)))
+                 (None (child-start start (some? errors)))))
+  (match started
     ((Err e) (Err (start-failure (record-ref c program) e)))
     ((Ok child)
-     (Ok (Wired (sink (Some (child-input child)))
-                (source (Some (output-port (process-stdout child))))
+     (def piped (child-took-upstream? child))
+     (Ok (Wired (sink (if piped None (Some (child-input child))))
+                (source (Some (output-port (child-stdout child))))
                 (source-link (Some link))
+                (source-child (Some child))
+                (piped-in piped)
                 (children [child])
                 (commands [(Command (command-argv (vec-append [(record-ref c program)]
                                                               (record-ref c arguments)))
@@ -523,7 +518,7 @@
                 ;; Standard error is copied when a redirection wants it.
                 (waits (match errors
                          ((Some w)
-                          [(bjo (pump-into-tail (output-port (process-stderr child)) w tail))])
+                          [(bjo (pump-into-tail (output-port (child-stderr child)) w tail))])
                          (None (vec-empty)))))))))
 
 ;; Two pipes, because a filter has no ends of its own: one for what is written
@@ -536,6 +531,8 @@
   (Wired (sink (Some (pipe-output in)))
          (source (Some (pipe-input out)))
          (source-link None)
+         (source-child None)
+         (piped-in #f)
          (children (vec-empty))
          (commands (vec-empty))
          (exits (vec-empty))
@@ -580,10 +577,10 @@
   (close-output-port out)
   unit)
 
-(: (-> (Vec Process) void))
+(: (-> (Vec RunChild) void))
 (defun (kill-all children)
   (loop (:for child children)
-        (:do (ignore (process-kill child)))))
+        (:do (child-kill child))))
 
 ;; Undoes a form that was wired and will not run, because a stage or a file
 ;; after it failed. Its processes are killed and its two ends closed: a filter
@@ -598,14 +595,16 @@
   (when-let (from (record-ref w source))
     (close-input-port from)))
 
-;; Connect wired stages front to back, pumping each one's output into the next
-;; one's input.
-(: (-> (List Node) (Option OutputPort) (Result RunError Wired)))
-(defun (join-stages nodes errors)
+;; Connect wired stages front to back. Two commands next to each other share a
+;; kernel pipe when the backend can do that; any other pair is joined by a pump
+;; from one's output into the next one's input. `upstream` is the command
+;; before the first stage, when there is one.
+(: (-> (List Node) (Option OutputPort) (Option RunChild) (Result RunError Wired)))
+(defun (join-stages nodes errors upstream)
   (match nodes
     (Nil (Err (run-error "a pipeline with no stages")))
     ((Cons first rest)
-     (def (Ok head) (wire first errors) :propagate)
+     (def (Ok head) (wire first errors upstream) :propagate)
      (join-onto head rest errors))))
 
 (: (-> Wired (List Node) (Option OutputPort) (Result RunError Wired)))
@@ -613,12 +612,26 @@
   (match nodes
     (Nil (Ok joined))
     ((Cons node more)
-     (match (wire node errors)
+     (match (wire node errors (record-ref joined source-child))
        ;; Whatever is already running would otherwise sit on a stdin nobody
        ;; will ever close.
        ((Err e)
         (abandon joined)
         (Err e))
+       ;; `w` reads the output of `joined` directly. Our end of that output is
+       ;; closed, and there is nothing to pump.
+       ((Ok w) #:when (record-ref w piped-in)
+        (join-onto
+         (record-set joined
+                     (source (record-ref w source))
+                     (source-link (record-ref w source-link))
+                     (source-child (record-ref w source-child))
+                     (children (vec-append (record-ref joined children) (record-ref w children)))
+                     (commands (vec-append (record-ref joined commands) (record-ref w commands)))
+                     (exits (vec-append (record-ref joined exits) (record-ref w exits)))
+                     (waits (vec-append (record-ref joined waits) (record-ref w waits))))
+         more
+         errors))
        ((Ok w)
         (match (junction (record-ref joined source)
                          (record-ref w sink)
@@ -632,6 +645,7 @@
             (record-set joined
                         (source (record-ref w source))
                         (source-link (record-ref w source-link))
+                        (source-child (record-ref w source-child))
                         (children (vec-append (record-ref joined children) (record-ref w children)))
                         (commands (vec-append (record-ref joined commands) (record-ref w commands)))
                         (exits (vec-append (record-ref joined exits) (record-ref w exits)))
@@ -664,46 +678,48 @@
     ((Err e) (Err (Redirect path e)))
     ((Ok stream) (Ok (cast OutputPort (PortOver. stream #t))))))
 
-;; A child's standard input as a port: unbuffered, as .NET's writer over it
-;; was, because what reads the other end is another process and there is no
-;; later moment at which we would know to flush. Closing it closes the pipe,
-;; which is how the child sees the end of its input.
-(: (-> Process OutputPort))
+;; A child's standard input as a port: unbuffered, because what reads the other
+;; end is another process and there is no later moment at which we would know
+;; to flush. Closing it closes the pipe, which is how the child sees the end of
+;; its input.
+(: (-> RunChild OutputPort))
 (defun (child-input child)
-  (def port (cast OutputPort (PortOver. (writer-bytes (process-stdin child)) #t)))
+  (def port (cast OutputPort (PortOver. (child-stdin child) #t)))
   (port-mode! port unbuffered)
   port)
 
-(: (-> Node (Option OutputPort) (Result RunError Wired)))
-(defun (wire node errors)
+;; Wires `node`. `upstream` is the command before it in a pipeline, which the
+;; node's first command may read directly.
+(: (-> Node (Option OutputPort) (Option RunChild) (Result RunError Wired)))
+(defun (wire node errors upstream)
   (match node
-    ((NCmd c) (start-command c errors))
+    ((NCmd c) (start-command c errors upstream))
     ((NFilter f) (Ok (start-filter f)))
-    ((NPipe nodes) (join-stages nodes errors))
-    ((NRedirect r) (wire-redirect r errors))))
+    ((NPipe nodes) (join-stages nodes errors upstream))
+    ((NRedirect r) (wire-redirect r errors upstream))))
 
-(: (-> Redirected (Option OutputPort) (Result RunError Wired)))
-(defun (wire-redirect r errors)
+(: (-> Redirected (Option OutputPort) (Option RunChild) (Result RunError Wired)))
+(defun (wire-redirect r errors upstream)
   (def path (record-ref r path))
   (def inner (record-ref r inner))
   (match (record-ref r how)
     (RFrom
      (def (Ok file) (result-map-err (fun (e) (Redirect path e)) (open-input-file path)) :propagate)
      (redirect-input inner errors file))
-    (RInto (redirect-output inner errors path #f))
-    (RAppend (redirect-output inner errors path #t))
+    (RInto (redirect-output inner errors path #f upstream))
+    (RAppend (redirect-output inner errors path #t upstream))
     (RErrInto
      (def (Ok file) (open-for-writing path #f) :propagate)
-     (redirect-errors inner file))
+     (redirect-errors inner file upstream))
     (RErrAppend
      (def (Ok file) (open-for-writing path #t) :propagate)
-     (redirect-errors inner file))))
+     (redirect-errors inner file upstream))))
 
 ;; The file replaces the caller as the thing writing in, so `sink` goes away.
 ;; A form that does not start leaves the file closed.
 (: (-> Node (Option OutputPort) InputPort (Result RunError Wired)))
 (defun (redirect-input inner errors file)
-  (match (wire inner errors)
+  (match (wire inner errors None)
     ((Err e)
      (close-input-port file)
      (Err e))
@@ -723,9 +739,9 @@
 ;; goes away. The file is opened once the form has started and has an output
 ;; to give it, since opening it to write truncates it: a form that does not
 ;; start leaves the file as it was.
-(: (-> Node (Option OutputPort) string bool (Result RunError Wired)))
-(defun (redirect-output inner errors path append)
-  (def (Ok w) (wire inner errors) :propagate)
+(: (-> Node (Option OutputPort) string bool (Option RunChild) (Result RunError Wired)))
+(defun (redirect-output inner errors path append upstream)
+  (def (Ok w) (wire inner errors upstream) :propagate)
   (match (record-ref w source)
     (None
      (abandon w)
@@ -739,6 +755,7 @@
        ((Ok file)
         (Ok (record-set w (source None)
                           (source-link None)
+                          (source-child None)
                           (waits (vec-add (record-ref w waits) (bjo (pump from file)))))))))))
 
 ;; Standard error is not a stream this module wires between stages — every
@@ -747,13 +764,13 @@
 ;; Unlike `redirect-output`, the file is opened before the form starts: it is
 ;; the error sink each command is started with. A form that does not start
 ;; leaves it closed, but already truncated.
-(: (-> Node OutputPort (Result RunError Wired)))
-(defun (redirect-errors inner file)
+(: (-> Node OutputPort (Option RunChild) (Result RunError Wired)))
+(defun (redirect-errors inner file upstream)
   ;; Every command under here writes to the one file from a fiber of its own;
   ;; a port takes each write whole, so they can share it as it is.
   (def shared file)
 
-  (match (wire inner (Some shared))
+  (match (wire inner (Some shared) upstream)
     ((Err e)
      (close-quietly shared)
      (Err e))
@@ -765,7 +782,7 @@
 (: (-> Form (Result RunError Proc)))
 (defun (run form)
   (def (Ok node) (form->node form) :propagate)
-  (def (Ok w) (wire node None) :propagate)
+  (def (Ok w) (wire node None None) :propagate)
   (Ok (Proc (input (record-ref w sink))
             (output (record-ref w source))
             (children (record-ref w children))
@@ -808,14 +825,18 @@
   (def children (record-ref p children))
   (Ok (if (vec-empty? children)
           0
-          (process-code (vec-ref children (- (vec-length children) 1))))))
+          (child-code (vec-ref children (- (vec-length children) 1))))))
 
 ;; `Exited` for the rightmost command that exited with a code other than 0.
 ;;
-;; A command before the last does not count when the stage after it stopped
-;; reading its output, as `head` does. Its code then comes from the broken
-;; pipe: 141 if SIGPIPE killed it, or the code of an EPIPE error, since .NET
-;; children inherit an ignored SIGPIPE. A 141 alone also does not count.
+;; A command before the last does not count when:
+;; - it exited with 141: SIGPIPE killed it because a later stage stopped
+;;   reading, as `head` does.
+;; - a pump joins it to the next stage, and that stage stopped reading. A
+;;   `Process` child inherits the ignored SIGPIPE of .NET, so it gets EPIPE
+;;   and exits with an ordinary error code.
+;; Two native commands share a kernel pipe. Nothing here sees the reader go
+;; away, so only 141 is excused there.
 (: (-> Proc (Result RunError Unit)))
 (defun (exit-failure p)
   (def children (record-ref p children))
@@ -824,7 +845,7 @@
   (let go ((i last))
     (cond
       ((< i 0) (Ok unit))
-      (:def code (process-code (vec-ref children i)))
+      (:def code (child-code (vec-ref children i)))
       (:def command (vec-ref commands i))
       ((or (= code 0)
            (and (< i last) (or (= code 141) (reader-gone? (record-ref command command-link)))))
@@ -842,7 +863,7 @@
 (defbjo (waiting/all p)
   (def (Ok _) (join-all (record-ref p exits)) :propagate)
   (def (Ok _) (join-all (record-ref p waits)) :propagate)
-  (Ok (vec-map (fun (c) (process-code c)) (record-ref p children))))
+  (Ok (vec-map (fun (c) (child-code c)) (record-ref p children))))
 
 ;; Gets blocking result.
 (: blocking-result (-> (Promise (Result RunError %a)) (Result RunError %a)) #:sync)
@@ -1058,10 +1079,10 @@
 (def reap-grace (seconds 5))
 
 ;; Awaits the exit of each of `children`.
-(: (-> (Vec Process) Unit))
+(: (-> (Vec RunChild) Unit))
 (defbjo (awaiting-exits children)
   (loop (:for child children)
-        (:do (process-await child)))
+        (:do (child-await child)))
   unit)
 
 ;; Kills the form, and waits until its processes have exited.

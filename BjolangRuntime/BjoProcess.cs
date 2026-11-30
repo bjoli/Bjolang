@@ -24,6 +24,10 @@
 // children — the same class of bug `run_tests.sh` works around with `9>&-`.
 // This one is memory, and is nobody's business but ours.
 //
+// Two commands next to each other do not use this pipe on Linux: the
+// posix_spawn backend (`Spawn/`) connects them with a kernel pipe, because it
+// controls what each child inherits. See `RunChild`.
+//
 // **Two read loops.** `ReadLineAsync` returns `null` at end of stream, and
 // Bjolang has no null: the value would cross the boundary as a `string` that is
 // not one. Keeping both loops on this side means the question never arises.
@@ -258,12 +262,16 @@ public sealed class ErrorTail {
     }
 }
 
-/// The pipe from one command's output to the next stage's input. Records
+/// The pump from one command's output to the next stage's input. Records
 /// whether the next stage stopped reading before the command stopped
 /// writing.
 ///
-/// .NET ignores SIGPIPE, and a child inherits that. So a command whose reader
-/// has gone gets EPIPE and exits with an ordinary error code, not with 141.
+/// - Used where a pump joins the stages: before a filter, and between two
+///   commands on the `Process` backend. Two native commands share a kernel
+///   pipe and have no link.
+/// - A child started with `Process` inherits the ignored SIGPIPE of .NET. So
+///   a command whose reader has gone gets EPIPE and exits with an ordinary
+///   error code, not with 141.
 [NonUserCode]
 public sealed class PipeLink {
     private volatile bool readerGone;
