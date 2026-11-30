@@ -57,6 +57,7 @@
 
 ;;; Code:
 
+(require 'cl-lib)
 (require 'outline)
 (require 'seq)
 (require 'subr-x)
@@ -1470,26 +1471,47 @@ With a prefix argument MARKDOWN, write Markdown instead of HTML."
           (when (looking-at (concat "@|?" samizdat--name-re "|?"))
             (cons (match-beginning 0) (match-end 0))))))))
 
+(defconst samizdat--included-re
+  "^[ \t]+included from \\(.+?\\):\\([0-9]+\\):\\([0-9]+\\)$"
+  "The line after an error in an included file: where it was included.")
+
 (defun samizdat--flymake-diagnostics (output source name code)
   "The diagnostics in SOURCE, the buffer of file NAME, that OUTPUT reports.
-CODE is the exit status: 1 with no error placed in NAME gives one error at
-the start of the buffer."
-  (let (diags unplaced)
-    (dolist (line (split-string output "\n" t))
-      (if (string-match samizdat--problem-re line)
-          (let ((file (match-string 1 line))
-                (row (string-to-number (match-string 2 line)))
-                (col (string-to-number (match-string 3 line)))
-                (message (match-string 4 line)))
-            (if (string= (expand-file-name file (file-name-directory name)) name)
+- An error in NAME goes on the `@name' at its position.
+- An error in an included file goes on the `@include' in NAME that reads
+  it, its message prefixed with where it is.
+- CODE is the exit status: 1 with no error placed in NAME gives one error
+  at the start of the buffer."
+  (let (diags unplaced pending)
+    (cl-flet ((ours-p (file) (string= (expand-file-name file (file-name-directory name)) name))
+              (place (row col message)
                 (let ((region (or (samizdat--command-region source row col)
                                   (flymake-diag-region source row col)
                                   (with-current-buffer source
                                     (cons (max (point-min) (1- (point-max))) (point-max))))))
                   (push (flymake-make-diagnostic source (car region) (cdr region)
                                                  :error message)
-                        diags))
-              (push line unplaced)))))
+                        diags))))
+      (dolist (line (split-string output "\n" t))
+        (cond
+         ((string-match samizdat--included-re line)
+          (when (and pending (ours-p (match-string 1 line)))
+            (place (string-to-number (match-string 2 line))
+                   (string-to-number (match-string 3 line))
+                   (concat "in " pending))
+            (setq pending nil)))
+         ((string-match samizdat--problem-re line)
+          (when pending (push pending unplaced))
+          (let ((file (match-string 1 line))
+                (row (string-to-number (match-string 2 line)))
+                (col (string-to-number (match-string 3 line)))
+                (message (match-string 4 line)))
+            (if (ours-p file)
+                (progn (setq pending nil) (place row col message))
+              (setq pending (format "%s:%d:%d: %s"
+                                    (file-relative-name file (file-name-directory name))
+                                    row col message)))))))
+      (when pending (push pending unplaced)))
     (when (and (null diags) (eql code 1))
       (let ((region (flymake-diag-region source 1)))
         (push (flymake-make-diagnostic
