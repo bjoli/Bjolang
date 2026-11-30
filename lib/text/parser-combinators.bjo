@@ -41,7 +41,7 @@
   por choice attempt look-ahead followed-by not-followed-by plabel pposition
   ;; characters and strings
   satisfy any-char pchar pchar/ci any-of none-of pstring pstring/ci
-  many-satisfy many-satisfy1 many-satisfy/slice many-satisfy1/slice many-chars many-chars1
+  many-satisfy many-satisfy1 many-chars many-chars1
   spaces spaces1 pnewline letter digit alphanumeric eof
   ;; repetition
   many many1 skip-many skip-many1 many-fold many-till prepeat
@@ -149,13 +149,10 @@
   (Position (line (record-ref st line))
             (column (column-of (record-ref st text) (record-ref st line-start) (record-ref st pos)))))
 
-;; The column of `pos`, counting characters from the start of its line. Over a
-;; slice, so that `pposition`, which may ask for every token, copies nothing,
-;; and the count stays vectorized: on one very long line it is still a count of
-;; the line so far.
+;; Returns the 1-based column of `pos` from `line-start`.
 (: column-of (-> string StringCursor StringCursor int))
 (defun (column-of text line-start pos)
-  (+ 1 (string-count (substring/slice text line-start pos))))
+  (+ 1 (string-count (substring text line-start pos))))
 
 ;; ---------------------------------------------------------------------------
 ;; Errors
@@ -747,26 +744,6 @@
       ((= 0 (skip-while! st pred)) (Err (failure-at st items)))
       (else (Ok (substring (record-ref st text) start (record-ref st pos)))))))
 
-;; The same runs as slices of the input: no copy, which pays for a run of more
-;; than a few bytes, but a slice keeps the whole input alive for as long as it
-;; is held. For a run that is looked at and let go — a line, a comment, a field
-;; parsed further — rather than one kept in the tree. `string-copy` keeps one.
-(: many-satisfy/slice (-> (-> char bool) (Parser string)))
-(defun (many-satisfy/slice pred)
-  (fun (st)
-    (def start (record-ref st pos))
-    (ignore (skip-while! st pred))
-    (Ok (substring/slice (record-ref st text) start (record-ref st pos)))))
-
-(: many-satisfy1/slice (-> (-> char bool) string (Parser string)))
-(defun (many-satisfy1/slice pred what)
-  (def items (expected-items what))
-  (fun (st)
-    (def start (record-ref st pos))
-    (cond
-      ((= 0 (skip-while! st pred)) (Err (failure-at st items)))
-      (else (Ok (substring/slice (record-ref st text) start (record-ref st pos)))))))
-
 (: many-chars (-> (Parser char) (Parser string)))
 (defun (many-chars p)
   (fun (st)
@@ -1083,7 +1060,7 @@
       (else
        ;; The digits are checked, so `None` is a number outside int. It fails
        ;; where it starts and reads nothing, as a sign with no digits does.
-       (match (string->int (substring/slice text start (record-ref st pos)))
+       (match (string->int (substring text start (record-ref st pos)))
          ((Some n) (Ok n))
          (None
           (reset! st m)
@@ -1106,7 +1083,7 @@
       (else
        (skip-fraction! st)
        (skip-exponent! st)
-       (Ok (string->double/raise (substring/slice text start (record-ref st pos))))))))
+       (Ok (string->double/raise (substring text start (record-ref st pos))))))))
 
 ;; A dot with no digit after it belongs to whatever comes next, not to the
 ;; number, so it is given back.

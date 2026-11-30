@@ -214,8 +214,3 @@ term of factors, so ~*~ binds tighter than ~+~.
   in one step; ~many-chars~ of a character parser builds the string a
   character at a time. Use the second only when the characters need
   parsing, such as escapes.
-- *Slices for long runs.* ~many-satisfy/slice~ and
-  ~many-satisfy1/slice~ return a slice of the input instead of a copy:
-  a file of 77-byte lines parses 38% faster with half the allocation. A
-  slice keeps the whole input alive while it is held, so use them for runs
-  that are looked at and dropped, and ~string-copy~ one to keep it.

@@ -1,9 +1,4 @@
-;; Slices: strings that share the bytes of the string they were taken from.
-;;
-;; A slice is a string, so everything that takes a string takes one. What is
-;; pinned here: the /slice forms give the same text as the copying ones, a
-;; slice's cursors are its source's, it equals and finds a string with the same
-;; text, and the regex engine answers cursors that are right in both.
+;; Substrings are independent strings whose cursors start at offset 0.
 (import (std prelude))
 (import (std simpletest))
 (import (std rx))
@@ -13,16 +8,12 @@
   (def start (string-cursor-start text))
   (def end (string-cursor-end text))
 
-  ;; ---- the same text as the copying forms ------------------------------------
-  (expect "trim/slice" (string-trim/slice text) (string-trim text))
-  (expect "trim-left/slice" (string-trim-left/slice text) (string-trim-left text))
-  (expect "trim-right/slice" (string-trim-right/slice text) (string-trim-right text))
-  (expect "split/slice" (string-split/slice text ", ") (string-split text ", "))
-  (expect "substring/slice" (substring/slice text start end) (substring text start end))
-  (expect "string-copy" (string-copy (string-trim/slice text)) "smörgås, café, 😀")
+  ;; ---- copying forms and string-copy ---------------------------------------
+  (expect "whole substring" (substring text start end) text)
+  (expect "string-copy" (string-copy (string-trim text)) "smörgås, café, 😀")
 
-  ;; ---- a slice is a string ----------------------------------------------------
-  (def word (vec-ref (string-split/slice (string-trim/slice text) ", ") 1))
+  ;; ---- substring behavior --------------------------------------------------
+  (def word (vec-ref (string-split (string-trim text) ", ") 1))
   (expect "its text" word "café")
   (expect "string-length counts its bytes" (string-length word) 5)
   (expect "string-count its characters" (string-count word) 4)
@@ -33,27 +24,27 @@
   (expect "upcase makes new text" (string-upcase word) "CAFÉ")
   (expect "and .NET gets its text" (.-Length word) 4)
 
-  ;; ---- its cursors are its source's -----------------------------------------
+  ;; ---- cursors start at 0 on every substring -------------------------------
+  (expect "substring cursor starts at 0"
+          (string-cursor=? (string-cursor-start word) (string-cursor-start text))
+          #t)
   (def at-e (option-ref (string-search word "é")))
-  (expect "a cursor found in the slice reads the source" (string-cursor-ref text at-e) #\é)
-  (expect "the slice starts where it was taken"
-          (substring text (string-cursor-start word) (string-cursor-end word))
-          "café")
-  (expect "a slice of a slice" (substring/slice word (string-cursor-start word) at-e) "caf")
-  (expect "string-find answers the same cursors"
+  (expect "cursor reads the substring" (string-cursor-ref word at-e) #\é)
+  (expect "substring of a substring" (substring word (string-cursor-start word) at-e) "caf")
+  (expect "string-find answers the same cursor"
           (string-cursor=? (option-ref (string-find #(char=? &1 #\é) word)) at-e)
           #t)
 
-  ;; ---- regex on a slice -------------------------------------------------------
+  ;; ---- regex on a substring ------------------------------------------------
   (def line
-    (substring/slice "id=7 x=42 y=9"
-                     (option-ref (string-search "id=7 x=42 y=9" "x"))
-                     (string-cursor-end "id=7 x=42 y=9")))
+    (substring "id=7 x=42 y=9"
+               (option-ref (string-search "id=7 x=42 y=9" "x"))
+               (string-cursor-end "id=7 x=42 y=9")))
   (match (rx-search #rx((+ :digit)) line)
     ((Some m)
      (expect "the match's text" (rx-text m) "42")
-     (expect "its cursors are the slice's" (substring line (rx-start m) (rx-end m)) "42"))
-    (None (fail "a match in a slice")))
+     (expect "its cursors index the substring" (substring line (rx-start m) (rx-end m)) "42"))
+    (None (fail "a match in a substring")))
   (expect "split" (rx-split #rx(" ") line) ["x=42" "y=9"])
   (expect "replace" (rx-replace #rx((+ :digit)) line "N") "x=N y=N")
   (expect "replace-with"

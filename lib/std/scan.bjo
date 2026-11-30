@@ -60,12 +60,11 @@
 (import/class
   (FormatException (: System.FormatException (-> string FormatException) #:no-raise)))
 
-;; The line's bytes are read-only, and a part of the line is made by
-;; `SliceBytes`, which refuses an offset in the middle of a character.
+;; `SubstringBytes` rejects offsets that fall in the middle of a UTF-8 character.
 (import/extern
   (line-bytes  (: BjoString.Utf8String.AsSpan (-> string (RoSpan byte)) #:no-raise))
   (line-length (: BjoString.Utf8String.ByteLength (-> string int) #:get #:no-raise))
-  (line-part   (: BjoString.Utf8String.SliceBytes (-> string int int string) #:no-raise))
+  (line-part   (: BjoString.Utf8String.SubstringBytes (-> string int int string) #:no-raise))
   (bytes-part  (: Bjolang.Runtime.Spans.Slice (-> (RoSpan byte) int int (RoSpan byte)) #:no-raise))
   (bytes-start-with? (: System.MemoryExtensions.StartsWith (-> (RoSpan byte) (RoSpan byte) bool) #:no-raise))
   (bytes-find  (: System.MemoryExtensions.IndexOf (-> (RoSpan byte) byte int) #:no-raise))

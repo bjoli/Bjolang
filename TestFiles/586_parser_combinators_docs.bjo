@@ -181,8 +181,8 @@
   (expect "pstring gives back" (value (por (pstring "foo") (pstring "far")) "far") "far")
   (expect "pstring/ci" (value (pstring/ci "select") "SELECT *") "SELECT")
   (expect "many-satisfy" (value (many-satisfy char-numeric?) "2026-10") "2026")
-  (expect "many-satisfy/slice"
-          (value (many (pleft (many-satisfy/slice #(not (char=? &1 #\newline))) pnewline)) "a\nbc\n")
+  (expect "many-satisfy lines"
+          (value (many (pleft (many-satisfy #(not (char=? &1 #\newline))) pnewline)) "a\nbc\n")
           (list "a" "bc"))
   (expect "many-chars"
           (value (many-chars (por (pright (pchar #\\) any-char) (none-of "\"\\"))) "a\\\"b\"")

@@ -24,17 +24,12 @@
           ((Tuple ch next) (loop next (+ acc (char->int ch))))))))
 
 ;; A tail-recursive function that passes its string on unchanged: the
-;; function's parameter is a slot that keeps its value.
-;;
-;; Its cursor is a forward cursor: each jump gives the slot its own
-;; `string-cursor-next`. So `ref` and `next` take the forward bounds, got
-;; once from the string's bounds and the cursor that the loop starts with.
-;; The test for the end takes the string's bounds.
+;; function's parameter is a slot that keeps its value, so its cursor steps
+;; reuse the hoisted StringBounds directly.
 ;; EXPECT-CS: var _bounds__\d+ = BjoString\.StringBounds\.Of\(passed\);
-;; EXPECT-CS: var _forward__\d+ = BjolangRuntime\.StringForwardOf\(_bounds__\d+, c\);
 ;; EXPECT-CS: BjolangRuntime\.StringBoundsAtEnd\(_bounds__\d+,
-;; EXPECT-CS: BjolangRuntime\.StringForwardRef\(_forward__\d+,
-;; EXPECT-CS: BjolangRuntime\.StringForwardNext\(_forward__\d+,
+;; EXPECT-CS: BjolangRuntime\.StringBoundsRef\(_bounds__\d+,
+;; EXPECT-CS: BjolangRuntime\.StringBoundsNext\(_bounds__\d+,
 (: (-> string StringCursor int int))
 (defun (count-digits passed c n)
   (cond
@@ -80,10 +75,9 @@
         n
         (loop (string-cursor-next moduletext c) (+ n 1)))))
 
-;; A cursor that a jump gives another value: not a forward cursor, so its
-;; steps take the string's bounds.
+;; A loop that restarts its cursor still hoists StringBounds.
 ;; EXPECT-CS: var _bounds__\d+ = BjoString\.StringBounds\.Of\(restarted\);
-;; EXPECT-NO-CS: StringForwardOf\(_bounds__\d+, again
+;; EXPECT-CS: BjolangRuntime\.StringBoundsRef\(_bounds__\d+,
 (: (-> string int int))
 (defun (count-restarted restarted rounds)
   (let loop ((again (string-cursor-start restarted))
@@ -96,8 +90,9 @@
        (ignore (string-cursor-ref restarted again))
        (loop (string-cursor-next restarted again) left (+ n 1))))))
 
-;; A cursor that goes back: not a forward cursor.
-;; EXPECT-NO-CS: StringForwardOf\(_bounds__\d+, back
+;; A backward loop also hoists StringBounds.
+;; EXPECT-CS: var _bounds__\d+ = BjoString\.StringBounds\.Of\(backwards\);
+;; EXPECT-CS: BjolangRuntime\.StringBoundsPrev\(_bounds__\d+,
 (: (-> string int))
 (defun (count-back backwards)
   (let loop ((back (string-cursor-end backwards)) (n 0))

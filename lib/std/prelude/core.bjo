@@ -141,14 +141,12 @@
   str string-append string-length
   string-contains? string-starts-with? string-ends-with? string-replace
   string-upcase string-downcase
-  string-trim string-trim-left string-trim-right
-  string-trim/slice string-trim-left/slice string-trim-right/slice string-copy
+  string-trim string-trim-left string-trim-right string-copy
   string-pad-left string-pad-right
-  string-split string-split/slice string-join
-  string-split-once string-split-once/slice
+  string-split string-join
+  string-split-once
   ;; Taking and dropping characters.
   string-take string-drop string-take-right string-drop-right
-  string-take/slice string-drop/slice string-take-right/slice string-drop-right/slice
   string-cursor-forward string-cursor-back
   ;; Characters.
   char=? char<? char>? char<=? char>=?
@@ -2869,30 +2867,14 @@
 (defun (string-trim-right s)
   (.TrimEnd s))
 
-;; The /slice forms share the string's bytes rather than copying them, so
-;; what they answer keeps the whole string alive. `string-copy` gives such a
-;; string bytes of its own, and is the string itself when it has them.
-(: (-> string string))
-(defun (string-trim/slice s)
-  (.TrimSlice s))
-
-(: (-> string string))
-(defun (string-trim-left/slice s)
-  (.TrimStartSlice s))
-
-(: (-> string string))
-(defun (string-trim-right/slice s)
-  (.TrimEndSlice s))
-
+;; Returns the string unchanged (kept for source compatibility; strings are always independent).
 (: (-> string string))
 (defun (string-copy s)
   (.Copy s))
 
 ;; --- Taking and dropping characters ----------------------------------------
-;; A count of characters from one end of a string. The cursors walk the count,
-;; so the cost is in the count and not in the length of the string. A count
-;; past the end takes or drops the whole string; a negative count is refused.
-;; The /slice forms share the string's bytes, as the trims' do.
+;; Takes or drops n characters from one end of a string. Cost is O(n).
+;; Counts past the end return the whole string; negative counts panic.
 
 (: (-> string int void))
 (defun (check-count who n)
@@ -2960,43 +2942,13 @@
   (check-count "string-drop-right" n)
   (substring s (string-cursor-start s) (back-at-most s (string-cursor-end s) n)))
 
-(: (-> string int string))
-(defun (string-take/slice s n)
-  (check-count "string-take/slice" n)
-  (substring/slice s (string-cursor-start s) (forward-at-most s (string-cursor-start s) n)))
+;; Splits `s` at the first occurrence of `sep`, returning `(Some (Tuple before after))` or `None`.
+(import/extern
+  (clr-split-once (: BjolangRuntime.SplitOnce (-> string string (Option (Tuple string string))) #:no-raise)))
 
-(: (-> string int string))
-(defun (string-drop/slice s n)
-  (check-count "string-drop/slice" n)
-  (substring/slice s (forward-at-most s (string-cursor-start s) n) (string-cursor-end s)))
-
-(: (-> string int string))
-(defun (string-take-right/slice s n)
-  (check-count "string-take-right/slice" n)
-  (substring/slice s (back-at-most s (string-cursor-end s) n) (string-cursor-end s)))
-
-(: (-> string int string))
-(defun (string-drop-right/slice s n)
-  (check-count "string-drop-right/slice" n)
-  (substring/slice s (string-cursor-start s) (back-at-most s (string-cursor-end s) n)))
-
-;; The text before the first sep and the text after it, or None when sep is
-;; not in s.
 (: (-> string string (Option (Tuple string string))))
 (defun (string-split-once s sep)
-  (option-map
-   (fun (c)
-     (Tuple (substring s (string-cursor-start s) c)
-            (substring s (string-cursor-forward s c (string-count sep)) (string-cursor-end s))))
-   (string-search s sep)))
-
-(: (-> string string (Option (Tuple string string))))
-(defun (string-split-once/slice s sep)
-  (option-map
-   (fun (c)
-     (Tuple (substring/slice s (string-cursor-start s) c)
-            (substring/slice s (string-cursor-forward s c (string-count sep)) (string-cursor-end s))))
-   (string-search s sep)))
+  (clr-split-once s sep))
 
 ;; Pad width.
 (: (-> string int (#:with char) string))
@@ -3023,30 +2975,19 @@
 
 ;; --- Splitting and joining -------------------------------------------------
 
-;; String split, empty fields kept. The runtime gives the array the split
-;; makes to the vec without copying it, which only it can do safely.
+;; String split and join. The runtime passes the array from `Split` directly to
+;; the vec without copying, and joins a vec in a single output allocation.
 (import/extern
-  (clr-split        (: BjolangRuntime.SplitToVec (-> string string (Vec string)) #:no-raise))
-  (clr-split/slices (: BjolangRuntime.SplitSlicesToVec (-> string string (Vec string)) #:no-raise)))
+  (clr-split (: BjolangRuntime.SplitToVec (-> string string (Vec string)) #:no-raise))
+  (clr-join  (: BjolangRuntime.JoinVec (-> (Vec string) string string) #:no-raise)))
 
 (: (-> string string (Vec string)))
 (defun (string-split s sep)
   (clr-split s sep))
 
-;; The fields as slices of `s`, sharing its bytes.
-(: (-> string string (Vec string)))
-(defun (string-split/slice s sep)
-  (clr-split/slices s sep))
-
 (: (-> (Vec string) string string))
 (defun (string-join parts sep)
-  (def b (stringbuilder-empty))
-  (loop (:with first? #t #f)
-        (:for part parts)
-        (:do (unless first?
-               (stringbuilder-add-string! b sep))
-             (stringbuilder-add-string! b part)))
-  (stringbuilder->string b))
+  (clr-join parts sep))
 
 ;; --- Conversions ---
 ;; ToString wrappers. Each is invariant, so each round-trips through the

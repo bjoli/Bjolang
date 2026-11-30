@@ -60,23 +60,23 @@
           "none")
   (expect "past characters of several bytes, the stop is on a boundary" (before "åäö-öäå" "-") "åäö")
   (expect "a set that is not all ASCII" (stops "smörgåsbord" "åö") "öå")
-  (expect "a set that is a slice of a longer string"
+  (expect "a set that is a substring of a longer string"
           (before "abc;def"
-                  (substring/slice "xx;yy"
-                                   (string-cursor-forward "xx;yy" (string-cursor-start "xx;yy") 2)
-                                   (string-cursor-forward "xx;yy" (string-cursor-start "xx;yy") 3)))
+                  (substring "xx;yy"
+                             (string-cursor-forward "xx;yy" (string-cursor-start "xx;yy") 2)
+                             (string-cursor-forward "xx;yy" (string-cursor-start "xx;yy") 3)))
           "abc")
   (expect "a control character in the set"
           (before (str "one" (list->string (list (int->char 9))) "two")
                   (list->string (list (int->char 9))))
           "one")
-  (expect "in a slice, the cursor is the slice's source's"
+  (expect "in a substring, the cursor indexes the substring"
           (let* ((whole "head:body:tail")
-                 (sl (substring/slice whole
-                                      (string-cursor-forward whole (string-cursor-start whole) 5)
-                                      (string-cursor-end whole))))
-            (match (string-search-any sl ":" (string-cursor-start sl))
-              ((Some at) (substring whole at (string-cursor-end whole)))
+                 (sub (substring whole
+                                 (string-cursor-forward whole (string-cursor-start whole) 5)
+                                 (string-cursor-end whole))))
+            (match (string-search-any sub ":" (string-cursor-start sub))
+              ((Some at) (substring sub at (string-cursor-end sub)))
               (None "none")))
           ":tail")
 

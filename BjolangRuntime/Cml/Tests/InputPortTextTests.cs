@@ -713,18 +713,17 @@ public static class InputPortTextTests
 
     private static void StringPortSharesBytes()
     {
-        var whole = Utf8String.FromUtf16("  åäö\n😀x  ");
-        var slice = whole.TrimSlice();
+        var text = Utf8String.FromUtf16("  åäö\n😀x  ").Trim();
 
-        var port = InputPorts.FromString(slice);
-        AssertEqual("åäö", Line(port), "the slice's first line");
+        var port = InputPorts.FromString(text);
+        AssertEqual("åäö", Line(port), "first line");
         AssertEqual(0x1F600, port.ReadScalar(), "a character");
-        AssertEqual("x", port.ReadToEndUtf8().ToString(), "the rest, and not the whole string's");
+        AssertEqual("x", port.ReadToEndUtf8().ToString(), "remaining text");
         Assert(port.Eof(), "at end");
 
         var empty = InputPorts.FromString(Utf8String.Empty);
-        Assert(empty.Eof(), "an empty string port is at end");
-        AssertEqual(null, Line(empty), "and has no line");
+        Assert(empty.Eof(), "empty string port is at end");
+        AssertEqual(null, Line(empty), "empty string port has no line");
     }
 
     private static void TextReaderBecomesPort()

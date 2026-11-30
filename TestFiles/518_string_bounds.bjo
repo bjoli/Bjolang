@@ -149,28 +149,21 @@
 (defbjo (main args)
   (def text "ab,cé,😀€z")
   (def middle
-    (substring/slice text
-                     (string-cursor-next text (string-cursor-start text))
-                     (string-cursor-prev text (string-cursor-end text))))
+    (substring text
+               (string-cursor-next text (string-cursor-start text))
+               (string-cursor-prev text (string-cursor-end text))))
   (def empty "")
 
   (expect "named let, whole" (sum-outer text) (sum-list text))
-  (expect "named let, slice" (sum-outer middle) (sum-list middle))
+  (expect "named let, substring" (sum-outer middle) (sum-list middle))
   (expect "named let, empty" (sum-outer empty) 0)
   (expect "passed on, whole" (sum-from text (string-cursor-start text) 0) (sum-list text))
-  (expect "passed on, slice" (sum-from middle (string-cursor-start middle) 0) (sum-list middle))
-  (expect "backwards, slice" (sum-back middle) (sum-list middle))
+  (expect "passed on, substring" (sum-from middle (string-cursor-start middle) 0) (sum-list middle))
+  (expect "backwards, substring" (sum-back middle) (sum-list middle))
 
-  ;; A cursor before the slice: the loop raises what a lone step raises.
   (def before (string-cursor-start text))
-  (expect "a cursor outside the slice"
-          (raised (fun () (count-from middle before)))
-          (raised (fun () (char->int (string-cursor-ref middle before)))))
-  (expect "says so"
-          (string-contains? (raised (fun () (count-from middle before))) "outside the slice")
-          #t)
-  ;; A cursor from another string, which is inside the é here: also the lone
-  ;; step's error.
+  ;; A cursor from another string, which is inside the é here: raises the same
+  ;; error as a lone step.
   (def accented "éa")
   (def other "xy")
   (def inside (string-cursor-next other (string-cursor-start other)))
@@ -187,20 +180,16 @@
      (string-cursor-next text (string-cursor-next text (string-cursor-next text before)))))
   (expect "a cursor on a boundary" (count-from text at-e) 5)
 
-  ;; A forward cursor (`hoistStringBounds`, "Forward cursors"): the test of
-  ;; the slice's start is made once before the loop.
+  ;; Forward cursor loops.
   (expect "a forward cursor, whole" (count-from text before) 9)
-  (expect "a forward cursor, slice" (count-from middle (string-cursor-start middle)) 7)
+  (expect "a forward cursor, substring" (count-from middle (string-cursor-start middle)) 7)
   (expect "a forward cursor, empty" (count-from empty (string-cursor-start empty)) 0)
   (expect "a forward cursor at the end" (count-from middle (string-cursor-end middle)) 0)
-  (expect "a cursor outside the slice, and a loop that takes no step"
-          (raised (fun () (count-if middle before #f)))
-          "no error")
-  (expect "a cursor outside the slice, and a loop that takes a step"
-          (raised (fun () (count-if middle before #t)))
-          (raised (fun () (char->int (string-cursor-ref middle before)))))
-  (expect "a cursor after the slice ends the loop"
+  (expect "a cursor at or past the end ends the loop"
           (raised (fun () (count-from middle (string-cursor-end text))))
+          "no error")
+  (expect "a cursor past the end with no step"
+          (raised (fun () (count-if middle (string-cursor-end text) #f)))
           "no error")
   (expect "a cursor that starts again" (count-rounds middle 2) 21)
   (expect "a jump that gives the cursor itself" (count-twice "abcb" #\b) 6)

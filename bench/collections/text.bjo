@@ -129,9 +129,9 @@
                               (def at (array-ref (.at t) i))
                               (def d (array-ref (.deleted t) i))
                               (def s (array-ref (.inserted t) i))
-                              (str (.SliceBytes text 0 at)
+                              (str (.SubstringBytes text 0 at)
                                    s
-                                   (.SliceBytes text (+ at d) (- (string-length text) (+ at d)))))))))
+                                   (.SubstringBytes text (+ at d) (- (string-length text) (+ at d)))))))))
 
 (def/bench "trace: text" #:setup ((t (the-trace))) (replay-text t))
 (def/bench "trace: transient text" #:setup ((t (the-trace))) (replay-transient t))
@@ -227,9 +227,9 @@
 (def/bench "1 MB: search, not there" (text-search mb-text "line 99999999"))
 (def/bench "1 MB: string insert a character, 1024 times"
   (loop (:for at offsets)
-        (:do (ignore (str (.SliceBytes megabyte 0 at)
+        (:do (ignore (str (.SubstringBytes megabyte 0 at)
                           "x"
-                          (.SliceBytes megabyte at (- (string-length megabyte) at)))))))
+                          (.SubstringBytes megabyte at (- (string-length megabyte) at)))))))
 
 ;; ---------------------------------------------------------------------------
 ;; The same on a string of 1 MB
@@ -239,8 +239,8 @@
 (def megabyte-copy (bytes->string/lossy (string->bytes megabyte)))
 (def nl (cast byte 10))
 (def half (offset-of (text-cursor-at-line mb-text (/ (text-line-count mb-text) 2))))
-(def mb-left (string-copy (.SliceBytes megabyte 0 half)))
-(def mb-right (string-copy (.SliceBytes megabyte half (- (string-length megabyte) half))))
+(def mb-left (.SubstringBytes megabyte 0 half))
+(def mb-right (.SubstringBytes megabyte half (- (string-length megabyte) half)))
 (def text-left (string->text mb-left))
 (def text-right (string->text mb-right))
 
@@ -283,7 +283,7 @@
         (:acc (arraying (Tuple (offset-of a) (offset-of z))))))
 (def/bench "vs string: 1 KB substring, 1024 times"
   (loop (:for (Tuple a z) byte-ranges)
-        (:do (ignore (string-copy (.SliceBytes megabyte a (- z a)))))))
+        (:do (ignore (.SubstringBytes megabyte a (- z a))))))
 (def/bench "text: 1 KB substring, 1024 times"
   (loop (:for (Tuple a z) ranges)
         (:do (ignore (text-substring mb-text a z)))))

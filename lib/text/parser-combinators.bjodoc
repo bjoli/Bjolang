@@ -58,11 +58,6 @@
     freely. One built of @code{def}s needs a parser to refer to before it is
     defined: @code{pforward} makes the reference, @code{pforwarded} uses it,
     and @code{pforward-set!} fills it in. @code{plazy} is the other way.
-
-    @strong{Copies and slices.} Text a parser answers is copied out of the
-    input, except from @code{many-satisfy/slice} and
-    @code{many-satisfy1/slice}, which answer slices of it: faster for long
-    runs, but each one keeps the whole input alive while it is held.
     """))
 
 ;; ---------------------------------------------------------------------------
@@ -485,7 +480,7 @@
   (summary "The characters pred accepts, as many as come. Never fails.")
   (arg pred "Accepts or refuses a character.")
   (returns "The run, which may be empty.")
-  (see many-satisfy1 many-satisfy/slice)
+  (see many-satisfy1)
   (example """
     (run-parser (many-satisfy char-numeric?) "2026-10")   ; (Ok "2026")
     """))
@@ -495,32 +490,10 @@
   (arg pred "Accepts or refuses a character.")
   (arg what "What an error calls one.")
   (returns "The run.")
-  (see many-satisfy many-satisfy1/slice)
+  (see many-satisfy)
   (example """
     (def identifier (many-satisfy1 char-alphabetic? "a letter"))
     """))
-
-(:doc many-satisfy/slice
-  (summary "many-satisfy, answering a slice of the input instead of a copy.")
-  (arg pred "Accepts or refuses a character.")
-  (returns "The run, sharing the input's bytes.")
-  (see many-satisfy many-satisfy1/slice)
-  (example """
-    ;; Lines, looked at and dropped: no line is copied.
-    (many (pleft (many-satisfy/slice #(not (char=? &1 #\newline))) pnewline))
-    """)
-  (reference """
-    Faster than @code{many-satisfy} for a run of more than a few bytes,
-    and it allocates less. A slice keeps the whole input alive for as long
-    as it is held, so keep one with @code{string-copy}.
-    """))
-
-(:doc many-satisfy1/slice
-  (summary "many-satisfy1, answering a slice of the input instead of a copy.")
-  (arg pred "Accepts or refuses a character.")
-  (arg what "What an error calls one.")
-  (returns "The run, sharing the input's bytes.")
-  (see many-satisfy1 many-satisfy/slice))
 
 (:doc many-chars
   (summary "The characters a parser reads, as many as it reads, as a string.")

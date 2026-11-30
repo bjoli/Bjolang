@@ -143,14 +143,14 @@ public readonly struct StringWalk {
         if (i >= end) {
             return default;
         }
-        var (r, next) = BjoString.Cursors.RefNext(bytes!, end, i);
-        return new StringWalk(bytes, next.Offset, end, BjoChar.FromRune(r));
+        var (r, next) = BjoString.Cursors.RefNextUnchecked(bytes!, i);
+        return new StringWalk(bytes, next, end, BjoChar.FromRune(r));
     }
 
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     public static StringWalk Start(Utf8String s) {
-        var b = s.GetBounds();
-        return At(b.Bytes, b.Lo, b.Hi);
+        var bytes = s.Bytes;
+        return bytes is null ? default : At(bytes, 0, bytes.Length);
     }
 
     public bool Done {

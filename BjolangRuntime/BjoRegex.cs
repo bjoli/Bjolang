@@ -235,10 +235,10 @@ public static class BjoRegexModule
         int last = 0;
         foreach (Match m in AllMatches(rx, input))
         {
-            sb.Append(input.Slice(input.CursorAt(last), input.CursorAt(m.Start))).Append(replacement);
+            sb.Append(input, input.CursorAt(last), input.CursorAt(m.Start)).Append(replacement);
             last = m.End;
         }
-        return sb.Append(input.Slice(input.CursorAt(last), StringCursor.End(input))).ToUtf8String();
+        return sb.Append(input, input.CursorAt(last), StringCursor.End(input)).ToUtf8String();
     }
 
     public static Utf8String ReplaceWith(BjoRegex rx, Utf8String input, Func<BjoMatch, Utf8String> f)
@@ -247,10 +247,10 @@ public static class BjoRegexModule
         int last = 0;
         foreach (BjoMatch m in Matches(rx, input))
         {
-            sb.Append(input.Slice(input.CursorAt(last), input.CursorAt(m.Slots[0]))).Append(f(m));
+            sb.Append(input, input.CursorAt(last), input.CursorAt(m.Slots[0])).Append(f(m));
             last = m.Slots[1];
         }
-        return sb.Append(input.Slice(input.CursorAt(last), StringCursor.End(input))).ToUtf8String();
+        return sb.Append(input, input.CursorAt(last), StringCursor.End(input)).ToUtf8String();
     }
 
     public static Utf8String[] Split(BjoRegex rx, Utf8String input)

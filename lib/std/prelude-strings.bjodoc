@@ -126,34 +126,10 @@
   (returns "The characters from start up to end, with bytes of their own; s itself when that is all of it.")
   (raises System.ArgumentException "When start is after end, or a cursor is not on a character boundary of s.")
   (raises System.ArgumentOutOfRangeException "When a cursor is outside s.")
-  (see substring/slice string-search string-find string-cursor-start)
+  (see string-search string-find string-cursor-start)
   (example """
     (substring s (string-cursor-next s (string-cursor-start s))
                  (string-cursor-end s))   ; all but the first character
-    """))
-
-(:doc substring/slice
-  (summary "The text between two cursors, as a slice of the string.")
-  (arg s "The string.")
-  (arg start "Where the text begins.")
-  (arg end "Where it ends, not included. Not before start.")
-  (returns "The characters from start up to end, sharing s's bytes.")
-  (raises System.ArgumentException "When start is after end, or a cursor is not on a character boundary of s.")
-  (raises System.ArgumentOutOfRangeException "When a cursor is outside s.")
-  (see substring string-copy)
-  (reference """
-    A slice is a string like any other: it equals, hashes and orders by its
-    text, and goes anywhere a string goes. Two things set it apart.
-
-    @strong{Its cursors are its source's.} A cursor found in a slice, by
-    @code{string-search}, @code{string-find} or a regex, is a position in
-    the string it was taken from, and @code{(string-cursor-start sl)} is
-    where the slice begins in it.
-
-    @strong{It keeps all of its source alive.} A ten-byte slice of a
-    megabyte keeps the megabyte. That is why the plain forms copy: a slice
-    is for a scanner that cuts many short pieces out of one text and lets
-    them go, not for keeping a piece.
     """))
 
 ;; ---------------------------------------------------------------------------

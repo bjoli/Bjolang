@@ -3,6 +3,23 @@
 
 What each change guarantees, and what it leaves open.
 
+* Strings no longer share backing arrays (~/slice~ forms removed)
+
+- ~Utf8String~ now wraps a single ~byte[]?~ (~null~ for empty) instead of an
+  ~object?~ discriminating between whole arrays and ~Part~ slice headers. Every
+  string operation reads directly from the array without type-testing or
+  non-zero start offsets.
+- Removed the ~/slice~ forms outright (~substring/slice~, ~string-trim/slice~,
+  ~string-trim-left/slice~, ~string-trim-right/slice~, ~string-split/slice~,
+  ~string-split-once/slice~, ~string-take/slice~, ~string-drop/slice~,
+  ~string-take-right/slice~, ~string-drop-right/slice~, and
+  ~many-satisfy/slice~ / ~many-satisfy1/slice~ in ~(text parser-combinators)~).
+  ~string-copy~ remains as an identity function.
+- Cursors from a ~substring~ now always start at offset 0 and are independent of
+  the source string; they are no longer valid on the source string.
+- ~Utf8String.SliceBytes~ was replaced by copying ~Utf8String.SubstringBytes~
+  (keeping UTF-8 scalar boundary validation).
+
 * OrderedMap: merges set into the biggest map, and removal frees what it removes
 
 - *A merge where one map holds most of the keys* sets the others into that

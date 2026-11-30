@@ -350,20 +350,6 @@ public static partial class BjolangRuntime {
     public static BjoString.StringCursor StringBoundsNext(BjoString.StringBounds b, BjoString.StringCursor c) =>
         BjoString.StringCursor.Next(b, c);
 
-    // The steps of a cursor that only goes forward on one string, on the
-    // forward bounds that the compiler gets once before the loop.
-    [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    public static BjoString.StringForward StringForwardOf(BjoString.StringBounds b, BjoString.StringCursor c) =>
-        BjoString.StringForward.Of(b, c);
-
-    [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    public static Bjolang.Runtime.BjoChar StringForwardRef(BjoString.StringForward f, BjoString.StringCursor c) =>
-        Bjolang.Runtime.BjoChar.FromRune(BjoString.StringCursor.Ref(f, c));
-
-    [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    public static BjoString.StringCursor StringForwardNext(BjoString.StringForward f, BjoString.StringCursor c) =>
-        BjoString.StringCursor.Next(f, c);
-
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     public static BjoString.StringCursor StringBoundsPrev(BjoString.StringBounds b, BjoString.StringCursor c) =>
         BjoString.StringCursor.Prev(b, c);
@@ -381,12 +367,6 @@ public static partial class BjolangRuntime {
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     public static Utf8String substring(Utf8String s, BjoString.StringCursor start, BjoString.StringCursor end) =>
         BjoString.StringCursor.Substring(s, start, end);
-
-    // The same text without a copy: it shares the string's bytes, and keeps
-    // all of them alive for as long as it is held.
-    [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    public static Utf8String substringdivslice(Utf8String s, BjoString.StringCursor start, BjoString.StringCursor end) =>
-        s.Slice(start, end);
 
     // Where the needle starts, as a cursor: a valid needle can only match at a
     // character boundary. An empty one is found at the start, and from the end.
@@ -1071,8 +1051,25 @@ public static partial class BjolangRuntime {
     public static Bjolang.Runtime.Rrb.RrbList<Utf8String> SplitToVec(Utf8String s, Utf8String separator) =>
         Bjolang.Runtime.Rrb.RrbBuilder<Utf8String>.FromArray(s.Split(separator), reuseArrayIfShorterThan32: true);
 
-    public static Bjolang.Runtime.Rrb.RrbList<Utf8String> SplitSlicesToVec(Utf8String s, Utf8String separator) =>
-        Bjolang.Runtime.Rrb.RrbBuilder<Utf8String>.FromArray(s.SplitSlices(separator), reuseArrayIfShorterThan32: true);
+    /// Joins the elements of a vector with <paramref name="separator"/> in a single output allocation.
+    public static Utf8String JoinVec(Bjolang.Runtime.Rrb.RrbList<Utf8String> parts, Utf8String separator) {
+        int count = Bjolang.Runtime.Rrb.RrbFun.Count(parts);
+        if (count == 0) return default;
+        if (count == 1) return Bjolang.Runtime.Rrb.RrbFun.Get(parts, 0);
+        var rented = System.Buffers.ArrayPool<Utf8String>.Shared.Rent(count);
+        try {
+            Bjolang.Runtime.Rrb.RrbFun.CopyTo(parts, rented, 0);
+            return Utf8String.Join(separator, rented.AsSpan(0, count));
+        } finally {
+            System.Buffers.ArrayPool<Utf8String>.Shared.Return(rented, clearArray: true);
+        }
+    }
+
+    /// Splits <paramref name="s"/> at the first occurrence of <paramref name="separator"/>.
+    public static Option<(Utf8String, Utf8String)> SplitOnce(Utf8String s, Utf8String separator) =>
+        s.TrySplitOnce(separator, out var before, out var after)
+            ? Some((before, after))
+            : None<(Utf8String, Utf8String)>();
 
     // The collection-to-rest-array conversions behind `apply`. Neither is
     // reachable from Bjolang source: `apply` is an intrinsic and builds the

@@ -111,7 +111,7 @@
          (percent-byte! sb b)
          (go next))
         (else
-         (def bytes (string->bytestring (substring/slice url c next)))
+         (def bytes (string->bytestring (substring url c next)))
          (loop (:for k (range 0 (bytestring-length bytes)))
                (:do (percent-byte! sb (at bytes k))))
          (go next))))))
@@ -136,7 +136,7 @@
                (ascii-alphanumeric? (char->int (string-cursor-ref html k))))
           (go (string-cursor-next html k))
           k)))
-  (and (vec-contains? filtered-tags (string-downcase (substring/slice html name-from name-end)))
+  (and (vec-contains? filtered-tags (string-downcase (substring html name-from name-end)))
        (or (string-cursor-end? html name-end)
            (let ((b (char->int (string-cursor-ref html name-end))))
              (or (ascii-whitespace? b) (= b (char->int #\>)) (= b (char->int #\/)))))))
@@ -312,7 +312,7 @@
      ;; The language is the first word of the info string.
      (def lang
        (match (string-search-any info " \t" (string-cursor-start info))
-         ((Some c) (substring/slice info (string-cursor-start info) c))
+         ((Some c) (substring info (string-cursor-start info) c))
          (None info)))
      (cr! o)
      (cond

@@ -233,10 +233,10 @@
         k
         (go (- k 1)))))
 
-;; Bytes `from` to `to` of `s`, sharing its array.
+;; Returns bytes [from, to) of `s` as an independent string.
 (: (-> string int int string) #:inline)
 (defun (piece s from to)
-  (.SliceBytes s from (- to from)))
+  (.SubstringBytes s from (- to from)))
 
 ;; ---------------------------------------------------------------------------
 ;; Nodes

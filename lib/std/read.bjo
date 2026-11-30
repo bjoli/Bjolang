@@ -47,9 +47,8 @@
   (ReadFailure (: System.FormatException (-> string ReadFailure) #:no-raise)))
 
 (import/extern
-  ;; The bytes from an offset, of a length, as a string that shares the
-  ;; string's bytes. Both ends are on character boundaries.
-  (slice-bytes (: BjoString.Utf8String.SliceBytes (-> string int int string) #:no-raise)))
+  ;; Copies bytes [start, start + length) on UTF-8 character boundaries into a new string.
+  (slice-bytes (: BjoString.Utf8String.SubstringBytes (-> string int int string) #:no-raise)))
 
 ;; ---------------------------------------------------------------------------
 ;; The error
