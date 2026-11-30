@@ -53,6 +53,7 @@
   pforward pforwarded pforward-set! plazy)
 
 (import (std prelude))
+(import (std string-slice))
 
 (:doc #:file "parser-combinators.bjodoc")
 
@@ -149,10 +150,10 @@
   (Position (line (record-ref st line))
             (column (column-of (record-ref st text) (record-ref st line-start) (record-ref st pos)))))
 
-;; Returns the 1-based column of `pos` from `line-start`.
+;; Returns the 1-based column of `pos` from `line-start` without copying.
 (: column-of (-> string StringCursor StringCursor int))
 (defun (column-of text line-start pos)
-  (+ 1 (string-count (substring text line-start pos))))
+  (+ 1 (slice-count (string-slice text #:from line-start #:to pos))))
 
 ;; ---------------------------------------------------------------------------
 ;; Errors
@@ -1060,7 +1061,7 @@
       (else
        ;; The digits are checked, so `None` is a number outside int. It fails
        ;; where it starts and reads nothing, as a sign with no digits does.
-       (match (string->int (substring text start (record-ref st pos)))
+       (match (slice->int (string-slice text #:from start #:to (record-ref st pos)))
          ((Some n) (Ok n))
          (None
           (reset! st m)
@@ -1083,7 +1084,7 @@
       (else
        (skip-fraction! st)
        (skip-exponent! st)
-       (Ok (string->double/raise (substring text start (record-ref st pos))))))))
+       (Ok (slice->double/raise (string-slice text #:from start #:to (record-ref st pos))))))))
 
 ;; A dot with no digit after it belongs to whatever comes next, not to the
 ;; number, so it is given back.

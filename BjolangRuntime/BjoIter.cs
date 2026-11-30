@@ -153,6 +153,12 @@ public readonly struct StringWalk {
         return bytes is null ? default : At(bytes, 0, bytes.Length);
     }
 
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    public static StringWalk StartSlice(BjoString.Utf8Slice sl) =>
+        sl.TryGetValidatedBounds(out var bytes, out int start, out int end)
+            ? At(bytes, start, end)
+            : default;
+
     public bool Done {
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
         get => _bytes is null;

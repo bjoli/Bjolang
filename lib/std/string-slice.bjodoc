@@ -1,0 +1,433 @@
+;; Docs for std/string-slice.bjo, read through (:doc #:file "string-slice.bjodoc").
+
+(:doc #:module
+  (summary "Opt-in zero-allocation UTF-8 slices over strings, using source-relative StringCursors.")
+  (see StringSlice string-slice slice-lines slice-split slice->string)
+  (example """
+    (import (std string-slice))
+
+    ;; Sum integers on non-comment lines with zero string allocations.
+    (loop (:for line (slice-lines (string->slice text)))
+          (:let t (slice-trim line))
+          (:when (and (not (slice-empty? t)) (not (slice-starts-with? t "#"))))
+          (:acc (summing (option-or (slice->int t) 0))))
+    """)
+  (reference """
+    @code{StringSlice} is a 16-byte value type borrowing a range of a
+    @code{string}'s backing UTF-8 array without heap allocation. Every slice is
+    guaranteed valid UTF-8 by construction: cursor and byte-range constructors
+    reject offsets that are out of bounds or fall mid-scalar.
+
+    @strong{Source-relative cursors.} Cursors returned by
+    @code{slice-cursor-start}, @code{slice-cursor-end}, @code{slice-search},
+    and @code{slice-search-any} are @code{StringCursor} values in the backing
+    @code{string}, so they work in both the slice and its source string.
+
+    @strong{Retention.} A non-empty @code{StringSlice} keeps its backing
+    @code{string}'s byte array alive. Call @code{slice->string} to copy out an
+    independent @code{string} when keeping a small piece long-term. Empty
+    slices release the backing array reference while preserving their cursor
+    offset.
+
+    @strong{Map lookups (note).} @code{StringSlice} hashes identically to
+    @code{string}; zero-allocation lookup of a @code{StringSlice} in a
+    @code{(Map string %v)} is planned as a future extension.
+    """))
+
+(:doc StringSlice
+  (summary "A zero-allocation, validated UTF-8 view over a subrange of a string.")
+  (see string->slice string-slice slice->string))
+
+(:doc SliceSplits
+  (summary "An Iterable of StringSlice fields split on a string separator.")
+  (see slice-split))
+
+(:doc SliceSplitsBySlice
+  (summary "An Iterable of StringSlice fields split on a StringSlice separator.")
+  (see slice-split/slice))
+
+(:doc SliceLines
+  (summary "An Iterable of StringSlice lines split on \\n or \\r\\n.")
+  (see slice-lines))
+
+(:doc slice-empty
+  (summary "The empty StringSlice at offset 0.")
+  (see slice-empty?))
+
+(:doc string->slice
+  (summary "Wraps an entire string as a StringSlice without copying.")
+  (arg s "The string to view.")
+  (returns "A StringSlice covering all of s.")
+  (see string-slice slice->string))
+
+(:doc string-slice
+  (summary "Creates a StringSlice over cursors [from, to) of a string without copying.")
+  (arg s "The source string.")
+  (key #:from "Start cursor, inclusive. Defaults to (string-cursor-start s).")
+  (key #:to "End cursor, exclusive. Defaults to (string-cursor-end s).")
+  (returns "A StringSlice covering [from, to).")
+  (raises System.ArgumentOutOfRangeException "When either cursor is outside s.")
+  (raises System.ArgumentException "When from > to or either cursor is not on a UTF-8 scalar boundary.")
+  (see string->slice slice-sub string-slice-bytes))
+
+(:doc string-slice-bytes
+  (summary "Creates a StringSlice over byte range [start, start + length) of a string.")
+  (arg s "The source string.")
+  (arg start "Starting byte offset in s.")
+  (arg length "Length in bytes.")
+  (returns "A validated UTF-8 StringSlice covering the byte range.")
+  (raises System.ArgumentOutOfRangeException "When the byte range is outside s or negative.")
+  (raises System.ArgumentException "When start or start + length is not on a UTF-8 scalar boundary.")
+  (see string-slice slice-sub-bytes))
+
+(:doc slice-sub
+  (summary "Narrows a StringSlice to source-relative cursors [from, to) without copying.")
+  (arg sl "The source slice.")
+  (key #:from "Start cursor, inclusive. Defaults to (slice-cursor-start sl).")
+  (key #:to "End cursor, exclusive. Defaults to (slice-cursor-end sl).")
+  (returns "A sub-slice covering [from, to).")
+  (raises System.ArgumentOutOfRangeException "When either cursor is outside sl.")
+  (raises System.ArgumentException "When from > to or either cursor is not on a UTF-8 scalar boundary.")
+  (see string-slice slice-sub-bytes))
+
+(:doc slice-sub-bytes
+  (summary "Narrows a StringSlice by slice-relative byte offset and length.")
+  (arg sl "The source slice.")
+  (arg start "Starting byte offset relative to sl.")
+  (arg length "Length in bytes.")
+  (returns "A validated UTF-8 sub-slice.")
+  (raises System.ArgumentOutOfRangeException "When the byte range is outside sl or negative.")
+  (raises System.ArgumentException "When either end falls mid-scalar.")
+  (see string-slice-bytes slice-sub))
+
+(:doc slice->string
+  (summary "Converts a StringSlice into an independent string.")
+  (arg sl "The slice.")
+  (returns "An independent string with the slice's text (avoids copying if empty or covering the whole backing array).")
+  (see string->slice stringbuilder-add-slice!))
+
+(:doc slice-cursor-start
+  (summary "Returns the source-relative start cursor of a StringSlice.")
+  (arg sl "The slice.")
+  (returns "A StringCursor at the start of sl.")
+  (see slice-cursor-end slice-cursor-end?))
+
+(:doc slice-cursor-end
+  (summary "Returns the source-relative past-the-end cursor of a StringSlice.")
+  (arg sl "The slice.")
+  (returns "A StringCursor at the end of sl.")
+  (see slice-cursor-start slice-cursor-end?))
+
+(:doc slice-cursor-end?
+  (summary "Checks whether cursor c has reached or passed the end of sl.")
+  (arg sl "The slice.")
+  (arg c "A cursor.")
+  (returns "#t if c is at or past (slice-cursor-end sl), else #f.")
+  (see slice-cursor-end slice-cursor-ref))
+
+(:doc slice-cursor-ref
+  (summary "Decodes the character at cursor c in sl.")
+  (arg sl "The slice.")
+  (arg c "A cursor inside sl.")
+  (returns "The Unicode scalar at c.")
+  (raises System.ArgumentOutOfRangeException "When c is outside sl or at its end.")
+  (raises System.ArgumentException "When c is not on a UTF-8 scalar boundary.")
+  (see slice-cursor-next slice-cursor-ref+next))
+
+(:doc slice-cursor-next
+  (summary "Advances cursor c to the next character in sl.")
+  (arg sl "The slice.")
+  (arg c "A cursor inside sl.")
+  (returns "The cursor immediately after the character at c.")
+  (raises System.ArgumentOutOfRangeException "When c is outside sl or at its end.")
+  (raises System.ArgumentException "When c is not on a UTF-8 scalar boundary.")
+  (see slice-cursor-ref slice-cursor-prev slice-cursor-ref+next))
+
+(:doc slice-cursor-prev
+  (summary "Moves cursor c back to the previous character in sl.")
+  (arg sl "The slice.")
+  (arg c "A cursor after (slice-cursor-start sl) and at or before (slice-cursor-end sl).")
+  (returns "The cursor of the preceding character.")
+  (raises System.ArgumentOutOfRangeException "When c is at or before the start of sl, or past its end.")
+  (see slice-cursor-next slice-cursor-back))
+
+(:doc slice-cursor-ref+next
+  (summary "Decodes the character at c and returns it with the next cursor.")
+  (arg sl "The slice.")
+  (arg c "A cursor inside sl.")
+  (returns "(Tuple char StringCursor) with the character at c and the following cursor.")
+  (raises System.ArgumentOutOfRangeException "When c is outside sl or at its end.")
+  (raises System.ArgumentException "When c is not on a UTF-8 scalar boundary.")
+  (see slice-cursor-ref slice-cursor-next))
+
+(:doc slice-cursor-forward
+  (summary "Advances cursor c by n characters within sl.")
+  (arg sl "The slice.")
+  (arg c "A cursor in sl.")
+  (arg n "Number of characters to advance (0 or more).")
+  (returns "The cursor n characters after c.")
+  (raises System.ArgumentOutOfRangeException "When fewer than n characters remain.")
+  (raises System.ArgumentException "When c is not on a UTF-8 scalar boundary.")
+  (see slice-cursor-back slice-cursor-next))
+
+(:doc slice-cursor-back
+  (summary "Moves cursor c back by n characters within sl.")
+  (arg sl "The slice.")
+  (arg c "A cursor in sl.")
+  (arg n "Number of characters to step back (0 or more).")
+  (returns "The cursor n characters before c.")
+  (raises System.ArgumentOutOfRangeException "When fewer than n characters precede c.")
+  (see slice-cursor-forward slice-cursor-prev))
+
+(:doc slice-trim
+  (summary "Removes leading and trailing Unicode whitespace from sl without copying.")
+  (arg sl "The slice.")
+  (returns "The trimmed StringSlice.")
+  (see slice-trim-left slice-trim-right))
+
+(:doc slice-trim-left
+  (summary "Removes leading Unicode whitespace from sl without copying.")
+  (arg sl "The slice.")
+  (returns "The left-trimmed StringSlice.")
+  (see slice-trim slice-trim-right))
+
+(:doc slice-trim-right
+  (summary "Removes trailing Unicode whitespace from sl without copying.")
+  (arg sl "The slice.")
+  (returns "The right-trimmed StringSlice.")
+  (see slice-trim slice-trim-left))
+
+(:doc slice-take
+  (summary "Returns the first n characters of sl as a StringSlice.")
+  (arg sl "The slice.")
+  (arg n "Number of characters (0 or more).")
+  (returns "A sub-slice of up to n leading characters.")
+  (see slice-drop slice-take-right))
+
+(:doc slice-drop
+  (summary "Drops the first n characters of sl and returns the remaining StringSlice.")
+  (arg sl "The slice.")
+  (arg n "Number of characters (0 or more).")
+  (returns "A sub-slice after the first n characters, or empty if sl has n or fewer.")
+  (see slice-take slice-drop-right))
+
+(:doc slice-take-right
+  (summary "Returns the last n characters of sl as a StringSlice.")
+  (arg sl "The slice.")
+  (arg n "Number of characters (0 or more).")
+  (returns "A sub-slice of up to n trailing characters.")
+  (see slice-drop-right slice-take))
+
+(:doc slice-drop-right
+  (summary "Drops the last n characters of sl and returns the remaining StringSlice.")
+  (arg sl "The slice.")
+  (arg n "Number of characters (0 or more).")
+  (returns "A sub-slice before the last n characters, or empty if sl has n or fewer.")
+  (see slice-take-right slice-drop))
+
+(:doc slice-split-once
+  (summary "Splits sl at the first occurrence of string separator sep without copying.")
+  (arg sl "The slice to split.")
+  (arg sep "The string separator.")
+  (returns "(Some (Tuple before after)) or None if sep is not found.")
+  (see slice-split-once/slice slice-split))
+
+(:doc slice-split-once/slice
+  (summary "Splits sl at the first occurrence of StringSlice separator sep without copying.")
+  (arg sl "The slice to split.")
+  (arg sep "The slice separator.")
+  (returns "(Some (Tuple before after)) or None if sep is not found.")
+  (see slice-split-once slice-split/slice))
+
+(:doc slice-split
+  (summary "Returns a zero-allocation Iterable of StringSlice fields separated by string sep.")
+  (arg sl "The slice to split.")
+  (arg sep "The string separator.")
+  (returns "A SliceSplits Iterable yielding each field in order, keeping empty fields.")
+  (see slice-split/slice slice-split-once slice-lines))
+
+(:doc slice-split/slice
+  (summary "Returns a zero-allocation Iterable of StringSlice fields separated by StringSlice sep.")
+  (arg sl "The slice to split.")
+  (arg sep "The slice separator.")
+  (returns "A SliceSplitsBySlice Iterable yielding each field in order, keeping empty fields.")
+  (see slice-split slice-split-once/slice))
+
+(:doc slice-lines
+  (summary "Returns a zero-allocation Iterable of StringSlice lines split on \\n or \\r\\n.")
+  (arg sl "The slice to split into lines.")
+  (returns "A SliceLines Iterable. Empty input yields 0 lines; a trailing newline does not add an empty line.")
+  (see slice-split))
+
+(:doc slice-empty?
+  (summary "Checks whether sl contains zero bytes.")
+  (arg sl "The slice.")
+  (returns "#t if sl is empty, else #f.")
+  (see slice-length slice-empty))
+
+(:doc slice-length
+  (summary "Returns the length of sl in UTF-8 bytes.")
+  (arg sl "The slice.")
+  (returns "Byte length of sl.")
+  (see slice-count slice-empty?))
+
+(:doc slice-count
+  (summary "Counts the Unicode scalar values in sl.")
+  (arg sl "The slice.")
+  (returns "Number of characters in sl.")
+  (see slice-length))
+
+(:doc slice=?
+  (summary "Checks whether sl has the same UTF-8 text as string s without allocating.")
+  (arg sl "The slice.")
+  (arg s "The string to compare with.")
+  (returns "#t if sl and s contain the same characters, else #f.")
+  (see slice-compare))
+
+(:doc slice-compare
+  (summary "Orders sl against string s by Unicode scalar value without allocating.")
+  (arg sl "The slice.")
+  (arg s "The string to compare with.")
+  (returns "-1, 0, or 1.")
+  (see slice=?))
+
+(:doc slice-starts-with?
+  (summary "Checks whether sl starts with string prefix.")
+  (arg sl "The slice.")
+  (arg prefix "The prefix string.")
+  (returns "#t if sl begins with prefix, else #f.")
+  (see slice-starts-with?/slice slice-ends-with?))
+
+(:doc slice-starts-with?/slice
+  (summary "Checks whether sl starts with StringSlice prefix.")
+  (arg sl "The slice.")
+  (arg prefix "The prefix slice.")
+  (returns "#t if sl begins with prefix, else #f.")
+  (see slice-starts-with? slice-ends-with?/slice))
+
+(:doc slice-ends-with?
+  (summary "Checks whether sl ends with string suffix.")
+  (arg sl "The slice.")
+  (arg suffix "The suffix string.")
+  (returns "#t if sl ends with suffix, else #f.")
+  (see slice-ends-with?/slice slice-starts-with?))
+
+(:doc slice-ends-with?/slice
+  (summary "Checks whether sl ends with StringSlice suffix.")
+  (arg sl "The slice.")
+  (arg suffix "The suffix slice.")
+  (returns "#t if sl ends with suffix, else #f.")
+  (see slice-ends-with? slice-starts-with?/slice))
+
+(:doc slice-contains?
+  (summary "Checks whether sl contains string needle.")
+  (arg sl "The slice.")
+  (arg needle "The substring to look for.")
+  (returns "#t if needle occurs in sl, else #f.")
+  (see slice-contains?/slice slice-search))
+
+(:doc slice-contains?/slice
+  (summary "Checks whether sl contains StringSlice needle.")
+  (arg sl "The slice.")
+  (arg needle "The slice to look for.")
+  (returns "#t if needle occurs in sl, else #f.")
+  (see slice-contains? slice-search/slice))
+
+(:doc slice-search
+  (summary "Finds the first occurrence of string needle in sl.")
+  (arg sl "The slice to search.")
+  (arg needle "The string to find.")
+  (returns "(Some cursor) at the match position (source-relative), or None.")
+  (see slice-search/slice slice-search-backward slice-search-any))
+
+(:doc slice-search/slice
+  (summary "Finds the first occurrence of StringSlice needle in sl.")
+  (arg sl "The slice to search.")
+  (arg needle "The slice to find.")
+  (returns "(Some cursor) at the match position (source-relative), or None.")
+  (see slice-search slice-search-backward/slice))
+
+(:doc slice-search-backward
+  (summary "Finds the last occurrence of string needle in sl.")
+  (arg sl "The slice to search.")
+  (arg needle "The string to find.")
+  (returns "(Some cursor) at the last match position (source-relative), or None.")
+  (see slice-search-backward/slice slice-search))
+
+(:doc slice-search-backward/slice
+  (summary "Finds the last occurrence of StringSlice needle in sl.")
+  (arg sl "The slice to search.")
+  (arg needle "The slice to find.")
+  (returns "(Some cursor) at the last match position (source-relative), or None.")
+  (see slice-search-backward slice-search/slice))
+
+(:doc slice-search-any
+  (summary "Finds the first character at or after start in sl that appears in string chars.")
+  (arg sl "The slice to search.")
+  (arg chars "Characters to match.")
+  (arg start "Source-relative cursor where the search begins.")
+  (returns "(Some cursor) at the matching character, or None.")
+  (raises System.ArgumentOutOfRangeException "When start is outside sl.")
+  (raises System.ArgumentException "When start is not on a UTF-8 scalar boundary.")
+  (see slice-search-any/slice slice-search))
+
+(:doc slice-search-any/slice
+  (summary "Finds the first character at or after start in sl that appears in StringSlice chars.")
+  (arg sl "The slice to search.")
+  (arg chars "Slice of characters to match.")
+  (arg start "Source-relative cursor where the search begins.")
+  (returns "(Some cursor) at the matching character, or None.")
+  (raises System.ArgumentOutOfRangeException "When start is outside sl.")
+  (raises System.ArgumentException "When start is not on a UTF-8 scalar boundary.")
+  (see slice-search-any slice-search/slice))
+
+(:doc slice->int
+  (summary "Parses an int directly from sl without allocating a string.")
+  (arg sl "The slice containing the integer text.")
+  (key #:radix "Base from 2 to 36. Defaults to 10.")
+  (returns "(Some n) on success, or None if invalid or out of range.")
+  (see slice->int/raise slice->long slice->double))
+
+(:doc slice->int/raise
+  (summary "Parses an int directly from sl, raising on invalid or out-of-range input.")
+  (arg sl "The slice containing the integer text.")
+  (key #:radix "Base from 2 to 36. Defaults to 10.")
+  (returns "The parsed int.")
+  (raises System.FormatException "When sl is not a valid integer.")
+  (raises System.OverflowException "When the value overflows int.")
+  (see slice->int))
+
+(:doc slice->long
+  (summary "Parses a long directly from sl without allocating a string.")
+  (arg sl "The slice containing the integer text.")
+  (key #:radix "Base from 2 to 36. Defaults to 10.")
+  (returns "(Some n) on success, or None if invalid or out of range.")
+  (see slice->long/raise slice->int))
+
+(:doc slice->long/raise
+  (summary "Parses a long directly from sl, raising on invalid or out-of-range input.")
+  (arg sl "The slice containing the integer text.")
+  (key #:radix "Base from 2 to 36. Defaults to 10.")
+  (returns "The parsed long.")
+  (raises System.FormatException "When sl is not a valid long.")
+  (raises System.OverflowException "When the value overflows long.")
+  (see slice->long))
+
+(:doc slice->double
+  (summary "Parses a double directly from sl without allocating a string.")
+  (arg sl "The slice containing the floating-point text.")
+  (returns "(Some d) on success, or None if invalid.")
+  (see slice->double/raise slice->int))
+
+(:doc slice->double/raise
+  (summary "Parses a double directly from sl, raising on invalid input.")
+  (arg sl "The slice containing the floating-point text.")
+  (returns "The parsed double.")
+  (raises System.FormatException "When sl is not a valid double.")
+  (see slice->double))
+
+(:doc stringbuilder-add-slice!
+  (summary "Appends the UTF-8 bytes of sl directly to sb without copying through a string.")
+  (arg sb "The target StringBuilder.")
+  (arg sl "The slice to append.")
+  (see slice->string))

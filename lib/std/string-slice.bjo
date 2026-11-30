@@ -1,0 +1,484 @@
+;; This Source Code Form is subject to the terms of the Mozilla Public
+;; License, v. 2.0. If a copy of the MPL was not distributed with this
+;; file, You can obtain one at http://mozilla.org/MPL/2.0/.
+;;
+;; As a special exception to the Mozilla Public License, version 2.0, if you
+;; compile your application source code and portions of this software are
+;; embedded into the generated object code or executable form as a normal
+;; consequence of the compilation process (such as inline functions,
+;; templates, generics, or macros), you may redistribute such embedded portions
+;; in such object code or executable form without complying with the source code
+;; availability requirements or notice obligations of Section 3 of the MPL 2.0.
+
+;; std/string-slice.bjo — opt-in zero-allocation UTF-8 string slices.
+;;
+;; `StringSlice` wraps `BjoString.Utf8Slice`, a 16-byte value struct
+;; `(byte[]? _bytes, int _start, int _end)`. Every slice is guaranteed valid
+;; UTF-8 by construction: cursor and byte-range constructors reject offsets
+;; that are out of bounds or fall inside a multi-byte scalar.
+;;
+;; Cursors on a `StringSlice` are source-relative `StringCursor`s in
+;; `[slice-cursor-start, slice-cursor-end]`, so a cursor found in a slice
+;; remains valid in the backing `string` and in parent slices. Empty slices
+;; release the backing array reference while preserving their cursor offset.
+;;
+;; Note (future work): `Utf8Slice.GetHashCode()` uses the exact same hash as
+;; `Utf8String`, so `(Map string %v)` can be extended with a zero-allocation
+;; alternate lookup accepting `StringSlice` directly (e.g. `map-try-ref/slice`).
+
+(export
+  ;; Types
+  StringSlice SliceSplits SliceSplitsBySlice SliceLines
+  ;; Construction and conversion
+  slice-empty string->slice string-slice string-slice-bytes
+  slice-sub slice-sub-bytes slice->string
+  ;; Cursors
+  slice-cursor-start slice-cursor-end slice-cursor-end?
+  slice-cursor-ref slice-cursor-next slice-cursor-prev slice-cursor-ref+next
+  slice-cursor-forward slice-cursor-back
+  ;; Trimming, taking, dropping
+  slice-trim slice-trim-left slice-trim-right
+  slice-take slice-drop slice-take-right slice-drop-right
+  ;; Splitting and line iteration
+  slice-split-once slice-split-once/slice
+  slice-split slice-split/slice slice-lines
+  ;; Queries and comparisons
+  slice-empty? slice-length slice-count
+  slice=? slice-compare
+  slice-starts-with? slice-starts-with?/slice
+  slice-ends-with? slice-ends-with?/slice
+  slice-contains? slice-contains?/slice
+  slice-search slice-search/slice
+  slice-search-backward slice-search-backward/slice
+  slice-search-any slice-search-any/slice
+  ;; Parsing and builder interop
+  slice->int slice->int/raise
+  slice->long slice->long/raise
+  slice->double slice->double/raise
+  stringbuilder-add-slice!)
+
+(import (std prelude))
+
+(:doc #:file "string-slice.bjodoc")
+
+(import/class
+  (StringSlice      (: BjoString.Utf8Slice))
+  (SplitSliceCursor (: BjoString.SplitSliceCursor))
+  (LineSliceCursor  (: BjoString.LineSliceCursor)))
+
+(import/extern
+  ;; Construction & conversion (bounds/boundary errors are defects, matching prelude)
+  (clr-empty            (: BjoString.Utf8Slice.Empty StringSlice #:get #:no-raise))
+  (clr-from-string      (: BjoString.Utf8Slice.FromString (-> string StringSlice) #:no-raise))
+  (clr-from-cursors     (: BjoString.Utf8Slice.FromString (-> string StringCursor StringCursor StringSlice) #:no-raise))
+  (clr-from-bytes       (: BjoString.Utf8Slice.FromBytes (-> string int int StringSlice) #:no-raise))
+  (clr-sub              (: BjoString.Utf8Slice.Sub (-> StringSlice StringCursor StringCursor StringSlice) #:no-raise))
+  (clr-sub-bytes        (: BjoString.Utf8Slice.SubBytes (-> StringSlice int int StringSlice) #:no-raise))
+  (clr-to-string        (: BjoString.Utf8Slice.ToUtf8String (-> StringSlice string) #:no-raise))
+  ;; Properties
+  (clr-is-empty         (: BjoString.Utf8Slice.IsEmpty (-> StringSlice bool) #:get #:no-raise))
+  (clr-byte-length      (: BjoString.Utf8Slice.ByteLength (-> StringSlice int) #:get #:no-raise))
+  (clr-count            (: BjoString.Utf8Slice.Count (-> StringSlice int) #:no-raise))
+  (clr-start            (: BjoString.Utf8Slice.Start (-> StringSlice StringCursor) #:get #:no-raise))
+  (clr-end              (: BjoString.Utf8Slice.End (-> StringSlice StringCursor) #:get #:no-raise))
+  ;; Cursors
+  (clr-at-end           (: BjoString.Utf8Slice.AtEnd (-> StringSlice StringCursor bool) #:no-raise))
+  (clr-ref              (: Bjolang.Runtime.BjoStringSlice.Ref (-> StringSlice StringCursor char) #:no-raise))
+  (clr-next             (: BjoString.Utf8Slice.Next (-> StringSlice StringCursor StringCursor) #:no-raise))
+  (clr-prev             (: BjoString.Utf8Slice.Prev (-> StringSlice StringCursor StringCursor) #:no-raise))
+  (clr-ref-next         (: Bjolang.Runtime.BjoStringSlice.RefNext (-> StringSlice StringCursor (Tuple char StringCursor)) #:no-raise))
+  ;; Trimming, taking, dropping
+  (clr-trim             (: BjoString.Utf8Slice.Trim (-> StringSlice StringSlice) #:no-raise))
+  (clr-trim-start       (: BjoString.Utf8Slice.TrimStart (-> StringSlice StringSlice) #:no-raise))
+  (clr-trim-end         (: BjoString.Utf8Slice.TrimEnd (-> StringSlice StringSlice) #:no-raise))
+  (clr-take             (: BjoString.Utf8Slice.Take (-> StringSlice int StringSlice) #:no-raise))
+  (clr-drop             (: BjoString.Utf8Slice.Drop (-> StringSlice int StringSlice) #:no-raise))
+  (clr-take-right       (: BjoString.Utf8Slice.TakeRight (-> StringSlice int StringSlice) #:no-raise))
+  (clr-drop-right       (: BjoString.Utf8Slice.DropRight (-> StringSlice int StringSlice) #:no-raise))
+  ;; Queries & search
+  (clr-equals           (: Bjolang.Runtime.BjoStringSlice.Equals (-> StringSlice StringSlice bool) #:no-raise))
+  (clr-equals-str       (: Bjolang.Runtime.BjoStringSlice.EqualsString (-> StringSlice string bool) #:no-raise))
+  (clr-hash             (: Bjolang.Runtime.BjoStringSlice.Hash (-> StringSlice int) #:no-raise))
+  (clr-compare          (: Bjolang.Runtime.BjoStringSlice.Compare (-> StringSlice StringSlice int) #:no-raise))
+  (clr-compare-str      (: Bjolang.Runtime.BjoStringSlice.CompareString (-> StringSlice string int) #:no-raise))
+  (clr-starts-with      (: BjoString.Utf8Slice.StartsWith (-> StringSlice string bool) #:no-raise))
+  (clr-starts-with-sl   (: BjoString.Utf8Slice.StartsWith (-> StringSlice StringSlice bool) #:no-raise))
+  (clr-ends-with        (: BjoString.Utf8Slice.EndsWith (-> StringSlice string bool) #:no-raise))
+  (clr-ends-with-sl     (: BjoString.Utf8Slice.EndsWith (-> StringSlice StringSlice bool) #:no-raise))
+  (clr-contains         (: BjoString.Utf8Slice.Contains (-> StringSlice string bool) #:no-raise))
+  (clr-contains-sl      (: BjoString.Utf8Slice.Contains (-> StringSlice StringSlice bool) #:no-raise))
+  (clr-search           (: Bjolang.Runtime.BjoStringSlice.Search (-> StringSlice string (Option StringCursor)) #:no-raise))
+  (clr-search-sl        (: Bjolang.Runtime.BjoStringSlice.SearchSlice (-> StringSlice StringSlice (Option StringCursor)) #:no-raise))
+  (clr-search-back      (: Bjolang.Runtime.BjoStringSlice.SearchBackward (-> StringSlice string (Option StringCursor)) #:no-raise))
+  (clr-search-back-sl   (: Bjolang.Runtime.BjoStringSlice.SearchBackwardSlice (-> StringSlice StringSlice (Option StringCursor)) #:no-raise))
+  (clr-search-any       (: Bjolang.Runtime.BjoStringSlice.SearchAny (-> StringSlice string StringCursor (Option StringCursor)) #:no-raise))
+  (clr-search-any-sl    (: Bjolang.Runtime.BjoStringSlice.SearchAnySlice (-> StringSlice StringSlice StringCursor (Option StringCursor)) #:no-raise))
+  (clr-split-once       (: Bjolang.Runtime.BjoStringSlice.SplitOnce (-> StringSlice string (Option (Tuple StringSlice StringSlice))) #:no-raise))
+  (clr-split-once-sl    (: Bjolang.Runtime.BjoStringSlice.SplitOnceSlice (-> StringSlice StringSlice (Option (Tuple StringSlice StringSlice))) #:no-raise))
+  ;; Iterators & display
+  (clr-walk-slice       (: Bjolang.Runtime.StringWalk.StartSlice (-> StringSlice StringWalk) #:no-raise))
+  (clr-split-start      (: BjoString.SplitSliceCursor.Start (-> StringSlice string SplitSliceCursor) #:no-raise))
+  (clr-split-start-sl   (: BjoString.SplitSliceCursor.Start (-> StringSlice StringSlice SplitSliceCursor) #:no-raise))
+  (clr-split-done       (: BjoString.SplitSliceCursor.IsDone (-> SplitSliceCursor bool) #:get #:no-raise))
+  (clr-split-current    (: BjoString.SplitSliceCursor.Current (-> SplitSliceCursor StringSlice StringSlice) #:no-raise))
+  (clr-split-advance    (: BjoString.SplitSliceCursor.Advance (-> SplitSliceCursor StringSlice string SplitSliceCursor) #:no-raise))
+  (clr-split-advance-sl (: BjoString.SplitSliceCursor.Advance (-> SplitSliceCursor StringSlice StringSlice SplitSliceCursor) #:no-raise))
+  (clr-line-start       (: BjoString.LineSliceCursor.Start (-> StringSlice LineSliceCursor) #:no-raise))
+  (clr-line-done        (: BjoString.LineSliceCursor.IsDone (-> LineSliceCursor bool) #:get #:no-raise))
+  (clr-line-current     (: BjoString.LineSliceCursor.Current (-> LineSliceCursor StringSlice StringSlice) #:no-raise))
+  (clr-line-advance     (: BjoString.LineSliceCursor.Advance (-> LineSliceCursor StringSlice LineSliceCursor) #:no-raise))
+  (clr-append-slice     (: Bjolang.Runtime.BjoStringSlice.AppendToBuilder (-> StringBuilder StringSlice void) #:no-raise))
+  (clr-write-slice-into (: Bjolang.Runtime.BjoShow.WriteSliceInto (-> StringBuilder StringSlice void) #:no-raise))
+  ;; Number parsing
+  (clr-try-parse-int          (: Bjolang.Runtime.BjoNum.TryParseInt (-> StringSlice (out int) (Option int)) #:no-raise))
+  (clr-try-parse-int-radix    (: Bjolang.Runtime.BjoNum.TryParseRadixInt (-> StringSlice int (out int) (Option int)) #:no-raise))
+  (clr-parse-int              (: BjoString.Utf8Number.ParseInt (-> StringSlice int)
+                                 #:raises (System.FormatException System.OverflowException)))
+  (clr-parse-int-radix        (: Bjolang.Runtime.BjoNum.ParseRadixInt (-> StringSlice int int)
+                                 #:raises (System.FormatException System.OverflowException)))
+  (clr-try-parse-long         (: Bjolang.Runtime.BjoNum.TryParseLong (-> StringSlice (out long) (Option long)) #:no-raise))
+  (clr-try-parse-long-radix   (: Bjolang.Runtime.BjoNum.TryParseRadixLong (-> StringSlice int (out long) (Option long)) #:no-raise))
+  (clr-parse-long             (: Bjolang.Runtime.BjoNum.ParseLong (-> StringSlice long)
+                                 #:raises (System.FormatException System.OverflowException)))
+  (clr-parse-long-radix       (: Bjolang.Runtime.BjoNum.ParseRadixLong (-> StringSlice int long)
+                                 #:raises (System.FormatException System.OverflowException)))
+  (clr-try-parse-double       (: BjoString.Utf8Number.TryParseDouble (-> StringSlice (out double) (Option double)) #:no-raise))
+  (clr-parse-double           (: BjoString.Utf8Number.ParseDouble (-> StringSlice double)
+                                 #:raises (System.FormatException))))
+
+;; ---------------------------------------------------------------------------
+;; Construction and conversion
+;; ---------------------------------------------------------------------------
+
+(: slice-empty StringSlice)
+(def slice-empty clr-empty)
+
+(: (-> string StringSlice) #:inline)
+(defun (string->slice s)
+  (clr-from-string s))
+
+(: (-> string (#:from StringCursor) (#:to StringCursor) StringSlice))
+(defun (string-slice s #:from (string-cursor-start s) #:to (string-cursor-end s))
+  (clr-from-cursors s from to))
+
+(: (-> string int int StringSlice) #:inline)
+(defun (string-slice-bytes s start length)
+  (clr-from-bytes s start length))
+
+(: (-> StringSlice (#:from StringCursor) (#:to StringCursor) StringSlice))
+(defun (slice-sub sl #:from (clr-start sl) #:to (clr-end sl))
+  (clr-sub sl from to))
+
+(: (-> StringSlice int int StringSlice) #:inline)
+(defun (slice-sub-bytes sl start length)
+  (clr-sub-bytes sl start length))
+
+(: (-> StringSlice string) #:inline)
+(defun (slice->string sl)
+  (clr-to-string sl))
+
+;; ---------------------------------------------------------------------------
+;; Cursors
+;; ---------------------------------------------------------------------------
+
+(: (-> StringSlice StringCursor) #:inline)
+(defun (slice-cursor-start sl)
+  (clr-start sl))
+
+(: (-> StringSlice StringCursor) #:inline)
+(defun (slice-cursor-end sl)
+  (clr-end sl))
+
+(: (-> StringSlice StringCursor bool) #:inline)
+(defun (slice-cursor-end? sl c)
+  (clr-at-end sl c))
+
+(: (-> StringSlice StringCursor char) #:inline)
+(defun (slice-cursor-ref sl c)
+  (clr-ref sl c))
+
+(: (-> StringSlice StringCursor StringCursor) #:inline)
+(defun (slice-cursor-next sl c)
+  (clr-next sl c))
+
+(: (-> StringSlice StringCursor StringCursor) #:inline)
+(defun (slice-cursor-prev sl c)
+  (clr-prev sl c))
+
+(: (-> StringSlice StringCursor (Tuple char StringCursor)) #:inline)
+(defun (slice-cursor-ref+next sl c)
+  (clr-ref-next sl c))
+
+(: (-> string int void))
+(defun (check-count who n)
+  (when (< n 0)
+    (panic! #"${who}: the count is ${n}, and a count of characters must be 0 or more.")))
+
+(: (-> StringSlice StringCursor int StringCursor))
+(defun (slice-cursor-forward sl c n)
+  (check-count "slice-cursor-forward" n)
+  (let go ((c c) (k n))
+    (if (= k 0)
+        c
+        (go (clr-next sl c) (- k 1)))))
+
+(: (-> StringSlice StringCursor int StringCursor))
+(defun (slice-cursor-back sl c n)
+  (check-count "slice-cursor-back" n)
+  (let go ((c c) (k n))
+    (if (= k 0)
+        c
+        (go (clr-prev sl c) (- k 1)))))
+
+;; ---------------------------------------------------------------------------
+;; Trimming, taking, dropping
+;; ---------------------------------------------------------------------------
+
+(: (-> StringSlice StringSlice) #:inline)
+(defun (slice-trim sl)
+  (clr-trim sl))
+
+(: (-> StringSlice StringSlice) #:inline)
+(defun (slice-trim-left sl)
+  (clr-trim-start sl))
+
+(: (-> StringSlice StringSlice) #:inline)
+(defun (slice-trim-right sl)
+  (clr-trim-end sl))
+
+(: (-> StringSlice int StringSlice))
+(defun (slice-take sl n)
+  (check-count "slice-take" n)
+  (clr-take sl n))
+
+(: (-> StringSlice int StringSlice))
+(defun (slice-drop sl n)
+  (check-count "slice-drop" n)
+  (clr-drop sl n))
+
+(: (-> StringSlice int StringSlice))
+(defun (slice-take-right sl n)
+  (check-count "slice-take-right" n)
+  (clr-take-right sl n))
+
+(: (-> StringSlice int StringSlice))
+(defun (slice-drop-right sl n)
+  (check-count "slice-drop-right" n)
+  (clr-drop-right sl n))
+
+;; ---------------------------------------------------------------------------
+;; Splitting and line iteration
+;; ---------------------------------------------------------------------------
+
+(: (-> StringSlice string (Option (Tuple StringSlice StringSlice))) #:inline)
+(defun (slice-split-once sl sep)
+  (clr-split-once sl sep))
+
+(: (-> StringSlice StringSlice (Option (Tuple StringSlice StringSlice))) #:inline)
+(defun (slice-split-once/slice sl sep)
+  (clr-split-once-sl sl sep))
+
+(type (: SliceSplits #:opaque
+         (Struct (: source StringSlice)
+                 (: sep string))))
+
+(type (: SliceSplitsBySlice #:opaque
+         (Struct (: source StringSlice)
+                 (: sep StringSlice))))
+
+(type (: SliceLines #:opaque
+         (Struct (: source StringSlice))))
+
+(: (-> StringSlice string SliceSplits) #:inline)
+(defun (slice-split sl sep)
+  (SliceSplits (source sl) (sep sep)))
+
+(: (-> StringSlice StringSlice SliceSplitsBySlice) #:inline)
+(defun (slice-split/slice sl sep)
+  (SliceSplitsBySlice (source sl) (sep sep)))
+
+(: (-> StringSlice SliceLines) #:inline)
+(defun (slice-lines sl)
+  (SliceLines (source sl)))
+
+(impl (Iterable SliceSplits)
+  (type %elem StringSlice)
+  (type %cursor SplitSliceCursor)
+  (defun (iterable-start s)
+    (clr-split-start (struct-ref s source) (struct-ref s sep)))
+  (defun (iterable-done? _ c)
+    (clr-split-done c))
+  (defun (iterable-current s c)
+    (clr-split-current c (struct-ref s source)))
+  (defun (iterable-next s c)
+    (clr-split-advance c (struct-ref s source) (struct-ref s sep))))
+
+(impl (Iterable SliceSplitsBySlice)
+  (type %elem StringSlice)
+  (type %cursor SplitSliceCursor)
+  (defun (iterable-start s)
+    (clr-split-start-sl (struct-ref s source) (struct-ref s sep)))
+  (defun (iterable-done? _ c)
+    (clr-split-done c))
+  (defun (iterable-current s c)
+    (clr-split-current c (struct-ref s source)))
+  (defun (iterable-next s c)
+    (clr-split-advance-sl c (struct-ref s source) (struct-ref s sep))))
+
+(impl (Iterable SliceLines)
+  (type %elem StringSlice)
+  (type %cursor LineSliceCursor)
+  (defun (iterable-start s)
+    (clr-line-start (struct-ref s source)))
+  (defun (iterable-done? _ c)
+    (clr-line-done c))
+  (defun (iterable-current s c)
+    (clr-line-current c (struct-ref s source)))
+  (defun (iterable-next s c)
+    (clr-line-advance c (struct-ref s source))))
+
+;; ---------------------------------------------------------------------------
+;; Queries and comparisons
+;; ---------------------------------------------------------------------------
+
+(: (-> StringSlice bool) #:inline)
+(defun (slice-empty? sl)
+  (clr-is-empty sl))
+
+(: (-> StringSlice int) #:inline)
+(defun (slice-length sl)
+  (clr-byte-length sl))
+
+(: (-> StringSlice int) #:inline)
+(defun (slice-count sl)
+  (clr-count sl))
+
+(: (-> StringSlice string bool) #:inline)
+(defun (slice=? sl s)
+  (clr-equals-str sl s))
+
+(: (-> StringSlice string int) #:inline)
+(defun (slice-compare sl s)
+  (clr-compare-str sl s))
+
+(: (-> StringSlice string bool) #:inline)
+(defun (slice-starts-with? sl prefix)
+  (clr-starts-with sl prefix))
+
+(: (-> StringSlice StringSlice bool) #:inline)
+(defun (slice-starts-with?/slice sl prefix)
+  (clr-starts-with-sl sl prefix))
+
+(: (-> StringSlice string bool) #:inline)
+(defun (slice-ends-with? sl suffix)
+  (clr-ends-with sl suffix))
+
+(: (-> StringSlice StringSlice bool) #:inline)
+(defun (slice-ends-with?/slice sl suffix)
+  (clr-ends-with-sl sl suffix))
+
+(: (-> StringSlice string bool) #:inline)
+(defun (slice-contains? sl needle)
+  (clr-contains sl needle))
+
+(: (-> StringSlice StringSlice bool) #:inline)
+(defun (slice-contains?/slice sl needle)
+  (clr-contains-sl sl needle))
+
+(: (-> StringSlice string (Option StringCursor)) #:inline)
+(defun (slice-search sl needle)
+  (clr-search sl needle))
+
+(: (-> StringSlice StringSlice (Option StringCursor)) #:inline)
+(defun (slice-search/slice sl needle)
+  (clr-search-sl sl needle))
+
+(: (-> StringSlice string (Option StringCursor)) #:inline)
+(defun (slice-search-backward sl needle)
+  (clr-search-back sl needle))
+
+(: (-> StringSlice StringSlice (Option StringCursor)) #:inline)
+(defun (slice-search-backward/slice sl needle)
+  (clr-search-back-sl sl needle))
+
+(: (-> StringSlice string StringCursor (Option StringCursor)) #:inline)
+(defun (slice-search-any sl chars start)
+  (clr-search-any sl chars start))
+
+(: (-> StringSlice StringSlice StringCursor (Option StringCursor)) #:inline)
+(defun (slice-search-any/slice sl chars start)
+  (clr-search-any-sl sl chars start))
+
+;; ---------------------------------------------------------------------------
+;; Parsing and builder interop
+;; ---------------------------------------------------------------------------
+
+(: (-> StringSlice (#:radix int) (Option int)))
+(defun (slice->int sl #:radix 10)
+  (if (= radix 10)
+      (clr-try-parse-int sl)
+      (clr-try-parse-int-radix sl radix)))
+
+(: (-> StringSlice (#:radix int) int))
+(defun (slice->int/raise sl #:radix 10)
+  (if (= radix 10)
+      (clr-parse-int sl)
+      (clr-parse-int-radix sl radix)))
+
+(: (-> StringSlice (#:radix int) (Option long)))
+(defun (slice->long sl #:radix 10)
+  (if (= radix 10)
+      (clr-try-parse-long sl)
+      (clr-try-parse-long-radix sl radix)))
+
+(: (-> StringSlice (#:radix int) long))
+(defun (slice->long/raise sl #:radix 10)
+  (if (= radix 10)
+      (clr-parse-long sl)
+      (clr-parse-long-radix sl radix)))
+
+(: (-> StringSlice (Option double)) #:inline)
+(defun (slice->double sl)
+  (clr-try-parse-double sl))
+
+(: (-> StringSlice double) #:inline)
+(defun (slice->double/raise sl)
+  (clr-parse-double sl))
+
+(: (-> StringBuilder StringSlice void) #:inline)
+(defun (stringbuilder-add-slice! sb sl)
+  (clr-append-slice sb sl))
+
+;; ---------------------------------------------------------------------------
+;; Trait implementations
+;; ---------------------------------------------------------------------------
+
+(impl (Eq StringSlice)
+  (defun (= a b)
+    (clr-equals a b))
+  (defun (eq-hash sl)
+    (clr-hash sl)))
+
+(impl (Ord StringSlice)
+  (defun (compare a b)
+    (clr-compare a b)))
+
+(impl (Iterable StringSlice)
+  (type %elem char)
+  (type %cursor StringWalk)
+  (defun (iterable-start sl)
+    (clr-walk-slice sl))
+  (defun (iterable-done? _ w)
+    (string-walk-done? w))
+  (defun (iterable-current _ w)
+    (string-walk-current w))
+  (defun (iterable-next _ w)
+    (string-walk-next w)))
+
+(impl (Displayed StringSlice)
+  (defun (display-into sl sb)
+    (clr-append-slice sb sl)))
+
+(impl (Written StringSlice)
+  (defun (write-into sl sb)
+    (clr-write-slice-into sb sl)))

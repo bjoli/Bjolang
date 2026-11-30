@@ -56,12 +56,17 @@ public static class BjoShow
 
     // --- Written forms ------------------------------------------------------
 
-    /// A string as the reader reads it: in quotes, with the escapes a string
-    /// literal has.
-    public static void WriteStringInto(Utf8StringBuilder b, Utf8String s)
+    /// Writes a quoted, escaped UTF-8 string literal into the builder.
+    public static void WriteStringInto(Utf8StringBuilder b, Utf8String s) =>
+        WriteUtf8SpanInto(b, s.AsSpan());
+
+    /// Writes a quoted, escaped UTF-8 slice literal into the builder without allocating a string.
+    public static void WriteSliceInto(Utf8StringBuilder b, Utf8Slice s) =>
+        WriteUtf8SpanInto(b, s.AsSpan());
+
+    private static void WriteUtf8SpanInto(Utf8StringBuilder b, ReadOnlySpan<byte> bytes)
     {
         b.AppendByte((byte)'"');
-        var bytes = s.AsSpan();
         int from = 0;
         for (int i = 0; i < bytes.Length; i++)
         {

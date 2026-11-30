@@ -1,0 +1,164 @@
+;; Tests (std string-slice): construction, UTF-8 boundary checks, source-relative
+;; cursors, trimming, take/drop, zero-alloc split/lines iterables, parsing, and traits.
+(import (std prelude))
+(import (std simpletest))
+(import (std string-slice))
+
+(: (-> (-> StringSlice) bool))
+(defun (raises? f)
+  (match (try (f) #:catch (System.Exception))
+    ((Ok _) #f)
+    ((Err _) #t)))
+
+(defun (main)
+  (def text "  smörgås, café, 😀  ")
+  (def full (string->slice text))
+  (def trimmed (slice-trim full))
+
+  ;; Construction, trimming, and basic queries
+  (expect "empty constant" (slice-empty? slice-empty) #t)
+  (expect "whole text" (slice->string full) text)
+  (expect "trimmed" (slice->string trimmed) "smörgås, café, 😀")
+  (expect "slice=?" (slice=? trimmed "smörgås, café, 😀") #t)
+  (expect "slice-compare" (slice-compare trimmed "smörgås, café, 😀") 0)
+  (expect "slice-length bytes" (slice-length (slice-trim (string->slice " café "))) 5)
+  (expect "slice-count chars" (slice-count (slice-trim (string->slice " café "))) 4)
+  (expect "trim-left" (slice->string (slice-trim-left (string->slice "  hi  "))) "hi  ")
+  (expect "trim-right" (slice->string (slice-trim-right (string->slice "  hi  "))) "  hi")
+
+  ;; Byte slicing rejects invalid UTF-8 boundaries
+  (def multi "aé😀b")
+  (expect "string-slice-bytes valid" (slice->string (string-slice-bytes multi 1 6)) "é😀")
+  (expect "string-slice-bytes mid-start" (raises? (fun () (string-slice-bytes multi 2 2))) #t)
+  (expect "string-slice-bytes mid-end" (raises? (fun () (string-slice-bytes multi 0 2))) #t)
+  (expect "string-slice-bytes oob" (raises? (fun () (string-slice-bytes multi 0 99))) #t)
+  (def mid-sl (string-slice-bytes multi 1 6))
+  (expect "slice-sub-bytes valid" (slice->string (slice-sub-bytes mid-sl 2 4)) "😀")
+  (expect "slice-sub-bytes mid-scalar" (raises? (fun () (slice-sub-bytes mid-sl 1 2))) #t)
+
+  ;; Source-relative cursors and search
+  (def comma (option-ref (slice-search trimmed ", ")))
+  (expect "cursor reads backing string" (string-cursor-ref text comma) #\,)
+  (expect "cursor reads slice" (slice-cursor-ref trimmed comma) #\,)
+  (expect "slice-sub before comma"
+          (slice->string (slice-sub trimmed #:to comma))
+          "smörgås")
+  (def last-comma (option-ref (slice-search-backward trimmed ", ")))
+  (expect "search-backward"
+          (slice->string (slice-sub trimmed #:from last-comma))
+          ", 😀")
+  (def at-e (option-ref (slice-search-any trimmed "é😀" (slice-cursor-start trimmed))))
+  (expect "search-any non-ascii" (slice-cursor-ref trimmed at-e) #\é)
+  (expect "search-any/slice"
+          (string-cursor=? (option-ref (slice-search-any/slice trimmed (string->slice "é😀") (slice-cursor-start trimmed)))
+                           at-e)
+          #t)
+
+  ;; Forward/backward cursor walking
+  (def cafe (slice-trim (string->slice " café ")))
+  (expect "iterable char walk"
+          (loop (:for ch cafe) (:acc (listing ch)))
+          (list #\c #\a #\f #\é))
+  (expect "manual ref+next walk"
+          (let go ((c (slice-cursor-start cafe)) (acc '()))
+            (if (slice-cursor-end? cafe c)
+                (list-reverse acc)
+                (match (slice-cursor-ref+next cafe c)
+                  ((Tuple ch next) (go next (cons ch acc))))))
+          (list #\c #\a #\f #\é))
+  (expect "backward prev walk"
+          (let go ((c (slice-cursor-end cafe)) (acc '()))
+            (if (string-cursor=? c (slice-cursor-start cafe))
+                acc
+                (let ((p (slice-cursor-prev cafe c)))
+                  (go p (cons (slice-cursor-ref cafe p) acc)))))
+          (list #\c #\a #\f #\é))
+  (expect "cursor-forward"
+          (slice-cursor-ref cafe (slice-cursor-forward cafe (slice-cursor-start cafe) 3))
+          #\é)
+  (expect "cursor-back"
+          (slice-cursor-ref cafe (slice-cursor-back cafe (slice-cursor-end cafe) 2))
+          #\f)
+
+  ;; Take and drop
+  (expect "take" (slice->string (slice-take cafe 2)) "ca")
+  (expect "drop" (slice->string (slice-drop cafe 2)) "fé")
+  (expect "take-right" (slice->string (slice-take-right cafe 2)) "fé")
+  (expect "drop-right" (slice->string (slice-drop-right cafe 2)) "ca")
+
+  ;; Starts-with / ends-with / contains (string and /slice)
+  (expect "starts-with?" (slice-starts-with? trimmed "smör") #t)
+  (expect "starts-with?/slice" (slice-starts-with?/slice trimmed (slice-take trimmed 4)) #t)
+  (expect "ends-with?" (slice-ends-with? trimmed "😀") #t)
+  (expect "ends-with?/slice" (slice-ends-with?/slice trimmed (slice-take-right trimmed 1)) #t)
+  (expect "contains?" (slice-contains? trimmed "café") #t)
+  (expect "contains?/slice" (slice-contains?/slice trimmed cafe) #t)
+  (expect "search/slice" (some? (slice-search/slice trimmed cafe)) #t)
+
+  ;; Split-once, slice-split, slice-split/slice, slice-lines
+  (match (slice-split-once trimmed ", ")
+    ((Some (Tuple a b))
+     (expect "split-once before" (slice->string a) "smörgås")
+     (expect "split-once after" (slice->string b) "café, 😀"))
+    (None (fail "split-once")))
+  (match (slice-split-once/slice trimmed (string->slice ", "))
+    ((Some (Tuple a _)) (expect "split-once/slice" (slice->string a) "smörgås"))
+    (None (fail "split-once/slice")))
+  (expect "slice-split"
+          (loop (:for f (slice-split trimmed ", ")) (:acc (listing (slice->string f))))
+          (list "smörgås" "café" "😀"))
+  (expect "slice-split/slice"
+          (loop (:for f (slice-split/slice (string->slice "a::b::") (string->slice "::")))
+                (:acc (listing (slice->string f))))
+          (list "a" "b" ""))
+  (expect "slice-lines"
+          (loop (:for ln (slice-lines (string->slice "one\r\ntwo\n\nthree\n")))
+                (:acc (listing (slice->string ln))))
+          (list "one" "two" "" "three"))
+  (expect "slice-lines empty"
+          (loop (:for ln (slice-lines slice-empty)) (:acc (listing (slice->string ln))))
+          '())
+
+  ;; Parsing and builder append
+  (def num-sl (slice-trim (string->slice "  -123  ")))
+  (expect "slice->int" (slice->int num-sl) (Some -123))
+  (expect "slice->int hex" (slice->int (string->slice "ff") #:radix 16) (Some 255))
+  (expect "slice->int bad" (slice->int (string->slice "nope")) None)
+  (expect "slice->long" (slice->long (string->slice "9000000000")) (Some 9000000000L))
+  (expect "slice->double" (slice->double (string->slice "3.5")) (Some 3.5))
+  (def sb (stringbuilder-empty))
+  (stringbuilder-add-slice! sb (string->slice "["))
+  (stringbuilder-add-slice! sb cafe)
+  (stringbuilder-add-slice! sb (string->slice "]"))
+  (expect "stringbuilder-add-slice!" (stringbuilder->string sb) "[café]")
+
+  ;; Eq, Ord, Displayed, Written traits
+  (def cafe2 (slice-sub trimmed #:from (option-ref (slice-search trimmed "café"))
+                        #:to (option-ref (slice-search-backward trimmed ","))))
+  (expect "Eq =" (= cafe cafe2) #t)
+  (expect "Eq hash" (= (eq-hash cafe) (eq-hash cafe2)) #t)
+  (expect "Ord compare" (compare (string->slice "abc") (string->slice "abd")) -1)
+  (expect "Displayed" (displayed cafe) "café")
+  (expect "Written" (written (string->slice "a\"b\nc")) "\"a\\\"b\\nc\"")
+
+  ;; Mismatched iterator cursor cannot produce an out-of-bounds or mid-scalar slice
+  (def big-lines (slice-lines (string->slice (str (string-pad-left "" 4000 #:with #\a) "\nrest"))))
+  (def small-lines (slice-lines (string->slice "é")))
+  (def big-c (iterable-start big-lines))
+  (expect "mismatched line iterable-current throws"
+          (raises? (fun () (iterable-current small-lines big-c)))
+          #t)
+  (def big-splits (slice-split (string->slice (str (string-pad-left "" 4000 #:with #\a) ",rest")) ","))
+  (def small-splits (slice-split (string->slice "é") ","))
+  (def big-sc (iterable-start big-splits))
+  (expect "mismatched split iterable-current throws"
+          (raises? (fun () (iterable-current small-splits big-sc)))
+          #t)
+  (def ascii-lines (slice-lines (string->slice "a\nb")))
+  (def mid-c (iterable-start ascii-lines))
+  (expect "mid-scalar mismatched iterable-current throws"
+          (raises? (fun () (iterable-current small-lines mid-c)))
+          #t)
+
+  (println "617 ok")
+  0)

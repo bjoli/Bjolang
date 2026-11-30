@@ -151,7 +151,16 @@ public static class BjoNum {
     ///   the number is outside `min` to `max`, and
     ///   `ArgumentOutOfRangeException` when `radix` is not 2 to 36.
     public static long ParseRadix(Utf8String s, int radix, long min, long max) =>
-        ReadRadix(s, radix, min, max, out long value) switch {
+        ReadRadix(s.AsSpan(), radix, min, max, out long value) switch {
+            Read.Number => value,
+            Read.TooLarge => throw new OverflowException($"\"{s}\" in base {radix} is too large"),
+            _ => throw new FormatException($"\"{s}\" is not a number in base {radix}"),
+        };
+
+    /// Parses <paramref name="s"/> in base <paramref name="radix"/>, raising FormatException,
+    /// OverflowException, or ArgumentOutOfRangeException on invalid input or radix.
+    public static long ParseRadix(Utf8Slice s, int radix, long min, long max) =>
+        ReadRadix(s.AsSpan(), radix, min, max, out long value) switch {
             Read.Number => value,
             Read.TooLarge => throw new OverflowException($"\"{s}\" in base {radix} is too large"),
             _ => throw new FormatException($"\"{s}\" is not a number in base {radix}"),
@@ -159,12 +168,12 @@ public static class BjoNum {
 
     enum Read { Number, NotNumber, TooLarge }
 
-    // The reader of `ParseRadix`, which returns what it found instead of
-    // raising. Raises `ArgumentOutOfRangeException` when `radix` is not 2 to 36.
-    static Read ReadRadix(Utf8String s, int radix, long min, long max, out long result) {
+    // Parses a signed integer in base `radix` without throwing on format/overflow.
+    // Raises `ArgumentOutOfRangeException` when `radix` is outside 2..36.
+    static Read ReadRadix(ReadOnlySpan<byte> span, int radix, long min, long max, out long result) {
         CheckRadix(radix);
         result = 0;
-        var text = s.AsSpan().Trim(" \t\n\v\f\r"u8);
+        var text = span.Trim(" \t\n\v\f\r"u8);
         bool negative = false;
         if (text.Length > 0 && (text[0] == (byte)'-' || text[0] == (byte)'+')) {
             negative = text[0] == (byte)'-';
@@ -211,10 +220,25 @@ public static class BjoNum {
     /// - Raises `ArgumentOutOfRangeException` when `radix` is not 2 to 36: a
     ///   radix is not read from outside the program.
     public static bool TryParseRadixInt(Utf8String s, int radix, out int value) {
-        bool read = ReadRadix(s, radix, int.MinValue, int.MaxValue, out long n) == Read.Number;
+        bool read = ReadRadix(s.AsSpan(), radix, int.MinValue, int.MaxValue, out long n) == Read.Number;
         value = (int)n;
         return read;
     }
+
+    /// Parses a decimal int directly from a slice without allocating; returns false on invalid or overflowing input.
+    public static bool TryParseInt(Utf8Slice s, out int value) =>
+        int.TryParse(s.AsSpan(), NumberStyles.Integer, CultureInfo.InvariantCulture, out value);
+
+    /// Parses an int in base <paramref name="radix"/> from a slice; raises ArgumentOutOfRangeException if radix is not 2..36.
+    public static bool TryParseRadixInt(Utf8Slice s, int radix, out int value) {
+        bool read = ReadRadix(s.AsSpan(), radix, int.MinValue, int.MaxValue, out long n) == Read.Number;
+        value = (int)n;
+        return read;
+    }
+
+    /// Parses an int in base <paramref name="radix"/> from a slice, raising on invalid input, overflow, or invalid radix.
+    public static int ParseRadixInt(Utf8Slice s, int radix) =>
+        (int)ParseRadix(s, radix, int.MinValue, int.MaxValue);
 
     /// `string->long`: as `TryParseInt`, for 64 bits.
     public static bool TryParseLong(Utf8String s, out long value) =>
@@ -222,7 +246,23 @@ public static class BjoNum {
 
     /// `string->long` with `#:radix`: as `TryParseRadixInt`, for 64 bits.
     public static bool TryParseRadixLong(Utf8String s, int radix, out long value) =>
-        ReadRadix(s, radix, long.MinValue, long.MaxValue, out value) == Read.Number;
+        ReadRadix(s.AsSpan(), radix, long.MinValue, long.MaxValue, out value) == Read.Number;
+
+    /// Parses a decimal long directly from a slice without allocating; returns false on invalid or overflowing input.
+    public static bool TryParseLong(Utf8Slice s, out long value) =>
+        long.TryParse(s.AsSpan(), NumberStyles.Integer, CultureInfo.InvariantCulture, out value);
+
+    /// Parses a long in base <paramref name="radix"/> from a slice; raises ArgumentOutOfRangeException if radix is not 2..36.
+    public static bool TryParseRadixLong(Utf8Slice s, int radix, out long value) =>
+        ReadRadix(s.AsSpan(), radix, long.MinValue, long.MaxValue, out value) == Read.Number;
+
+    /// Parses a decimal long directly from a slice, raising FormatException or OverflowException on failure.
+    public static long ParseLong(Utf8Slice s) =>
+        long.Parse(s.AsSpan(), NumberStyles.Integer, CultureInfo.InvariantCulture);
+
+    /// Parses a long in base <paramref name="radix"/> from a slice, raising on invalid input, overflow, or invalid radix.
+    public static long ParseRadixLong(Utf8Slice s, int radix) =>
+        ParseRadix(s, radix, long.MinValue, long.MaxValue);
 
     /// `string->bigint`, `string->int128` and `string->uint128`: as
     /// `ParseInteger`. Returns false for text that is not such a number, or
