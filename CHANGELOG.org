@@ -3,6 +3,31 @@
 
 What each change guarantees, and what it leaves open.
 
+* (std run): run/interactive, and job control for a shell
+
+- *~run/interactive~* runs a form on this process's terminal: the first
+  stage reads our stdin and the last writes our stdout. The commands stay
+  in our process group. While it waits, SIGINT and SIGQUIT do not cancel
+  main and are not counted, so Ctrl-C inside ~vim~ no longer kills ~vim~
+  or uses up main's first interrupt. Both backends.
+- *SIGQUIT* is handled by ~MainExit~: cancelled during ~run/interactive~,
+  its default action at other times.
+- *Jobs* (native backend only): ~job-control~ claims the terminal,
+  ~job-start~ starts a form in a new process group, ~job-foreground~
+  gives it the terminal and waits until it stops or is done,
+  ~job-background~, ~job-signal~, ~job-state~, ~job-id~, ~job-result~ and
+  ~job-next-change~.
+  - A foreground job gets the terminal before ~exec~ (glibc 2.35+), else
+    from the parent followed by SIGCONT.
+  - A stopped job keeps its terminal modes; ours come back after each
+    foreground wait.
+  - The group leader is not reaped until every stage has started.
+  - Job children do not use ~ChildTerminal~.
+- A filter as the first or last stage of ~run/interactive~ or a job is
+  ~InvalidForm~: it would use the terminal from this process.
+- The reaper calls ~waitpid~ until it has nothing more, and for job
+  children also reports stops and continues.
+
 * (std run) starts commands with posix_spawn on Linux
 
 - *Two commands next to each other in a pipeline share a kernel pipe.* No

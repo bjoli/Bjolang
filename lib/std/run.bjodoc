@@ -332,6 +332,33 @@
 ;; A running form
 ;; ---------------------------------------------------------------------------
 
+(:doc run/interactive
+  (summary "Runs a form that talks to the user, such as an editor or a pager, on this process's terminal.")
+  (arg form "What to run.")
+  (returns "The last command's exit code, as @code{run/status}. A code other than 0 is not an error.")
+  (raises System.IO.IOException "When copying a child's standard error into a shared destination fails.")
+  (see run/status job-start)
+  (example """
+    (run/interactive '(vim "notes.txt"))
+    (run/interactive '(pipe (git "log") (less)))
+    """)
+  (reference """
+    The first stage reads this process's stdin and the last writes its
+    stdout, unless @code{from-file} or @code{into-file} is around them. A
+    program on a terminal then sees the terminal.
+
+    The commands stay in this process's group, as with @code{system} in C.
+    Ctrl-Z stops this process and them together, and the shell that started
+    this process sees one job.
+
+    While it waits, SIGINT and SIGQUIT do not cancel main: the terminal sends
+    them to the commands too, and they decide what Ctrl-C does. A command
+    killed by SIGINT exits with 130.
+
+    A filter as the first or last stage is @code{InvalidForm}: it runs in
+    this process, and would use the terminal itself.
+    """))
+
 (:doc proc-input
   (summary "Where to write the form's input.")
   (arg p "The running form.")
@@ -492,4 +519,154 @@
   (reference """
     The form is killed however the body leaves. A macro, so the body may
     @code{sync}.
+    """))
+
+;; ---------------------------------------------------------------------------
+;; Job control
+;; ---------------------------------------------------------------------------
+
+(:doc JobControl
+  (summary "The terminal of this process, claimed for job control by @code{job-control}.")
+  (see job-control job-start job-next-change))
+
+(:doc JobError
+  (summary "Why @code{job-control} failed.")
+  (case NotATerminal "Stdin is not a terminal.")
+  (case JobsUnsupported "The backend is @code{Process}, which cannot set a process group. Job control needs Linux.")
+  (see job-control))
+
+(:doc JobState
+  (summary "The state of a job.")
+  (case JobRunning "At least one command runs.")
+  (case JobStopped "No command runs and one is stopped: the signal, 19 SIGSTOP, 20 SIGTSTP (Ctrl-Z), 21 SIGTTIN or 22 SIGTTOU.")
+  (case JobDone "Every command has exited: each one's code, in start order.")
+  (see job-foreground job-state job-next-change))
+
+(:doc Job
+  (summary "A started job: the commands of one form, in a process group of their own.")
+  (see job-start job-foreground job-id))
+
+(:doc job-control
+  (summary "Claims the terminal on stdin for job control, as a shell does when it starts.")
+  (returns "The @code{JobControl}, the same one on each call, or why there is none.")
+  (see job-start JobError)
+  (example """
+    ;; A minimal shell: one command per line, and Ctrl-Z stops it.
+    (import (std run))
+
+    (defun (main args)
+      (def (Ok jc) (job-control) :leave-with 1)
+      (let go ()
+        (print "$ ")
+        (match (read-line/opt (parameter-ref current-input-port))
+          ((Some line)
+           (match (job-start jc '(sh "-c" ,line) #t)
+             ((Ok job)
+              (match (job-foreground job)
+                ((Ok (JobStopped _)) (println (str "\n[" (int->string (job-id job)) "] stopped")))
+                (_ unit)))
+             ((Err e) (println (run-error-message e))))
+           (go))
+          (None 0))))
+    """)
+  (reference """
+    @itemlist{
+      @item{Waits, stopped by SIGTTIN, until this process is in the
+        foreground of its terminal.}
+      @item{Makes this process a group leader and the terminal's foreground
+        group, and saves the terminal modes as this process's own.}
+      @item{From then on Ctrl-Z, Ctrl-\\ and reads or writes from the
+        background do not stop or end this process. Ctrl-C is the program's
+        to handle, with @code{signal-subscribe} or @code{with-signal-cancel}.}
+    }
+    The program can end while jobs run or are stopped, as a shell can. A
+    stopped job then gets SIGHUP and SIGCONT from the kernel. A job with a
+    filter or a copy to a file keeps the program running until the job ends:
+    those run in fibers of this program.
+
+    Do not read keys through .NET's @code{Console} in a program that uses
+    job control. .NET then sets its own terminal modes at times this module
+    does not control.
+    """))
+
+(:doc job-start
+  (summary "Starts a form as a job: its commands in a new process group.")
+  (arg jc "The claimed terminal.")
+  (arg form "What to run.")
+  (arg foreground? "True to give the job the terminal before its first command runs. Call @code{job-foreground} next to wait for it.")
+  (returns "The job, or why the form did not start.")
+  (raises System.IO.IOException "When copying a child's standard error into a shared destination fails.")
+  (see job-foreground job-background run/interactive)
+  (reference """
+    The first stage reads the terminal and the last writes it, unless
+    @code{from-file} or @code{into-file} is around them. A filter there is
+    @code{InvalidForm}; a filter between two commands is fine.
+
+    A job in the background whose command reads the terminal stops with
+    SIGTTIN, as in a shell.
+
+    When a stage does not start, the stages already started are killed, the
+    terminal comes back, and the error is returned.
+
+    The commands' stops and continues are tracked, as well as their exits.
+    The job is stopped when no command runs and one is stopped, and done
+    when all have exited.
+    """))
+
+(:doc job-foreground
+  (summary "Gives a job the terminal, continues it if it is stopped, and waits until it stops or is done.")
+  (arg job "The job.")
+  (returns "Its state then, @code{JobStopped} or @code{JobDone}, or the failure of a filter or a copy of the form.")
+  (see job-start job-background job-result)
+  (reference """
+    Afterwards the terminal and this process's modes come back. A stopped
+    job keeps the modes it had, such as an editor's raw mode, and gets them
+    again on the next call.
+
+    The first call for a job started in the foreground does not continue
+    it: a stop before that call is the user's Ctrl-Z, and is returned.
+
+    For @code{JobDone}, the form's copies to files and its filters have
+    ended too.
+    """))
+
+(:doc job-background
+  (summary "Continues a stopped job without giving it the terminal. Does nothing for a job that is not stopped.")
+  (arg job "The job.")
+  (see job-foreground job-next-change))
+
+(:doc job-signal
+  (summary "Sends a signal to every process in a job's group, grandchildren too. Does nothing for a job that is done.")
+  (arg job "The job.")
+  (arg signal "The signal number, such as 15 for SIGTERM.")
+  (see job-state))
+
+(:doc job-state
+  (summary "A job's state now.")
+  (arg job "The job.")
+  (returns "Its @code{JobState}.")
+  (see job-next-change))
+
+(:doc job-id
+  (summary "A job's process group id, by which @code{job-next-change} reports it.")
+  (arg job "The job.")
+  (returns "The id. The first command's process id is the group id."))
+
+(:doc job-result
+  (summary "The error of a job that is done, with the rule of @code{run/string}.")
+  (arg job "The job.")
+  (returns "@code{Exited} for the rightmost command that failed, where a command before the last that exited with 141 does not count. @code{InvalidForm} for a job that is not done.")
+  (see RunError job-foreground))
+
+(:doc job-next-change
+  (summary "Waits for the next change of any job's state.")
+  (arg jc "The claimed terminal.")
+  (returns "The job's id and its new state.")
+  (see job-id JobState)
+  (reference """
+    Changes are kept from the first call on. Before that none are kept, so a
+    program that never calls this keeps nothing.
+
+    Blocks until a change comes. A shell calls it from a fiber of its own,
+    to print lines such as "[1] done".
     """))

@@ -30,7 +30,7 @@
   cmd
 
   ;; Running one, blocking
-  run run/string run/strings run/status run/output
+  run run/string run/strings run/status run/output run/interactive
 
   ;; A running form
   proc-input proc-output wait wait/all kill
@@ -39,7 +39,12 @@
   Reader exited running run/channel by-lines run/stream
 
   ;; Scoped
-  with-run)
+  with-run
+
+  ;; Job control, for a shell
+  JobControl Job JobState JobError
+  job-control job-start job-foreground job-background job-signal job-state job-id
+  job-result job-next-change)
 
 ;; ===========================================================================
 ;; Interop
@@ -68,7 +73,13 @@
   (InvalidOperationException
    (: System.InvalidOperationException (-> string InvalidOperationException) #:no-raise))
   (ProgramNotFound (: System.IO.FileNotFoundException (-> string ProgramNotFound) #:no-raise))
-  (CommandFailed (: Bjolang.Runtime.CommandFailed (-> string CommandFailed) #:no-raise)))
+  (CommandFailed (: Bjolang.Runtime.CommandFailed (-> string CommandFailed) #:no-raise))
+  ;; The terminal of this process, claimed for job control.
+  (JobControl (: Bjolang.Runtime.Spawn.JobControl))
+  ;; The commands of one job, in one process group.
+  (NativeJob (: Bjolang.Runtime.Spawn.NativeJob))
+  (JobStatus (: Bjolang.Runtime.Spawn.JobStatus))
+  (JobChange (: Bjolang.Runtime.Spawn.JobChange)))
 
 (import/extern
   (start-of     (: Bjolang.Runtime.Spawn.RunStart.Create (-> string RunStart) #:no-raise))
@@ -86,6 +97,9 @@
                         #:exceptions (System.ComponentModel.Win32Exception
                                       System.InvalidOperationException) #:no-raise))
   (child-took-upstream? (: Bjolang.Runtime.Spawn.RunChild.TookUpstream (-> RunChild bool) #:get #:no-raise))
+  ;; Stdin and stdout as this process's own, not pipes.
+  (start-ends   (: Bjolang.Runtime.Spawn.RunStart.SetEnds (-> RunStart bool bool RunStart) #:no-raise))
+  (start-in-job (: Bjolang.Runtime.Spawn.RunStart.SetJob (-> RunStart NativeJob RunStart) #:no-raise))
   (child-await  (: Bjolang.Runtime.Spawn.RunChild.WaitForExitAsync (-> RunChild void) #:async #:no-raise))
   (child-code   (: Bjolang.Runtime.Spawn.RunChild.ExitCode (-> RunChild int) #:get #:no-raise))
   ;; Our ends of the child's pipes.
@@ -123,7 +137,30 @@
   ;; Windows and as ENOENT on Unix.
   (win32-code   (: System.ComponentModel.Win32Exception.NativeErrorCode (-> Win32Exception int) #:get #:no-raise))
   (read-lines   (: BjoProc.ReadLinesAsync (-> InputPort (Array string)) #:async #:raises (System.IO.IOException)))
-  (read-rest    (: Bjolang.Runtime.BjoInputPort.ReadToEndUtf8Async (-> InputPort string) #:async #:raises (System.IO.IOException))))
+  (read-rest    (: Bjolang.Runtime.BjoInputPort.ReadToEndUtf8Async (-> InputPort string) #:async #:raises (System.IO.IOException)))
+
+  ;; While `run/interactive` waits, SIGINT and SIGQUIT do not cancel main.
+  (enter-interactive (: Bjolang.Runtime.Spawn.Interactive.Enter (-> void) #:no-raise))
+  (leave-interactive (: Bjolang.Runtime.Spawn.Interactive.Leave (-> void) #:no-raise))
+
+  ;; Job control. See `BjolangRuntime/Spawn/JobControl.cs` and `NativeJob.cs`.
+  (claim-terminal (: Bjolang.Runtime.Spawn.JobControl.Claim (-> JobControl)
+                     #:exceptions (System.NotSupportedException System.IO.IOException
+                                   System.ComponentModel.Win32Exception) #:no-raise))
+  (next-change    (: Bjolang.Runtime.Spawn.JobControl.NextChangeAsync (-> JobControl JobChange) #:async #:no-raise))
+  (change-id      (: Bjolang.Runtime.Spawn.JobChange.Id (-> JobChange int) #:get #:no-raise))
+  (change-status  (: Bjolang.Runtime.Spawn.JobChange.Status (-> JobChange JobStatus) #:get #:no-raise))
+  (job-begin      (: Bjolang.Runtime.Spawn.NativeJob.Begin (-> JobControl bool NativeJob) #:no-raise))
+  (job-finish     (: Bjolang.Runtime.Spawn.NativeJob.Finish (-> NativeJob void) #:no-raise))
+  (job-abort      (: Bjolang.Runtime.Spawn.NativeJob.Abort (-> NativeJob void) #:no-raise))
+  (native-job-id  (: Bjolang.Runtime.Spawn.NativeJob.Id (-> NativeJob int) #:get #:no-raise))
+  (native-status  (: Bjolang.Runtime.Spawn.NativeJob.Status (-> NativeJob JobStatus) #:get #:no-raise))
+  (native-foreground (: Bjolang.Runtime.Spawn.NativeJob.ForegroundAsync (-> NativeJob JobStatus) #:async #:no-raise))
+  (native-background (: Bjolang.Runtime.Spawn.NativeJob.Background (-> NativeJob void) #:no-raise))
+  (native-signal  (: Bjolang.Runtime.Spawn.NativeJob.Signal (-> NativeJob int void) #:no-raise))
+  (status-kind    (: Bjolang.Runtime.Spawn.JobStatus.Kind (-> JobStatus int) #:get #:no-raise))
+  (status-signal  (: Bjolang.Runtime.Spawn.JobStatus.Signal (-> JobStatus int) #:get #:no-raise))
+  (status-codes   (: Bjolang.Runtime.Spawn.JobStatus.Codes (-> JobStatus (Array int)) #:get #:no-raise)))
 
 ;; A child's output as an input port over the pipe's own bytes, as Racket's
 ;; subprocess ports are: its text reads decode UTF-8.
@@ -479,6 +516,39 @@
                  (: exits (Vec (Promise Unit)))
                  (: waits (Vec (Promise Unit))))))
 
+;; How the node being wired connects at its ends, and the job its commands
+;; join.
+;; - `end-in`: the node's input is this process's stdin, not a pipe.
+;; - `end-out`: the node's output is this process's stdout, not a pipe.
+;; - `end-job`: the job each command joins, if any.
+;; `run` wires with both ends piped; `run/interactive` and `job-start` with
+;; both inherited. Inside a pipeline only the first stage keeps `end-in` and
+;; only the last keeps `end-out`; a redirection takes the end it replaces.
+(type (: Ends (Record (: end-in bool)
+                      (: end-out bool)
+                      (: end-job (Option NativeJob)))))
+
+(: (-> (Option NativeJob) Ends))
+(defun (piped-ends job)
+  (Ends (end-in #f) (end-out #f) (end-job job)))
+
+(: (-> (Option NativeJob) Ends))
+(defun (inherited-ends job)
+  (Ends (end-in #t) (end-out #t) (end-job job)))
+
+;; The ends of one stage of a pipeline with `ends`.
+(: (-> Ends bool bool Ends))
+(defun (stage-ends ends first? last?)
+  (record-set ends
+              (end-in (and first? (record-ref ends end-in)))
+              (end-out (and last? (record-ref ends end-out)))))
+
+(: (-> (List Node) bool))
+(defun (last-stage? rest)
+  (match rest
+    (Nil #t)
+    ((Cons _ _) #f)))
+
 ;; Waits for child exit once.
 (: (-> RunChild Unit))
 (defbjo (awaiting-exit child)
@@ -488,11 +558,16 @@
 ;; Starts a command. When `upstream` is the command before it, the two are
 ;; connected by a kernel pipe if the backend can do that; otherwise the new
 ;; command has a `sink` and the caller pumps into it.
-(: (-> Cmd (Option OutputPort) (Option RunChild) (Result RunError Wired)))
-(defun (start-command c errors upstream)
+(: (-> Cmd (Option OutputPort) (Option RunChild) Ends (Result RunError Wired)))
+(defun (start-command c errors upstream ends)
   (def start (start-of (record-ref c program)))
   (loop (:for arg (record-ref c arguments))
         (:do (ignore (add-argument start arg))))
+  (def inherit-in (and (record-ref ends end-in) (not (some? upstream))))
+  (def inherit-out (record-ref ends end-out))
+  (ignore (start-ends start inherit-in inherit-out))
+  (when-let (job (record-ref ends end-job))
+    (ignore (start-in-job start job)))
   (def tail (make-tail))
   (def link (make-link))
   (def started (match upstream
@@ -502,10 +577,10 @@
     ((Err e) (Err (start-failure (record-ref c program) e)))
     ((Ok child)
      (def piped (child-took-upstream? child))
-     (Ok (Wired (sink (if piped None (Some (child-input child))))
-                (source (Some (output-port (child-stdout child))))
-                (source-link (Some link))
-                (source-child (Some child))
+     (Ok (Wired (sink (if (or piped inherit-in) None (Some (child-input child))))
+                (source (if inherit-out None (Some (output-port (child-stdout child)))))
+                (source-link (if inherit-out None (Some link)))
+                (source-child (if inherit-out None (Some child)))
                 (piped-in piped)
                 (children [child])
                 (commands [(Command (command-argv (vec-append [(record-ref c program)]
@@ -514,7 +589,12 @@
                                                     ((Some _) (Some tail))
                                                     (None None)))
                                     (command-link link))])
-                (exits [(bjo (awaiting-exit child))])
+                ;; A job's commands are not awaited by a fiber: the program
+                ;; may end while a job is stopped or runs in the background,
+                ;; as a shell does. `job-foreground` reads their state.
+                (exits (match (record-ref ends end-job)
+                         ((Some _) (vec-empty))
+                         (None [(bjo (awaiting-exit child))])))
                 ;; Standard error is copied when a redirection wants it.
                 (waits (match errors
                          ((Some w)
@@ -599,20 +679,20 @@
 ;; kernel pipe when the backend can do that; any other pair is joined by a pump
 ;; from one's output into the next one's input. `upstream` is the command
 ;; before the first stage, when there is one.
-(: (-> (List Node) (Option OutputPort) (Option RunChild) (Result RunError Wired)))
-(defun (join-stages nodes errors upstream)
+(: (-> (List Node) (Option OutputPort) (Option RunChild) Ends (Result RunError Wired)))
+(defun (join-stages nodes errors upstream ends)
   (match nodes
     (Nil (Err (run-error "a pipeline with no stages")))
     ((Cons first rest)
-     (def (Ok head) (wire first errors upstream) :propagate)
-     (join-onto head rest errors))))
+     (def (Ok head) (wire first errors upstream (stage-ends ends #t (last-stage? rest))) :propagate)
+     (join-onto head rest errors ends))))
 
-(: (-> Wired (List Node) (Option OutputPort) (Result RunError Wired)))
-(defun (join-onto joined nodes errors)
+(: (-> Wired (List Node) (Option OutputPort) Ends (Result RunError Wired)))
+(defun (join-onto joined nodes errors ends)
   (match nodes
     (Nil (Ok joined))
     ((Cons node more)
-     (match (wire node errors (record-ref joined source-child))
+     (match (wire node errors (record-ref joined source-child) (stage-ends ends #f (last-stage? more)))
        ;; Whatever is already running would otherwise sit on a stdin nobody
        ;; will ever close.
        ((Err e)
@@ -631,7 +711,8 @@
                      (exits (vec-append (record-ref joined exits) (record-ref w exits)))
                      (waits (vec-append (record-ref joined waits) (record-ref w waits))))
          more
-         errors))
+         errors
+         ends))
        ((Ok w)
         (match (junction (record-ref joined source)
                          (record-ref w sink)
@@ -652,7 +733,8 @@
                         (waits (vec-add (vec-append (record-ref joined waits) (record-ref w waits))
                                         link)))
             more
-            errors))))))))
+            errors
+            ends))))))))
 
 ;; The pump from one stage to the next. `link`, when the upstream stage is a
 ;; command, records whether the next stage stopped reading.
@@ -689,37 +771,47 @@
   port)
 
 ;; Wires `node`. `upstream` is the command before it in a pipeline, which the
-;; node's first command may read directly.
-(: (-> Node (Option OutputPort) (Option RunChild) (Result RunError Wired)))
-(defun (wire node errors upstream)
+;; node's first command may read directly. `ends` says which of its ends are
+;; this process's own.
+;;
+;; A filter cannot have an end that is this process's own: it runs in this
+;; process, so it would read or write the terminal itself, and in a job it
+;; would do so from outside the job's process group.
+(: (-> Node (Option OutputPort) (Option RunChild) Ends (Result RunError Wired)))
+(defun (wire node errors upstream ends)
   (match node
-    ((NCmd c) (start-command c errors upstream))
-    ((NFilter f) (Ok (start-filter f)))
-    ((NPipe nodes) (join-stages nodes errors upstream))
-    ((NRedirect r) (wire-redirect r errors upstream))))
+    ((NCmd c) (start-command c errors upstream ends))
+    ((NFilter f)
+     (if (or (record-ref ends end-in) (record-ref ends end-out))
+         (Err (run-error "a filter cannot be the first or last stage of run/interactive or a job, \
+                          since it would use the terminal itself: put from-file or into-file \
+                          around it, or a command before or after it"))
+         (Ok (start-filter f))))
+    ((NPipe nodes) (join-stages nodes errors upstream ends))
+    ((NRedirect r) (wire-redirect r errors upstream ends))))
 
-(: (-> Redirected (Option OutputPort) (Option RunChild) (Result RunError Wired)))
-(defun (wire-redirect r errors upstream)
+(: (-> Redirected (Option OutputPort) (Option RunChild) Ends (Result RunError Wired)))
+(defun (wire-redirect r errors upstream ends)
   (def path (record-ref r path))
   (def inner (record-ref r inner))
   (match (record-ref r how)
     (RFrom
      (def (Ok file) (result-map-err (fun (e) (Redirect path e)) (open-input-file path)) :propagate)
-     (redirect-input inner errors file))
-    (RInto (redirect-output inner errors path #f upstream))
-    (RAppend (redirect-output inner errors path #t upstream))
+     (redirect-input inner errors file (record-set ends (end-in #f))))
+    (RInto (redirect-output inner errors path #f upstream (record-set ends (end-out #f))))
+    (RAppend (redirect-output inner errors path #t upstream (record-set ends (end-out #f))))
     (RErrInto
      (def (Ok file) (open-for-writing path #f) :propagate)
-     (redirect-errors inner file upstream))
+     (redirect-errors inner file upstream ends))
     (RErrAppend
      (def (Ok file) (open-for-writing path #t) :propagate)
-     (redirect-errors inner file upstream))))
+     (redirect-errors inner file upstream ends))))
 
 ;; The file replaces the caller as the thing writing in, so `sink` goes away.
 ;; A form that does not start leaves the file closed.
-(: (-> Node (Option OutputPort) InputPort (Result RunError Wired)))
-(defun (redirect-input inner errors file)
-  (match (wire inner errors None)
+(: (-> Node (Option OutputPort) InputPort Ends (Result RunError Wired)))
+(defun (redirect-input inner errors file ends)
+  (match (wire inner errors None ends)
     ((Err e)
      (close-input-port file)
      (Err e))
@@ -739,9 +831,9 @@
 ;; goes away. The file is opened once the form has started and has an output
 ;; to give it, since opening it to write truncates it: a form that does not
 ;; start leaves the file as it was.
-(: (-> Node (Option OutputPort) string bool (Option RunChild) (Result RunError Wired)))
-(defun (redirect-output inner errors path append upstream)
-  (def (Ok w) (wire inner errors upstream) :propagate)
+(: (-> Node (Option OutputPort) string bool (Option RunChild) Ends (Result RunError Wired)))
+(defun (redirect-output inner errors path append upstream ends)
+  (def (Ok w) (wire inner errors upstream ends) :propagate)
   (match (record-ref w source)
     (None
      (abandon w)
@@ -764,13 +856,13 @@
 ;; Unlike `redirect-output`, the file is opened before the form starts: it is
 ;; the error sink each command is started with. A form that does not start
 ;; leaves it closed, but already truncated.
-(: (-> Node OutputPort (Option RunChild) (Result RunError Wired)))
-(defun (redirect-errors inner file upstream)
+(: (-> Node OutputPort (Option RunChild) Ends (Result RunError Wired)))
+(defun (redirect-errors inner file upstream ends)
   ;; Every command under here writes to the one file from a fiber of its own;
   ;; a port takes each write whole, so they can share it as it is.
   (def shared file)
 
-  (match (wire inner (Some shared) upstream)
+  (match (wire inner (Some shared) upstream ends)
     ((Err e)
      (close-quietly shared)
      (Err e))
@@ -782,13 +874,17 @@
 (: (-> Form (Result RunError Proc)))
 (defun (run form)
   (def (Ok node) (form->node form) :propagate)
-  (def (Ok w) (wire node None None) :propagate)
-  (Ok (Proc (input (record-ref w sink))
-            (output (record-ref w source))
-            (children (record-ref w children))
-            (commands (record-ref w commands))
-            (exits (record-ref w exits))
-            (waits (record-ref w waits)))))
+  (def (Ok w) (wire node None None (piped-ends None)) :propagate)
+  (Ok (proc-of w)))
+
+(: (-> Wired Proc))
+(defun (proc-of w)
+  (Proc (input (record-ref w sink))
+        (output (record-ref w source))
+        (children (record-ref w children))
+        (commands (record-ref w commands))
+        (exits (record-ref w exits))
+        (waits (record-ref w waits))))
 
 ;; Where to write the form's input, unless a `from-file` took it. Closing it is
 ;; what ends the first stage.
@@ -1003,6 +1099,28 @@
       (None (Ok unit))) :propagate)
   (waiting p))
 
+;; Runs a form that talks to the user: `vim`, `less`, `git commit`.
+;;
+;; - The first stage reads this process's stdin, and the last writes its
+;;   stdout, unless `from-file` or `into-file` is around them. So a program
+;;   on a terminal sees the terminal.
+;; - The commands stay in this process's group. Ctrl-Z stops this process
+;;   and them together, and Ctrl-C reaches them.
+;; - While it waits, SIGINT and SIGQUIT do not cancel main: the commands
+;;   decide what Ctrl-C and Ctrl-\ do. A command killed by SIGINT exits
+;;   with 130, and the caller decides what that means.
+;; - Returns the code of the last command, as `run/status` does.
+;; - A filter as the first or last stage is `InvalidForm`.
+(: (-> Form (Result RunError int)) #:sync)
+(defun (run/interactive form)
+  (def (Ok node) (form->node form) :propagate)
+  (enter-interactive)
+  (try
+    (match (wire node None None (inherited-ends None))
+      ((Err e) (Err e))
+      ((Ok w) (blocking-result (bjo (waiting (proc-of w))))))
+    #:finally (leave-interactive)))
+
 ;; ===========================================================================
 ;; A form as a channel
 ;; ===========================================================================
@@ -1133,6 +1251,151 @@
                                      (match r
                                        ((Err e) (Err (stage-failure e)))
                                        ((Ok answer) answer)))))))))
+
+;; ===========================================================================
+;; Job control
+;; ===========================================================================
+
+;; Why `job-control` failed.
+;; - `NotATerminal`: stdin is not a terminal.
+;; - `JobsUnsupported`: the backend is `Process`, which cannot set a process
+;;   group. Job control needs Linux.
+(type (: JobError (Union NotATerminal JobsUnsupported)))
+
+;; A job's state.
+;; - `JobRunning`.
+;; - `JobStopped`: the signal that stopped it: 19 SIGSTOP, 20 SIGTSTP
+;;   (Ctrl-Z), 21 SIGTTIN, 22 SIGTTOU.
+;; - `JobDone`: each command's exit code, in start order.
+(type (: JobState (Union JobRunning (: JobStopped int) (: JobDone (Vec int)))))
+
+;; A started job.
+(type (: Job
+         #:opaque
+         (Record (: job-native NativeJob)
+                 (: job-proc Proc))))
+
+(: (-> JobStatus JobState))
+(defun (state-of s)
+  (match (status-kind s)
+    (0 JobRunning)
+    (1 (JobStopped (status-signal s)))
+    (_ (JobDone (loop (:for code (status-codes s))
+                      (:acc v (vecing code)))))))
+
+;; Claims the terminal on stdin for job control, as a shell does at start.
+;; - Waits, stopped, until this process is in the foreground of its terminal.
+;; - Makes this process a group leader and the terminal's foreground group,
+;;   and saves the terminal modes as this process's own.
+;; - From then on Ctrl-Z, Ctrl-\ and background reads and writes do not stop
+;;   or end this process. Ctrl-C is the program's to handle, with
+;;   `signal-subscribe` or `with-signal-cancel`.
+;; - Returns the same `JobControl` on each call.
+;; - The program can end while jobs run or are stopped. A stopped job then
+;;   gets SIGHUP and SIGCONT from the kernel, as when a shell exits. A job
+;;   with a filter or a copy to a file keeps the program running until the
+;;   job ends: those run in fibers of this program.
+;; - Do not read keys through .NET's `Console` in a program that uses this:
+;;   .NET then sets its own terminal modes at times this module does not
+;;   control.
+(: (-> (Result JobError JobControl)))
+(defun (job-control)
+  (match (claim-terminal)
+    ((Ok jc) (Ok jc))
+    ((Err e)
+     (match e
+       ((:is System.NotSupportedException) (Err JobsUnsupported))
+       (_ (Err NotATerminal))))))
+
+;; Starts `form` as a job: its commands in a new process group.
+;; - The first stage reads the terminal and the last writes it, unless
+;;   `from-file` or `into-file` is around them. A filter there is
+;;   `InvalidForm`.
+;; - `foreground?`: the job gets the terminal before its first command
+;;   runs. Call `job-foreground` next to wait for it.
+;; - Without it the job runs in the background. A command that reads the
+;;   terminal then stops with SIGTTIN.
+;; - When a stage does not start, the stages already started are killed,
+;;   the terminal comes back, and the error is returned.
+(: (-> JobControl Form bool (Result RunError Job)))
+(defun (job-start jc form foreground?)
+  (def (Ok node) (form->node form) :propagate)
+  (def job (job-begin jc foreground?))
+  (match (wire node None None (inherited-ends (Some job)))
+    ((Err e)
+     (job-abort job)
+     (Err e))
+    ((Ok w)
+     (job-finish job)
+     (Ok (Job (job-native job) (job-proc (proc-of w)))))))
+
+;; Gives the job the terminal, continues it if it is stopped, and waits until
+;; it stops or is done.
+;; - The terminal and this process's modes come back afterwards. A stopped
+;;   job keeps its own modes for the next `job-foreground`.
+;; - The first call for a job started in the foreground does not continue it:
+;;   a stop before the call is the user's Ctrl-Z, and is returned.
+;; - For `JobDone`, the form's copies to files and its filters have ended
+;;   too. A filter or a copy that failed is the `Err`.
+(: (-> Job (Result RunError JobState)) #:sync)
+(defun (job-foreground job)
+  (blocking-result (bjo (foregrounding job))))
+
+(: (-> Job (Result RunError JobState)))
+(defbjo (foregrounding job)
+  (def state (state-of (native-foreground (record-ref job job-native))))
+  (match state
+    ((JobDone _)
+     (def p (record-ref job job-proc))
+     (def (Ok _) (join-all (record-ref p exits)) :propagate)
+     (def (Ok _) (join-all (record-ref p waits)) :propagate)
+     (Ok state))
+    (_ (Ok state))))
+
+;; Continues a stopped job without giving it the terminal. Does nothing for a
+;; job that is not stopped.
+(: (-> Job void))
+(defun (job-background job)
+  (native-background (record-ref job job-native)))
+
+;; Sends `signal` to every process of the job's group, grandchildren too.
+;; Does nothing for a job that is done.
+(: (-> Job int void))
+(defun (job-signal job signal)
+  (native-signal (record-ref job job-native) signal))
+
+(: (-> Job JobState))
+(defun (job-state job)
+  (state-of (native-status (record-ref job job-native))))
+
+;; The job's process group id. `job-next-change` reports jobs by it.
+(: (-> Job int))
+(defun (job-id job)
+  (native-job-id (record-ref job job-native)))
+
+;; For a job that is done: `Exited` for the rightmost command that failed,
+;; with the rule of `run/string` (a command before the last that exited with
+;; 141 does not count). `InvalidForm` for a job that is not done.
+(: (-> Job (Result RunError Unit)))
+(defun (job-result job)
+  (match (job-state job)
+    ((JobDone _) (exit-failure (record-ref job job-proc)))
+    (_ (Err (run-error "the job has not ended")))))
+
+;; The next change of any job's state, as the job's id and its new state.
+;; - Changes are kept from the first call on. Before that none are kept, so
+;;   a program that never calls this keeps nothing.
+;; - Blocks until a change comes. A shell calls it from a fiber of its own.
+(: (-> JobControl (Tuple int JobState)) #:sync)
+(defun (job-next-change jc)
+  (match (sync/blocking (promise-join (bjo (next-changing jc))))
+    ((Err e) (raise e))
+    ((Ok t) t)))
+
+(: (-> JobControl (Tuple int JobState)))
+(defbjo (next-changing jc)
+  (def change (next-change jc))
+  (Tuple (change-id change) (state-of (change-status change))))
 
 ;; ===========================================================================
 ;; Scoped

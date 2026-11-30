@@ -17,6 +17,7 @@ internal static unsafe partial class SpawnNative {
     /// Bytes allocated for each opaque libc object. glibc needs 336 for an
     /// attribute object and 128 for a signal set; this leaves room.
     internal const int OpaqueSize = 1024;
+    internal const int SA_NOCLDSTOP = 1;
 
     // Linux, x86-64 and arm64.
     internal const int O_CLOEXEC = 0x80000;
@@ -32,6 +33,21 @@ internal static unsafe partial class SpawnNative {
     internal const int ENOENT = 2;
     internal const int X_OK = 1;
     internal static readonly nint SIG_IGN = 1;
+
+    // Job control.
+    internal const short POSIX_SPAWN_SETPGROUP = 0x02;
+    internal const int WUNTRACED = 2;
+    internal const int WCONTINUED = 8;
+    internal const int SIGQUIT = 3;
+    internal const int SIGCONT = 18;
+    internal const int SIGTSTP = 20;
+    internal const int SIGTTIN = 21;
+    internal const int SIGTTOU = 22;
+    internal const int EPERM = 1;
+    internal const int ESRCH = 3;
+    internal const int TCSADRAIN = 1;
+    internal const int SIG_BLOCK = 0;
+    internal const int SIG_SETMASK = 2;
 
     [LibraryImport(Libc)]
     internal static partial int posix_spawn(
@@ -93,6 +109,34 @@ internal static unsafe partial class SpawnNative {
     [LibraryImport(Libc)]
     internal static partial int isatty(int fd);
 
+    [LibraryImport(Libc)]
+    internal static partial int posix_spawnattr_setpgroup(void* attr, int pgroup);
+
+    [LibraryImport(Libc)]
+    internal static partial int sigaddset(void* set, int signal);
+
+    /// Returns an errno; does not set `errno`.
+    [LibraryImport(Libc)]
+    internal static partial int pthread_sigmask(int how, void* set, void* oldSet);
+
+    [LibraryImport(Libc, SetLastError = true)]
+    internal static partial int tcgetpgrp(int fd);
+
+    [LibraryImport(Libc, SetLastError = true)]
+    internal static partial int tcsetpgrp(int fd, int pgrp);
+
+    [LibraryImport(Libc, SetLastError = true)]
+    internal static partial int tcgetattr(int fd, void* termios);
+
+    [LibraryImport(Libc, SetLastError = true)]
+    internal static partial int tcsetattr(int fd, int when, void* termios);
+
+    [LibraryImport(Libc)]
+    internal static partial int getpgrp();
+
+    [LibraryImport(Libc, SetLastError = true)]
+    internal static partial int setpgid(int pid, int pgid);
+
     [LibraryImport(Libc, SetLastError = true)]
     internal static partial int access(byte* path, int mode);
 
@@ -106,6 +150,27 @@ internal static unsafe partial class SpawnNative {
         }
         return null;
     }
+
+    /// `posix_spawn_file_actions_addtcsetpgrp_np` (glibc 2.35+), or null.
+    internal static readonly delegate* unmanaged<void*, int, int> AddTcSetPgrp = FindAddTcSetPgrp();
+
+    private static delegate* unmanaged<void*, int, int> FindAddTcSetPgrp() {
+        if (Environment.GetEnvironmentVariable("BJOLANG_RUN_NO_TCSETPGRP_NP") == "1") return null;
+        if (NativeLibrary.TryLoad("libc.so.6", out nint lib)
+            && NativeLibrary.TryGetExport(lib, "posix_spawn_file_actions_addtcsetpgrp_np", out nint f)) {
+            return (delegate* unmanaged<void*, int, int>)f;
+        }
+        return null;
+    }
+
+    /// `WIFSTOPPED`.
+    internal static bool IsStopped(int status) => (status & 0xff) == 0x7f;
+
+    /// `WSTOPSIG`.
+    internal static int StopSignalOf(int status) => (status >> 8) & 0xff;
+
+    /// `WIFCONTINUED`.
+    internal static bool IsContinued(int status) => status == 0xffff;
 
     /// The exit code of a `waitpid` status: the code for a normal exit,
     /// 128 + the signal number for a child killed by a signal.

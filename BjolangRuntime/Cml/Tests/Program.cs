@@ -19,9 +19,9 @@ public static class Program
 {
     public static int Main(string[] args)
     {
-        if (args.Length == 1 && args[0] == SpawnTests.TerminalProbeArgument)
+        if (args.Length == 2 && args[0] == SpawnTests.ProbeArgument)
         {
-            return SpawnTests.TerminalProbe();
+            return SpawnTests.Probe(args[1]);
         }
 
         Scheduler.Start();
@@ -41,6 +41,7 @@ public static class Program
         PooledStateTests.RunAll();
         WrapChooseTests.RunAll();
         SpawnTests.RunAll();
+        if (OperatingSystem.IsLinux()) JobTests.RunAll();
 
         return Harness.Report();
     }

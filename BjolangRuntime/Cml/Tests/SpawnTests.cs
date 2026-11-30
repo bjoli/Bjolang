@@ -137,7 +137,7 @@ public static class SpawnTests
         Directory.CreateDirectory(dir);
         string tool = Path.Combine(dir, "bjo-spawn-probe");
         File.WriteAllText(tool, "#!/bin/sh\necho found\n");
-        File.SetUnixFileMode(tool, UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute);
+        if (OperatingSystem.IsLinux()) File.SetUnixFileMode(tool, UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute);
         string? old = Environment.GetEnvironmentVariable("PATH");
         Environment.SetEnvironmentVariable("PATH", dir + ":" + old);
         try
@@ -218,17 +218,24 @@ public static class SpawnTests
         }
     }
 
-    internal const string TerminalProbeArgument = "--spawn-terminal-probe";
+    internal const string ProbeArgument = "--spawn-probe";
 
     private const string TerminalModes =
         "stty -a </dev/tty | tr ' ;' '\\n\\n' | grep -E '^-?(icanon|echo)$' | tr '\\n' ' '";
 
-    /// Runs in a pseudo-terminal, started by <see cref="TerminalSettings"/>.
+    /// Runs one probe in this process. Started by <see cref="RunProbe"/>
+    /// inside a pseudo-terminal.
+    internal static int Probe(string name) => name switch
+    {
+        "terminal" => TerminalProbe(),
+        _ => OperatingSystem.IsLinux() ? JobTests.Probe(name) : 2,
+    };
+
     /// Prints the terminal modes that two children see after
     /// <c>Console.KeyAvailable</c> has put the terminal in .NET's mode:
     /// - one whose stderr is the terminal, so it uses the terminal;
     /// - one whose stderr is a pipe, started after the first is reaped.
-    internal static int TerminalProbe()
+    private static int TerminalProbe()
     {
         _ = Console.KeyAvailable;
         Console.Out.Write("uses: ");
@@ -249,28 +256,47 @@ public static class SpawnTests
         return text;
     }
 
-    private static void TerminalSettings()
+    /// True when <c>script(1)</c> is there to make a pseudo-terminal.
+    internal static bool CanRunProbes => File.Exists("/usr/bin/script");
+
+    /// Runs this test program as <c>--spawn-probe name</c> under
+    /// <c>script(1)</c>, in a new session whose terminal is a
+    /// pseudo-terminal. Returns what the probe and its children wrote to the
+    /// terminal, without escape sequences and carriage returns.
+    /// - <paramref name="input"/> is typed into the terminal at the start.
+    /// - <paramref name="environment"/> is added to the probe's environment.
+    internal static string RunProbe(string name, string input = "",
+                                    params (string Name, string Value)[] environment)
     {
-        if (!File.Exists("/usr/bin/script"))
-        {
-            Console.WriteLine("    (skipped: no script(1) for a pseudo-terminal)");
-            return;
-        }
         string self = Environment.ProcessPath!;
         string command = Path.GetFileNameWithoutExtension(self) == "dotnet"
-            ? $"'{self}' '{typeof(SpawnTests).Assembly.Location}' {TerminalProbeArgument}"
-            : $"'{self}' {TerminalProbeArgument}";
+            ? $"'{self}' '{typeof(SpawnTests).Assembly.Location}' {ProbeArgument} {name}"
+            : $"'{self}' {ProbeArgument} {name}";
         var info = new ProcessStartInfo("script", new[] { "-qec", command, "/dev/null" })
         {
             RedirectStandardInput = true,
             RedirectStandardOutput = true,
         };
+        foreach (var (key, value) in environment) info.Environment[key] = value;
         using var script = Process.Start(info)!;
+        script.StandardInput.Write(input);
+        script.StandardInput.Flush();
         // .NET writes the keypad escape sequence each time it sets its mode.
         string output = System.Text.RegularExpressions.Regex.Replace(
             script.StandardOutput.ReadToEnd(), @"\x1b(\[[?0-9;]*[A-Za-z]|[=>])", "");
         script.WaitForExit();
         script.StandardInput.Close();
+        return output.Replace("\r", "");
+    }
+
+    private static void TerminalSettings()
+    {
+        if (!CanRunProbes)
+        {
+            Console.WriteLine("    (skipped: no script(1) for a pseudo-terminal)");
+            return;
+        }
+        string output = RunProbe("terminal");
         Assert(output.Contains("uses: icanon echo"), $"the child that uses the terminal: {output}");
         Assert(output.Contains("after: -icanon -echo"), $".NET's mode is back after it: {output}");
     }

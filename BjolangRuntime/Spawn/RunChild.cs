@@ -6,11 +6,23 @@ using BjoString;
 
 namespace Bjolang.Runtime.Spawn;
 
-/// <summary>A program and its arguments, collected before the start.</summary>
+/// <summary>A program, its arguments and how it connects, collected before the start.</summary>
+/// <remarks>
+/// <list type="bullet">
+/// <item>By default stdin and stdout are pipes to us. <see cref="SetEnds"/>
+/// makes either one this process's own descriptor instead.</item>
+/// <item><see cref="SetJob"/> makes the command a member of a job: its
+/// process group, its terminal, and its stop and continue states. Native
+/// backend only.</item>
+/// </list>
+/// </remarks>
 [NonUserCode]
 public sealed class RunStart {
     internal Utf8String Program { get; }
     internal List<Utf8String> Arguments { get; } = new();
+    internal bool InheritInput { get; private set; }
+    internal bool InheritOutput { get; private set; }
+    internal NativeJob? Job { get; private set; }
 
     private RunStart(Utf8String program) => Program = program;
 
@@ -18,6 +30,20 @@ public sealed class RunStart {
 
     public static RunStart AddArgument(RunStart start, Utf8String argument) {
         start.Arguments.Add(argument);
+        return start;
+    }
+
+    /// Stdin (<paramref name="input"/>) and stdout (<paramref name="output"/>)
+    /// are this process's, not pipes. An inherited stdin is ignored when the
+    /// command reads the command before it.
+    public static RunStart SetEnds(RunStart start, bool input, bool output) {
+        start.InheritInput = input;
+        start.InheritOutput = output;
+        return start;
+    }
+
+    public static RunStart SetJob(RunStart start, NativeJob job) {
+        start.Job = job;
         return start;
     }
 }
@@ -35,7 +61,9 @@ public sealed class RunStart {
 /// terminal settings with <see cref="Process"/> (see
 /// <see cref="ChildTerminal"/>).</item>
 /// <item><see cref="Input"/>, <see cref="Output"/> and <see cref="Errors"/>
-/// are our ends of the child's pipes. Each is the caller's to close.</item>
+/// are our ends of the child's pipes. Each is the caller's to close. Each
+/// raises <see cref="InvalidOperationException"/> when that end is
+/// inherited, not a pipe.</item>
 /// <item><see cref="StartAfter"/> connects the new child's stdin directly to
 /// the upstream child's stdout when both are native. Then
 /// <see cref="TookUpstream"/> is true, the new child has no
@@ -74,7 +102,9 @@ public abstract class RunChild {
     public static RunChild Start(RunStart start, bool redirectErrors) =>
         UseNative && OperatingSystem.IsLinux()
             ? NativeChild.Launch(start, null, redirectErrors)
-            : ProcessChild.Launch(start, redirectErrors);
+            : start.Job is null
+                ? ProcessChild.Launch(start, redirectErrors)
+                : throw new InvalidOperationException("A job needs the posix_spawn backend.");
 
     public static RunChild StartAfter(RunStart start, RunChild upstream, bool redirectErrors) =>
         UseNative && OperatingSystem.IsLinux() && upstream is NativeChild n && n.CanHandOverOutput
@@ -120,8 +150,8 @@ internal sealed class ProcessChild : RunChild {
         // argument, whatever it contains.
         var settings = new ProcessStartInfo(start.Program.ToString()) {
             UseShellExecute = false,
-            RedirectStandardInput = true,
-            RedirectStandardOutput = true,
+            RedirectStandardInput = !start.InheritInput,
+            RedirectStandardOutput = !start.InheritOutput,
             RedirectStandardError = redirectErrors,
         };
         foreach (var a in start.Arguments) settings.ArgumentList.Add(a.ToString());

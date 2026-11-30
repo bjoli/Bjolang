@@ -32,6 +32,10 @@ namespace Bjolang.Runtime;
 ///   and its scope still waits for fibers, a line on standard error says so.
 /// - A signal that the program handles itself, with `signal-subscribe` or
 ///   `with-signal-cancel`, is the program's: then only the flush happens here.
+/// - While `run/interactive` waits for a child (`EnterInteractive`), SIGINT
+///   and SIGQUIT are the child's: the terminal sends them to the whole
+///   process group. Here they are cancelled, and a SIGINT is not counted.
+///   At other times SIGQUIT keeps its default action.
 ///
 /// The grace period:
 /// - After main's scope is cancelled (main failed, a fiber of main failed, or
@@ -57,9 +61,10 @@ internal static class MainExit
     private static int s_interrupts;
     private static int s_interrupted;
     private static int s_armed;
+    private static int s_interactive;
 
     // Kept so the registrations are not collected, which would remove them.
-    private static PosixSignalRegistration? s_int, s_term, s_hup;
+    private static PosixSignalRegistration? s_int, s_term, s_hup, s_quit;
 
     /// The reason main's scope is cancelled with at the first SIGINT. Compared
     /// by reference, so that a `Cancelled` from it is told apart from any other.
@@ -90,7 +95,16 @@ internal static class MainExit
         s_int = Register(PosixSignal.SIGINT);
         s_term = Register(PosixSignal.SIGTERM);
         s_hup = Register(PosixSignal.SIGHUP);
+        s_quit = Register(PosixSignal.SIGQUIT);
     }
+
+    /// A child that shares the terminal starts, and gets SIGINT and SIGQUIT.
+    /// Each call needs one <see cref="LeaveInteractive"/>.
+    internal static void EnterInteractive() =>
+        System.Threading.Interlocked.Increment(ref s_interactive);
+
+    internal static void LeaveInteractive() =>
+        System.Threading.Interlocked.Decrement(ref s_interactive);
 
     private static PosixSignalRegistration? Register(PosixSignal signal)
     {
@@ -169,6 +183,14 @@ internal static class MainExit
 
     private static void OnSignal(PosixSignalContext ctx)
     {
+        bool fromTerminal = ctx.Signal is PosixSignal.SIGINT or PosixSignal.SIGQUIT;
+        if (fromTerminal && System.Threading.Volatile.Read(ref s_interactive) > 0) {
+            ctx.Cancel = true;
+            return;
+        }
+        // SIGQUIT keeps its default action, and that action writes no output.
+        if (ctx.Signal == PosixSignal.SIGQUIT) return;
+
         global::BjolangRuntime.StdOut.FlushAtExit();
 
         bool interrupt = ctx.Signal == PosixSignal.SIGINT;

@@ -21,12 +21,15 @@ namespace Bjolang.Runtime.Spawn;
 /// <item>The child starts with the default disposition for every signal and
 /// an empty signal mask. A .NET process ignores SIGPIPE; the child does
 /// not.</item>
-/// <item>Stdin is a pipe from us, or the read end of the upstream child's
-/// stdout pipe. Stdout is always a pipe to us. Stderr is a pipe to us when
-/// asked for, else inherited.</item>
+/// <item>Stdin is a pipe from us, the read end of the upstream child's
+/// stdout pipe, or inherited. Stdout is a pipe to us, or inherited. Stderr
+/// is a pipe to us when asked for, else inherited.</item>
 /// <item>The exit status is collected by <see cref="Reaper"/>.</item>
-/// <item>A child whose inherited stderr is a terminal uses the terminal, and
-/// gets its normal settings through <see cref="ChildTerminal"/>.</item>
+/// <item>A child with an inherited end that is a terminal uses the terminal,
+/// and gets its normal settings through <see cref="ChildTerminal"/>. Job
+/// children do not: their job saves and restores the terminal modes.</item>
+/// <item>A job child is in the job's process group, and its stops and
+/// continues are tracked as well as its exit (<see cref="RunState"/>).</item>
 /// </list>
 /// </remarks>
 [NonUserCode]
@@ -34,32 +37,55 @@ namespace Bjolang.Runtime.Spawn;
 internal sealed unsafe class NativeChild : RunChild {
     private readonly int pid;
     private readonly Stream? input;
-    private readonly AnonymousPipeClientStream output;
+    private readonly AnonymousPipeClientStream? output;
     private readonly Stream? errors;
     private readonly bool usesTerminal;
+    private readonly bool watchStops;
     private readonly TaskCompletionSource exited = new(TaskCreationOptions.RunContinuationsAsynchronously);
     private readonly object gate = new();
     private bool reaped;
     private bool outputHandedOver;
     private int exitCode;
+    private ChildRun run = ChildRun.Running;
+    private int stopSignal;
 
     private NativeChild(
-            int pid, Stream? input, AnonymousPipeClientStream output, Stream? errors, bool usesTerminal,
-            bool tookUpstream) {
+            int pid, Stream? input, AnonymousPipeClientStream? output, Stream? errors, bool usesTerminal,
+            bool watchStops, bool tookUpstream) {
         this.pid = pid;
         this.input = input;
         this.output = output;
         this.errors = errors;
         this.usesTerminal = usesTerminal;
+        this.watchStops = watchStops;
         TookUpstream = tookUpstream;
     }
 
     internal int Pid => pid;
 
-    public override Stream Input => input ?? throw new InvalidOperationException(
-        "The child reads its input from the command before it, not from us.");
+    /// Called after each change of <see cref="RunState"/>, outside the
+    /// child's lock, on the thread that reaped. Set before the child is
+    /// tracked.
+    internal Action<NativeChild>? StateChanged { get; set; }
 
-    public override Stream Output => output;
+    /// Running, stopped (with the signal) or exited.
+    internal (ChildRun State, int Signal) RunState {
+        get { lock (gate) { return (run, stopSignal); } }
+    }
+
+    /// Marks a stopped child as running, before its job is sent SIGCONT. A
+    /// stop after that is reported by the reaper as usual.
+    internal void MarkContinued() {
+        lock (gate) {
+            if (run == ChildRun.Stopped) run = ChildRun.Running;
+        }
+    }
+
+    public override Stream Input => input ?? throw new InvalidOperationException(
+        "The child reads its input from the command before it or from this process's stdin, not from a pipe.");
+
+    public override Stream Output => output ?? throw new InvalidOperationException(
+        "The child writes to this process's stdout, not to a pipe.");
 
     public override Stream Errors => errors ?? throw new InvalidOperationException(
         "The child's standard error is inherited, not a pipe to us.");
@@ -85,7 +111,7 @@ internal sealed unsafe class NativeChild : RunChild {
     }
 
     internal bool CanHandOverOutput {
-        get { lock (gate) { return !outputHandedOver; } }
+        get { lock (gate) { return output is not null && !outputHandedOver; } }
     }
 
     /// Starts a child. <paramref name="upstream"/>, when given, hands over the
@@ -98,34 +124,41 @@ internal sealed unsafe class NativeChild : RunChild {
 
         Reaper.EnsureInstalled();
 
+        var job = start.Job;
+        bool inheritIn = start.InheritInput && upstream is null;
+        bool inheritOut = start.InheritOutput;
+        bool usesTerminal = job is null
+            && ((inheritIn && isatty(0) == 1) || (inheritOut && isatty(1) == 1)
+                || (!redirectErrors && isatty(2) == 1));
+        var (group, ttyFd) = job?.NextLaunch() ?? (-1, -1);
+
         // The child's ends, closed here once the child has its own copies.
         // Our ends are owned by their streams from the moment they exist.
         int inChild = -1, outChild = -1, errChild = -1;
         Stream? input = null, errors = null;
         AnonymousPipeClientStream? output = null;
-        // Stdin and stdout are always pipes, so only an inherited stderr can
-        // be the terminal.
-        bool usesTerminal = !redirectErrors && isatty(2) == 1;
         bool started = false;
         try {
-            if (upstream is null) {
+            if (upstream is null && !inheritIn) {
                 (inChild, int inParent) = MakePipe(childReads: true);
                 input = ParentStream(inParent, PipeDirection.Out);
             }
-            (outChild, int outParent) = MakePipe(childReads: false);
-            output = ParentStream(outParent, PipeDirection.In);
+            if (!inheritOut) {
+                (outChild, int outParent) = MakePipe(childReads: false);
+                output = ParentStream(outParent, PipeDirection.In);
+            }
             if (redirectErrors) {
                 (errChild, int errParent) = MakePipe(childReads: false);
                 errors = ParentStream(errParent, PipeDirection.In);
             }
 
-            int stdinFd = upstream is null
-                ? inChild
-                : (int)upstream.output.SafePipeHandle.DangerousGetHandle();
+            int stdinFd = upstream is not null
+                ? (int)upstream.output!.SafePipeHandle.DangerousGetHandle()
+                : inChild;
             if (usesTerminal) ChildTerminal.Starting();
             int newPid;
             try {
-                newPid = Spawn(program, path, start, stdinFd, outChild, errChild);
+                newPid = Spawn(program, path, start, stdinFd, outChild, errChild, group, ttyFd);
             } catch {
                 if (usesTerminal) ChildTerminal.Ended();
                 throw;
@@ -133,8 +166,13 @@ internal sealed unsafe class NativeChild : RunChild {
             started = true;
 
             var child = new NativeChild(
-                newPid, input, output, errors, usesTerminal, tookUpstream: upstream is not null);
-            Reaper.Track(child);
+                newPid, input, output, errors, usesTerminal, watchStops: job is not null,
+                tookUpstream: upstream is not null);
+            if (job is not null) {
+                job.Added(child);
+            } else {
+                Reaper.Track(child);
+            }
             return child;
         } finally {
             CloseIfOpen(inChild);
@@ -155,37 +193,67 @@ internal sealed unsafe class NativeChild : RunChild {
         lock (gate) {
             outputHandedOver = true;
         }
-        output.Dispose();
+        output?.Dispose();
     }
 
-    /// Records the exit status if the child has exited. Returns true once the
-    /// child is reaped.
+    /// Records the exit status if the child has exited, and for a job child
+    /// each stop and continue too. Returns true once the child is reaped.
+    ///
+    /// `waitpid` is called until it has nothing more. SIGCHLDs merge, so one
+    /// signal can stand for a stop and the exit after it.
     internal bool TryReap() {
         bool justReaped = false;
+        bool changed = false;
         lock (gate) {
             if (reaped) return true;
-            int status;
-            int r;
-            do {
-                r = waitpid(pid, &status, WNOHANG);
-            } while (r < 0 && Marshal.GetLastPInvokeError() == EINTR);
-            if (r == pid) {
-                exitCode = ExitCodeOf(status);
-                reaped = justReaped = true;
-            } else if (r < 0 && Marshal.GetLastPInvokeError() == ECHILD) {
-                // Something else reaped the child, so its status is lost.
-                exitCode = -1;
-                reaped = justReaped = true;
+            int options = watchStops ? WNOHANG | WUNTRACED | WCONTINUED : WNOHANG;
+            while (true) {
+                int status;
+                int r;
+                do {
+                    r = waitpid(pid, &status, options);
+                } while (r < 0 && Marshal.GetLastPInvokeError() == EINTR);
+                if (r == pid && IsStopped(status)) {
+                    run = ChildRun.Stopped;
+                    stopSignal = StopSignalOf(status);
+                    changed = true;
+                    continue;
+                }
+                if (r == pid && IsContinued(status)) {
+                    run = ChildRun.Running;
+                    changed = true;
+                    continue;
+                }
+                if (r == pid) {
+                    exitCode = ExitCodeOf(status);
+                    reaped = justReaped = true;
+                } else if (r < 0 && Marshal.GetLastPInvokeError() == ECHILD) {
+                    // Something else reaped the child, so its status is lost.
+                    exitCode = -1;
+                    reaped = justReaped = true;
+                }
+                if (justReaped) {
+                    run = ChildRun.Exited;
+                    changed = true;
+                }
+                break;
             }
         }
-        if (justReaped) {
-            if (usesTerminal) ChildTerminal.Ended();
-            exited.TrySetResult();
-        }
+        if (justReaped && usesTerminal) ChildTerminal.Ended();
+        if (changed) StateChanged?.Invoke(this);
+        if (justReaped) exited.TrySetResult();
         return justReaped || reaped;
     }
 
-    private static int Spawn(string program, string path, RunStart start, int stdinFd, int stdoutFd, int stderrFd) {
+    /// Spawns the program.
+    /// - A descriptor of -1 for stdin or stdout leaves that end inherited.
+    /// - `group`: -1 keeps our process group, 0 starts a new one with the
+    ///   child as leader, more joins that group.
+    /// - `ttyFd`: when not -1, the child makes its group the terminal's
+    ///   foreground group before `exec`, where libc can (glibc 2.35+).
+    private static int Spawn(
+            string program, string path, RunStart start, int stdinFd, int stdoutFd, int stderrFd,
+            int group, int ttyFd) {
         byte* block = (byte*)NativeMemory.AllocZeroed((nuint)(4 * OpaqueSize));
         void* attr = block;
         void* actions = block + OpaqueSize;
@@ -200,7 +268,12 @@ internal sealed unsafe class NativeChild : RunChild {
             Check(posix_spawn_file_actions_init(actions));
             actionsReady = true;
 
-            Check(posix_spawnattr_setflags(attr, (short)(POSIX_SPAWN_SETSIGDEF | POSIX_SPAWN_SETSIGMASK)));
+            short flags = POSIX_SPAWN_SETSIGDEF | POSIX_SPAWN_SETSIGMASK;
+            if (group >= 0) {
+                flags |= POSIX_SPAWN_SETPGROUP;
+                Check(posix_spawnattr_setpgroup(attr, group));
+            }
+            Check(posix_spawnattr_setflags(attr, flags));
             sigfillset(defaults);
             sigdelset(defaults, SIGKILL);
             sigdelset(defaults, SIGSTOP);
@@ -208,8 +281,18 @@ internal sealed unsafe class NativeChild : RunChild {
             sigemptyset(mask);
             Check(posix_spawnattr_setsigmask(attr, mask));
 
-            Check(posix_spawn_file_actions_adddup2(actions, stdinFd, 0));
-            Check(posix_spawn_file_actions_adddup2(actions, stdoutFd, 1));
+            // First, while `ttyFd` is still open in the child: the dup2
+            // actions can make fd 0 a file, and closefrom closes `ttyFd`.
+            // glibc runs setpgid before the file actions.
+            if (ttyFd >= 0 && AddTcSetPgrp != null) {
+                Check(AddTcSetPgrp(actions, ttyFd));
+            }
+            if (stdinFd >= 0) {
+                Check(posix_spawn_file_actions_adddup2(actions, stdinFd, 0));
+            }
+            if (stdoutFd >= 0) {
+                Check(posix_spawn_file_actions_adddup2(actions, stdoutFd, 1));
+            }
             if (stderrFd >= 0) {
                 Check(posix_spawn_file_actions_adddup2(actions, stderrFd, 2));
             }
@@ -353,6 +436,9 @@ internal sealed unsafe class NativeChild : RunChild {
     }
 }
 
+/// The state of a child, as `waitpid` last reported it.
+internal enum ChildRun { Running, Stopped, Exited }
+
 /// <summary>
 /// Collects the exit status of every <see cref="NativeChild"/>.
 /// </summary>
@@ -365,6 +451,7 @@ internal sealed unsafe class NativeChild : RunChild {
 /// <c>Process</c> started.</item>
 /// <item>A child is also checked when it is tracked, because it can exit
 /// before that.</item>
+/// <item>Stops raise SIGCHLD only after <see cref="ReportStops"/>.</item>
 /// </list>
 /// </remarks>
 [NonUserCode]
@@ -380,13 +467,39 @@ internal static class Reaper {
         }
     }
 
-    internal static void Track(NativeChild child) {
+    /// Makes the kernel send SIGCHLD when a child stops or continues, for
+    /// job control. The runtime installs its handler with
+    /// <c>SA_NOCLDSTOP</c>, so stops would otherwise be seen only at the
+    /// next SIGCHLD of an exit. Keeps the handler and its other flags.
+    internal static unsafe void ReportStops() {
+        EnsureInstalled();
+        const int flagsOffset = 136; // after the handler and the 128-byte mask, in glibc and musl
+        byte* action = stackalloc byte[OpaqueSize];
         lock (gate) {
-            live[child.Pid] = child;
+            if (sigaction(SIGCHLD, null, action) != 0) return;
+            nint handler = *(nint*)action;
+            if (handler == SIG_IGN || handler == 0) return;
+            int* flags = (int*)(action + flagsOffset);
+            if ((*flags & SA_NOCLDSTOP) == 0) return;
+            *flags &= ~SA_NOCLDSTOP;
+            sigaction(SIGCHLD, action, null);
         }
-        if (child.TryReap()) {
-            lock (gate) {
-                live.Remove(child.Pid);
+    }
+
+    internal static void Track(NativeChild child) => TrackAll([child]);
+
+    /// Tracks the stages of a job together, once all have started. Until
+    /// then the group leader stays unreaped, so its group exists for the
+    /// later stages to join.
+    internal static void TrackAll(IReadOnlyList<NativeChild> children) {
+        lock (gate) {
+            foreach (var child in children) live[child.Pid] = child;
+        }
+        foreach (var child in children) {
+            if (child.TryReap()) {
+                lock (gate) {
+                    live.Remove(child.Pid);
+                }
             }
         }
     }
