@@ -219,7 +219,12 @@ let besidePath (inputFilePath: string) = Path.ChangeExtension(Path.GetFullPath i
 /// deep or by missing an `include`.
 ///
 /// So the build records what it read, and the driver compares timestamps.
-/// One line per fact, `key value`, keys repeating:
+/// One line per fact, `key value`, keys repeating.
+///
+/// A path is relative to the record's directory when the two share a
+/// directory below the root, and absolute otherwise. See
+/// `BuildRecord.relativeTo`.
+///
 ///
 ///     mode     release | debug — what this build produced, since the two are
 ///              different code and a driver asking for one must not be handed
@@ -420,7 +425,8 @@ let private writeBuildRecord
             @ interfaceLines
             @ Pipeline.factLines inputFilePath
 
-        AtomicFile.writeLines (Path.ChangeExtension(inputFilePath, ".bjobuild")) lines
+        let recordPath = Path.GetFullPath(Path.ChangeExtension(inputFilePath, ".bjobuild"))
+        AtomicFile.writeLines recordPath (BuildRecord.toWritten (Path.GetDirectoryName recordPath) lines)
     with ex ->
         // A record that could not be written costs a rebuild next time and
         // nothing else, which is not worth failing a build that succeeded.

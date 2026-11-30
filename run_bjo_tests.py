@@ -1241,8 +1241,11 @@ def test_nuget(work, c):
     source = Path(greeter[0] + ".source") if greeter else work / "missing"
     c.that("and the copy is precompiled", source.exists() and source.read_text().startswith("r2r "))
     record = app / "src" / "main.bjobuild"
+    linked = [os.path.normpath(os.path.join(record.parent, line.split(" ", 2)[2]))
+              for line in (record.read_text().splitlines() if record.exists() else [])
+              if line.startswith("link ") and line.count(" ") >= 2]
     c.that("the program links the copy",
-           bool(greeter) and record.exists() and greeter[0] in record.read_text())
+           bool(greeter) and os.path.normpath(greeter[0]) in linked)
     manifest = app / "manifest.bjodat"
     manifest.write_text(manifest.read_text().replace('(version "1.0.0"))',
                                                      '(version "1.0.0") (precompile #f))'))

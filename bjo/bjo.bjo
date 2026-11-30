@@ -103,6 +103,8 @@
   (clr-ticks     (: System.DateTime.Ticks (-> DateTime long) #:get #:no-raise))
   (string->long  (: System.Int64.TryParse (-> string (out long) (Option long)) #:no-raise))
   (clr-change-extension (: System.IO.Path.ChangeExtension (-> string string string) #:no-raise))
+  (clr-directory-name (: System.IO.Path.GetDirectoryName (-> string string) #:no-raise))
+  (clr-path-rooted? (: System.IO.Path.IsPathRooted (-> string bool) #:no-raise))
   ;; Where this executable sits, for an installation that was not told where it
   ;; is. See `root`.
   (clr-base-dir  (: System.AppContext.BaseDirectory #:get #:no-raise)))
@@ -301,6 +303,33 @@
 ;; `roots` is an input like any other: it says which directory each package name
 ;; means, so a build made against a different one is a build against different
 ;; code — and the `dep` lines here are the files the old one chose.
+;; A record's paths are relative to the record's directory, except one outside
+;; the tree it is in, which is absolute. See `BuildRecord.relativeTo`.
+;;
+;; - `path-keys`: the value is a path.
+;; - `pair-keys`: the value is a name or a digest, a space, and a path.
+(def path-keys (list "output" "compiler" "roots" "frameworks" "nuget" "nuget-list" "aot" "source" "dep"
+                     "fact-source"))
+(def pair-keys (list "link" "native" "interface-of"))
+
+;; `path` from a record in `dir`, as an absolute path.
+(: (-> string string string))
+(defun (resolve-in dir path)
+  (if (clr-path-rooted? path)
+      path
+      (path-absolute (path-combine dir path))))
+
+;; The value of a record line in `dir`, its path resolved.
+(: (-> string string string string))
+(defun (record-value dir key value)
+  (cond
+    ((list-contains? path-keys key) (resolve-in dir value))
+    ((list-contains? pair-keys key)
+     (match (split-line value)
+       ((Some (Tuple name path)) (str name " " (resolve-in dir path)))
+       (None value)))
+    (else value)))
+
 (: (-> string bool))
 (defun (input-key? key)
   (case key
@@ -317,10 +346,12 @@
     (unless (file-exists? path)
       (ret None))
 
+    (def dir (clr-directory-name (path-absolute path)))
     (loop (:for line (string-split (raise-err (file-read-text path)) "\n"))
           ;; A line with no key at all is not one. `:when-let` skips it, and an
           ;; accumulator that is not stepped keeps what it had.
-          (:when-let (Some (Tuple key value)) (split-line (string-trim line)))
+          (:when-let (Some (Tuple key raw)) (split-line (string-trim line)))
+          (:let value (record-value dir key raw))
           (:acc mode (folding ""
                               (if (= key "mode")
                                   value

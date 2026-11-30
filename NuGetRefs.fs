@@ -317,7 +317,11 @@ let changedSince (sourceFile: string) : bool =
                         Some(line.Substring("nuget ".Length).Trim())
                     else
                         None)
+                |> Option.map (BuildRecord.resolveIn (Path.GetDirectoryName(Path.GetFullPath record)))
 
-            recorded <> directory ()
+            let normal (dir: string) =
+                Path.TrimEndingDirectorySeparator(Path.GetFullPath dir)
+
+            Option.map normal recorded <> Option.map normal (directory ())
         with _ ->
             false

@@ -48,12 +48,61 @@ type Record =
 let pathFor (sourceOrArtefact: string) : string =
     Path.ChangeExtension(Path.GetFullPath sourceOrArtefact, ".bjobuild")
 
+/// The keys whose value is a path.
+let private pathKeys =
+    set [ "output"; "compiler"; "roots"; "frameworks"; "nuget"; "nuget-list"; "aot"; "source"; "dep"; "fact-source" ]
+
+/// The keys whose value is a name or a digest, a space, and a path.
+let private pairKeys = set [ "link"; "native"; "interface-of" ]
+
+/// `path` as a record in `dir` writes it.
+/// - Relative to `dir` when the two share a directory below the root, so
+///   that the record means the same files wherever the tree is mounted or
+///   linked: `/home/u/p` and `/var/home/u/p` are one tree read two ways.
+/// - Absolute otherwise, such as a .NET runtime under `/usr`.
+let relativeTo (dir: string) (path: string) : string =
+    let full = Path.GetFullPath path
+    let dir = Path.GetFullPath dir
+
+    let top (p: string) =
+        let root = Path.GetPathRoot p
+        root, p.Substring(root.Length).Split([| Path.DirectorySeparatorChar |], 2).[0]
+
+    let fullRoot, fullTop = top full
+    let dirRoot, dirTop = top dir
+
+    if fullRoot = dirRoot && fullTop <> "" && fullTop = dirTop then
+        Path.GetRelativePath(dir, full)
+    else
+        full
+
+/// A path read from a record in `dir`: see `relativeTo`.
+let resolveIn (dir: string) (path: string) : string =
+    if Path.IsPathRooted path then path else Path.GetFullPath(Path.Combine(dir, path))
+
+/// Applies `f` to the path in a record line, and returns other lines as they are.
+let private mapPath (f: string -> string) (line: string) : string =
+    match line.Split(' ', 2) with
+    | [| key; value |] when pathKeys.Contains key -> key + " " + f value
+    | [| key; value |] when pairKeys.Contains key ->
+        match value.Split(' ', 2) with
+        | [| name; path |] -> key + " " + name + " " + f path
+        | _ -> line
+    | _ -> line
+
+/// The lines of a record to be written in `dir`, their paths relative to it.
+let toWritten (dir: string) (lines: string list) : string list =
+    lines |> List.map (mapPath (relativeTo dir))
+
 let digest (text: string) : string =
     Text.Encoding.UTF8.GetBytes text
     |> Security.Cryptography.SHA256.HashData
     |> Convert.ToHexString
 
-let private parse (lines: string seq) : Record =
+/// Parses the lines of a record in `dir`, its paths resolved against it.
+let private parse (dir: string) (lines: string seq) : Record =
+    let lines = lines |> Seq.map (mapPath (resolveIn dir))
+
     let empty =
         { Output = ""
           Written = None
@@ -104,7 +153,7 @@ let ofArtefact (artefact: string) : Record option =
         if not (File.Exists path && File.Exists full) then
             None
         else
-            let r = parse (File.ReadLines path)
+            let r = parse (Path.GetDirectoryName path) (File.ReadLines path)
 
             if r.Output = full && r.Written = Some(File.GetLastWriteTimeUtc(full).Ticks) then
                 Some { r with Deps = List.rev r.Deps }

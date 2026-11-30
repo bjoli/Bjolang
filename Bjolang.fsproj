@@ -34,6 +34,9 @@
         <!-- Shared frameworks. After Timing, which it measures the type index
              with, and before DotNetInterop, which resolves through it. -->
         <Compile Include="Frameworks.fs"/>
+        <!-- Depends on nothing. Before NuGetRefs and Pipeline, which read
+             build records. -->
+        <Compile Include="BuildRecord.fs"/>
         <Compile Include="NuGetRefs.fs"/>
         <Compile Include="Gensym.fs"/>
         <Compile Include="Naming.fs"/>
@@ -157,8 +160,6 @@
         <!-- Before Pipeline, which takes the (:doc ...) forms out of a module
              and has them checked, and before Codegen, which publishes them. -->
         <Compile Include="Docs.fs"/>
-        <!-- Before Pipeline, whose staleness check reads the records. -->
-        <Compile Include="BuildRecord.fs"/>
         <Compile Include="Pipeline.fs"/>
         <Compile Include="Codegen.fs"/>
         <!-- After Codegen, whose serializers it publishes types and inline
