@@ -854,6 +854,15 @@ let observeMissingSignature = Compilation.Per<(MissingSignature -> unit) option>
 /// `main` is, with a fresh type for each parameter.
 let private inferringSignature = Compilation.Per((fun () -> false))
 
+/// The environment that the check of a function with no signature gave, by
+/// the function's name. Filled only with an `observeMissingSignature`.
+/// - The group's check continues from it after refusing the function, in
+///   place of binding the name to any type, so that a caller's inferred
+///   signature uses the function's inferred type.
+/// - Each entry is taken out when it is used.
+let private inferredEnvs =
+    Compilation.Per((fun () -> System.Collections.Generic.Dictionary<string, Env>()))
+
 /// The signature of a function, as source writes it with no name, from the
 /// scheme that its check gave it. `None` when it cannot be written: a type
 /// that is not decided, or a constraint that pins an associated type.
@@ -1441,25 +1450,35 @@ and private checkDefun (env: Env) (sigs: Sigs) (decl: Decl) (name: string) (defu
         // checked as if it could have none, and what that gives is handed
         // over. The function is refused whatever the check gives, and what
         // the check leaves behind is what a failed check of a body leaves.
-        match observeMissingSignature.Value with
-        | Some tell ->
-            let level = snapshotLevel ()
-            inferringSignature.Value <- true
+        let bodyError =
+            match observeMissingSignature.Value with
+            | Some tell ->
+                let level = snapshotLevel ()
+                inferringSignature.Value <- true
 
-            try
                 try
-                    let checkedEnv, _, _ = checkDefun env sigs decl name defunArgs body colour r
+                    try
+                        let checkedEnv, _, _ = checkDefun env sigs decl name defunArgs body colour r
+                        inferredEnvs.Value[name] <- checkedEnv
 
-                    writtenSignature checkedEnv.Registry defunArgs (lookup checkedEnv name).Scheme
-                    |> Option.iter (fun text -> tell { Range = r; Name = name; Signature = text })
-                with ex when Diagnostics.isDiagnostic ex ->
-                    ()
-            finally
-                inferringSignature.Value <- false
-                restoreLevel level
-        | None -> ()
+                        writtenSignature checkedEnv.Registry defunArgs (lookup checkedEnv name).Scheme
+                        |> Option.iter (fun text -> tell { Range = r; Name = name; Signature = text })
 
-        failwithf $"Type Error: Function '%s{name}' requires a type signature (: %s{name} ...) at %s{Lexer.formatPos r}"
+                        None
+                    with ex when Diagnostics.isDiagnostic ex ->
+                        Some ex.Message
+                finally
+                    inferringSignature.Value <- false
+                    restoreLevel level
+            | None -> None
+
+        let because =
+            match bodyError with
+            | Some why -> $"\n  Its body does not check without one either, so none can be inferred:\n  %s{why}"
+            | None -> ""
+
+        failwithf
+            $"Type Error: Function '%s{name}' requires a type signature (: %s{name} ...) at %s{Lexer.formatPos r}%s{because}"
 
     // Extract structured keyword/rest info from the raw FType (if available)
     let mandatoryFTypes, keywordFTypes, restFTypeOpt, retFType =
@@ -4797,6 +4816,22 @@ and internal checkDeclGroup
     let poisonFailed (env: Env) (d: Decl) : Env =
         Diagnostics.poison (poisonableNames d)
 
+        // A function refused only for having no signature, whose body
+        // checked: see `inferredEnvs`.
+        let inferred =
+            match d with
+            | DDefun(name, _, _, _, _) ->
+                match inferredEnvs.Value.TryGetValue name with
+                | true, e ->
+                    inferredEnvs.Value.Remove name |> ignore
+                    Some e
+                | _ -> None
+            | _ -> None
+
+        match inferred with
+        | Some e -> e
+        | None ->
+
         declaredNames d
         |> List.fold
             (fun (acc: Env) name ->
@@ -4929,6 +4964,9 @@ and internal checkDeclGroup
                 (Some(declRange d))
                 (fun () -> poisonFailed currEnv d, currSigs, [])
                 (reportingHoles (fun () ->
+                    for n in declaredNames d do
+                        inferredEnvs.Value.Remove n |> ignore
+
                     Holes.declaring.Value <- Set.ofList (declaredNames d)
                     refuseUsesAboveDefinitions currEnv index d
 
