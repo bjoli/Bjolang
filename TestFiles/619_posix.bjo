@@ -1,0 +1,29 @@
+;; (std posix): file owners and the names of users and groups.
+
+(import (std simpletest))
+(import (std posix))
+(import (std run))
+
+(: (-> string string))
+(defun (stat-of format)
+  (match (run/string '(stat -L -c ,format "619_posix_probe"))
+    ((Ok s) (string-trim s))
+    ((Err _) "?")))
+
+(: check (-> void) #:sync)
+(defun (check)
+  (raise-err (file-write-text "619_posix_probe" "x"))
+  (expect "the owner is stat's" (option-map long->string (file-owner "619_posix_probe")) (Some (stat-of "%u")))
+  (expect "the group is stat's" (option-map long->string (file-group "619_posix_probe")) (Some (stat-of "%g")))
+  (expect "the owner's name is stat's" (file-owner-name "619_posix_probe") (Some (stat-of "%U")))
+  (expect "the group's name is stat's" (file-group-name "619_posix_probe") (Some (stat-of "%G")))
+  (expect "root is 0" (user-name-of 0L) (Some "root"))
+  (expect "group 0 is root" (group-name-of 0L) (Some "root"))
+  (expect "a missing path has no owner" (file-owner "619_posix_missing") None)
+  (expect "a missing path has no owner name" (file-owner-name "619_posix_missing") None)
+  (expect "a user nobody has" (user-name-of 3999999999L) None)
+  (expect "a negative id" (user-name-of -1L) None)
+  (raise-err (file-delete "619_posix_probe")))
+
+(defun (main)
+  (check))

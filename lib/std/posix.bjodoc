@@ -1,0 +1,58 @@
+;; Docs for std/posix.bjo, read through (:doc #:file "posix.bjodoc"). The
+;; texts are samizdat markup: code in prose is @code{...}.
+
+(:doc #:module
+  (summary "File owners, and the names of users and groups.")
+  (see file-owner-name file-owner user-name-of file-mode)
+  (example """
+    (import (std posix))
+
+    (file-owner-name "/etc/passwd")   ; (Some "root")
+    (file-owner "/etc/passwd")        ; (Some 0)
+    (user-name-of 0)                  ; (Some "root")
+    """)
+  (reference """
+    The owner and group of a file come from @code{statx}, on Linux and
+    Android. On other systems a file has no owner, and they are
+    @code{None}. The names come from the user and group databases, through
+    @code{getpwuid_r} and @code{getgrgid_r}, on any Unix.
+
+    These do not go through the @code{FS} effect, so a fake filesystem has
+    no owners. The permission bits are in the prelude: @code{file-mode}.
+    """))
+
+(:doc file-owner
+  (summary "The user id that owns a file or directory.")
+  (arg path "The path to ask about. A link is followed.")
+  (returns "The id, or None when nothing is at the path, or off Linux and Android.")
+  (see file-owner-name user-name-of file-group))
+
+(:doc file-group
+  (summary "The group id of a file or directory.")
+  (arg path "The path to ask about. A link is followed.")
+  (returns "The id, or None when nothing is at the path, or off Linux and Android.")
+  (see file-group-name group-name-of file-owner))
+
+(:doc user-name-of
+  (summary "The name of a user id.")
+  (arg uid "The user id.")
+  (returns "The name, or None when the user database has no such user, or on Windows.")
+  (see file-owner-name group-name-of))
+
+(:doc group-name-of
+  (summary "The name of a group id.")
+  (arg gid "The group id.")
+  (returns "The name, or None when the group database has no such group, or on Windows.")
+  (see file-group-name user-name-of))
+
+(:doc file-owner-name
+  (summary "The name of the user that owns a file or directory, as ls -l writes it.")
+  (arg path "The path to ask about. A link is followed.")
+  (returns "The name, or the id as text for a user with no name. None when file-owner is.")
+  (see file-owner user-name-of))
+
+(:doc file-group-name
+  (summary "The name of the group of a file or directory, as ls -l writes it.")
+  (arg path "The path to ask about. A link is followed.")
+  (returns "The name, or the id as text for a group with no name. None when file-group is.")
+  (see file-group group-name-of))

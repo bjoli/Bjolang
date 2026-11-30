@@ -1,0 +1,74 @@
+;; This Source Code Form is subject to the terms of the Mozilla Public
+;; License, v. 2.0. If a copy of the MPL was not distributed with this
+;; file, You can obtain one at http://mozilla.org/MPL/2.0/.
+;;
+;; As a special exception to the Mozilla Public License, version 2.0, if you
+;; compile your application source code and portions of this software are
+;; embedded into the generated object code or executable form as a normal
+;; consequence of the compilation process (such as inline functions,
+;; templates, generics, or macros), you may redistribute such embedded portions
+;; in such object code or executable form without complying with the source code
+;; availability requirements or notice obligations of Section 3 of the MPL 2.0.
+
+
+;; File owners, and the names of users and groups.
+;;
+;; - Owners: `statx`, on Linux and Android. Elsewhere a file has no owner.
+;; - Names: the user and group databases, through `getpwuid_r` and
+;;   `getgrgid_r`, on any Unix.
+;; - Not through the `FS` effect: a fake filesystem has no owners.
+
+(import (std prelude))
+
+(:doc #:file "posix.bjodoc")
+
+(export file-owner file-group user-name-of group-name-of file-owner-name file-group-name)
+
+(import/extern
+  (clr-owner      (: Bjolang.Runtime.Posix.Owner (-> (Array byte) long) #:no-raise))
+  (clr-group      (: Bjolang.Runtime.Posix.Group (-> (Array byte) long) #:no-raise))
+  (clr-user-name  (: Bjolang.Runtime.Posix.UserName (-> long string) #:no-raise))
+  (clr-group-name (: Bjolang.Runtime.Posix.GroupName (-> long string) #:no-raise)))
+
+(: (-> long (Option long)))
+(defun (id-of n)
+  (if (< n 0L) None (Some n)))
+
+(: (-> string (Option string)))
+(defun (name-of s)
+  (if (string-empty? s) None (Some s)))
+
+;; The user id owning `path`, following links. `None` when nothing is there,
+;; or off Linux and Android.
+(: (-> %p (Option long)) (where (AsPath %p)))
+(defun (file-owner path)
+  (id-of (clr-owner (bytestring->bytes (path->bytestring (as-path path))))))
+
+;; The group id of `path`, following links. `None` as for `file-owner`.
+(: (-> %p (Option long)) (where (AsPath %p)))
+(defun (file-group path)
+  (id-of (clr-group (bytestring->bytes (path->bytestring (as-path path))))))
+
+;; The name of user `uid`. `None` when the database has none.
+(: (-> long (Option string)))
+(defun (user-name-of uid)
+  (name-of (clr-user-name uid)))
+
+;; The name of group `gid`. `None` when the database has none.
+(: (-> long (Option string)))
+(defun (group-name-of gid)
+  (name-of (clr-group-name gid)))
+
+;; The name of the user owning `path`, or its id as text when the user has no
+;; name, as `ls -l` writes it. `None` when `file-owner` is.
+(: (-> %p (Option string)) (where (AsPath %p)))
+(defun (file-owner-name path)
+  (option-map (fun (uid) (option-ref-or (user-name-of uid) (long->string uid)))
+              (file-owner path)))
+
+;; The name of the group of `path`, or its id as text. `None` when
+;; `file-group` is.
+(: (-> %p (Option string)) (where (AsPath %p)))
+(defun (file-group-name path)
+  (option-map (fun (gid) (option-ref-or (group-name-of gid) (long->string gid)))
+              (file-group path)))
