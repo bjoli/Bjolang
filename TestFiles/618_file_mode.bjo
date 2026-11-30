@@ -1,0 +1,78 @@
+;; Permission bits: file-mode, file-set-mode! and file-mode->string, on the
+;; disk and on a fake filesystem.
+
+(import (std simpletest))
+(import (std run))
+(import (std effect))
+
+(: string)
+(def dir "618_probe_dir")
+
+(: (-> string string))
+(defun (in-dir name) (path->string/lossy (path-join dir name)))
+
+(: (-> int))
+(defun (octal-755) (string->int/raise "755" #:radix 8))
+
+(: (-> (Result FsError Unit) string))
+(defun (error-kind r)
+  (match r
+    ((Ok _) "ok")
+    ((Err (NotFound _ _)) "not-found")
+    ((Err (PermissionDenied _ _)) "permission-denied")
+    ((Err (Io _ _)) "io")
+    ((Err _) "other")))
+
+(: on-disk (-> void) #:sync)
+(defun (on-disk)
+  (when (directory-exists? dir)
+    (ignore (run/status '(rm -rf ,dir))))
+  (raise-err (directory-create (path-join dir "sub")))
+  (def file (in-dir "run.sh"))
+  (raise-err (file-write-text file "echo hi"))
+
+  (expect "chmod 755" (file-set-mode! file (octal-755)) (Ok unit))
+  (expect "read back" (file-mode file) (Some (octal-755)))
+  (expect "as ls writes it" (option-map file-mode->string (file-mode file)) (Some "rwxr-xr-x"))
+  (expect "chmod 600" (file-set-mode! file 0x180) (Ok unit))
+  (expect "read back 600" (option-map file-mode->string (file-mode file)) (Some "rw-------"))
+  (expect "a directory has a mode" (some? (file-mode (in-dir "sub"))) #t)
+  (expect "a missing path has none" (file-mode (in-dir "missing")) None)
+  (expect "chmod of a missing path" (error-kind (file-set-mode! (in-dir "missing") 0x1A4)) "not-found")
+  (expect "a mode out of range" (error-kind (file-set-mode! file 0x1000)) "io")
+  (expect "a negative mode" (error-kind (file-set-mode! file -1)) "io")
+  ;; Root owns /, so a process that is not root may not change its mode.
+  (when (not (= (get-environment-variable "USER") (Some "root")))
+    (expect "chmod of what is not ours" (error-kind (file-set-mode! "/" 0x1ED)) "permission-denied"))
+  (ignore (run/status '(rm -rf ,dir))))
+
+(: (-> void))
+(defun (to-string)
+  (expect "644" (file-mode->string 0x1A4) "rw-r--r--")
+  (expect "0" (file-mode->string 0) "---------")
+  (expect "setuid with x" (file-mode->string 0x9ED) "rwsr-xr-x")
+  (expect "setuid without x" (file-mode->string 0x9A4) "rwSr--r--")
+  (expect "setgid" (file-mode->string 0x5ED) "rwxr-sr-x")
+  (expect "sticky" (file-mode->string 0x3FF) "rwxrwxrwt")
+  (expect "sticky without x" (file-mode->string 0x3FE) "rwxrwxrwT"))
+
+(: (-> void))
+(defun (on-a-fake)
+  (with-fake-fs (("a.txt" "a") ("d/b.txt" "b"))
+    (expect "a fake file is 644" (file-mode "a.txt") (Some 0x1A4))
+    (expect "a fake directory is 755" (file-mode "d") (Some (octal-755)))
+    (expect "nothing has no mode" (file-mode "none.txt") None)
+    (expect "set" (file-set-mode! "a.txt" 0x180) (Ok unit))
+    (expect "read back" (file-mode "a.txt") (Some 0x180))
+    (expect "a missing path" (error-kind (file-set-mode! "none.txt" 0x180)) "not-found")
+    (expect "a mode out of range" (error-kind (file-set-mode! "a.txt" 0x1000)) "io")
+    (expect "move" (file-move "a.txt" "c.txt") (Ok unit))
+    (expect "a move keeps the mode" (file-mode "c.txt") (Some 0x180))
+    (expect "delete" (file-delete "c.txt") (Ok unit))
+    (expect "write again" (file-write-text "c.txt" "c") (Ok unit))
+    (expect "a delete forgets the mode" (file-mode "c.txt") (Some 0x1A4))))
+
+(defun (main)
+  (on-disk)
+  (to-string)
+  (on-a-fake))

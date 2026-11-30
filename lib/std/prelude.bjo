@@ -37,7 +37,8 @@
   fs-list op/fs-list fs-list/raw fs-create-directory op/fs-create-directory
   fs-create-directory/raw fs-delete-file op/fs-delete-file fs-delete-file/raw
   fs-delete-directory op/fs-delete-directory fs-delete-directory/raw fs-move
-  op/fs-move fs-move/raw port-eof? read-line read-line/opt LineMode read-char
+  op/fs-move fs-move/raw fs-mode op/fs-mode fs-mode/raw fs-set-mode op/fs-set-mode
+  fs-set-mode/raw file-mode file-set-mode! file-mode->string port-eof? read-line read-line/opt LineMode read-char
   read-char/opt peek-char peek-char/opt read-all port-fold write-string
   write-char writeln get-output-string get-output-bytes Duration
   ticks->duration duration-ticks milliseconds seconds minutes hours timeout
@@ -237,6 +238,41 @@
 (: (-> %p %q (#:mode MoveMode) (Result FsError Unit)) (where (AsPath %p) (AsPath %q)))
 (defun (file-move from to #:mode MoveNew)
   (fs-move (as-path from) (as-path to) mode))
+
+;; The permission bits of what `path` names, following links: 0 to 4095, octal
+;; 0 to 7777.
+;; `None` when nothing is there, or on Windows.
+(: (-> %p (Option int)) (where (AsPath %p)))
+(defun (file-mode path)
+  (fs-mode (as-path path)))
+
+;; chmod: sets the permission bits of what `path` names, following links.
+(: (-> %p int (Result FsError Unit)) (where (AsPath %p)))
+(defun (file-set-mode! path mode)
+  (fs-set-mode (as-path path) mode))
+
+;; A mode as `ls -l` writes it: `rwxr-xr-x`. The set-user, set-group and
+;; sticky bits are `s`, `s` and `t` in place of the `x` they share a column
+;; with, and `S`, `S` and `T` where that `x` is not set.
+(: (-> int string))
+(defun (file-mode->string mode)
+  (def bit? (fun (b) (not (= (bitwise-and mode b) 0))))
+  (def column
+    (fun (x special letter)
+      (cond
+        ((and (bit? special) (bit? x)) letter)
+        ((bit? special) (string-upcase letter))
+        ((bit? x) "x")
+        (else "-"))))
+  (str (if (bit? 0x100) "r" "-")
+       (if (bit? 0x80) "w" "-")
+       (column 0x40 0x800 "s")
+       (if (bit? 0x20) "r" "-")
+       (if (bit? 0x10) "w" "-")
+       (column 0x8 0x400 "s")
+       (if (bit? 0x4) "r" "-")
+       (if (bit? 0x2) "w" "-")
+       (column 0x1 0x200 "t")))
 
 ;; --- Paths ---
 ;; Path strings.
@@ -862,6 +898,53 @@
                (other other)))
             (else (fs-error-of to e)))))))
 
+(import/class
+  (UnixFileMode (: System.IO.UnixFileMode)))
+
+(import/extern
+  (clr-windows?       (: System.OperatingSystem.IsWindows (-> bool) #:no-raise))
+  (clr-get-unix-mode  (: System.IO.File.GetUnixFileMode (-> string UnixFileMode)
+                         #:exceptions (System.IO.IOException System.UnauthorizedAccessException
+                                      System.ArgumentException) #:no-raise))
+  (clr-set-unix-mode  (: System.IO.File.SetUnixFileMode (-> string UnixFileMode void)
+                         #:exceptions (System.IO.IOException System.UnauthorizedAccessException
+                                      System.ArgumentException) #:no-raise)))
+
+;; The permission bits of what `path` names, following links: 0 to 4095, octal
+;; 0 to 7777.
+;; `None` when nothing is there, or on Windows, which has no Unix modes.
+(: (-> Path (Option int)))
+(defun (fs-mode/raw path)
+  (def name (os-name path))
+  (cond
+    ((clr-windows?) None)
+    ((string-empty? name) None)
+    (else
+     (match (clr-get-unix-mode name)
+       ((Ok mode) (Some (cast int mode)))
+       ((Err _) None)))))
+
+;; chmod. Follows links, as chmod does.
+;;
+;; - A mode outside 0 to 4095 is `Io`, with an `ArgumentException`.
+;; - Not being allowed is `PermissionDenied`, also for a directory.
+;; - On Windows it is `Io`, with an `IOException`.
+(: (-> Path int (Result FsError Unit)))
+(defun (fs-set-mode/raw path mode)
+  (def (Ok name) (os-path path) :propagate)
+  (cond
+    ((or (< mode 0) (> mode 0xFFF))
+     (Err (Io path (cast Exception (ArgumentException. #"${(int->string mode)} is not a Unix file mode.")))))
+    ((clr-windows?)
+     (Err (Io path (cast Exception (IOException. "Windows has no Unix file modes.")))))
+    (else
+     (match (clr-set-unix-mode name (cast UnixFileMode mode))
+       ((Ok _) (Ok unit))
+       ((Err e)
+        (Err (match e
+               ((:is System.UnauthorizedAccessException) (PermissionDenied path e))
+               (_ (fs-error-of path e)))))))))
+
 (defeffect FS
   (open-read-stream    (-> Path (Result FsError ClrStream)))
   (open-write-stream   (-> Path WriteMode (Result FsError ClrStream)))
@@ -871,6 +954,8 @@
   (fs-delete-file      (-> Path (Result FsError Unit)))
   (fs-delete-directory (-> Path (Result FsError Unit)))
   (fs-move             (-> Path Path MoveMode (Result FsError Unit)))
+  (fs-mode             (-> Path (Option int)))
+  (fs-set-mode         (-> Path int (Result FsError Unit)))
   #:default ((open-read-stream open-read-stream/raw)
              (open-write-stream open-write-stream/raw)
              (fs-info fs-info/raw)
@@ -878,9 +963,11 @@
              (fs-create-directory fs-create-directory/raw)
              (fs-delete-file fs-delete-file/raw)
              (fs-delete-directory fs-delete-directory/raw)
-             (fs-move fs-move/raw))
+             (fs-move fs-move/raw)
+             (fs-mode fs-mode/raw)
+             (fs-set-mode fs-set-mode/raw))
   #:cold (open-read-stream open-write-stream fs-info fs-list
-          fs-create-directory fs-delete-file fs-delete-directory fs-move))
+          fs-create-directory fs-delete-file fs-delete-directory fs-move fs-mode fs-set-mode))
 
 ;; --- Opening a file port ---
 ;;

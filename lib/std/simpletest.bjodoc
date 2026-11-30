@@ -326,6 +326,26 @@
     """)
   (see with-fake-fs-of))
 
+(:doc fake-fs-mode
+  (summary "The handler of fs-mode for a fake filesystem.")
+  (arg fs "The filesystem.")
+  (returns """
+    A function from a path to its mode, or @code{None} when nothing is at
+    the path. A file is octal 644 and a directory 755 until a mode is set.
+    """)
+  (see with-fake-fs-of))
+
+(:doc fake-fs-set-mode
+  (summary "The handler of fs-set-mode for a fake filesystem.")
+  (arg fs "The filesystem.")
+  (returns """
+    A function that sets the mode of a path. A missing path answers
+    @code{System.IO.FileNotFoundException}, and a mode outside 0 to 4095
+    @code{System.IO.IOException}. A move keeps the mode, and a delete
+    forgets it.
+    """)
+  (see with-fake-fs-of))
+
 (:doc fake-fs-move
   (summary "The handler of fs-move for a fake filesystem.")
   (arg fs "The filesystem.")

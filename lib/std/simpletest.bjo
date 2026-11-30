@@ -20,7 +20,7 @@
   ;; `with-fake-fs` templates name them.
   fake-fs-reader fake-fs-writer fake-fs-info fake-fs-list
   fake-fs-create-directory fake-fs-delete-file fake-fs-delete-directory
-  fake-fs-move)
+  fake-fs-move fake-fs-mode fake-fs-set-mode)
 
 (import (std prelude))
 (import (std effect))
@@ -188,6 +188,9 @@
 ;; A move keeps the times it moves, as a rename does on a disk.
 ;; `(fake-fs-set-modified! fs path ms)` sets one by hand.
 ;;
+;; A file's mode is octal 644 and a directory's 755 until `file-set-mode!`
+;; sets it. A move keeps the modes it moves, and a delete forgets them.
+;;
 ;; The openers answer a `MemoryStream`, and the ports over it are built and
 ;; owned by the same code that builds them over a file - so a fake port is
 ;; registered on the scope the open happened in, and a leak test over a fake
@@ -224,12 +227,19 @@
 
 ;; Mutable because a write has to be visible to a later read. `modified` holds
 ;; the time of every path something stamped; any other path has the clock's
-;; start.
+;; start. `modes` holds the mode of every path whose mode was set.
 (type (: FakeFs
          #:opaque
          (Record (: entries (Map string FakeEntry) #:mutable)
                  (: modified (Map string long) #:mutable)
+                 (: modes (Map string int) #:mutable)
                  (: clock long #:mutable))))
+
+;; Octal 644 and 755.
+(: int)
+(def fake-file-mode 0x1A4)
+(: int)
+(def fake-dir-mode 0x1ED)
 
 ;; 2000-01-01T00:00:00Z, in Unix milliseconds.
 (: long)
@@ -286,6 +296,7 @@
                                (map-empty)
                                seeds))
           (modified (map-empty))
+          (modes (map-empty))
           (clock fake-epoch-ms)))
 
 (: (-> FakeFs (Map string FakeEntry)))
@@ -304,7 +315,9 @@
 
 (: (-> FakeFs string void))
 (defun (fake-forget-time! fs path)
-  (record-set! fs (modified (map-remove (record-ref fs modified) path))))
+  (record-set! fs
+               (modified (map-remove (record-ref fs modified) path))
+               (modes (map-remove (record-ref fs modes) path))))
 
 (: (-> FakeFs string long void))
 (defun (fake-fs-set-modified! fs path ms)
@@ -571,7 +584,37 @@
          (fake-update! fs (map-remove (fake-entries fs) to))
          (fake-forget-time! fs to))
        (fake-update! fs (fake-renamed (fake-entries fs) from to))
-       (record-set! fs (modified (fake-renamed (record-ref fs modified) from to)))
+       (record-set! fs
+                    (modified (fake-renamed (record-ref fs modified) from to))
+                    (modes (fake-renamed (record-ref fs modes) from to)))
+       (Ok unit)))))
+
+;; The mode of a path, octal 644 for a file and 755 for a directory until one
+;; is set. `None` when nothing is there.
+(: (-> FakeFs (-> Path (Option int))))
+(defun (fake-fs-mode fs)
+  (fun (raw)
+    (def path (fake-path (path->string/lossy raw)))
+    (option-map (fun (kind)
+                  (map-ref-or (record-ref fs modes)
+                              path
+                              (match kind
+                                (FsDirectory fake-dir-mode)
+                                (_ fake-file-mode))))
+                (fake-kind fs path))))
+
+;; Sets the mode of a path. A missing path answers
+;; `System.IO.FileNotFoundException`, and a mode outside 0 to 4095
+;; `System.IO.IOException`.
+(: (-> FakeFs (-> Path int (Result FsError Unit))))
+(defun (fake-fs-set-mode fs)
+  (fun (raw mode)
+    (def path (fake-path (path->string/lossy raw)))
+    (cond
+      ((none? (fake-kind fs path)) (not-found path))
+      ((or (< mode 0) (> mode 0xFFF)) (io-error Io path #"${(int->string mode)} is not a Unix file mode"))
+      (else
+       (record-set! fs (modes (map-set (record-ref fs modes) path mode)))
        (Ok unit)))))
 
 ;; What was written to `path`, or `None` if nothing was. A seeded file nobody
@@ -605,7 +648,9 @@
                         (,(fake-op inject "fs-create-directory") (fake-fs-create-directory the-fs))
                         (,(fake-op inject "fs-delete-file") (fake-fs-delete-file the-fs))
                         (,(fake-op inject "fs-delete-directory") (fake-fs-delete-directory the-fs))
-                        (,(fake-op inject "fs-move") (fake-fs-move the-fs)))
+                        (,(fake-op inject "fs-move") (fake-fs-move the-fs))
+                        (,(fake-op inject "fs-mode") (fake-fs-mode the-fs))
+                        (,(fake-op inject "fs-set-mode") (fake-fs-set-mode the-fs)))
            ,first
            ,@body)))
     (bad
