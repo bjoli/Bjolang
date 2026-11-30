@@ -176,10 +176,10 @@
 (:doc file-mode
   (summary "The permission bits of a file or directory, as chmod sets them.")
   (arg path "The path to ask about. A link is followed.")
-  (returns "The mode, 0 to 4095, or None when the path names nothing or the OS has no Unix modes, as Windows has not.")
+  (returns "The mode, 0o0 to 0o7777, or None when the path names nothing or the OS has no Unix modes, as Windows has not.")
   (see file-set-mode! file-mode->string file-info fs-mode)
   (example """
-    (file-mode "run.sh")                          ; (Some 493), octal 755
+    (file-mode "run.sh")                          ; (Some 493), which is 0o755
     (option-map file-mode->string (file-mode "run.sh"))   ; (Some "rwxr-xr-x")
     """)
   (reference """
@@ -190,22 +190,21 @@
 (:doc file-set-mode!
   (summary "Sets the permission bits of a file or directory: chmod.")
   (arg path "The path whose mode is set. A link is followed, as chmod follows it.")
-  (arg mode "The mode, 0 to 4095.")
+  (arg mode "The mode, 0o0 to 0o7777.")
   (returns "@code{(Ok unit)}, or the @code{Err} of the failure.")
   (see file-mode fs-set-mode)
   (example """
-    ;; chmod 755. Bjolang has no octal literals: 0x1ED is octal 755.
-    (raise-err (file-set-mode! "run.sh" 0x1ED))
-    (raise-err (file-set-mode! "run.sh" (string->int/raise "755" #:radix 8)))
+    ;; chmod 755
+    (raise-err (file-set-mode! "run.sh" 0o755))
     ;; chmod +x: the mode as it is, with the three x bits.
     (match (file-mode "run.sh")
-      ((Some m) (file-set-mode! "run.sh" (bitwise-or m 0x49)))
+      ((Some m) (file-set-mode! "run.sh" (bitwise-or m 0o111)))
       (None (Ok unit)))
     """)
   (reference """
     @code{PermissionDenied} when the mode may not be changed, which is when
-    the process does not own the path. @code{Io} for a mode outside 0 to
-    4095, and on Windows, which has no Unix modes. Through the @code{FS}
+    the process does not own the path. @code{Io} for a mode outside 0o0 to
+    0o7777, and on Windows, which has no Unix modes. Through the @code{FS}
     effect's @code{fs-set-mode}, whose result is returned.
     """))
 
@@ -215,9 +214,9 @@
   (returns "Nine characters: read, write and execute, for the owner, the group and others.")
   (see file-mode)
   (example """
-    (file-mode->string 0x1ED)   ; "rwxr-xr-x", octal 755
-    (file-mode->string 0x9ED)   ; "rwsr-xr-x", octal 4755
-    (file-mode->string 0x3FF)   ; "rwxrwxrwt", octal 1777
+    (file-mode->string 0o755)    ; "rwxr-xr-x"
+    (file-mode->string 0o4755)   ; "rwsr-xr-x"
+    (file-mode->string 0o1777)   ; "rwxrwxrwt"
     """)
   (reference """
     The set-user, set-group and sticky bits are @code{s}, @code{s} and
@@ -778,7 +777,7 @@
 (:doc fs-mode
   (summary "The FS operation that reads the permission bits of a path.")
   (arg path "The path to ask about.")
-  (returns "The mode, 0 to 4095, or None when the path names nothing or the OS has no Unix modes.")
+  (returns "The mode, 0o0 to 0o7777, or None when the path names nothing or the OS has no Unix modes.")
   (see file-mode op/fs-mode fs-mode/raw)
   (reference """
     An operation of the @code{FS} effect: it calls the handler installed for
@@ -796,14 +795,14 @@
 (:doc fs-mode/raw
   (summary "The permission bits of a path on the real file system, bypassing any FS handler.")
   (arg path "The path to ask about. A link is followed.")
-  (returns "The mode, 0 to 4095, or None when the path names nothing, or on Windows.")
+  (returns "The mode, 0o0 to 0o7777, or None when the path names nothing, or on Windows.")
   (raises System.ArgumentException "When the path is not UTF-8.")
   (see fs-mode))
 
 (:doc fs-set-mode
   (summary "The FS operation that sets the permission bits of a path: chmod.")
   (arg path "The path whose mode is set.")
-  (arg mode "The mode, 0 to 4095.")
+  (arg mode "The mode, 0o0 to 0o7777.")
   (returns "Ok, or the error.")
   (see file-set-mode! op/fs-set-mode fs-set-mode/raw)
   (reference """
@@ -822,11 +821,11 @@
 (:doc fs-set-mode/raw
   (summary "Sets the permission bits of a path on the real file system, bypassing any FS handler.")
   (arg path "The path whose mode is set. A link is followed, as chmod follows it.")
-  (arg mode "The mode, 0 to 4095.")
+  (arg mode "The mode, 0o0 to 0o7777.")
   (returns """
     Ok, or the FsError: @code{PermissionDenied} when the mode may not be
-    changed, also for a directory, and @code{Io} for a mode outside 0 to
-    4095 and on Windows.
+    changed, also for a directory, and @code{Io} for a mode outside 0o0 to
+    0o7777 and on Windows.
     """)
   (see fs-set-mode))
 

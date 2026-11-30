@@ -312,6 +312,22 @@
       ((symbol-char? (code-at b i)) (go (+ i (seq-len x))))
       (else i))))
 
+;; The number from `from` to `to`, as the compiler's lexer gives it: an octal
+;; literal, `0o755` or `-0o17L`, is decimal text with its sign and suffix,
+;; `493` or `-15L`. Any other number is its text.
+(: (-> (Array byte) int int string))
+(defun (number-text b from to)
+  (def neg? (= (byte-at b from) 45))
+  (def start (if neg? (+ from 1) from))
+  (if (and (< (+ start 2) to)
+           (= (byte-at b start) 48)
+           (or (= (byte-at b (+ start 1)) 111) (= (byte-at b (+ start 1)) 79)))
+      (let go ((i (+ start 2)) (v (cast bigint 0)))
+        (if (and (< i to) (>= (byte-at b i) 48) (<= (byte-at b i) 55))
+            (go (+ i 1) (+ (* v (cast bigint 8)) (cast bigint (- (byte-at b i) 48))))
+            (str (if neg? "-" "") (.ToString v) (text-of b i to))))
+      (text-of b from to)))
+
 ;; The text of the bytes from `from` to `to`.
 (: (-> (Array byte) int int string))
 (defun (text-of b from to)
@@ -913,7 +929,7 @@
 
 ;; `numberSpelling`: what a number literal may be spelled as, the shapes and
 ;; suffixes `TypedAST.NumericLiteral` reads.
-;; - Hexadecimal and binary digits take only the `u` and `l` suffixes.
+;; - Hexadecimal, octal and binary digits take only the `u` and `l` suffixes.
 ;; - A real has a digit after its point, and an exponent may have a sign.
 ;; - A real takes `d` and `M`. An integer also takes `I`, for a bigint.
 (: Rx)
@@ -933,6 +949,14 @@
              "0"
              (in "bB")
              (+ (in "01"))
+             (? (or (seq
+                      (in "uU")
+                      (? (in "lL")))
+                    (in "lL"))))
+           (seq
+             "0"
+             (in "oO")
+             (+ (in "01234567"))
              (? (or (seq
                       (in "uU")
                       (? (in "lL")))
@@ -1124,9 +1148,9 @@
                  col
                  (str "Syntax error at " (at lx line col) ": '" text
                       "' is not a number. A number is digits, with a fraction and an exponent if it \
-                       is a real, as in 1.5 or 2e-3, or 0x or 0b and hex or binary digits, and one \
-                       of the type suffixes. Separate it from what follows with a space.")))
-         (emit! (TNum text) (- end pos)))
+                       is a real, as in 1.5 or 2e-3, or 0x, 0o or 0b and hex, octal or binary \
+                       digits, and one of the type suffixes. Separate it from what follows with a space.")))
+         (emit! (TNum (number-text b pos end)) (- end pos)))
         ((and (= x 35) (< (+ pos 1) limit))
          (def y (byte-at b (+ pos 1)))
          (cond

@@ -156,7 +156,7 @@
    "an error in a hole is at its line in the text"
    (error-of (read-source "x\n#\"a ${ 1abc } b\""))
    (str "2:8 Syntax error at <unknown>:2:8: '1abc' is not a number. A number is digits, with a fraction and an exponent if it is a real, as in 1.5 or 2e-3, "
-        "or 0x or 0b and hex or binary digits, and one of the type suffixes. Separate it from what follows with a space."))
+        "or 0x, 0o or 0b and hex, octal or binary digits, and one of the type suffixes. Separate it from what follows with a space."))
 
   ;; --- Files -----------------------------------------------------------------
   (def scratch (path-combine (temp-directory) (str "bjo-read-" (random-file-name))))

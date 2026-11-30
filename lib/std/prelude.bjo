@@ -239,8 +239,7 @@
 (defun (file-move from to #:mode MoveNew)
   (fs-move (as-path from) (as-path to) mode))
 
-;; The permission bits of what `path` names, following links: 0 to 4095, octal
-;; 0 to 7777.
+;; The permission bits of what `path` names, following links: 0o0 to 0o7777.
 ;; `None` when nothing is there, or on Windows.
 (: (-> %p (Option int)) (where (AsPath %p)))
 (defun (file-mode path)
@@ -264,15 +263,15 @@
         ((bit? special) (string-upcase letter))
         ((bit? x) "x")
         (else "-"))))
-  (str (if (bit? 0x100) "r" "-")
-       (if (bit? 0x80) "w" "-")
-       (column 0x40 0x800 "s")
-       (if (bit? 0x20) "r" "-")
-       (if (bit? 0x10) "w" "-")
-       (column 0x8 0x400 "s")
-       (if (bit? 0x4) "r" "-")
-       (if (bit? 0x2) "w" "-")
-       (column 0x1 0x200 "t")))
+  (str (if (bit? 0o400) "r" "-")
+       (if (bit? 0o200) "w" "-")
+       (column 0o100 0o4000 "s")
+       (if (bit? 0o40) "r" "-")
+       (if (bit? 0o20) "w" "-")
+       (column 0o10 0o2000 "s")
+       (if (bit? 0o4) "r" "-")
+       (if (bit? 0o2) "w" "-")
+       (column 0o1 0o1000 "t")))
 
 ;; --- Paths ---
 ;; Path strings.
@@ -910,8 +909,7 @@
                          #:exceptions (System.IO.IOException System.UnauthorizedAccessException
                                       System.ArgumentException) #:no-raise)))
 
-;; The permission bits of what `path` names, following links: 0 to 4095, octal
-;; 0 to 7777.
+;; The permission bits of what `path` names, following links: 0o0 to 0o7777.
 ;; `None` when nothing is there, or on Windows, which has no Unix modes.
 (: (-> Path (Option int)))
 (defun (fs-mode/raw path)
@@ -926,14 +924,14 @@
 
 ;; chmod. Follows links, as chmod does.
 ;;
-;; - A mode outside 0 to 4095 is `Io`, with an `ArgumentException`.
+;; - A mode outside 0o0 to 0o7777 is `Io`, with an `ArgumentException`.
 ;; - Not being allowed is `PermissionDenied`, also for a directory.
 ;; - On Windows it is `Io`, with an `IOException`.
 (: (-> Path int (Result FsError Unit)))
 (defun (fs-set-mode/raw path mode)
   (def (Ok name) (os-path path) :propagate)
   (cond
-    ((or (< mode 0) (> mode 0xFFF))
+    ((or (< mode 0) (> mode 0o7777))
      (Err (Io path (cast Exception (ArgumentException. #"${(int->string mode)} is not a Unix file mode.")))))
     ((clr-windows?)
      (Err (Io path (cast Exception (IOException. "Windows has no Unix file modes.")))))

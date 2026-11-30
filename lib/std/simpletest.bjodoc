@@ -331,7 +331,7 @@
   (arg fs "The filesystem.")
   (returns """
     A function from a path to its mode, or @code{None} when nothing is at
-    the path. A file is octal 644 and a directory 755 until a mode is set.
+    the path. A file is 0o644 and a directory 0o755 until a mode is set.
     """)
   (see with-fake-fs-of))
 
@@ -340,7 +340,7 @@
   (arg fs "The filesystem.")
   (returns """
     A function that sets the mode of a path. A missing path answers
-    @code{System.IO.FileNotFoundException}, and a mode outside 0 to 4095
+    @code{System.IO.FileNotFoundException}, and a mode outside 0o0 to 0o7777
     @code{System.IO.IOException}. A move keeps the mode, and a delete
     forgets it.
     """)

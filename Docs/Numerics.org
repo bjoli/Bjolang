@@ -43,7 +43,7 @@ written without a suffix takes either type where it is used as one.
 
 A decimal point or an exponent makes it a real number — ~2.5~, ~1e10~,
 ~1e+10~ — which can be a ~double~, a ~float~ or a ~decimal~, and not an integer.
-With ~d~ it is a ~double~ and with ~M~ a ~decimal~: ~2.5M~. ~0x2A~ and
+With ~d~ it is a ~double~ and with ~M~ a ~decimal~: ~2.5M~. ~0x2A~, ~0o52~ and
 ~0b101010~ are 42.
 
 A ~bigint~ literal has no limit: ~340282366920938463463374607431768211456I~ is

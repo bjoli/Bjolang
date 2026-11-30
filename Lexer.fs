@@ -432,7 +432,7 @@ module Lexer =
     /// `TypedAST.NumericLiteral` reads. `number-spelling` in lib/std/read.bjo
     /// is the same pattern.
     ///
-    /// Hexadecimal and binary digits take only the `u` and `l` suffixes, since
+    /// Hexadecimal, octal and binary digits take only the `u` and `l` suffixes, since
     /// the others are hex digits. A real has a digit after its point, and an
     /// exponent may have a sign, `1e-3` or `1e+3`. A real takes `d` for a
     /// double and `M` for a decimal; an integer also takes `I` for a bigint.
@@ -441,11 +441,31 @@ module Lexer =
             "^-?(?:"
             + "0[xX][0-9a-fA-F]+(?:[uU][lL]?|[lL])?"
             + "|0[bB][01]+(?:[uU][lL]?|[lL])?"
+            + "|0[oO][0-7]+(?:[uU][lL]?|[lL])?"
             + "|[0-9]+(?:uy|us|[uU][lL]?|s|[lL]|[dD]|[mM]|I)?"
             + "|[0-9]+(?:\\.[0-9]+(?:[eE][-+]?[0-9]+)?|[eE][-+]?[0-9]+)[dDmM]?"
             + ")$",
             System.Text.RegularExpressions.RegexOptions.Compiled
         )
+
+    /// An octal literal, `0o755` or `-0o17L`, as decimal text with its sign and
+    /// suffix: `493`, `-15L`. C# has no octal literal, so nothing after the
+    /// lexer sees one. Any other text is returned as it is.
+    let private octalToDecimal (text: string) : string =
+        let negative = text.StartsWith "-"
+        let bare = if negative then text.Substring 1 else text
+
+        if bare.Length > 2 && bare[0] = '0' && (bare[1] = 'o' || bare[1] = 'O') then
+            let mutable i = 2
+            let mutable v = System.Numerics.BigInteger.Zero
+
+            while i < bare.Length && bare[i] >= '0' && bare[i] <= '7' do
+                v <- v * System.Numerics.BigInteger 8 + System.Numerics.BigInteger(int bare[i] - int '0')
+                i <- i + 1
+
+            (if negative then "-" else "") + v.ToString() + bare.Substring i
+        else
+            text
 
     /// The tokens of `input`, whose first character is at line `startLine` and
     /// column `startCol`. A `${...}` hole is read from the line and column it
@@ -707,9 +727,9 @@ module Lexer =
                     // Their digits are what C# is given.
                     if not (numberSpelling.IsMatch text) then
                         failwithf
-                            $"Syntax error at %s{formatAt file line col}: '%s{text}' is not a number. A number is digits, with a fraction and an exponent if it is a real, as in 1.5 or 2e-3, or 0x or 0b and hex or binary digits, and one of the type suffixes. Separate it from what follows with a space."
+                            $"Syntax error at %s{formatAt file line col}: '%s{text}' is not a number. A number is digits, with a fraction and an exponent if it is a real, as in 1.5 or 2e-3, or 0x, 0o or 0b and hex, octal or binary digits, and one of the type suffixes. Separate it from what follows with a space."
 
-                    emit (NumberLit text) len
+                    emit (NumberLit(octalToDecimal text)) len
 
                 // Hashtag prefixes (#:, #\, #(, #[, etc.)
                 | '#' when pos + 1 < length ->
