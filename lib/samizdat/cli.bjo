@@ -101,6 +101,9 @@
   (: CheckOptions (Record #:summary "Reads documents and runs their commands. Writes nothing."
                           #:after "Each error is FILE:LINE:COLUMN: @command: why. Exits with 1 if a \
                                    document has an error."
+                          (: stdin bool
+                             #:help "Read the text of the one FILE from standard input. For an \
+                                     editor checking a buffer that is not saved.")
                           (: files (List string) #:positional #:at-least 1 #:value "FILE"))))
 
 (def/cmdline
@@ -373,7 +376,24 @@
 
 (: run-check (-> Setup CheckOptions int))
 (defun (run-check setup o)
-  (def files (record-ref o files))
+  (with-return ret
+    (when (record-ref o stdin)
+      (ret (run-check-stdin setup (record-ref o files))))
+    (run-check-files setup (record-ref o files))))
+
+;; `check --stdin FILE`: standard input read as the text of FILE.
+(: run-check-stdin (-> Setup (List string) int))
+(defun (run-check-stdin setup files)
+  (def (Cons file Nil) files
+    :leave (_ (fail "--stdin reads one document. Give one FILE.")))
+  (match (load-document-text (read-all (get current-input-port)) #:name file #:setup setup)
+    ((Err why)
+     (eprintln why)
+     1)
+    ((Ok _) 0)))
+
+(: run-check-files (-> Setup (List string) int))
+(defun (run-check-files setup files)
   (def failed (each-document setup files #f (fun (doc) (ignore 0))))
   (def total (length files))
   (eprintln (cond

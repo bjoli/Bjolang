@@ -27,6 +27,24 @@
 ;;   C-c C-f   fold to the headings; with a prefix argument, the level to show
 ;;   C-c C-a   unfold everything
 ;;   C-c C-t   fold the code block at point; with a prefix argument, all of them
+;;   C-c C-c   check the document with `bjo sz check'
+;;   C-c C-k   show its links that go nowhere
+;;   C-c C-w   write FILE.html; with a prefix argument, FILE.md
+;;   C-c C-v   write FILE.html and open it in a browser
+;;
+;; On a heading line, as org-mode has them (elsewhere they do what they
+;; always do):
+;;
+;;   M-<left>, M-<right>       the heading a level higher or lower
+;;   M-S-<left>, M-S-<right>   the heading and those under it
+;;   M-<up>, M-<down>          the section, with what is under it, moved
+;;                             past the one before or after it
+;;
+;; `flymake-mode' checks the document as it is typed, with
+;; `bjo sz check'; see `samizdat-check-as-you-type'.
+;;
+;; `samizdat-build' writes every .sz file below a directory, and
+;; `samizdat-show-outline' lists the headings with their ids.
 ;;
 ;; `outline-minor-mode' folds sections: TAB on a heading folds and unfolds
 ;; it, S-TAB cycles the whole document, and `C-c @' has the rest of
@@ -700,6 +718,115 @@ A font-lock matcher that does its work as it goes, and so matches nothing."
   (unless outline-minor-mode (outline-minor-mode 1))
   (outline-hide-sublevels (if level (prefix-numeric-value level) 3)))
 
+;; Changing a heading's level, and moving a section with what is under it.
+
+(defun samizdat--on-heading-p ()
+  "Whether point is on a heading line."
+  (save-excursion
+    (beginning-of-line)
+    (samizdat-outline-search nil nil nil t)))
+
+(defun samizdat--heading-name (level starred)
+  "The command for a heading of LEVEL, with a `*' when STARRED."
+  (concat (apply #'concat (make-list (1- level) "sub")) "section" (if starred "*" "")))
+
+(defun samizdat--check-level (level)
+  "Raise a user error unless LEVEL is a heading level."
+  (unless (<= 1 level 3)
+    (user-error (if (< level 1)
+                    "A section is the top level"
+                  "A subsubsection is the lowest level"))))
+
+(defun samizdat--set-heading-level (bol delta)
+  "Change the level of the heading at BOL by DELTA."
+  (save-excursion
+    (goto-char bol)
+    (unless (looking-at samizdat--section-re)
+      (user-error "Not a heading"))
+    (let ((starred (string-suffix-p "*" (match-string 1)))
+          (level (+ (samizdat-outline-level) delta)))
+      (samizdat--check-level level)
+      (replace-match (samizdat--heading-name level starred) t t nil 1))))
+
+(defun samizdat--subtree-headings ()
+  "The starts of the heading at point and of those under it, as markers."
+  (save-excursion
+    (outline-back-to-heading t)
+    (let ((end (save-excursion (outline-end-of-subtree) (point)))
+          (heads (list (point-marker))))
+      (end-of-line)
+      (while (samizdat-outline-search end)
+        (push (copy-marker (match-beginning 0)) heads)
+        (goto-char (match-beginning 0))
+        (end-of-line))
+      (nreverse heads))))
+
+(defun samizdat--change-levels (delta subtree)
+  "Change the level of the heading at point by DELTA.
+- SUBTREE: the headings under it too.
+- Raises a user error, changing nothing, when a level would leave 1 to 3."
+  (let ((heads (if subtree
+                   (samizdat--subtree-headings)
+                 (list (save-excursion (outline-back-to-heading t) (point-marker))))))
+    (dolist (h heads)
+      (samizdat--check-level (+ delta (save-excursion (goto-char h) (samizdat-outline-level)))))
+    (dolist (h heads)
+      (samizdat--set-heading-level h delta)
+      (set-marker h nil))))
+
+(defun samizdat-promote ()
+  "Make the heading at point one level higher: a subsection a section."
+  (interactive)
+  (samizdat--change-levels -1 nil))
+
+(defun samizdat-demote ()
+  "Make the heading at point one level lower: a section a subsection."
+  (interactive)
+  (samizdat--change-levels 1 nil))
+
+(defun samizdat-promote-subtree ()
+  "Make the heading at point, and every heading under it, one level higher."
+  (interactive)
+  (samizdat--change-levels -1 t))
+
+(defun samizdat-demote-subtree ()
+  "Make the heading at point, and every heading under it, one level lower."
+  (interactive)
+  (samizdat--change-levels 1 t))
+
+(defun samizdat-move-subtree-up (&optional n)
+  "Move the section at point, with what is under it, above the one before it.
+With N, past N sections."
+  (interactive "p")
+  (outline-move-subtree-up n))
+
+(defun samizdat-move-subtree-down (&optional n)
+  "Move the section at point, with what is under it, below the one after it.
+With N, past N sections."
+  (interactive "p")
+  (outline-move-subtree-down n))
+
+(defmacro samizdat--define-heading-key (name command)
+  "Define NAME, which runs COMMAND on a heading line.
+Elsewhere it runs what its key runs globally."
+  `(defun ,name ()
+     ,(format "On a heading line, `%s'.\nElsewhere, what the key does globally."
+              command)
+     (interactive)
+     (if (samizdat--on-heading-p)
+         (call-interactively #',command)
+       (let ((global (lookup-key global-map (this-command-keys-vector))))
+         (if (commandp global)
+             (call-interactively global)
+           (user-error "Not on a heading"))))))
+
+(samizdat--define-heading-key samizdat-meta-left samizdat-promote)
+(samizdat--define-heading-key samizdat-meta-right samizdat-demote)
+(samizdat--define-heading-key samizdat-meta-shift-left samizdat-promote-subtree)
+(samizdat--define-heading-key samizdat-meta-shift-right samizdat-demote-subtree)
+(samizdat--define-heading-key samizdat-meta-up samizdat-move-subtree-up)
+(samizdat--define-heading-key samizdat-meta-down samizdat-move-subtree-down)
+
 (defun samizdat--imenu-index ()
   "The sections, subsections and subsubsections, for `imenu'."
   (let (index)
@@ -1209,6 +1336,212 @@ outline, and leave the blocks in them as they are."
             (goto-char bar)))))))
 
 ;;; ---------------------------------------------------------------------------
+;;; bjo sz
+;;
+;; - Each command saves the buffer and runs `bjo sz' in the file's directory,
+;;   so a project's sz.bjo applies.
+;; - Output goes to a compilation buffer. `next-error' visits each
+;;   FILE:LINE:COLUMN that `bjo sz' reports.
+
+(require 'compile)
+
+(defcustom samizdat-bjo-program
+  (or (executable-find "bjo")
+      (expand-file-name "bjo/bjo"
+                        (file-name-directory (or load-file-name
+                                                 buffer-file-name
+                                                 default-directory))))
+  "The `bjo' command: on the PATH, or else the one in this checkout."
+  :type 'file
+  :group 'samizdat)
+
+(add-to-list 'compilation-error-regexp-alist-alist
+             '(samizdat "^\\(?:bjo sz: \\)?\\([^ \t\n:]+\\.sz\\):\\([0-9]+\\):\\([0-9]+\\):" 1 2 3))
+
+(define-derived-mode samizdat-compilation-mode compilation-mode "Sz-Compile"
+  "Major mode for the output of `bjo sz'."
+  :group 'samizdat
+  (setq-local compilation-error-regexp-alist '(samizdat)))
+
+(defun samizdat--file ()
+  "The file of the current buffer, saved."
+  (let ((file (or (buffer-file-name) (user-error "Not visiting a file"))))
+    (when (buffer-modified-p) (save-buffer))
+    file))
+
+(defun samizdat--sz (directory args &optional on-success)
+  "Run `bjo -q sz ARGS' in DIRECTORY, in a `samizdat-compilation-mode' buffer.
+ON-SUCCESS, when given, is called with no arguments if it exits with 0."
+  ;; A pipe: on a pty, .NET writes a keypad escape before the output.
+  (let* ((default-directory (file-name-as-directory directory))
+         (process-connection-type nil)
+         (buffer (compilation-start
+                  (combine-and-quote-strings
+                   (append (list (expand-file-name samizdat-bjo-program) "-q" "sz") args))
+                  #'samizdat-compilation-mode
+                  (lambda (_) "*bjo sz*"))))
+    (when on-success
+      (with-current-buffer buffer
+        (add-hook 'compilation-finish-functions
+                  (lambda (_ status)
+                    (when (string-prefix-p "finished" status)
+                      (funcall on-success)))
+                  nil t)))
+    buffer))
+
+(defun samizdat-check ()
+  "Read the document and run its commands with `bjo sz check'. Writes nothing."
+  (interactive)
+  (let ((file (samizdat--file)))
+    (samizdat--sz (file-name-directory file)
+                  (list "check" (file-name-nondirectory file)))))
+
+(defun samizdat-check-links ()
+  "Show the links of the document that go nowhere, with `bjo sz links --check'."
+  (interactive)
+  (let ((file (samizdat--file)))
+    (samizdat--sz (file-name-directory file)
+                  (list "links" "--check" (file-name-nondirectory file)))))
+
+(defun samizdat-export (&optional markdown)
+  "Write the document as FILE.html beside it, with `bjo sz html'.
+With a prefix argument MARKDOWN, write FILE.md with `bjo sz md'."
+  (interactive "P")
+  (let ((file (samizdat--file)))
+    (samizdat--sz (file-name-directory file)
+                  (list (if markdown "md" "html") (file-name-nondirectory file)))))
+
+(defun samizdat-preview ()
+  "Write the document as FILE.html beside it, and open that in a browser."
+  (interactive)
+  (let* ((file (samizdat--file))
+         (html (concat (file-name-sans-extension file) ".html")))
+    (samizdat--sz (file-name-directory file)
+                  (list "html" (file-name-nondirectory file))
+                  (lambda () (browse-url-of-file html)))))
+
+(defun samizdat-build (directory &optional markdown)
+  "Write every .sz file below DIRECTORY, with `bjo sz build'.
+With a prefix argument MARKDOWN, write Markdown instead of HTML."
+  (interactive (list (read-directory-name "Build below: ") current-prefix-arg))
+  (save-some-buffers nil (lambda () (derived-mode-p 'samizdat-mode)))
+  (samizdat--sz directory (list "build" "--to" (if markdown "md" "html"))))
+
+(defun samizdat-show-outline ()
+  "Show the headings of the document and their ids, with `bjo sz outline'."
+  (interactive)
+  (let ((file (samizdat--file)))
+    (samizdat--sz (file-name-directory file)
+                  (list "outline" (file-name-nondirectory file)))))
+
+;;; ---------------------------------------------------------------------------
+;;; Checking as it is typed
+;;
+;; - `samizdat-flymake' runs `bjo sz check --stdin FILE' in the file's
+;;   directory, with the buffer's text on standard input.
+;; - Each error is put on the `@name' it names, or on its position.
+;; - An error in another file, such as one an @include reads, goes at the
+;;   start of the buffer.
+
+(require 'flymake)
+
+(defcustom samizdat-check-as-you-type t
+  "Whether `samizdat-mode' turns on `flymake-mode', checking with `bjo sz check'."
+  :type 'boolean
+  :group 'samizdat)
+
+(defvar-local samizdat--flymake-process nil
+  "The running check of this buffer, if any.")
+
+(defconst samizdat--problem-re
+  "^\\(?:bjo sz: \\)?\\(.+?\\):\\([0-9]+\\):\\([0-9]+\\): \\(.*\\)$"
+  "An error from `bjo sz check': FILE:LINE:COLUMN: message.")
+
+(defun samizdat--command-region (source row col)
+  "The `@name' at ROW and COL of SOURCE, as (BEG . END), or nil."
+  (with-current-buffer source
+    (save-excursion
+      (save-restriction
+        (widen)
+        (goto-char (point-min))
+        (when (and (zerop (forward-line (1- row)))
+                   (<= (1- col) (- (line-end-position) (point))))
+          (forward-char (1- col))
+          (when (looking-at (concat "@|?" samizdat--name-re "|?"))
+            (cons (match-beginning 0) (match-end 0))))))))
+
+(defun samizdat--flymake-diagnostics (output source name code)
+  "The diagnostics in SOURCE, the buffer of file NAME, that OUTPUT reports.
+CODE is the exit status: 1 with no error placed in NAME gives one error at
+the start of the buffer."
+  (let (diags unplaced)
+    (dolist (line (split-string output "\n" t))
+      (if (string-match samizdat--problem-re line)
+          (let ((file (match-string 1 line))
+                (row (string-to-number (match-string 2 line)))
+                (col (string-to-number (match-string 3 line)))
+                (message (match-string 4 line)))
+            (if (string= (expand-file-name file (file-name-directory name)) name)
+                (let ((region (or (samizdat--command-region source row col)
+                                  (flymake-diag-region source row col)
+                                  (with-current-buffer source
+                                    (cons (max (point-min) (1- (point-max))) (point-max))))))
+                  (push (flymake-make-diagnostic source (car region) (cdr region)
+                                                 :error message)
+                        diags))
+              (push line unplaced)))))
+    (when (and (null diags) (eql code 1))
+      (let ((region (flymake-diag-region source 1)))
+        (push (flymake-make-diagnostic
+               source (car region) (cdr region) :error
+               (string-join (or (nreverse unplaced)
+                                (split-string output "\n" t)
+                                (list "bjo sz check failed"))
+                            "; "))
+              diags)))
+    (nreverse diags)))
+
+(defun samizdat-flymake (report-fn &rest _)
+  "A flymake backend: check the buffer with `bjo sz check --stdin'.
+REPORT-FN is flymake's."
+  (when (process-live-p samizdat--flymake-process)
+    (kill-process samizdat--flymake-process))
+  (let* ((source (current-buffer))
+         (name (expand-file-name (or buffer-file-name (buffer-name))))
+         (default-directory (file-name-directory name)))
+    (save-restriction
+      (widen)
+      (setq samizdat--flymake-process
+            (make-process
+             :name "samizdat-check"
+             :noquery t
+             :connection-type 'pipe
+             :coding 'utf-8
+             :buffer (generate-new-buffer " *samizdat-check*")
+             :command (list (expand-file-name samizdat-bjo-program)
+                            "-q" "sz" "check" "--stdin" name)
+             :sentinel
+             (lambda (proc _event)
+               (when (memq (process-status proc) '(exit signal))
+                 (unwind-protect
+                     (cond
+                      ((not (buffer-live-p source)))
+                      ((not (eq proc (buffer-local-value 'samizdat--flymake-process source)))
+                       (flymake-log :debug "an older check, done with"))
+                      (t
+                       (let ((output (with-current-buffer (process-buffer proc) (buffer-string)))
+                             (code (process-exit-status proc)))
+                         (if (memq code '(0 1))
+                             (funcall report-fn (samizdat--flymake-diagnostics
+                                                 output source name code))
+                           (funcall report-fn :panic
+                                    :explanation (format "bjo sz check exited with %s: %s"
+                                                         code (string-trim output)))))))
+                   (kill-buffer (process-buffer proc)))))))
+      (process-send-region samizdat--flymake-process (point-min) (point-max))
+      (process-send-eof samizdat--flymake-process))))
+
+;;; ---------------------------------------------------------------------------
 ;;; The mode
 
 (defvar samizdat-mode-map
@@ -1222,6 +1555,16 @@ outline, and leave the blocks in them as they are."
     (define-key map (kbd "C-c C-f") #'samizdat-fold-to-sections)
     (define-key map (kbd "C-c C-a") #'outline-show-all)
     (define-key map (kbd "C-c C-t") #'samizdat-toggle-code-block)
+    (define-key map (kbd "C-c C-c") #'samizdat-check)
+    (define-key map (kbd "C-c C-k") #'samizdat-check-links)
+    (define-key map (kbd "C-c C-w") #'samizdat-export)
+    (define-key map (kbd "C-c C-v") #'samizdat-preview)
+    (define-key map (kbd "M-<left>") #'samizdat-meta-left)
+    (define-key map (kbd "M-<right>") #'samizdat-meta-right)
+    (define-key map (kbd "M-S-<left>") #'samizdat-meta-shift-left)
+    (define-key map (kbd "M-S-<right>") #'samizdat-meta-shift-right)
+    (define-key map (kbd "M-<up>") #'samizdat-meta-up)
+    (define-key map (kbd "M-<down>") #'samizdat-meta-down)
     map)
   "Keymap for `samizdat-mode'.")
 
@@ -1261,6 +1604,8 @@ outline, and leave the blocks in them as they are."
   ;; TAB on a heading folds it, S-TAB folds the whole document.
   (setq-local outline-minor-mode-cycle t)
   (when samizdat-fold-sections (outline-minor-mode 1))
+  (add-hook 'flymake-diagnostic-functions #'samizdat-flymake nil t)
+  (when samizdat-check-as-you-type (flymake-mode 1))
   (setq-local imenu-create-index-function #'samizdat--imenu-index)
   (add-hook 'completion-at-point-functions #'samizdat-completion-at-point nil t))
 

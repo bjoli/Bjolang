@@ -22,7 +22,7 @@
     | @code{bjo sz md FILE... [-o OUT] [--check]}   | Markdown (GFM): each @code{FILE.sz} gives @code{FILE.md} beside it |
     | @code{bjo sz html FILE... [-o OUT] [--check]} | HTML pages. @code{--fragment} writes the body only. @code{--css URL} adds a stylesheet |
     | @code{bjo sz build [DIR] [--to md] [-o DIR]}  | every @code{.sz} file below @code{DIR}, as HTML or Markdown |
-    | @code{bjo sz check FILE...}                   | read the documents and run their commands. Write nothing |
+    | @code{bjo sz check FILE... [--stdin]}         | read the documents and run their commands. Write nothing. @code{--stdin} reads the one @code{FILE}'s text from standard input |
     | @code{bjo sz outline FILE...}                 | the headings, with the id that @code{@"@"ref} and a @code{#} link take |
     | @code{bjo sz links FILE... [--check]}         | the links and images. @code{--check} shows only the broken ones |
     | @code{bjo sz deps FILE...}                    | the files the documents are made from, for a build tool |

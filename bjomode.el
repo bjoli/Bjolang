@@ -18,6 +18,9 @@
 ;;
 ;;   C-c C-c  run the file (`bjo run'), C-u first for arguments
 ;;   C-c C-p  run the project around it
+;;   C-c C-v  check the file with `bjo check'; with a prefix, the project
+;;   C-c C-t  run the tests: this file under tests/, or all of them
+;;   C-c C-x  run a task of the project's tasks.bjo
 ;;   C-c C-z  switch to the REPL, starting it; and back again from it
 ;;   C-M-x    send the definition at point to the REPL, with its signature
 ;;   C-x C-e  send the form before point
@@ -954,6 +957,103 @@ With a prefix argument ASK, read arguments to pass to the program."
 
 (define-key bjo-mode-map (kbd "C-c C-c") #'bjo-run)
 (define-key bjo-mode-map (kbd "C-c C-p") #'bjo-run-project)
+
+;;; ---------------------------------------------------------------------------
+;;; Checking, testing and tasks
+;;
+;; - `bjo-check' and `bjo-raises' print a report: they run in a compilation
+;;   buffer, where `next-error' visits each place.
+;; - `bjo-test' and `bjo-task' run programs: they run as `bjo-run' does, in a
+;;   `bjo-run-mode' buffer, so `C-c C-r' runs them again.
+
+(define-derived-mode bjo-compilation-mode compilation-mode "Bjo-Compile"
+  "Major mode for the reports of `bjo check' and `bjo raises'."
+  :group 'bjolang
+  (setq-local compilation-error-regexp-alist '(bjolang)))
+
+(defun bjo--project-root (command)
+  "The project around the current buffer, or a user error naming COMMAND."
+  (or (locate-dominating-file default-directory bjo-manifest-name)
+      (user-error "%s: not in a project: no %s here or above"
+                  command bjo-manifest-name)))
+
+(defun bjo--compile (directory args)
+  "Run `bjo -q ARGS' in DIRECTORY, in a `bjo-compilation-mode' buffer."
+  ;; A pipe: on a pty, .NET writes a keypad escape before the output.
+  (let ((default-directory (file-name-as-directory directory))
+        (process-connection-type nil))
+    (compilation-start
+     (combine-and-quote-strings (append (list (expand-file-name bjo-program) "-q") args))
+     #'bjo-compilation-mode
+     (lambda (_) (format "*bjo %s*" (car args))))))
+
+(defun bjo-check (&optional project)
+  "Report the errors of the current file with `bjo check'. Builds nothing.
+With a prefix argument PROJECT, check every module of the project."
+  (interactive "P")
+  (bjo--save-before-run)
+  (if project
+      (bjo--compile (bjo--project-root "bjo check") '("check"))
+    (let ((file (or (buffer-file-name) (user-error "Not visiting a file"))))
+      (bjo--compile (file-name-directory file)
+                    (list "check" (file-name-nondirectory file))))))
+
+(defun bjo-raises ()
+  "Show what each definition of the current file can raise, with `bjo raises'."
+  (interactive)
+  (let ((file (or (buffer-file-name) (user-error "Not visiting a file"))))
+    (bjo--save-before-run)
+    (bjo--compile (file-name-directory file)
+                  (list "raises" (file-name-nondirectory file)))))
+
+(defvar bjo-test-filter-history nil
+  "Test name filters given to `bjo-test'.")
+
+(defun bjo-test (&optional ask)
+  "Run tests with `bjo test'.
+- In a file under the project's tests/: that file.
+- Elsewhere: every test file under tests/.
+With a prefix argument ASK, read a filter on test names."
+  (interactive "P")
+  (let* ((root (expand-file-name (bjo--project-root "bjo test")))
+         (file (buffer-file-name))
+         (tests (file-name-as-directory (expand-file-name "tests" root)))
+         (named (and file (string-prefix-p tests (expand-file-name file))
+                     (list (file-relative-name file root))))
+         (filters (when ask
+                    (split-string-and-unquote
+                     (read-string "Test names: " (car bjo-test-filter-history)
+                                  'bjo-test-filter-history)))))
+    (bjo--save-before-run)
+    (bjo--start (format "test %s" (or (car named)
+                                      (file-name-nondirectory (directory-file-name root))))
+                root
+                (append (list "test") named filters))))
+
+(defun bjo--task-names (root)
+  "The tasks of the tasks.bjo in ROOT, from `bjo completions --tasks'."
+  (let ((default-directory root))
+    (with-temp-buffer
+      (when (eql 0 (call-process (expand-file-name bjo-program) nil '(t nil) nil
+                                 "-q" "completions" "--tasks"))
+        (split-string (buffer-string) "\n" t)))))
+
+(defun bjo-task (task &optional args)
+  "Run TASK of the project's tasks.bjo with `bjo task', and ARGS.
+Interactively, TASK is read with completion. With a prefix argument, read
+ARGS too."
+  (interactive
+   (let* ((root (bjo--project-root "bjo task"))
+          (names (bjo--task-names root)))
+     (list (completing-read "Task: " names nil nil)
+           (bjo--read-arguments current-prefix-arg))))
+  (let ((root (bjo--project-root "bjo task")))
+    (bjo--save-before-run)
+    (bjo--start (format "task %s" task) root (append (list "task" task) args))))
+
+(define-key bjo-mode-map (kbd "C-c C-v") #'bjo-check)
+(define-key bjo-mode-map (kbd "C-c C-t") #'bjo-test)
+(define-key bjo-mode-map (kbd "C-c C-x") #'bjo-task)
 
 ;;; ---------------------------------------------------------------------------
 ;;; Formatting
