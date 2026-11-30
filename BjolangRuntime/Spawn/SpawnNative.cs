@@ -90,6 +90,9 @@ internal static unsafe partial class SpawnNative {
     [LibraryImport(Libc, SetLastError = true)]
     internal static partial int kill(int pid, int signal);
 
+    [LibraryImport(Libc)]
+    internal static partial int isatty(int fd);
+
     [LibraryImport(Libc, SetLastError = true)]
     internal static partial int access(byte* path, int mode);
 

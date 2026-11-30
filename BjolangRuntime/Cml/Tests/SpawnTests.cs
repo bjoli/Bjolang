@@ -51,6 +51,8 @@ public static class SpawnTests
         Run("standard error is a pipe when asked for", StandardError);
         Run("200 children at once are each reaped once", ManyChildren, timeoutMs: 60_000);
         Run("Process children and native children do not lose each other's status", MixedWithProcess, timeoutMs: 30_000);
+        Run("a child that uses the terminal gets its normal settings after Console reads keys",
+            TerminalSettings, timeoutMs: 60_000);
     }
 
     private static Utf8String U(string s) => Utf8String.FromUtf16(s);
@@ -214,6 +216,63 @@ public static class SpawnTests
         {
             AssertEqual(i % 50, children[i].ExitCode, $"child {i}");
         }
+    }
+
+    internal const string TerminalProbeArgument = "--spawn-terminal-probe";
+
+    private const string TerminalModes =
+        "stty -a </dev/tty | tr ' ;' '\\n\\n' | grep -E '^-?(icanon|echo)$' | tr '\\n' ' '";
+
+    /// Runs in a pseudo-terminal, started by <see cref="TerminalSettings"/>.
+    /// Prints the terminal modes that two children see after
+    /// <c>Console.KeyAvailable</c> has put the terminal in .NET's mode:
+    /// - one whose stderr is the terminal, so it uses the terminal;
+    /// - one whose stderr is a pipe, started after the first is reaped.
+    internal static int TerminalProbe()
+    {
+        _ = Console.KeyAvailable;
+        Console.Out.Write("uses: ");
+        Console.Out.WriteLine(Modes(redirectErrors: false));
+        Console.Out.Write("after: ");
+        Console.Out.WriteLine(Modes(redirectErrors: true));
+        return 0;
+    }
+
+    private static string Modes(bool redirectErrors)
+    {
+        var child = RunChild.Start(Cmd("sh", "-c", TerminalModes), redirectErrors);
+        child.Input.Dispose();
+        var errors = redirectErrors ? Task.Run(() => ReadAll(child.Errors)) : Task.FromResult("");
+        string text = ReadAll(child.Output).Trim();
+        errors.Wait();
+        child.WaitForExitAsync(default).Wait();
+        return text;
+    }
+
+    private static void TerminalSettings()
+    {
+        if (!File.Exists("/usr/bin/script"))
+        {
+            Console.WriteLine("    (skipped: no script(1) for a pseudo-terminal)");
+            return;
+        }
+        string self = Environment.ProcessPath!;
+        string command = Path.GetFileNameWithoutExtension(self) == "dotnet"
+            ? $"'{self}' '{typeof(SpawnTests).Assembly.Location}' {TerminalProbeArgument}"
+            : $"'{self}' {TerminalProbeArgument}";
+        var info = new ProcessStartInfo("script", new[] { "-qec", command, "/dev/null" })
+        {
+            RedirectStandardInput = true,
+            RedirectStandardOutput = true,
+        };
+        using var script = Process.Start(info)!;
+        // .NET writes the keypad escape sequence each time it sets its mode.
+        string output = System.Text.RegularExpressions.Regex.Replace(
+            script.StandardOutput.ReadToEnd(), @"\x1b(\[[?0-9;]*[A-Za-z]|[=>])", "");
+        script.WaitForExit();
+        script.StandardInput.Close();
+        Assert(output.Contains("uses: icanon echo"), $"the child that uses the terminal: {output}");
+        Assert(output.Contains("after: -icanon -echo"), $".NET's mode is back after it: {output}");
     }
 
     private static void MixedWithProcess()

@@ -31,7 +31,9 @@ public sealed class RunStart {
 /// <see cref="Process"/> everywhere else. <c>BJOLANG_RUN_BACKEND=process</c>
 /// forces <see cref="Process"/>. The native backend is also not used when
 /// this process started with SIGCHLD ignored, because the runtime then
-/// reaps every child itself.</item>
+/// reaps every child itself, nor when the runtime has no way to share the
+/// terminal settings with <see cref="Process"/> (see
+/// <see cref="ChildTerminal"/>).</item>
 /// <item><see cref="Input"/>, <see cref="Output"/> and <see cref="Errors"/>
 /// are our ends of the child's pipes. Each is the caller's to close.</item>
 /// <item><see cref="StartAfter"/> connects the new child's stdin directly to
@@ -67,13 +69,15 @@ public abstract class RunChild {
 
     public abstract void Kill();
 
+    // `OperatingSystem.IsLinux()` is already part of `UseNative`. It is
+    // repeated so that the platform analyzer sees the guard.
     public static RunChild Start(RunStart start, bool redirectErrors) =>
-        UseNative
+        UseNative && OperatingSystem.IsLinux()
             ? NativeChild.Launch(start, null, redirectErrors)
             : ProcessChild.Launch(start, redirectErrors);
 
     public static RunChild StartAfter(RunStart start, RunChild upstream, bool redirectErrors) =>
-        UseNative && upstream is NativeChild n && n.CanHandOverOutput
+        UseNative && OperatingSystem.IsLinux() && upstream is NativeChild n && n.CanHandOverOutput
             ? NativeChild.Launch(start, n, redirectErrors)
             : Start(start, redirectErrors);
 
@@ -85,6 +89,7 @@ public abstract class RunChild {
             && arch != System.Runtime.InteropServices.Architecture.Arm64) {
             return false;
         }
+        if (!ChildTerminal.Available) return false;
         try {
             // The handler is the first field of `struct sigaction` in glibc
             // and musl.

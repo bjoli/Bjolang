@@ -16,6 +16,10 @@ What each change guarantees, and what it leaves open.
   error on EPIPE now makes the pipeline fail.
 - The program is found in the same order as ~Process.Start~, with the
   environment as it is now, including changes made in this process.
+- *A child whose standard error is the terminal gets the terminal's normal
+  settings*, as with ~Process~, also after ~Console~ has put the terminal in
+  its own mode for reading keys. Both backends share one count of such
+  children, so .NET's mode comes back when the last one exits.
 - Linux on x86-64 and arm64 only. Elsewhere, when this process started with
   SIGCHLD ignored, or with ~BJOLANG_RUN_BACKEND=process~, commands start with
   ~Process~ as before.

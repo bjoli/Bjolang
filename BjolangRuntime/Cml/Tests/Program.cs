@@ -17,8 +17,13 @@ namespace Bjoml.Tests;
 
 public static class Program
 {
-    public static int Main()
+    public static int Main(string[] args)
     {
+        if (args.Length == 1 && args[0] == SpawnTests.TerminalProbeArgument)
+        {
+            return SpawnTests.TerminalProbe();
+        }
+
         Scheduler.Start();
 
         Console.WriteLine("BjoML regression tests");

@@ -25,25 +25,32 @@ namespace Bjolang.Runtime.Spawn;
 /// stdout pipe. Stdout is always a pipe to us. Stderr is a pipe to us when
 /// asked for, else inherited.</item>
 /// <item>The exit status is collected by <see cref="Reaper"/>.</item>
+/// <item>A child whose inherited stderr is a terminal uses the terminal, and
+/// gets its normal settings through <see cref="ChildTerminal"/>.</item>
 /// </list>
 /// </remarks>
 [NonUserCode]
+[System.Runtime.Versioning.SupportedOSPlatform("linux")]
 internal sealed unsafe class NativeChild : RunChild {
     private readonly int pid;
     private readonly Stream? input;
     private readonly AnonymousPipeClientStream output;
     private readonly Stream? errors;
+    private readonly bool usesTerminal;
     private readonly TaskCompletionSource exited = new(TaskCreationOptions.RunContinuationsAsynchronously);
     private readonly object gate = new();
     private bool reaped;
     private bool outputHandedOver;
     private int exitCode;
 
-    private NativeChild(int pid, Stream? input, AnonymousPipeClientStream output, Stream? errors, bool tookUpstream) {
+    private NativeChild(
+            int pid, Stream? input, AnonymousPipeClientStream output, Stream? errors, bool usesTerminal,
+            bool tookUpstream) {
         this.pid = pid;
         this.input = input;
         this.output = output;
         this.errors = errors;
+        this.usesTerminal = usesTerminal;
         TookUpstream = tookUpstream;
     }
 
@@ -96,6 +103,9 @@ internal sealed unsafe class NativeChild : RunChild {
         int inChild = -1, outChild = -1, errChild = -1;
         Stream? input = null, errors = null;
         AnonymousPipeClientStream? output = null;
+        // Stdin and stdout are always pipes, so only an inherited stderr can
+        // be the terminal.
+        bool usesTerminal = !redirectErrors && isatty(2) == 1;
         bool started = false;
         try {
             if (upstream is null) {
@@ -112,10 +122,18 @@ internal sealed unsafe class NativeChild : RunChild {
             int stdinFd = upstream is null
                 ? inChild
                 : (int)upstream.output.SafePipeHandle.DangerousGetHandle();
-            int newPid = Spawn(program, path, start, stdinFd, outChild, errChild);
+            if (usesTerminal) ChildTerminal.Starting();
+            int newPid;
+            try {
+                newPid = Spawn(program, path, start, stdinFd, outChild, errChild);
+            } catch {
+                if (usesTerminal) ChildTerminal.Ended();
+                throw;
+            }
             started = true;
 
-            var child = new NativeChild(newPid, input, output, errors, tookUpstream: upstream is not null);
+            var child = new NativeChild(
+                newPid, input, output, errors, usesTerminal, tookUpstream: upstream is not null);
             Reaper.Track(child);
             return child;
         } finally {
@@ -160,7 +178,10 @@ internal sealed unsafe class NativeChild : RunChild {
                 reaped = justReaped = true;
             }
         }
-        if (justReaped) exited.TrySetResult();
+        if (justReaped) {
+            if (usesTerminal) ChildTerminal.Ended();
+            exited.TrySetResult();
+        }
         return justReaped || reaped;
     }
 
@@ -347,6 +368,7 @@ internal sealed unsafe class NativeChild : RunChild {
 /// </list>
 /// </remarks>
 [NonUserCode]
+[System.Runtime.Versioning.SupportedOSPlatform("linux")]
 internal static class Reaper {
     private static readonly object gate = new();
     private static readonly Dictionary<int, NativeChild> live = new();
