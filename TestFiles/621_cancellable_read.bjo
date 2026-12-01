@@ -1,0 +1,113 @@
+;; `open-input-file #:cancellable? #t` on a FIFO: a cancelled read takes no
+;; bytes, and closing the port under a waiting read returns at once.
+;;
+;; - The FIFO's writer is `sh`, which writes each line it reads from its
+;;   standard input. So the test decides when a line arrives.
+;; - Linux only: the key does nothing elsewhere.
+
+(import (std prelude))
+(import (std simpletest))
+(import (std run))
+(import (std stopwatch))
+
+(import/extern
+  (linux? (: System.OperatingSystem.IsLinux (-> bool) #:no-raise))
+  (temp-directory (: System.IO.Path.GetTempPath (-> string)))
+  (random-file-name (: System.IO.Path.GetRandomFileName (-> string))))
+
+;; Has the writer write `line` to the FIFO.
+(: (-> OutputPort string Unit))
+(defbjo (send to line)
+  (write-string to (str line "\n"))
+  (flush-port to)
+  unit)
+
+;; A read of a line, as a string a check can compare.
+(: (-> InputPort string))
+(defbjo (line-or-error port)
+  (match (try (read-line port) #:catch (System.Exception))
+    ((Ok line) line)
+    ((Err e) "error")))
+
+;; A read of a line that is cancelled after `ms` milliseconds.
+(: (-> InputPort long string))
+(defbjo (line-before port ms)
+  (match (try (with-deadline (milliseconds ms) (read-line port)) #:catch (System.Exception))
+    ((Ok line) line)
+    ((Err e) "cancelled")))
+
+(: (-> (Promise string) string))
+(defbjo (joined p)
+  (match (sync (promise-join p))
+    ((Ok s) s)
+    ((Err e) "failed")))
+
+(: (-> string InputPort OutputPort Unit))
+(defbjo (checks fifo port to)
+  ;; A cancelled read, then a line: the line is read whole.
+  (def sw (stopwatch))
+  (stopwatch-start! sw)
+  (expect "a read with a deadline is cancelled" (line-before port 100L) "cancelled")
+  (expect "at the deadline" (< (stopwatch-ms sw) 2000L) #t)
+  (send to "first")
+  (expect "the line after it is read whole" (line-or-error port) "first")
+
+  ;; Two readers. The first starts the read and is cancelled. The second
+  ;; gets the line.
+  (def a (bjo (line-before port 200L)))
+  (sync (timeout (milliseconds 50)))
+  (def b (bjo (line-or-error port)))
+  (expect "the reader that started the read is cancelled" (joined a) "cancelled")
+  (send to "second")
+  (expect "the other reader gets the line" (joined b) "second")
+
+  ;; Closing the port while a read waits.
+  (def c (bjo (line-or-error port)))
+  (sync (timeout (milliseconds 50)))
+  (def closing (stopwatch))
+  (stopwatch-start! closing)
+  (close-input-port port)
+  (expect "a close under a waiting read returns at once" (< (stopwatch-ms closing) 1000L) #t)
+  (expect "and the read fails" (joined c) "error")
+
+  ;; A cancelled read, then the port is closed. A new port gets the next
+  ;; line: the cancelled read took nothing from the FIFO.
+  (match (open-input-file fifo #:cancellable? #t)
+    ((Ok again)
+     (expect "a cancelled read before a close" (line-before again 100L) "cancelled")
+     (close-input-port again))
+    ((Err e) (println (str "FAILURE: " (fs-error-message e)))))
+  (match (open-input-file fifo #:cancellable? #t)
+    ((Ok next)
+     (send to "third")
+     (expect "the next port gets the line" (line-or-error next) "third")
+     (close-input-port next))
+    ((Err e) (println (str "FAILURE: " (fs-error-message e)))))
+  unit)
+
+(defun (main args)
+  (when (linux?)
+    (def fifo (path-combine (temp-directory) (str "bjo-621-" (random-file-name))))
+    (expect "mkfifo" (run/string '(mkfifo ,fifo)) (Ok ""))
+    (match (run '(sh "-c" "exec 3>\"$0\"; while read line; do echo \"$line\" >&3; done" ,fifo))
+      ((Err e) (println (str "FAILURE: the writer did not start: " (run-error-message e))))
+      ((Ok writer)
+       (match (Tuple (proc-input writer) (open-input-file fifo #:cancellable? #t))
+         ((Tuple (Some to) (Ok port))
+          (ignore (sync/blocking (promise-join (bjo (checks fifo port to)))))
+          (close-output-port to)
+          (ignore (wait writer)))
+         (_ (println "FAILURE: the FIFO did not open")))))
+    (ignore (file-delete fifo))
+
+    ;; A regular file: the key changes nothing.
+    (def plain (path-combine (temp-directory) (str "bjo-621-" (random-file-name))))
+    (ignore (file-write-text plain "one\ntwo\n"))
+    (match (open-input-file plain #:cancellable? #t)
+      ((Ok p)
+       (expect "a regular file with the key" (read-all p) "one\ntwo\n")
+       (close-input-port p))
+      ((Err e) (println (str "FAILURE: " (fs-error-message e)))))
+    (ignore (file-delete plain)))
+  (println "621 ok")
+  0)

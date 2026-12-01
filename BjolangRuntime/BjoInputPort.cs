@@ -44,6 +44,8 @@
 //     A refill belongs to the PORT and runs to completion; the thing that gets
 //     cancelled is the fiber's WAIT for it, which loses nothing because the
 //     bytes land in the buffer either way.
+//     The one exception is a `CancellableFdStream`, whose cancelled read takes
+//     no bytes: see `_cancellableRefill`.
 //   * Two refills at once. Two concurrent reads on one `Stream` is undefined
 //     behaviour in .NET, so a second reader joins the one in flight rather than
 //     starting another.
@@ -140,6 +142,11 @@ public sealed class BjoInputPort : TextReader {
     /// Whether a blocking caller may fill with a plain synchronous read. See
     /// <see cref="ISyncReadable"/>.
     private readonly bool _syncReads;
+
+    /// The stream is a `CancellableFdStream`: a cancelled read takes no bytes.
+    /// A refill then runs with the token of the reader that started it, and a
+    /// cancelled one commits nothing (`CommitCancelled`).
+    private readonly bool _cancellableRefill;
 
     /// The connection this is one half of, or null for a port that stands
     /// alone. When it is set, closing this port closes a half rather than the
@@ -302,6 +309,7 @@ public sealed class BjoInputPort : TextReader {
         _ownsInner = ownsInner;
         _connection = connection;
         _syncReads = syncReads || inner is FileStream or MemoryStream or UnmanagedMemoryStream or ISyncReadable;
+        _cancellableRefill = inner is CancellableFdStream;
         _buf = new byte[bufferSize];
     }
 
@@ -473,9 +481,10 @@ public sealed class BjoInputPort : TextReader {
 
     /// <summary>
     /// The refill in flight, starting an asynchronous one if there is none.
-    /// Never faults, and never cancels.
+    /// Never faults. It cancels only with <c>_cancellableRefill</c>, and
+    /// then <paramref name="cancel"/> is the token of a refill it starts.
     /// </summary>
-    private Task EnsureRefill(int want, int seen) {
+    private Task EnsureRefill(int want, int seen, CancellationToken cancel = default) {
         Task? pending;
         RefillStart? start;
 
@@ -484,7 +493,7 @@ public sealed class BjoInputPort : TextReader {
         // Started outside the lock. A synchronous completion runs `Pump` to its
         // end right here, and its end is `Deliver`, which commits waiters and
         // resumes fibers — none of which may happen with the lock held.
-        if (start is { } s) _ = Pump(s);
+        if (start is { } s) _ = Pump(s, _cancellableRefill ? cancel : CancellationToken.None);
         return pending ?? Task.CompletedTask;
     }
 
@@ -523,23 +532,34 @@ public sealed class BjoInputPort : TextReader {
     /// <paramref name="cancel"/> only ends this caller's wait for it.
     /// </summary>
     private ValueTask FillAsync(int want, int seen, CancellationToken cancel) {
-        var pending = EnsureRefill(want, seen);
+        var pending = EnsureRefill(want, seen, cancel);
         if (pending.IsCompleted) return default;
         return new ValueTask(cancel.CanBeCanceled ? pending.WaitAsync(cancel) : pending);
     }
 
-    private async Task Pump(RefillStart s) {
+    private async Task Pump(RefillStart s, CancellationToken cancel) {
         int n = 0;
         Exception? failure = null;
 
         try {
             BeforeWait?.Invoke();
-            n = await _inner.ReadAsync(s.Into.AsMemory(s.At, s.Room), CancellationToken.None).ConfigureAwait(false);
+            n = await _inner.ReadAsync(s.Into.AsMemory(s.At, s.Room), cancel).ConfigureAwait(false);
+        } catch (OperationCanceledException) when (_cancellableRefill && cancel.IsCancellationRequested) {
+            CommitCancelled(s);
+            return;
         } catch (Exception e) {
             failure = e;
         }
 
         Commit(s, n, failure);
+    }
+
+    /// A refill whose read was cancelled and took no bytes: nothing changes but
+    /// that no refill is in flight. A reader that still waits starts another.
+    private void CommitCancelled(RefillStart s) {
+        using (Hold()) _refill = null;
+        s.Done.TrySetResult();
+        Deliver();
     }
 
     /// What a finished read leaves behind. Never throws.

@@ -102,6 +102,7 @@
 (:doc open-input-file
   (summary "Opens a file for reading.")
   (arg path "The file.")
+  (key #:cancellable? "When @code{#t}, a read of a terminal, a FIFO or a socket can be cancelled and takes no bytes then. @code{#f} unless given.")
   (returns "The port, or Err with the FsError when the file cannot be opened.")
   (see call-with-input-file open-input-file/raw open-read-stream close-input-port read-all)
   (example """
@@ -120,6 +121,16 @@
     ambient scope: when the scope returns, the file is closed, whether the
     program closed it or not. The scope is read before the file is opened,
     so a program with no scope fails without having opened anything.
+
+    @strong{Cancelling a read.} Without @code{#:cancellable?}, a cancelled
+    read stops waiting, but the read of the file goes on, and the bytes it
+    gets stay in the port. On a terminal or a FIFO that read can wait for
+    a long time, and takes the next line written. With
+    @code{#:cancellable? #t}, on Linux, a read of a terminal, a FIFO or a
+    socket waits with @code{poll} and reads only when there is input, so a
+    cancelled read takes nothing. It uses a thread for each read that waits.
+    A regular file, another system, and a stream from a handler of the
+    @code{FS} effect are read as without the key.
 
     The port's text reads decode UTF-8; see @code{InputPort} for invalid
     bytes, and for reading a file in another encoding.
