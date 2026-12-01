@@ -209,6 +209,19 @@ let rec private checkType (t: HMType) : string option =
     | TNum(carrier, _) -> checkType carrier
     | _ -> None
 
+/// Whether `t` has a .NET generic type with constraints, in the places
+/// `checkType` looks. Returns false only for a type `checkType` returns None
+/// for. It allocates nothing, so a pass can call it on every node.
+let rec private hasConstrained (t: HMType) : bool =
+    match t with
+    | TCon(name, args) when not args.IsEmpty ->
+        (constrainedDefinition name args.Length).IsSome || List.exists hasConstrained args
+    | TCon(_, args)
+    | TTuple args -> List.exists hasConstrained args
+    | TFun(ps, r, _) -> hasConstrained r || List.exists hasConstrained ps
+    | TNum(carrier, _) -> hasConstrained carrier
+    | _ -> false
+
 // ---------------------------------------------------------------------------
 // Constraints of generic Bjolang functions
 // ---------------------------------------------------------------------------
@@ -519,10 +532,9 @@ type private Known =
 let rec private check (registry: TraitRegistry) (known: Known) (seen: ConcurrentDictionary<string, unit>) (expr: TypedExpr) : unit =
     let t = Unification.prune registry expr.Type
 
-    // A type is checked once: the same one is on many nodes.
-    let key = DotNetInterop.showType t
-
-    if seen.TryAdd(key, ()) then
+    // A type is checked once: the same one is on many nodes. The key is a
+    // string, so it is made only for a type `checkType` can fail on.
+    if hasConstrained t && seen.TryAdd(DotNetInterop.showType t, ()) then
         checkType t |> Option.iter (refuse expr.Range)
 
     match expr.Node with

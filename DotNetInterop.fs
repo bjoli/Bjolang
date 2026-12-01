@@ -76,11 +76,24 @@ let private namespaceCandidates (fullName: string) =
 
     [ for i in parts.Length .. -1 .. 1 -> String.Join(".", parts[0 .. i - 1]) ]
 
+/// Assembly names `tryLoad` failed to load. A failed load raises, and
+/// `resolveExact` tries about twenty names for each type it does not find.
+let private failedLoads = ConcurrentDictionary<string, unit>()
+
+/// Loads the assembly `name` by name, or returns None.
+///
+/// - A name that failed once is not tried again. An assembly loaded later
+///   from a file (`registerAssemblyFile`) is found by `searchLoaded`, which
+///   is what the load is for.
 let private tryLoad (name: string) : Assembly option =
-    try
-        Some(Assembly.Load(AssemblyName name))
-    with _ ->
+    if failedLoads.ContainsKey name then
         None
+    else
+        try
+            Some(Assembly.Load(AssemblyName name))
+        with _ ->
+            failedLoads.TryAdd(name, ()) |> ignore
+            None
 
 /// Registers an assembly the compiler should also search, given its path.
 ///
@@ -181,14 +194,23 @@ let private frameworkMisses = ConcurrentDictionary<string * string, bool>()
 
 let private frameworkKey (frameworks: Set<string>) = String.Join(";", Set.toList frameworks)
 
+/// The file of each assembly a type was resolved from, or "" for one with no
+/// file. `Assembly.Location` is slow, and `noteFramework` reads it on every
+/// lookup.
+let private assemblyLocations = ConcurrentDictionary<Assembly, string>()
+
 /// Records that this module resolved a type out of a shared framework, which is
 /// what makes the framework part of what the module needs at run time.
 let private noteFramework (t: Type) : unit =
     let location =
-        try
-            t.Assembly.Location
-        with _ ->
-            ""
+        assemblyLocations.GetOrAdd(
+            t.Assembly,
+            fun asm ->
+                try
+                    asm.Location
+                with _ ->
+                    ""
+        )
 
     match Frameworks.frameworkOfAssemblyFile location with
     | Some framework -> Frameworks.noteUsed framework
