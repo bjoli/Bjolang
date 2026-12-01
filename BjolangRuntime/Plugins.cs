@@ -47,7 +47,12 @@ public sealed class PluginException : Exception {
 /// assembly the program can load (its modules, the standard library, the
 /// runtime) comes from the program, so the plugin shares its types. Any other
 /// comes from the plugin's directory.</item>
-/// <item>Loading the same path again loads it anew. Nothing is unloaded.</item>
+/// <item>Loading the same path again loads it anew, from the file as it is
+/// now. Nothing is unloaded.</item>
+/// <item>Each plugin assembly is read into memory and loaded from there, with
+/// its .pdb when there is one. The runtime keeps an image loaded from a path
+/// for that path, so a second load from the path of a rebuilt file would
+/// return the old code.</item>
 /// <item>A def is a public static field of the module's class,
 /// <c>&lt;module&gt;_Module</c>. Reading it runs the module's
 /// initialization.</item>
@@ -85,7 +90,7 @@ public static class Plugins {
         var context = new PluginContext(full, Interlocked.Increment(ref loads));
         Assembly assembly;
         try {
-            assembly = context.LoadFromAssemblyPath(full);
+            assembly = PluginContext.LoadFresh(context, full);
         } catch (BadImageFormatException e) {
             throw new PluginException(BadFile, path, name, $"{path}: not an assembly: {e.Message}", cause: e);
         } catch (FileLoadException e) {
@@ -173,8 +178,21 @@ public static class Plugins {
             }
             byName ??= AssembliesIn(dir);
             return name.Name is not null && byName.TryGetValue(name.Name, out var path)
-                ? LoadFromAssemblyPath(path)
+                ? LoadFresh(this, path)
                 : null;
+        }
+
+        /// Loads the assembly at `path` into `context` from a copy of its
+        /// bytes, and its .pdb beside it when there is one. Raises
+        /// BadImageFormatException for a file that is not an assembly.
+        public static Assembly LoadFresh(AssemblyLoadContext context, string path) {
+            using var image = new MemoryStream(File.ReadAllBytes(path));
+            var pdbPath = System.IO.Path.ChangeExtension(path, ".pdb");
+            if (!File.Exists(pdbPath)) {
+                return context.LoadFromStream(image);
+            }
+            using var pdb = new MemoryStream(File.ReadAllBytes(pdbPath));
+            return context.LoadFromStream(image, pdb);
         }
 
         /// The DLLs of `dir`, by assembly name. A file that is not an
