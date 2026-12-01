@@ -46,7 +46,10 @@ public sealed class PluginException : Exception {
 /// <item>Each load has an <see cref="AssemblyLoadContext"/> of its own. An
 /// assembly the program can load (its modules, the standard library, the
 /// runtime) comes from the program, so the plugin shares its types. Any other
-/// comes from the plugin's directory.</item>
+/// comes from the plugin's directory, or from where the build records
+/// (<c>.bjobuild</c>) in that directory say the plugin's modules were linked
+/// from: a standard library module the program does not import, or a module of
+/// a package only the plugin depends on.</item>
 /// <item>Loading the same path again loads it anew, from the file as it is
 /// now. Nothing is unloaded.</item>
 /// <item>Each plugin assembly is read into memory and loaded from there, with
@@ -159,8 +162,9 @@ public static class Plugins {
     }
 
     /// The context of one load: the program's assemblies first, then the
-    /// DLLs of the plugin's directory, by their assembly names. A module's
-    /// DLL is named after its source file, not its assembly.
+    /// DLLs of the plugin's directory, then the assemblies its build records
+    /// name, each by assembly name. A module's DLL is named after its source
+    /// file, not its assembly.
     [NonUserCode]
     private sealed class PluginContext : AssemblyLoadContext {
         private readonly string dir;
@@ -176,7 +180,7 @@ public static class Plugins {
             } catch (FileNotFoundException) {
             } catch (FileLoadException) {
             }
-            byName ??= AssembliesIn(dir);
+            byName ??= Linked(dir);
             return name.Name is not null && byName.TryGetValue(name.Name, out var path)
                 ? LoadFresh(this, path)
                 : null;
@@ -195,16 +199,44 @@ public static class Plugins {
             return context.LoadFromStream(image, pdb);
         }
 
-        /// The DLLs of `dir`, by assembly name. A file that is not an
-        /// assembly is left out.
-        private static Dictionary<string, string> AssembliesIn(string dir) {
+        /// The assemblies a plugin in `dir` can use, by assembly name:
+        /// - the DLLs of `dir`;
+        /// - the `dep PATH` and `link NAME PATH` lines of the build records
+        ///   (`*.bjobuild`) of `dir`. A relative path is relative to the
+        ///   record's directory.
+        /// The first of a name wins. A file that is not an assembly, or is
+        /// gone, is left out.
+        private static Dictionary<string, string> Linked(string dir) {
             var table = new Dictionary<string, string>();
-            foreach (var file in Directory.EnumerateFiles(dir, "*.dll")) {
+            void AddFile(string file) {
                 try {
                     var assemblyName = AssemblyName.GetAssemblyName(file).Name;
                     if (assemblyName is not null) table.TryAdd(assemblyName, file);
-                } catch (BadImageFormatException) {
-                } catch (FileLoadException) {
+                } catch (Exception e) when (e is BadImageFormatException or FileLoadException
+                                                or FileNotFoundException or IOException) {
+                }
+            }
+            foreach (var file in Directory.EnumerateFiles(dir, "*.dll")) {
+                AddFile(file);
+            }
+            foreach (var record in Directory.EnumerateFiles(dir, "*.bjobuild")) {
+                string[] lines;
+                try {
+                    lines = File.ReadAllLines(record);
+                } catch (IOException) {
+                    continue;
+                }
+                foreach (var line in lines) {
+                    if (line.StartsWith("dep ", StringComparison.Ordinal)) {
+                        AddFile(System.IO.Path.GetFullPath(System.IO.Path.Combine(dir, line[4..])));
+                    } else if (line.StartsWith("link ", StringComparison.Ordinal)) {
+                        var rest = line[5..];
+                        int space = rest.IndexOf(' ');
+                        if (space > 0) {
+                            var path = System.IO.Path.GetFullPath(System.IO.Path.Combine(dir, rest[(space + 1)..]));
+                            if (File.Exists(path)) table.TryAdd(rest[..space], path);
+                        }
+                    }
                 }
             }
             return table;

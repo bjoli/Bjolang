@@ -28,14 +28,21 @@
   (compile-source (str "TestFiles/plugin/" name ".bjo"))
   (str "TestFiles/plugin/" name ".dll"))
 
+;; Writes the module `text` to `dir`/`name`.bjo, and compiles it. Returns
+;; its DLL.
+(: (-> string string string string))
+(defun (compile-text dir name text)
+  (def source (path-combine dir (str name ".bjo")))
+  (ignore (file-write-text source text))
+  (compile-source source)
+  (path-combine dir (str name ".dll")))
+
 ;; Writes a module whose def `word` is `value` to `dir`/changing.bjo, and
 ;; compiles it. Returns its DLL.
 (: (-> string string string))
 (defun (compile-changing dir value)
-  (def source (path-combine dir "changing.bjo"))
-  (ignore (file-write-text source (str "(import (std prelude))\n(export word)\n(: word string)\n(def word " (written value) ")\n")))
-  (compile-source source)
-  (path-combine dir "changing.dll"))
+  (compile-text dir "changing"
+                (str "(import (std prelude))\n(export word)\n(: word string)\n(def word " (written value) ")\n")))
 
 ;; The case of a load's error, or "ok".
 (: (-> (Result PluginError %a) string))
@@ -104,6 +111,15 @@
   (: (Result PluginError string))
   (def second-word (plugin-load (compile-changing dir "two") "word"))
   (expect "loaded again from the same path: the new code" second-word (Ok "two"))
+
+  ;; A module of the standard library that only the plugin imports: found
+  ;; from the plugin's build record.
+  (: (Result PluginError string))
+  (def half (plugin-load (compile-text dir "fraction"
+                                       (str "(import (std prelude) (std rational))\n(export half)\n"
+                                            "(: half string)\n(def half (written (rational 1 2)))\n"))
+                         "half"))
+  (expect "a std module the program does not import" half (Ok "(: <1|2> rational)"))
   (ignore (directory-delete-tree dir))
 
   (println "623 ok")
