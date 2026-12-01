@@ -331,6 +331,24 @@
     and the builder is frozen into a vec when the loop ends.
     """))
 
+(:doc VecingInto
+  (summary "The collector of (vecing x #:into v): adds a loop's values to the back of a vec.")
+  (tparam %a "The element type.")
+  (field seed "The vec the loop starts from.")
+  (see Vecing collector-into)
+  (example """
+    (loop (:for x '(3 4))
+          (:acc v (vecing x #:into [1 2])))   ; [1 2 3 4]
+    """)
+  (reference """
+    Its builder is made from the vec once, before the first value, so each
+    value costs what it costs in @code{vecing}. @code{vecing/small} with
+    @code{#:into} makes this collector too.
+
+    Not written by hand: @code{loop} makes it from @code{vecing} with
+    @code{#:into}, through @code{collector-into}.
+    """))
+
 (:doc Arraying
   (summary "The collector that gathers a loop's values into an array.")
   (tparam %a "The element type.")

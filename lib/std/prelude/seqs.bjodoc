@@ -556,6 +556,19 @@
   (returns "The finished value: a list for listing, a sum for summing, and so on.")
   (see collector-init collector-step))
 
+(:doc collector-into
+  (summary "The collector that starts from a collection, for #:into on a collector.")
+  (arg c "The collector, such as vecing.")
+  (arg seed "The collection to start from: a vec for vecing, a list for listing, a map for mapping.")
+  (returns "A collector whose result is seed with the loop's values added: VecingInto, ListingInto, ListingReverseInto or MappingInto.")
+  (see VecingInto ListingInto ListingReverseInto MappingInto)
+  (reference """
+    A method of the trait @code{CollectorInto}. @code{loop} calls it for
+    @code{(vecing x #:into v)} and the like; code does not call it by hand.
+    A collector with no implementation of it rejects @code{#:into} with a
+    type error naming it.
+    """))
+
 (:doc contiguous?
   (summary "Whether the values of a Contiguous sequence are in one span now.")
   (arg s "The sequence.")

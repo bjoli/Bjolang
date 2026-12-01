@@ -469,10 +469,10 @@
   (raises System.IO.IOException "When reading the port fails.")
   (see parse-one-pass read-one-pass-all)
   (reference """
-    The decoder is typed @code{-?->}, so that a bjoroutine calling this gets
-    the decoder's suspending copy rather than the one that parks the thread.
-    Pass it by name, not wrapped in a @code{(fun (rd) ...)}: a lambda body is
-    sealed to the sync copy of what it calls.
+    Reading parks the thread, in a bjoroutine too: the reader refills from
+    the port through an ordinary function, which has no suspending copy. In
+    a bjoroutine, read the text first, and hand it to
+    @code{parse-one-pass}.
     """))
 
 (:doc parse-one-pass
@@ -497,6 +497,8 @@
     A @code{List} rather than a @code{Vec}: it is built by consing and
     turned round once, and a caller that folds over it once, which is most
     of them, should not pay for a tree it does not index into.
+
+    Reading parks the thread, as @code{read-one-pass} does.
     """))
 
 (:doc parse-one-pass-all

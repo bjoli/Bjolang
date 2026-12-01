@@ -901,6 +901,17 @@
     install needs a close that a @code{finally} guards.
     """))
 
+(:doc deadline-open!
+  (summary "A new scope linked to the ambient one, with a deadline. Internal to with-deadline.")
+  (arg ms "The deadline in milliseconds. Zero or less has passed already: the token fires at once.")
+  (returns "The scope, not yet installed.")
+  (see with-deadline scope-open!)
+  (reference """
+    What @code{with-deadline} expands to, through @code{scope-form}. The
+    same scope as @code{scope-open!} opens, where the deadline is always
+    there. Not meant to be called directly.
+    """))
+
 (:doc shield-open!
   (summary "A new scope with no link to the ambient one. Internal to with-shield.")
   (arg ms "A deadline in milliseconds, more than zero.")

@@ -779,7 +779,7 @@
     (and (not pre?)
          (loop (:for k shown)
                (:acc any (folding #f (or any (block-node? k)))))))
-  (def after-block
+  (ignore
     (loop (:for k shown)
           (:for i (up-from 0))
           (:acc prev (folding #f

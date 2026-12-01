@@ -305,26 +305,27 @@
 (: after-at-ref (ParserRef (Vec At)))
 (def after-at-ref (pforward))
 
-(: brace-group-ref (ParserRef (Vec At)))
-(def brace-group-ref (pforward))
+(: braced-items-ref (ParserRef (Vec At)))
+(def braced-items-ref (pforward))
 
 (: items-of (-> (Parser (Vec At)) (Parser (Vec At))))
 (defun (items-of item)
   (many-fold (fun (more acc) (vec-append acc more)) (vec-empty) item))
 
+;; Balanced braces in a body, kept as text.
+(: brace-group (Parser (Vec At)))
+(def brace-group
+  (ppipe3 (pchar #\{)
+          (pforwarded braced-items-ref)
+          (plabel (pchar #\}) "'}'")
+          (fun (o inner c) (vec-append (one (Text "{")) (vec-add inner (Text "}"))))))
+
 ;; What a `{...}` body holds: text, commands, and balanced braces as text.
 (: braced-items (Parser (Vec At)))
 (def braced-items
-  (items-of
-   (choice (list (text-run body-plain?) (pforwarded at-item-ref) (pforwarded brace-group-ref)))))
-
-(: brace-group (Parser (Vec At)))
-(def brace-group
-  (tie! brace-group-ref
-        (ppipe3 (pchar #\{)
-                braced-items
-                (plabel (pchar #\}) "'}'")
-                (fun (o inner c) (vec-append (one (Text "{")) (vec-add inner (Text "}")))))))
+  (tie! braced-items-ref
+        (items-of
+         (choice (list (text-run body-plain?) (pforwarded at-item-ref) brace-group)))))
 
 (: braced-body (Parser (Vec At)))
 (def braced-body

@@ -194,6 +194,23 @@
     end.
     """))
 
+(:doc ListingInto
+  (summary "The collector of (listing x #:into xs): adds a loop's values to the back of a list.")
+  (tparam %a "The type of the elements.")
+  (field seed "The list the loop starts from.")
+  (see Listing collector-into)
+  (example """
+    (loop (:for x (list 3 4))
+          (:acc out (listing x #:into (list 1 2))))   ; (1 2 3 4)
+    """)
+  (reference """
+    A list grows only at the front, so the list it starts from is copied
+    into the builder once, before the first value.
+
+    Not written by hand: @code{loop} makes it from @code{listing} with
+    @code{#:into}, through @code{collector-into}.
+    """))
+
 (:doc ListingReverse
   (summary "The collector that gathers a loop's values into a list, the last value first.")
   (tparam %a "The type of the elements.")
@@ -211,4 +228,20 @@
     accumulator makes it. A value costs one cons, and the loop ends with the
     list as it is, where @code{listing} adds to a builder and makes the list
     from it at the end.
+    """))
+
+(:doc ListingReverseInto
+  (summary "The collector of (listing/reverse x #:into xs): conses a loop's values onto the front of a list.")
+  (tparam %a "The type of the elements.")
+  (field seed "The list the loop starts from.")
+  (see ListingReverse collector-into)
+  (example """
+    (loop (:for x (list 3 4))
+          (:acc out (listing/reverse x #:into (list 2 1))))   ; (4 3 2 1)
+    """)
+  (reference """
+    The new list shares the list it starts from: nothing is copied.
+
+    Not written by hand: @code{loop} makes it from @code{listing/reverse} with
+    @code{#:into}, through @code{collector-into}.
     """))

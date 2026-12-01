@@ -1946,7 +1946,7 @@
 ;; its *sync* copy — and then a bjoroutine reading a socket would call the copy
 ;; that parks the thread. The blocking lint says so in as many words, which is
 ;; how this was found.
-(: (-> InputPort (-?-> Reader (Result string %a)) (Result string %a)))
+(: (-> InputPort (-> Reader (Result string %a)) (Result string %a)) #:sync)
 (defun (read-one-pass port decode)
   (one-record (port-reader port) decode))
 
@@ -1969,7 +1969,7 @@
 ;; once, where a vec would be an RRB append per element. A caller that wants a
 ;; vec can say so in one call; a caller that folds over it once — which is most
 ;; of them — should not pay for a tree it does not index into.
-(: (-> InputPort (-?-> Reader (Result string %a)) (Result string (List %a))))
+(: (-> InputPort (-> Reader (Result string %a)) (Result string (List %a))) #:sync)
 (defun (read-one-pass-all port decode)
   (all-records (port-reader port) decode))
 
