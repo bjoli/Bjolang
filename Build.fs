@@ -492,8 +492,10 @@ let private nugetPackagesDir () : string =
 
 /// The crossgen2 that the compiler's own ReadyToRun publish restored, if it
 /// is there: the package for this machine, at the version of the running
-/// runtime, or else the newest one of the same major version. Returns the
-/// executable and the package version.
+/// runtime, or else the newest one of the same major version. A prerelease
+/// version (11.0.0-rc.3.26522.148) counts as its numeric part, and the
+/// running runtime's own version, read from its directory, is matched
+/// whole. Returns the executable and the package version.
 ///
 /// Looked for in `NUGET_PACKAGES` and in `~/.nuget/packages`: a build can set
 /// `NUGET_PACKAGES` to a cache of its own, which the compiler's publish did
@@ -502,6 +504,13 @@ let private crossgen2: Lazy<(string * string) option> =
     lazy
         (let home = Path.Combine(System.Environment.GetFolderPath System.Environment.SpecialFolder.UserProfile, ".nuget", "packages")
          let running = System.Environment.Version
+         // The shared framework's directory is named by its full version.
+         let runningName = Path.GetFileName(Path.GetDirectoryName(typeof<obj>.Assembly.Location))
+
+         let numeric (name: string) =
+             match System.Version.TryParse(name.Split('-').[0]) with
+             | true, v -> Some v
+             | _ -> None
 
          let versions =
              [ nugetPackagesDir (); home ]
@@ -511,16 +520,19 @@ let private crossgen2: Lazy<(string * string) option> =
              |> List.collect (fun dir ->
                  Directory.GetDirectories dir
                  |> Array.choose (fun d ->
-                     match System.Version.TryParse(Path.GetFileName d) with
-                     | true, v when v.Major = running.Major -> Some(v, d)
+                     match numeric (Path.GetFileName d) with
+                     | Some v when v.Major = running.Major -> Some(v, d)
                      | _ -> None)
                  |> Array.toList)
              |> List.sortByDescending fst
 
          let chosen =
-             match versions |> List.tryFind (fun (v, _) -> v = running) with
+             match versions |> List.tryFind (fun (_, d) -> Path.GetFileName d = runningName) with
              | Some found -> Some found
-             | None -> List.tryHead versions
+             | None ->
+                 match versions |> List.tryFind (fun (v, _) -> v = running) with
+                 | Some found -> Some found
+                 | None -> List.tryHead versions
 
          chosen
          |> Option.bind (fun (_, d) ->
