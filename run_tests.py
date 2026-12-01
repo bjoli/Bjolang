@@ -789,6 +789,21 @@ def run_package_tests():
                res.returncode != 0 and "has no m.bjo" in (res.stdout + res.stderr),
                (res.stdout + res.stderr)[-300:])
 
+    # 8b. En rot nådd under en annan stavning av samma katalog (en
+    # bindmontering som /home och /var/home; här en symlänk) är samma paket.
+    spelled = PKG_DIR / "spelled"
+    write(spelled / "real" / "src" / "m.bjo", '(import (std prelude))\n(export m)\n(: m (-> int))\n(defun (m) 1)\n')
+    write(spelled / "roots.bjo", '(roots (root (spell) "real/src"))\n')
+    link = spelled / "link"
+    if not link.is_symlink():
+        link.symlink_to(spelled / "real", target_is_directory=True)
+    (spelled / "real" / "src" / "m.dll").unlink(missing_ok=True)
+    res = compile_with(spelled / "roots.bjo", link / "src" / "m.bjo")
+    dll = spelled / "real" / "src" / "m.dll"
+    check_that("a root reached by another spelling of its directory is the same package",
+               res.returncode == 0 and dll.exists() and b"BjoMod.spell.m" in bjomod_strings(dll),
+               (res.stdout + res.stderr)[-300:])
+
     # 9. Trasiga rotfiler.
     broken = PKG_DIR / "broken"
     write(broken / "src" / "m.bjo", '(import (std prelude))\n(export m)\n(: m (-> int))\n(defun (m) 1)\n')

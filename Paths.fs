@@ -132,6 +132,9 @@ let private standardRoots: PackageRoot list =
 /// Extra package roots loaded from `--roots`.
 let private configuredRoots = Compilation.Per<PackageRoot list>((fun () -> []), true)
 
+/// `respelled`'s results, which depend on the roots.
+let private respelledCache = Compilation.PerDictionary<string, string option>()
+
 /// Path to the `--roots` file, saved for build records.
 let private rootsFilePath = Compilation.Per<string option>((fun () -> None), true)
 
@@ -142,6 +145,7 @@ let private rootsFilePath = Compilation.Per<string option>((fun () -> None), tru
 let setConfiguredRoots (file: string) (roots: PackageRoot list) : unit =
     rootsFilePath.Value <- Some(Path.GetFullPath file)
     configuredRoots.Value <- roots
+    respelledCache.Clear()
 
 /// Returns the active `--roots` file path, if any, so build records for
 /// compiled dependencies can record it too.
@@ -200,22 +204,81 @@ type FileIdentity =
       Root: PackageRoot
       /// Full module name: package name followed by relative path segments
       /// (without the file extension).
-      ModuleName: string list }
+      ModuleName: string list
+      /// The file's full path, spelled under `Root.Directory`.
+      File: string }
+
+module private Native =
+    [<System.Runtime.InteropServices.DllImport("libc", EntryPoint = "stat", SetLastError = true)>]
+    extern int stat(string path, byte[] buf)
+
+/// The device and inode of `path`, from stat(2). `None` on Windows or on
+/// failure. Reads the low 32 bits of st_dev and the 64-bit st_ino at offset
+/// 8, which is their layout on Linux x86-64 and arm64 and on macOS.
+let fileKey (path: string) : (uint32 * uint64) option =
+    if OperatingSystem.IsWindows() then
+        None
+    else
+        try
+            let buf = Array.zeroCreate<byte> 512
+
+            if Native.stat (path, buf) = 0 then
+                Some(BitConverter.ToUInt32(buf, 0), BitConverter.ToUInt64(buf, 8))
+            else
+                None
+        with _ ->
+            None
+
+/// `full` spelled under a package root's directory when one of its parent
+/// directories is that root by device and inode but not by text, as with a
+/// bind mount (/home and /var/home). The deepest such parent wins. Cached
+/// per compilation: called for every file that matches no root by text.
+let private respelled (full: string) : string option =
+    match respelledCache.TryGetValue full with
+    | true, found -> found
+    | _ ->
+        let roots =
+            packageRoots () |> List.choose (fun r -> fileKey r.Directory |> Option.map (fun k -> k, r))
+
+        let rec up (dir: string) =
+            match fileKey dir |> Option.bind (fun k -> roots |> List.tryFind (fun (rk, _) -> rk = k)) with
+            | Some(_, r) -> Some(Path.Join(r.Directory, full.Substring(dir.Length)))
+            | None ->
+                match Path.GetDirectoryName dir with
+                | null -> None
+                | parent -> up parent
+
+        let found =
+            match Path.GetDirectoryName full with
+            | null -> None
+            | dir when not roots.IsEmpty -> up dir
+            | _ -> None
+
+        respelledCache[full] <- found
+        found
 
 /// Determines a file's owning package and canonical module name from its path.
 ///
 /// Using the file path (rather than the import spelling) ensures a file always
 /// gets the same identity whether imported by path or by package name. Uses
-/// the deepest containing package root, matching `findModule`. Returns `None`
-/// for standalone files outside any package root.
+/// the deepest containing package root, matching `findModule`. A file under a
+/// root reached by another spelling of the same directory (a bind mount)
+/// belongs to that root. Returns `None` for standalone files outside any
+/// package root.
 let identityOf (file: string) : FileIdentity option =
+    let byText (full: string) =
+        packageRoots ()
+        |> List.filter (fun r -> full.StartsWith(asPrefix r.Directory, StringComparison.Ordinal))
+        |> List.sortByDescending (fun r -> r.Directory.Length)
+        |> List.tryHead
+        |> Option.map (fun r -> full, r)
+
     let full = Path.GetFullPath file
 
-    packageRoots ()
-    |> List.filter (fun r -> full.StartsWith(asPrefix r.Directory, StringComparison.Ordinal))
-    |> List.sortByDescending (fun r -> r.Directory.Length)
-    |> List.tryHead
-    |> Option.map (fun r ->
+    match byText full with
+    | Some found -> Some found
+    | None -> respelled full |> Option.bind byText
+    |> Option.map (fun (full, r) ->
         let below = full.Substring((asPrefix r.Directory).Length)
 
         let segments =
@@ -223,7 +286,7 @@ let identityOf (file: string) : FileIdentity option =
             | "" -> []
             | stripped -> stripped.Split Path.DirectorySeparatorChar |> List.ofArray
 
-        { Root = r; ModuleName = r.Name @ segments })
+        { Root = r; ModuleName = r.Name @ segments; File = full })
 
 /// The project that builds `file`'s module, when its package is marked
 /// `built-by` in the roots file. `None` for a module this build compiles.
@@ -327,7 +390,7 @@ let importRefusal (importer: string) (target: string) : string option =
 /// Checks whether `file`'s derived module name actually resolves to a different
 /// package (shadowing). For example, `<(bjolang)>/http/client.bjo` derives
 /// `(bjolang http client)`, which is shadowed if a separate `(bjolang http)`
-/// package is registered.
+/// package is registered. `file` is compared as `identity` spells it.
 let shadowedBy (identity: FileIdentity) (file: string) : PackageRoot option =
     // Compare without extensions so `<root>/core.dll` and `<root>/core.bjo`
     // are recognized as the same module.
@@ -336,6 +399,7 @@ let shadowedBy (identity: FileIdentity) (file: string) : PackageRoot option =
     match findModule identity.ModuleName with
     | ModuleFile(owner, resolved) when
         not (String.Equals(withoutExtension resolved, withoutExtension file, StringComparison.Ordinal))
+        && not (String.Equals(withoutExtension resolved, withoutExtension identity.File, StringComparison.Ordinal))
         ->
         Some owner
     | _ -> None

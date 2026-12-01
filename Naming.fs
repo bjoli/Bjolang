@@ -286,8 +286,8 @@ let private identSegment (s: string) =
 /// package is named after the package and its path below it, so the same source
 /// compiled from two different directories — a dependency fetched into two
 /// projects — is the same module with the same assembly name. For a file under
-/// no package we hash the absolute directory instead, which is unique but only
-/// on this machine.
+/// no package we hash the directory's device and inode (its absolute path where
+/// there are none), which is unique but only on this machine.
 ///
 /// Note: This function requires an absolute file path, not just a module name.
 let moduleNamespace (path: string) : string =
@@ -327,7 +327,14 @@ let moduleNamespace (path: string) : string =
             | null | "" -> "root"
             | l -> identSegment l
 
-        $"%s{moduleNamespaceRoot}.%s{leaf}_%s{shortHash dir}"
+        // By device and inode where there are any, so that two spellings of
+        // one directory (a bind mount, a symlink) give one namespace.
+        let key =
+            match Paths.fileKey dir with
+            | Some(device, inode) -> $"%d{device}:%d{inode}"
+            | None -> dir
+
+        $"%s{moduleNamespaceRoot}.%s{leaf}_%s{shortHash key}"
 
 /// Generates the unique internal identifier for a module, combining its namespace and filename.
 /// This key is used everywhere in the compiler to track the module's types, constructors,
