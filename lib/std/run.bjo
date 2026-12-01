@@ -132,6 +132,8 @@
   (copy-stream  (: BjoProc.PumpAsync (-> InputPort OutputPort void) #:async #:raises (System.IO.IOException)))
   (copy-into-tail (: BjoProc.PumpIntoTailAsync (-> InputPort OutputPort ErrorTail void) #:async #:raises (System.IO.IOException)))
   (make-tail    (: ErrorTail.Create (-> ErrorTail) #:no-raise))
+  ;; Copies and flushes, and does not close `to`.
+  (copy-into    (: BjoProc.PumpIntoAsync (-> InputPort OutputPort void) #:async #:raises (System.IO.IOException)))
   (copy-link    (: BjoProc.PumpLinkAsync (-> InputPort OutputPort PipeLink void) #:async #:raises (System.IO.IOException)))
   (make-link    (: PipeLink.Create (-> PipeLink) #:no-raise))
   (reader-gone? (: PipeLink.ReaderGone (-> PipeLink bool) #:get #:no-raise))
@@ -304,6 +306,7 @@
              (: FErrInto (errors-into-file string Form))
              (: FErrAppend (errors-append-to-file string Form))
              (: FErrToOut (errors-to-output Form))
+             (: FOutToErr (output-to-errors Form))
              (: FSym symbol) ;; a bare program name
              (: FStr string) ;; ...written as a string
              (: FArgv (Vec string)) ;; ...or a computed argv
@@ -330,7 +333,7 @@
 ;; ===========================================================================
 
 ;; Parsed AST node.
-(type (: Redirection (Union RFrom RInto RAppend RErrInto RErrAppend RErrToOut)))
+(type (: Redirection (Union RFrom RInto RAppend RErrInto RErrAppend RErrToOut ROutToErr)))
 
 (type-rec
   (: Node (Union (: NCmd Cmd)
@@ -379,7 +382,8 @@
     ((FErrInto path inner) (form->redirect RErrInto path inner))
     ((FErrAppend path inner) (form->redirect RErrAppend path inner))
     ;; No file: the path is empty.
-    ((FErrToOut inner) (form->redirect RErrToOut "" inner))))
+    ((FErrToOut inner) (form->redirect RErrToOut "" inner))
+    ((FOutToErr inner) (form->redirect ROutToErr "" inner))))
 
 (: (-> (List Form) (Result RunError Node)))
 (defun (parse-stages forms)
@@ -411,7 +415,7 @@
 (: (-> string))
 (defun (tag-names)
   "pipe, from-file, into-file, append-to-file, errors-into-file, errors-append-to-file, \
-   errors-to-output")
+   errors-to-output, output-to-errors")
 
 ;; Adds a hint about the keywords to an error.
 (: (-> (List Word) RunError RunError))
@@ -679,6 +683,12 @@
   unit)
 
 ;; `pump`, which records in `link` that `to` stopped reading.
+;; `pump`, which leaves `to` open.
+(: (-> InputPort OutputPort Unit))
+(defbjo (pump-into from to)
+  (copy-into from to)
+  unit)
+
 (: (-> InputPort OutputPort PipeLink Unit))
 (defbjo (pump-link from to link)
   (copy-link from to link)
@@ -783,8 +793,8 @@
 (: (-> (Option InputPort) (Option OutputPort) (Option PipeLink) (Result RunError (Promise Unit))))
 (defun (junction upstream downstream link)
   (def (Some from) upstream
-    :leave-with (Err (run-error "the stage before this one has its output redirected to a file, so \
-                                 there is nothing to pipe onwards")))
+    :leave-with (Err (run-error "the stage before this one has its output redirected (to a file or \
+                                 to standard error), so there is nothing to pipe onwards")))
   (match downstream
     (None
      (Err (run-error
@@ -840,7 +850,8 @@
      (def (Ok file) (open-for-writing path #t) :propagate)
      (redirect-errors inner file upstream (record-set ends (errors-to-output #f))))
     ;; An outer `errors-into-file` does not reach the commands under here.
-    (RErrToOut (wire inner None upstream (record-set ends (errors-to-output #t))))))
+    (RErrToOut (wire inner None upstream (record-set ends (errors-to-output #t))))
+    (ROutToErr (redirect-output-to-errors inner errors upstream (record-set ends (end-out #f))))))
 
 ;; The file replaces the caller as the thing writing in, so `sink` goes away.
 ;; A form that does not start leaves the file closed.
@@ -884,6 +895,29 @@
                           (source-link None)
                           (source-child None)
                           (waits (vec-add (record-ref w waits) (bjo (pump from file)))))))))))
+
+;; The form's output goes where its standard error goes: `errors`, the file
+;; of an `errors-into-file` around it, else this process's standard error.
+;; - It is copied by a fiber, so a command's stdout is a pipe, not the
+;;   terminal.
+;; - The copy does not close the target: other commands write there too.
+;;   `redirect-errors` closes its file after all its copies.
+(: (-> Node (Option OutputPort) (Option RunChild) Ends (Result RunError Wired)))
+(defun (redirect-output-to-errors inner errors upstream ends)
+  (def (Ok w) (wire inner errors upstream ends) :propagate)
+  (match (record-ref w source)
+    (None
+     (abandon w)
+     (Err (run-error
+           "this form already sends its output somewhere, so it cannot also send it to standard error")))
+    ((Some from)
+     (def to (match errors
+               ((Some e) e)
+               (None (parameter-ref current-error-port))))
+     (Ok (record-set w (source None)
+                       (source-link None)
+                       (source-child None)
+                       (waits (vec-add (record-ref w waits) (bjo (pump-into from to)))))))))
 
 ;; Standard error is not a stream this module wires between stages — every
 ;; command under here writes into the one file — so neither end changes.
