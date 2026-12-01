@@ -1308,7 +1308,7 @@ let compile (options: Options) (inputFilePath: string) : int =
     <OutputType>{projType}</OutputType>
     <TargetFramework>{Paths.targetFramework}</TargetFramework>
     <ImplicitUsings>enable</ImplicitUsings>
-    <Nullable>enable</Nullable>
+    <Nullable>annotations</Nullable>
   </PropertyGroup>
   <ItemGroup>
 {frameworkReferences}
@@ -1589,7 +1589,12 @@ let compile (options: Options) (inputFilePath: string) : int =
                             let pathMap =
                                 $"-pathmap:\"{tmpDir}{Path.DirectorySeparatorChar}={CSharpEmit.generatedSourceRoot}\""
 
-                            let cscArgs = $"exec \"{cscDll}\" -noconfig -nullable:enable -deterministic {pathMap} {shared} {codeGenArgs} -target:{target} -out:\"{cscOutPath}\" \"{csFile}\" {userRefs} {bclRefs}"
+                            // `-nullable:annotations`, not `enable`: the same
+                            // annotations in the assembly, without the flow
+                            // analysis that makes nullable warnings. Nothing
+                            // reads those warnings, and the analysis was 12% of
+                            // csc's time on the prelude.
+                            let cscArgs = $"exec \"{cscDll}\" -noconfig -nullable:annotations -deterministic {pathMap} {shared} {codeGenArgs} -target:{target} -out:\"{cscOutPath}\" \"{csFile}\" {userRefs} {bclRefs}"
 
                             let exitCode, stdout, stderr =
                                 Timing.phase "csc" (fun () -> runProcess "dotnet" cscArgs [])
@@ -1805,7 +1810,7 @@ let compile (options: Options) (inputFilePath: string) : int =
     <OutputType>Exe</OutputType>
     <TargetFramework>{Paths.targetFramework}</TargetFramework>
     <ImplicitUsings>enable</ImplicitUsings>
-    <Nullable>enable</Nullable>
+    <Nullable>annotations</Nullable>
     <PublishAot>true</PublishAot>
     <OptimizationPreference>Speed</OptimizationPreference>
     <SuppressTrimAnalysisWarnings>true</SuppressTrimAnalysisWarnings>

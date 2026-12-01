@@ -180,7 +180,7 @@ let private prewarmed =
                         CSharpCompilationOptions(
                             OutputKind.DynamicallyLinkedLibrary,
                             optimizationLevel = OptimizationLevel.Release,
-                            nullableContextOptions = NullableContextOptions.Enable,
+                            nullableContextOptions = NullableContextOptions.Annotations,
                             deterministic = true
                         )
                     )
@@ -305,7 +305,7 @@ let private compilationOf (options: Options) (source: string) =
         CSharpCompilationOptions(
             kind,
             optimizationLevel = level,
-            nullableContextOptions = NullableContextOptions.Enable,
+            nullableContextOptions = NullableContextOptions.Annotations,
             deterministic = true
         )
     )
