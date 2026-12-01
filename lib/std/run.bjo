@@ -185,7 +185,8 @@
 ;; - `CannotStart`: the program is there, and the OS did not start it.
 ;; - `Redirect`: the file of a redirection could not be opened.
 ;; - `FilterFailed`: a filter, or a copy between stages, raised.
-;; - `PortFailed`: reading the form's output raised.
+;; - `PortFailed`: reading the form's output raised, or flushing
+;;   `current-output-port` before the form started raised.
 ;; - `Exited`: a command exited with a code other than 0. Only the runners
 ;;   that return output make this error. The `string` is the end of the
 ;;   command's standard error, when this module copied it to a file.
@@ -224,7 +225,7 @@
     ((CannotStart program x) #"${program} could not be started: ${(.-Message x)}")
     ((Redirect path x) #"the file ${path} could not be opened: ${(fs-error-message x)}")
     ((FilterFailed x) #"a filter of the form failed: ${(.-Message x)}")
-    ((PortFailed x) #"the output of the form could not be read: ${(.-Message x)}")
+    ((PortFailed x) #"reading or writing a port failed: ${(.-Message x)}")
     ((Exited stage code tail)
      (def head #"${(string-join (record-ref stage stage-argv) " ")} exited with code ${code}")
      (match tail
@@ -254,6 +255,15 @@
   (match e
     ((:is Bjolang.Runtime.Cancelled) (raise e))
     (_ (FilterFailed e))))
+
+;; Flushes `current-output-port`, so that what this process wrote comes
+;; before what a child writes to the same place. Returns a flush that raised
+;; (stdout is a closed pipe, say) as `PortFailed`.
+(: (-> (Result RunError Unit)))
+(defun (flush-output)
+  (match (try (flush-port (parameter-ref current-output-port)) #:catch (System.IO.IOException))
+    ((Ok _) (Ok unit))
+    ((Err e) (Err (PortFailed (cast Exception e))))))
 
 ;; A read of the form's output that raised, as `PortFailed`.
 (: (-> (Result Exception %a) (Result RunError %a)))
@@ -638,8 +648,9 @@
   (def end-in (record-ref ends end-in))
   (def end-out (record-ref ends end-out))
   (def in (make-pipe))
+  ;; Nothing is written to this pipe yet, so closing it cannot fail.
   (when end-in
-    (close-output-port (pipe-output in)))
+    (ignore (try (close-output-port (pipe-output in)) #:catch (System.IO.IOException))))
   (def out (make-pipe))
   (def target (if end-out (parameter-ref current-output-port) (pipe-output out)))
   (def done (bjo (f (pipe-input in) target)))
@@ -1187,7 +1198,7 @@
 (: (-> Form (Result RunError int)) #:sync)
 (defun (run/interactive form)
   (def (Ok node) (form->node form) :propagate)
-  (flush-port (parameter-ref current-output-port))
+  (def (Ok _) (flush-output) :propagate)
   (enter-interactive)
   (try
     (match (wire node None None (inherited-ends None))
@@ -1407,7 +1418,7 @@
 
 (: (-> JobControl Node bool (Result RunError Job)))
 (defun (job-wire jc node foreground?)
-  (flush-port (parameter-ref current-output-port))
+  (def (Ok _) (flush-output) :propagate)
   (def job (job-begin jc foreground?))
   (match (wire node None None (inherited-ends (Some job)))
     ((Err e)

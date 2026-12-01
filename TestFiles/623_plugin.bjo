@@ -10,15 +10,32 @@
 (import (std plugin))
 (import "plugin/api.bjo")
 
-;; Compiles a plugin module. Returns its DLL.
-(: (-> string string))
-(defun (compile-plugin name)
-  (def source (str "TestFiles/plugin/" name ".bjo"))
+(import/extern
+  (temp-directory (: System.IO.Path.GetTempPath (-> string)))
+  (random-file-name (: System.IO.Path.GetRandomFileName (-> string))))
+
+;; Compiles the module at `source` to a library beside it.
+(: (-> string void))
+(defun (compile-source source)
   (match (run/output '(sh "-c" "dotnet \"$(./build_compiler.sh --path | tail -1)\" --lib \"$0\" 2>&1" ,source))
     ((Ok (Tuple 0 _)) unit)
     ((Ok (Tuple code out)) (println (str "FAILURE: " source " did not compile: " out)))
-    ((Err e) (println (str "FAILURE: " (run-error-message e)))))
+    ((Err e) (println (str "FAILURE: " (run-error-message e))))))
+
+;; Compiles a plugin module of TestFiles/plugin. Returns its DLL.
+(: (-> string string))
+(defun (compile-plugin name)
+  (compile-source (str "TestFiles/plugin/" name ".bjo"))
   (str "TestFiles/plugin/" name ".dll"))
+
+;; Writes a module whose def `word` is `value` to `dir`/changing.bjo, and
+;; compiles it. Returns its DLL.
+(: (-> string string string))
+(defun (compile-changing dir value)
+  (def source (path-combine dir "changing.bjo"))
+  (ignore (file-write-text source (str "(import (std prelude))\n(export word)\n(: word string)\n(def word " (written value) ")\n")))
+  (compile-source source)
+  (path-combine dir "changing.dll"))
 
 ;; The case of a load's error, or "ok".
 (: (-> (Result PluginError %a) string))
@@ -77,6 +94,17 @@
   (: (Result PluginError Greeter))
   (def raised (plugin-load bad "boom"))
   (expect "a module whose initialization raises" (kind raised) "init failed boom: no greeter today")
+
+;; A module rebuilt at the same path, and loaded again: the new code.
+  (def dir (path-combine (temp-directory) (str "bjo-623-" (random-file-name))))
+  (ignore (directory-create dir))
+  (: (Result PluginError string))
+  (def first-word (plugin-load (compile-changing dir "one") "word"))
+  (expect "a module that is rebuilt" first-word (Ok "one"))
+  (: (Result PluginError string))
+  (def second-word (plugin-load (compile-changing dir "two") "word"))
+  (expect "loaded again from the same path: the new code" second-word (Ok "two"))
+  (ignore (directory-delete-tree dir))
 
   (println "623 ok")
   0)

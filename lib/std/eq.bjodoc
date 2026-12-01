@@ -91,6 +91,18 @@
     hash codes combine the hashes of their elements in sequence.
     """))
 
+(:doc not
+  (summary "The negation of a bool.")
+  (arg b "The bool.")
+  (returns "#t when b is #f, else #f.")
+  (example """
+    (not (= 1 2))   ; #t
+    """)
+  (reference """
+    Defined here, and not in the prelude, so that the modules the prelude
+    imports have it too. The prelude re-exports it.
+    """))
+
 ;; ---------------------------------------------------------------------------
 ;; Ord
 ;; ---------------------------------------------------------------------------
