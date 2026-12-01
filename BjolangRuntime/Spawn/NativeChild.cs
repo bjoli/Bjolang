@@ -23,7 +23,8 @@ namespace Bjolang.Runtime.Spawn;
 /// not.</item>
 /// <item>Stdin is a pipe from us, the read end of the upstream child's
 /// stdout pipe, or inherited. Stdout is a pipe to us, or inherited. Stderr
-/// is a pipe to us when asked for, else inherited.</item>
+/// is a pipe to us when asked for, a copy of stdout for
+/// <see cref="RunStart.SetErrorsToOutput"/>, else inherited.</item>
 /// <item>The exit status is collected by <see cref="Reaper"/>.</item>
 /// <item>A child with an inherited end that is a terminal uses the terminal,
 /// and gets its normal settings through <see cref="ChildTerminal"/>. Job
@@ -129,7 +130,7 @@ internal sealed unsafe class NativeChild : RunChild {
         bool inheritOut = start.InheritOutput;
         bool usesTerminal = job is null
             && ((inheritIn && isatty(0) == 1) || (inheritOut && isatty(1) == 1)
-                || (!redirectErrors && isatty(2) == 1));
+                || (!redirectErrors && !start.ErrorsToOutput && isatty(2) == 1));
         var (group, ttyFd) = job?.NextLaunch() ?? (-1, -1);
 
         // The child's ends, closed here once the child has its own copies.
@@ -295,6 +296,9 @@ internal sealed unsafe class NativeChild : RunChild {
             }
             if (stderrFd >= 0) {
                 Check(posix_spawn_file_actions_adddup2(actions, stderrFd, 2));
+            } else if (start.ErrorsToOutput) {
+                // After the dup2 onto fd 1, so stderr is the child's stdout.
+                Check(posix_spawn_file_actions_adddup2(actions, 1, 2));
             }
             if (AddCloseFrom != null) {
                 Check(AddCloseFrom(actions, 3));

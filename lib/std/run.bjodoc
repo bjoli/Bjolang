@@ -31,6 +31,7 @@
     | @code{'(append-to-file "log" (date))}       | stdout to a file, appending      |
     | @code{'(errors-into-file "e" (make))}       | stderr of every command inside   |
     | @code{'(errors-append-to-file "e" (make))}  | the same, appending              |
+    | @code{'(errors-to-output (make))}           | stderr where stdout goes, as 2>&1 |
     | @code{'(,(cmd program "-l"))}               | a computed program name          |
     | @code{'(pipe (cat "x") ,my-filter)}         | a stage written in Bjolang       |
     | @code{'(grep ,argv)}                        | splice a computed argv (a @code{Vec string}) |
@@ -53,8 +54,9 @@
     the same on every machine, @code{0.5} and never @code{0,5}.
 
     A command's program is looked up on @code{PATH}, and its standard error is
-    inherited unless @code{errors-into-file} or @code{errors-append-to-file}
-    says otherwise.
+    inherited unless @code{errors-into-file}, @code{errors-append-to-file}
+    or @code{errors-to-output} says otherwise. When they nest, the innermost
+    one wins for the commands under it.
 
     @strong{Errors.} Every runner returns a @code{Result} whose error is a
     @code{RunError}. @code{run/string}, @code{run/strings} and
@@ -84,8 +86,8 @@
     refused.}
     @item{After @code{into-file}, @code{run/string} gives @code{""}. Use
     @code{run/status}.}
-    @item{stderr is inherited unless @code{errors-into-file} says
-    otherwise.}
+    @item{stderr is inherited unless @code{errors-into-file} or
+    @code{errors-to-output} says otherwise.}
     @item{A filter must not close its output port, and a raising one
     surfaces through @code{wait} rather than as an exit code.}
     @item{The blocking entry points inside a bjoroutine park a pool thread.}
@@ -148,6 +150,9 @@
     @code{Process.Start} and this process copies the data between them. A
     child then inherits an ignored SIGPIPE, and a command before the last
     does not count when the stage after it stopped reading.
+    Under @code{errors-to-output}, this process copies the child's stdout
+    and stderr into one stream, so their order is not kept exactly as the
+    child wrote them.
 
     @strong{Windows.} @code{NotFound} is error code 2 of
     @code{Process.Start}, the same on Windows and Unix. A Windows program has
@@ -213,6 +218,7 @@
   (case FAppend "@code{(append-to-file path form)}: stdout to a file, appending.")
   (case FErrInto "@code{(errors-into-file path form)}: stderr of every command inside to a file, truncating it.")
   (case FErrAppend "@code{(errors-append-to-file path form)}: the same, appending.")
+  (case FErrToOut "@code{(errors-to-output form)}: the stderr of every command inside to where its stdout goes, as 2>&1. Not the stderr of a filter.")
   (see run Word)
   (reference """
     Written as a quoted literal; the module's documentation has the grammar.

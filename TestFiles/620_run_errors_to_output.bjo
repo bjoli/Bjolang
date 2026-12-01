@@ -1,0 +1,104 @@
+;; `errors-to-output` in `(std run)`: stderr where stdout goes, as 2>&1.
+;;
+;; The checks run twice: on the backend this process has, and in a child
+;; with `BJOLANG_RUN_BACKEND=process`. On the `Process` backend this process
+;; merges the two streams, so the order of the lines is not checked there.
+
+(import (std prelude))
+(import (std simpletest))
+(import (std run))
+
+(import/extern
+  (native-backend? (: Bjolang.Runtime.Spawn.RunChild.Native bool #:get #:no-raise))
+  (temp-directory (: System.IO.Path.GetTempPath (-> string)))
+  (process-id (: System.Environment.ProcessId int #:get #:no-raise)))
+
+(def self "TestFiles/620_run_errors_to_output.exe")
+
+(: both Form)
+(def both '(sh "-c" "echo out; echo err >&2"))
+
+(: (-> string string))
+(defun (scratch name)
+  (path-combine (temp-directory) (str "bjo-run-620-" (int->string process-id) "-" name)))
+
+(: (-> string string))
+(defun (text-of path)
+  (match (file-read-text path)
+    ((Ok t) t)
+    ((Err _) "(no file)")))
+
+(: (-> (Result RunError string) string))
+(defun (output-text r)
+  (match r
+    ((Ok t) t)
+    ((Err e) (run-error-message e))))
+
+;; The lines, sorted: the order of out and err is the backend's.
+(: (-> string string))
+(defun (sorted-lines text)
+  (string-join (vec-sort (string-split (string-trim-right text) "\n")) "\n"))
+
+;; `ordered?`: the backend keeps the order the child wrote.
+(: (-> string bool void))
+(defun (checks backend ordered?)
+  (def named (fun (name) (str backend ": " name)))
+  (def out (output-text (run/string '(errors-to-output ,both))))
+  (if ordered?
+      (expect (named "stderr into the piped stdout, in order") out "out\nerr\n")
+      (expect (named "stderr into the piped stdout") (sorted-lines out) "err\nout"))
+
+  (expect (named "in a pipeline, into the next command")
+          (output-text (run/string '(pipe (errors-to-output (sh "-c" "echo err >&2")) (tr "a-z" "A-Z"))))
+          "ERR\n")
+
+  (def file (scratch "out"))
+  (ignore (run/status '(into-file ,file (errors-to-output ,both))))
+  (expect (named "into a file") (sorted-lines (text-of file)) "err\nout")
+
+  (def errors (scratch "err"))
+  (expect (named "an inner errors-into-file wins: stdout")
+          (output-text (run/string '(errors-to-output (errors-into-file ,errors ,both))))
+          "out\n")
+  (expect (named "an inner errors-into-file wins: the file") (text-of errors) "err\n")
+  (expect (named "an outer errors-into-file loses: stdout")
+          (sorted-lines (output-text (run/string '(errors-into-file ,errors (errors-to-output ,both)))))
+          "err\nout")
+  (expect (named "an outer errors-into-file loses: the file") (text-of errors) "")
+
+  ;; The reader goes away. The command must end, and is excused.
+  (expect (named "a reader that stops early")
+          (output-text (run/string '(pipe (errors-to-output (sh "-c" "yes")) (head "-n" "1"))))
+          "y\n")
+
+  (ignore (file-delete file))
+  (ignore (file-delete errors)))
+
+(: (-> string string))
+(defun (output-of command)
+  (match (run/output '(sh "-c" ,command))
+    ((Ok (Tuple _ text)) text)
+    ((Err e) (str "could not run the child: " (run-error-message e)))))
+
+(defun (main args)
+  (cond
+    ;; Inherited stdout: the parent reads what this writes, with stderr
+    ;; thrown away.
+    ((and (= (vec-length args) 1) (= (vec-ref args 0) "interactive"))
+     (ignore (run/interactive '(errors-to-output ,both))))
+    ((and (= (vec-length args) 1) (= (vec-ref args 0) "process"))
+     (checks "process" #f))
+    (else
+     (checks (if native-backend? "native" "process") native-backend?)
+     (expect "an inherited stdout gets stderr too"
+             (sorted-lines (output-of (str "dotnet " self " interactive 2>/dev/null")))
+             "err\nout")
+     (when native-backend?
+       (def child (output-of (str "BJOLANG_RUN_BACKEND=process dotnet " self " process 2>&1")))
+       (print child)
+       (expect-true "the process backend passed" (not (string-contains? child "FAILURE")))
+       (expect "process backend: an inherited stdout gets stderr too"
+               (sorted-lines (output-of (str "BJOLANG_RUN_BACKEND=process dotnet " self " interactive 2>/dev/null")))
+               "err\nout"))
+     (println "620 ok")))
+  0)

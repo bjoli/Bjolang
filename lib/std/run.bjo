@@ -100,6 +100,9 @@
   ;; Stdin and stdout as this process's own, not pipes.
   (start-ends   (: Bjolang.Runtime.Spawn.RunStart.SetEnds (-> RunStart bool bool RunStart) #:no-raise))
   (start-in-job (: Bjolang.Runtime.Spawn.RunStart.SetJob (-> RunStart NativeJob RunStart) #:no-raise))
+  ;; Stderr where stdout goes, as 2>&1.
+  (start-errors-to-output (: Bjolang.Runtime.Spawn.RunStart.SetErrorsToOutput
+                             (-> RunStart bool RunStart) #:no-raise))
   (child-await  (: Bjolang.Runtime.Spawn.RunChild.WaitForExitAsync (-> RunChild void) #:async #:no-raise))
   (child-code   (: Bjolang.Runtime.Spawn.RunChild.ExitCode (-> RunChild int) #:get #:no-raise))
   ;; Our ends of the child's pipes.
@@ -300,6 +303,7 @@
              (: FAppend (append-to-file string Form))
              (: FErrInto (errors-into-file string Form))
              (: FErrAppend (errors-append-to-file string Form))
+             (: FErrToOut (errors-to-output Form))
              (: FSym symbol) ;; a bare program name
              (: FStr string) ;; ...written as a string
              (: FArgv (Vec string)) ;; ...or a computed argv
@@ -326,7 +330,7 @@
 ;; ===========================================================================
 
 ;; Parsed AST node.
-(type (: Redirection (Union RFrom RInto RAppend RErrInto RErrAppend)))
+(type (: Redirection (Union RFrom RInto RAppend RErrInto RErrAppend RErrToOut)))
 
 (type-rec
   (: Node (Union (: NCmd Cmd)
@@ -373,7 +377,9 @@
     ((FInto path inner) (form->redirect RInto path inner))
     ((FAppend path inner) (form->redirect RAppend path inner))
     ((FErrInto path inner) (form->redirect RErrInto path inner))
-    ((FErrAppend path inner) (form->redirect RErrAppend path inner))))
+    ((FErrAppend path inner) (form->redirect RErrAppend path inner))
+    ;; No file: the path is empty.
+    ((FErrToOut inner) (form->redirect RErrToOut "" inner))))
 
 (: (-> (List Form) (Result RunError Node)))
 (defun (parse-stages forms)
@@ -404,7 +410,8 @@
 ;; re-splits on whitespace.
 (: (-> string))
 (defun (tag-names)
-  "pipe, from-file, into-file, append-to-file, errors-into-file, errors-append-to-file")
+  "pipe, from-file, into-file, append-to-file, errors-into-file, errors-append-to-file, \
+   errors-to-output")
 
 ;; Adds a hint about the keywords to an error.
 (: (-> (List Word) RunError RunError))
@@ -521,20 +528,24 @@
 ;; - `end-in`: the node's input is this process's stdin, not a pipe.
 ;; - `end-out`: the node's output is this process's stdout, not a pipe.
 ;; - `end-job`: the job each command joins, if any.
+;; - `errors-to-output`: each command's stderr goes where its stdout goes.
+;;   Set by `errors-to-output`, and cleared by `errors-into-file` and
+;;   `errors-append-to-file`, so the innermost of them wins.
 ;; `run` wires with both ends piped; `run/interactive` and `job-start` with
 ;; both inherited. Inside a pipeline only the first stage keeps `end-in` and
 ;; only the last keeps `end-out`; a redirection takes the end it replaces.
 (type (: Ends (Record (: end-in bool)
                       (: end-out bool)
-                      (: end-job (Option NativeJob)))))
+                      (: end-job (Option NativeJob))
+                      (: errors-to-output bool))))
 
 (: (-> (Option NativeJob) Ends))
 (defun (piped-ends job)
-  (Ends (end-in #f) (end-out #f) (end-job job)))
+  (Ends (end-in #f) (end-out #f) (end-job job) (errors-to-output #f)))
 
 (: (-> (Option NativeJob) Ends))
 (defun (inherited-ends job)
-  (Ends (end-in #t) (end-out #t) (end-job job)))
+  (Ends (end-in #t) (end-out #t) (end-job job) (errors-to-output #f)))
 
 ;; The ends of one stage of a pipeline with `ends`.
 (: (-> Ends bool bool Ends))
@@ -574,6 +585,8 @@
   (def inherit-in (and (record-ref ends end-in) (not (some? upstream))))
   (def inherit-out (record-ref ends end-out))
   (ignore (start-ends start inherit-in inherit-out))
+  (when (record-ref ends errors-to-output)
+    (ignore (start-errors-to-output start #t)))
   (when-let (job (record-ref ends end-job))
     (ignore (start-in-job start job)))
   (def tail (make-tail))
@@ -822,10 +835,12 @@
     (RAppend (redirect-output inner errors path #t upstream (record-set ends (end-out #f))))
     (RErrInto
      (def (Ok file) (open-for-writing path #f) :propagate)
-     (redirect-errors inner file upstream ends))
+     (redirect-errors inner file upstream (record-set ends (errors-to-output #f))))
     (RErrAppend
      (def (Ok file) (open-for-writing path #t) :propagate)
-     (redirect-errors inner file upstream ends))))
+     (redirect-errors inner file upstream (record-set ends (errors-to-output #f))))
+    ;; An outer `errors-into-file` does not reach the commands under here.
+    (RErrToOut (wire inner None upstream (record-set ends (errors-to-output #t))))))
 
 ;; The file replaces the caller as the thing writing in, so `sink` goes away.
 ;; A form that does not start leaves the file closed.

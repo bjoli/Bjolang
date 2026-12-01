@@ -11,6 +11,9 @@ namespace Bjolang.Runtime.Spawn;
 /// <list type="bullet">
 /// <item>By default stdin and stdout are pipes to us. <see cref="SetEnds"/>
 /// makes either one this process's own descriptor instead.</item>
+/// <item><see cref="SetErrorsToOutput"/> makes stderr go where stdout goes:
+/// the pipe to us, or this process's stdout. The caller does not also
+/// redirect stderr.</item>
 /// <item><see cref="SetJob"/> makes the command a member of a job: its
 /// process group, its terminal, and its stop and continue states. Native
 /// backend only.</item>
@@ -23,6 +26,7 @@ public sealed class RunStart {
     internal bool InheritInput { get; private set; }
     internal bool InheritOutput { get; private set; }
     internal NativeJob? Job { get; private set; }
+    internal bool ErrorsToOutput { get; private set; }
 
     private RunStart(Utf8String program) => Program = program;
 
@@ -39,6 +43,12 @@ public sealed class RunStart {
     public static RunStart SetEnds(RunStart start, bool input, bool output) {
         start.InheritInput = input;
         start.InheritOutput = output;
+        return start;
+    }
+
+    /// Stderr goes where stdout goes, as `2>&1` in a shell.
+    public static RunStart SetErrorsToOutput(RunStart start, bool errorsToOutput) {
+        start.ErrorsToOutput = errorsToOutput;
         return start;
     }
 
@@ -137,10 +147,12 @@ public abstract class RunChild {
 internal sealed class ProcessChild : RunChild {
     private readonly Process process;
     private readonly bool redirectErrors;
+    private readonly Stream? merged;
 
-    private ProcessChild(Process process, bool redirectErrors) {
+    private ProcessChild(Process process, bool redirectErrors, Stream? merged) {
         this.process = process;
         this.redirectErrors = redirectErrors;
+        this.merged = merged;
     }
 
     internal static ProcessChild Launch(RunStart start, bool redirectErrors) {
@@ -152,17 +164,80 @@ internal sealed class ProcessChild : RunChild {
             UseShellExecute = false,
             RedirectStandardInput = !start.InheritInput,
             RedirectStandardOutput = !start.InheritOutput,
-            RedirectStandardError = redirectErrors,
+            RedirectStandardError = redirectErrors || start.ErrorsToOutput,
         };
         foreach (var a in start.Arguments) settings.ArgumentList.Add(a.ToString());
         var process = Process.Start(settings)
             ?? throw new InvalidOperationException($"'{start.Program}' did not start a process.");
-        return new ProcessChild(process, redirectErrors);
+        Stream? merged = null;
+        if (start.ErrorsToOutput && !redirectErrors) {
+            merged = start.InheritOutput
+                ? CopyErrorsToOurOutput(process)
+                : MergeOutputs(process);
+        }
+        return new ProcessChild(process, redirectErrors, merged);
+    }
+
+    /// `2>&1` with a piped stdout: copies stdout and stderr into one pipe in
+    /// memory, and returns its reader. The pipe ends when both streams end.
+    /// When the reader stops reading, both copies stop and close the child's
+    /// streams, so the child gets a broken pipe.
+    private static Stream MergeOutputs(Process process) {
+        var pipe = new System.IO.Pipelines.Pipe();
+        var gate = new SemaphoreSlim(1, 1);
+        var outCopy = CopyInto(process.StandardOutput.BaseStream, pipe.Writer, gate);
+        var errCopy = CopyInto(process.StandardError.BaseStream, pipe.Writer, gate);
+        _ = Task.WhenAll(outCopy, errCopy).ContinueWith(
+            [NonUserCode] (_) => pipe.Writer.Complete(), TaskScheduler.Default);
+        return pipe.Reader.AsStream();
+    }
+
+    /// `2>&1` with an inherited stdout: copies stderr to this process's
+    /// stdout. Returns null: the child has no output stream for us.
+    private static Stream? CopyErrorsToOurOutput(Process process) {
+        var ours = Console.OpenStandardOutput();
+        _ = CopyToOurs(process.StandardError.BaseStream, ours);
+        return null;
+    }
+
+    private static async Task CopyToOurs(Stream from, Stream to) {
+        try {
+            await from.CopyToAsync(to).ConfigureAwait(false);
+        } catch (IOException) {
+            // Our stdout is closed: the child's stderr is dropped.
+        } finally {
+            // `to` is this process's stdout, which stays open.
+            from.Dispose();
+        }
+    }
+
+    /// Copies `from` into `to` a block at a time. `gate` makes the writes of
+    /// two copies into one writer take turns.
+    private static async Task CopyInto(Stream from, System.IO.Pipelines.PipeWriter to, SemaphoreSlim gate) {
+        var buffer = new byte[8192];
+        try {
+            while (true) {
+                int n = await from.ReadAsync(buffer.AsMemory()).ConfigureAwait(false);
+                if (n == 0) break;
+                await gate.WaitAsync().ConfigureAwait(false);
+                System.IO.Pipelines.FlushResult result;
+                try {
+                    result = await to.WriteAsync(buffer.AsMemory(0, n)).ConfigureAwait(false);
+                } finally {
+                    gate.Release();
+                }
+                if (result.IsCompleted) break;
+            }
+        } catch (IOException) {
+            // The child's stream failed: the merged output ends here.
+        } finally {
+            from.Dispose();
+        }
     }
 
     public override Stream Input => process.StandardInput.BaseStream;
 
-    public override Stream Output => process.StandardOutput.BaseStream;
+    public override Stream Output => merged ?? process.StandardOutput.BaseStream;
 
     public override Stream Errors => redirectErrors
         ? process.StandardError.BaseStream
