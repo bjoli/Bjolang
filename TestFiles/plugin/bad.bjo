@@ -1,0 +1,16 @@
+;; A plugin of test 623 whose initialization raises.
+
+(import (std prelude))
+(import "api.bjo")
+
+(import/class
+  (InvalidOperationException (: System.InvalidOperationException (-> string InvalidOperationException) #:no-raise)))
+
+(export boom)
+
+(: (-> Greeter))
+(defun (make)
+  (raise (cast Exception (InvalidOperationException. "no greeter today"))))
+
+(: boom Greeter)
+(def boom (make))

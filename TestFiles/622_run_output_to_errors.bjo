@@ -1,0 +1,67 @@
+;; `output-to-errors` in `(std run)`: stdout where stderr goes, as >&2.
+;; Only POSIX programs: `sh`, `cat`, `echo`.
+
+(import (std prelude))
+(import (std simpletest))
+(import (std run))
+
+(import/extern
+  (temp-directory (: System.IO.Path.GetTempPath (-> string)))
+  (random-file-name (: System.IO.Path.GetRandomFileName (-> string))))
+
+(: (-> (Result RunError (Tuple int string)) string))
+(defun (output-text r)
+  (match r
+    ((Ok (Tuple code out)) (str (int->string code) " [" out "]"))
+    ((Err e) (run-error-message e))))
+
+(: (-> string string))
+(defun (file-text path)
+  (match (file-read-text path)
+    ((Ok t) t)
+    ((Err e) (fs-error-message e))))
+
+(defun (main args)
+  (def errors-file (path-combine (temp-directory) (str "bjo-622-" (random-file-name))))
+
+  (expect "into the file of errors-into-file"
+          (output-text (run/output '(errors-into-file ,errors-file (output-to-errors (echo "x")))))
+          "0 []")
+  (expect "the file has it" (file-text errors-file) "x\n")
+
+  ;; As for into-file: nothing is left to pipe on.
+  (expect "a stage before another one is an error"
+          (output-text (run/output '(pipe (output-to-errors (echo "a")) (cat))))
+          "the stage before this one has its output redirected (to a file or to standard error), so there is nothing to pipe onwards")
+
+  (expect "the last stage of a pipe"
+          (output-text (run/output '(errors-into-file ,errors-file (pipe (echo "b") (output-to-errors (cat))))))
+          "0 []")
+  (expect "the file has the last stage's output" (file-text errors-file) "b\n")
+
+  (expect "with the command's own stderr in the same file"
+          (output-text (run/output '(errors-into-file ,errors-file
+                                                      (output-to-errors (sh "-c" "echo out; sleep 0.1; echo err >&2")))))
+          "0 []")
+  (expect "both are in it, and the file is closed once" (file-text errors-file) "out\nerr\n")
+
+  (def err (open-output-string))
+  (expect "into this process's stderr"
+          (parameterize ((current-error-port err))
+            (run/status '(output-to-errors (echo "y"))))
+          (Ok 0))
+  (expect "which stays open" (get-output-string err) "y\n")
+
+  (expect "the exit code is kept"
+          (run/status '(errors-into-file ,errors-file (output-to-errors (sh "-c" "echo z; exit 3"))))
+          (Ok 3))
+
+  (expect "into-file around it gets nothing to write"
+          (match (run/status '(into-file ,errors-file (output-to-errors (echo "w"))))
+            ((Ok _) "ran")
+            ((Err e) "an error"))
+          "an error")
+
+  (ignore (file-delete errors-file))
+  (println "622 ok")
+  0)

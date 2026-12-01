@@ -1,0 +1,8 @@
+;; A second module of the plugin, which test 623 does not import.
+
+(import (std prelude))
+
+(export exclaim)
+
+(: (-> string string))
+(defun (exclaim s) (str s "!"))

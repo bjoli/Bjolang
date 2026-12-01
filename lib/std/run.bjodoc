@@ -31,6 +31,8 @@
     | @code{'(append-to-file "log" (date))}       | stdout to a file, appending      |
     | @code{'(errors-into-file "e" (make))}       | stderr of every command inside   |
     | @code{'(errors-append-to-file "e" (make))}  | the same, appending              |
+    | @code{'(errors-to-output (make))}           | stderr where stdout goes, as 2>&1 |
+    | @code{'(output-to-errors (echo "x"))}       | stdout where stderr goes, as >&2 |
     | @code{'(,(cmd program "-l"))}               | a computed program name          |
     | @code{'(pipe (cat "x") ,my-filter)}         | a stage written in Bjolang       |
     | @code{'(grep ,argv)}                        | splice a computed argv (a @code{Vec string}) |
@@ -53,8 +55,9 @@
     the same on every machine, @code{0.5} and never @code{0,5}.
 
     A command's program is looked up on @code{PATH}, and its standard error is
-    inherited unless @code{errors-into-file} or @code{errors-append-to-file}
-    says otherwise.
+    inherited unless @code{errors-into-file}, @code{errors-append-to-file}
+    or @code{errors-to-output} says otherwise. When they nest, the innermost
+    one wins for the commands under it.
 
     @strong{Errors.} Every runner returns a @code{Result} whose error is a
     @code{RunError}. @code{run/string}, @code{run/strings} and
@@ -84,8 +87,8 @@
     refused.}
     @item{After @code{into-file}, @code{run/string} gives @code{""}. Use
     @code{run/status}.}
-    @item{stderr is inherited unless @code{errors-into-file} says
-    otherwise.}
+    @item{stderr is inherited unless @code{errors-into-file} or
+    @code{errors-to-output} says otherwise.}
     @item{A filter must not close its output port, and a raising one
     surfaces through @code{wait} rather than as an exit code.}
     @item{The blocking entry points inside a bjoroutine park a pool thread.}
@@ -118,7 +121,9 @@
     @strong{Which command is the error.} In a pipeline, the rightmost
     command with a code other than 0. A command before the last that exited
     with 141 does not count: SIGPIPE killed it, because a later stage stopped
-    reading, as @code{head} does.
+    reading, as @code{head} does. A command that ignores SIGPIPE itself and
+    exits with an error on the broken pipe counts, except on the
+    @code{Process} backend (see @strong{Backends}).
 
     @strong{The standard error.} The third field of @code{Exited} is the
     last 2 KB that the command wrote to standard error, from the first line
@@ -128,6 +133,27 @@
 
     @strong{Signals.} On Unix, a command killed by a signal exits with 128 +
     the signal number, as a shell shows it. There is no case of its own.
+
+    @strong{Backends.} On Linux (x86-64 and arm64), commands start with
+    @code{posix_spawn}:
+    @itemlist{
+      @item{Two commands next to each other in a pipeline share a kernel
+        pipe. No data passes through this process.}
+      @item{A child gets the default disposition of every signal and an empty
+        signal mask, as a shell gives it. So a command whose reader went
+        away dies with 141.}
+      @item{A child gets descriptors 0, 1 and 2 only.}
+      @item{The program is found as @code{Process.Start} finds it, with the
+        environment as it is now, including changes made in this process.}
+    }
+    Elsewhere, and when the environment variable
+    @code{BJOLANG_RUN_BACKEND} is @code{process}, commands start with
+    @code{Process.Start} and this process copies the data between them. A
+    child then inherits an ignored SIGPIPE, and a command before the last
+    does not count when the stage after it stopped reading.
+    Under @code{errors-to-output}, this process copies the child's stdout
+    and stderr into one stream, so their order is not kept exactly as the
+    child wrote them.
 
     @strong{Windows.} @code{NotFound} is error code 2 of
     @code{Process.Start}, the same on Windows and Unix. A Windows program has
@@ -193,6 +219,8 @@
   (case FAppend "@code{(append-to-file path form)}: stdout to a file, appending.")
   (case FErrInto "@code{(errors-into-file path form)}: stderr of every command inside to a file, truncating it.")
   (case FErrAppend "@code{(errors-append-to-file path form)}: the same, appending.")
+  (case FErrToOut "@code{(errors-to-output form)}: the stderr of every command inside to where its stdout goes, as 2>&1. Not the stderr of a filter.")
+  (case FOutToErr "@code{(output-to-errors form)}: the form's stdout to where stderr goes, as >&2: this process's stderr, or the file of an @code{errors-into-file} around it. This process copies it, so the commands' stdout is a pipe, not a terminal. The form then has no output.")
   (see run Word)
   (reference """
     Written as a quoted literal; the module's documentation has the grammar.
@@ -221,7 +249,9 @@
     """)
   (reference """
     A @code{defbjo}, so it may @code{sync}. @strong{Do not close the output
-    port}: @code{run} does that when the filter returns. A filter that raises
+    port}: @code{run} does that when the filter returns. As the last stage
+    of @code{run/interactive} or a job, the port is
+    @code{current-output-port}, which stays open. A filter that raises
     surfaces through @code{wait} as an @code{Err}, not as an exit code.
     """))
 
@@ -311,6 +341,37 @@
 ;; ---------------------------------------------------------------------------
 ;; A running form
 ;; ---------------------------------------------------------------------------
+
+(:doc run/interactive
+  (summary "Runs a form that talks to the user, such as an editor or a pager, on this process's terminal.")
+  (arg form "What to run.")
+  (returns "The last command's exit code, as @code{run/status}. A code other than 0 is not an error.")
+  (raises System.IO.IOException "When copying a child's standard error into a shared destination fails.")
+  (see run/status job-start)
+  (example """
+    (run/interactive '(vim "notes.txt"))
+    (run/interactive '(pipe (git "log") (less)))
+    """)
+  (reference """
+    The first stage reads this process's stdin and the last writes its
+    stdout, unless @code{from-file} or @code{into-file} is around them. A
+    program on a terminal then sees the terminal.
+
+    The commands stay in this process's group, as with @code{system} in C.
+    Ctrl-Z stops this process and them together, and the shell that started
+    this process sees one job.
+
+    While it waits, SIGINT and SIGQUIT do not cancel main: the terminal sends
+    them to the commands too, and they decide what Ctrl-C does. A command
+    killed by SIGINT exits with 130.
+
+    A filter as the first stage reads an empty input. A filter as the last
+    stage writes to @code{current-output-port}, which is flushed, not
+    closed, when the filter ends. A form with no command returns 0.
+
+    @code{current-output-port} is flushed before the commands start, so
+    that what this process wrote comes before what they write.
+    """))
 
 (:doc proc-input
   (summary "Where to write the form's input.")
@@ -472,4 +533,167 @@
   (reference """
     The form is killed however the body leaves. A macro, so the body may
     @code{sync}.
+    """))
+
+;; ---------------------------------------------------------------------------
+;; Job control
+;; ---------------------------------------------------------------------------
+
+(:doc JobControl
+  (summary "The terminal of this process, claimed for job control by @code{job-control}.")
+  (see job-control job-start job-next-change))
+
+(:doc JobError
+  (summary "Why @code{job-control} failed.")
+  (case NotATerminal "Stdin is not a terminal.")
+  (case JobsUnsupported "The backend is @code{Process}, which cannot set a process group. Job control needs Linux.")
+  (see job-control))
+
+(:doc JobState
+  (summary "The state of a job.")
+  (case JobRunning "At least one command runs.")
+  (case JobStopped "No command runs and one is stopped: the signal, 19 SIGSTOP, 20 SIGTSTP (Ctrl-Z), 21 SIGTTIN or 22 SIGTTOU.")
+  (case JobDone "Every command has exited: each one's code, in start order.")
+  (see job-foreground job-state job-next-change))
+
+(:doc Job
+  (summary "A started job: the commands of one form, in a process group of their own.")
+  (see job-start job-foreground job-id))
+
+(:doc job-control
+  (summary "Claims the terminal on stdin for job control, as a shell does when it starts.")
+  (returns "The @code{JobControl}, the same one on each call, or why there is none.")
+  (see job-start JobError)
+  (example """
+    ;; A minimal shell: one command per line, and Ctrl-Z stops it.
+    (import (std run))
+
+    (defun (main args)
+      (def (Ok jc) (job-control) :leave-with 1)
+      (let go ()
+        (print "$ ")
+        (match (read-line/opt (parameter-ref current-input-port))
+          ((Some line)
+           (match (job-start jc '(sh "-c" ,line) #t)
+             ((Ok job)
+              (match (job-foreground job)
+                ((Ok (JobStopped _)) (println (str "\n[" (int->string (job-id job)) "] stopped")))
+                (_ unit)))
+             ((Err e) (println (run-error-message e))))
+           (go))
+          (None 0))))
+    """)
+  (reference """
+    @itemlist{
+      @item{Waits, stopped by SIGTTIN, until this process is in the
+        foreground of its terminal.}
+      @item{Makes this process a group leader and the terminal's foreground
+        group, and saves the terminal modes as this process's own.}
+      @item{From then on Ctrl-Z, Ctrl-\\ and reads or writes from the
+        background do not stop or end this process. SIGTTOU is ignored, and
+        children start with its default. Ctrl-C is the program's
+        to handle, with @code{signal-subscribe} or @code{with-signal-cancel}.}
+    }
+    The program can end while jobs run or are stopped, as a shell can. A
+    stopped job then gets SIGHUP and SIGCONT from the kernel. A job with a
+    filter or a copy to a file keeps the program running until the job ends:
+    those run in fibers of this program.
+
+    Do not read keys through .NET's @code{Console} in a program that uses
+    job control. .NET then sets its own terminal modes at times this module
+    does not control.
+    """))
+
+(:doc job-start
+  (summary "Starts a form as a job: its commands in a new process group.")
+  (arg jc "The claimed terminal.")
+  (arg form "What to run.")
+  (arg foreground? "True to give the job the terminal before its first command runs. Call @code{job-foreground} next to wait for it.")
+  (returns "The job, or why the form did not start.")
+  (raises System.IO.IOException "When copying a child's standard error into a shared destination fails.")
+  (see job-foreground job-background run/interactive)
+  (reference """
+    The first stage reads the terminal and the last writes it, unless
+    @code{from-file} or @code{into-file} is around them.
+    @code{current-output-port} is flushed before the commands start, as
+    @code{run/interactive} does.
+
+    A filter runs in this process, which is not in the job's group:
+    @itemlist{
+      @item{As the first stage, it reads an empty input.}
+      @item{As the last stage, it writes to @code{current-output-port},
+        which is flushed, not closed, when the filter ends. The write does
+        not stop this process, also with TOSTOP set: @code{job-control}
+        ignores SIGTTOU.}
+      @item{A form with no command is @code{InvalidForm}: the job would have
+        no process group. Run it with @code{run/interactive}.}
+    }
+
+    A job in the background whose command reads the terminal stops with
+    SIGTTIN, as in a shell.
+
+    When a stage does not start, the stages already started are killed, the
+    terminal comes back, and the error is returned.
+
+    The commands' stops and continues are tracked, as well as their exits.
+    The job is stopped when no command runs and one is stopped, and done
+    when all have exited.
+    """))
+
+(:doc job-foreground
+  (summary "Gives a job the terminal, continues it if it is stopped, and waits until it stops or is done.")
+  (arg job "The job.")
+  (returns "Its state then, @code{JobStopped} or @code{JobDone}, or the failure of a filter or a copy of the form.")
+  (see job-start job-background job-result)
+  (reference """
+    Afterwards the terminal and this process's modes come back. A stopped
+    job keeps the modes it had, such as an editor's raw mode, and gets them
+    again on the next call.
+
+    The first call for a job started in the foreground does not continue
+    it: a stop before that call is the user's Ctrl-Z, and is returned.
+
+    For @code{JobDone}, the form's copies to files and its filters have
+    ended too.
+    """))
+
+(:doc job-background
+  (summary "Continues a stopped job without giving it the terminal. Does nothing for a job that is not stopped.")
+  (arg job "The job.")
+  (see job-foreground job-next-change))
+
+(:doc job-signal
+  (summary "Sends a signal to every process in a job's group, grandchildren too. Does nothing for a job that is done.")
+  (arg job "The job.")
+  (arg signal "The signal number, such as 15 for SIGTERM.")
+  (see job-state))
+
+(:doc job-state
+  (summary "A job's state now.")
+  (arg job "The job.")
+  (returns "Its @code{JobState}.")
+  (see job-next-change))
+
+(:doc job-id
+  (summary "A job's process group id, by which @code{job-next-change} reports it.")
+  (arg job "The job.")
+  (returns "The id. The first command's process id is the group id."))
+
+(:doc job-result
+  (summary "The error of a job that is done, with the rule of @code{run/string}.")
+  (arg job "The job.")
+  (returns "@code{Exited} for the rightmost command that failed, where a command before the last that exited with 141 does not count. @code{InvalidForm} for a job that is not done.")
+  (see RunError job-foreground))
+
+(:doc job-next-change
+  (summary "Waits for the next change of any job's state.")
+  (arg jc "The claimed terminal.")
+  (returns "The job's id and its new state.")
+  (see job-id JobState)
+  (reference """
+    Changes are kept from the first call on. Before that none are kept, so a
+    program that never calls this keeps nothing.
+
+    Blocks until a change comes. A shell calls it from a fiber of its own,
+    to print lines such as "[1] done".
     """))

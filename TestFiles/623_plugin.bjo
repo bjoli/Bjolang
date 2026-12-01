@@ -1,0 +1,82 @@
+;; (std plugin): loading a module that the program does not import.
+;;
+;; The plugins are in TestFiles/plugin. The test compiles them itself, with
+;; the compiler of ./build_compiler.sh --path: a module that a test imports
+;; is linked, not loaded.
+
+(import (std prelude))
+(import (std simpletest))
+(import (std run))
+(import (std plugin))
+(import "plugin/api.bjo")
+
+;; Compiles a plugin module. Returns its DLL.
+(: (-> string string))
+(defun (compile-plugin name)
+  (def source (str "TestFiles/plugin/" name ".bjo"))
+  (match (run/output '(sh "-c" "dotnet \"$(./build_compiler.sh --path | tail -1)\" --lib \"$0\" 2>&1" ,source))
+    ((Ok (Tuple 0 _)) unit)
+    ((Ok (Tuple code out)) (println (str "FAILURE: " source " did not compile: " out)))
+    ((Err e) (println (str "FAILURE: " (run-error-message e)))))
+  (str "TestFiles/plugin/" name ".dll"))
+
+;; The case of a load's error, or "ok".
+(: (-> (Result PluginError %a) string))
+(defun (kind r)
+  (match r
+    ((Ok _) "ok")
+    ((Err (PluginNotFound _)) "not found")
+    ((Err (PluginBadFile _ _)) "bad file")
+    ((Err (PluginNoExport _ name)) (str "no export " name))
+    ((Err (PluginWrongType _ name _ _)) (str "wrong type " name))
+    ((Err (PluginInitFailed _ name x)) (str "init failed " name ": " (.-Message x)))))
+
+(defun (main args)
+  (def good (compile-plugin "good"))
+  (def bad (compile-plugin "bad"))
+
+  (: (Result PluginError Greeter))
+  (def loaded (plugin-load good "greeter"))
+  (expect "a def of a type the program shares"
+          (match loaded
+            ((Ok g) (str (record-ref g name) ": " ((record-ref g greet) "you")))
+            ((Err e) (plugin-error-message e)))
+          "good: hello you!")
+
+  (: (Result PluginError Greeter))
+  (def again (plugin-load good "greeter"))
+  (expect "the same module loaded again"
+          (match again
+            ((Ok g) ((record-ref g greet) "again"))
+            ((Err e) (plugin-error-message e)))
+          "hello again!")
+
+  (: (Result PluginError bool))
+  (def ready (plugin-load good "ready?"))
+  (expect "a name with ?" ready (Ok #t))
+
+  (: (Result PluginError Greeter))
+  (def missing (plugin-load "TestFiles/plugin/nosuch.dll" "greeter"))
+  (expect "no file" (kind missing) "not found")
+
+  (: (Result PluginError Greeter))
+  (def source (plugin-load "TestFiles/plugin/good.bjo" "greeter"))
+  (expect "a file that is not an assembly" (kind source) "bad file")
+
+  (: (Result PluginError Greeter))
+  (def no-export (plugin-load good "nobody"))
+  (expect "no such def" (kind no-export) "no export nobody")
+  (expect "and its message"
+          (match no-export ((Err e) (plugin-error-message e)) ((Ok _) ""))
+          (str good ": no exported def nobody"))
+
+  (: (Result PluginError Greeter))
+  (def wrong (plugin-load good "count-of-loads"))
+  (expect "a def of another type" (kind wrong) "wrong type count-of-loads")
+
+  (: (Result PluginError Greeter))
+  (def raised (plugin-load bad "boom"))
+  (expect "a module whose initialization raises" (kind raised) "init failed boom: no greeter today")
+
+  (println "623 ok")
+  0)

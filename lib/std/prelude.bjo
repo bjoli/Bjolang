@@ -461,6 +461,9 @@
 (import/extern
   ;; A port over a stream, registered on the ambient scope.
   (owned-port-over (: Bjolang.Runtime.BytePorts.FromStream (-> ClrStream InputPort) #:no-raise))
+  ;; A terminal, FIFO or socket on Linux, as a stream whose reads cancel
+  ;; without losing bytes. Anything else as it is.
+  (cancellable-stream (: Bjolang.Runtime.CancellableFdStream.Wrap (-> ClrStream ClrStream) #:no-raise))
   (string-port  (: Bjolang.Runtime.InputPorts.FromString (-> string InputPort) #:no-raise))
   (owned-port-out (: Bjolang.Runtime.OutputPorts.FromStream (-> ClrStream OutputPort) #:no-raise))
   (string-port-out (: Bjolang.Runtime.OutputPorts.OpenString (-> OutputPort) #:no-raise))
@@ -972,10 +975,15 @@
 ;; The scope is read before the perform, so a program with nowhere to put the
 ;; port fails without having opened anything.
 
-(: (-> %p (Result FsError InputPort)) (where (AsPath %p)))
-(defun (open-input-file path)
+;; `#:cancellable? #t`: a read of a terminal, FIFO or socket that is
+;; cancelled takes no bytes, and the next read gets them. Linux only.
+(: (-> %p (#:cancellable? bool) (Result FsError InputPort)) (where (AsPath %p)))
+(defun (open-input-file path #:cancellable? #f)
   (ignore (current-scope))
-  (stream->input-port (open-read-stream (as-path path))))
+  (def opened (open-read-stream (as-path path)))
+  (stream->input-port (if cancellable?
+                          (result-map cancellable-stream opened)
+                          opened)))
 
 ;; `(open-output-file path)` truncates; `#:mode Append` or `#:mode CreateNew`
 ;; says otherwise.

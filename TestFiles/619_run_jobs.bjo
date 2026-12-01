@@ -1,0 +1,193 @@
+;; `run/interactive` and job control in `(std run)`.
+;;
+;; Both need a session of their own: the tests send signals to a process
+;; group, and jobs need a terminal. So the test runs itself again as a child:
+;; - `interactive`: under `setsid`, with "hello" on stdin;
+;; - `jobs`: under `script`, which gives it a pseudo-terminal.
+;; The parent reads what the child wrote.
+
+(import (std prelude))
+(import (std simpletest))
+(import (std run))
+
+(import/extern
+  (native-backend? (: Bjolang.Runtime.Spawn.RunChild.Native bool #:get #:no-raise))
+  (temp-directory (: System.IO.Path.GetTempPath (-> string))))
+
+(def self "dotnet TestFiles/619_run_jobs.exe")
+
+(: Filter)
+(defbjo (shout in out)
+  (write-string out (string-upcase (read-all in)))
+  unit)
+
+;; Shows its input in brackets: empty at the start of a form.
+(: Filter)
+(defbjo (source in out)
+  (write-string out (str "[" (read-all in) "]from-filter\n"))
+  unit)
+
+(: (-> (Result RunError int) string))
+(defun (code-text r)
+  (match r
+    ((Ok code) (int->string code))
+    ((Err e) (run-error-message e))))
+
+(: (-> JobState string))
+(defun (describe s)
+  (match s
+    (JobRunning "running")
+    ((JobStopped signal) (str "stopped " (int->string signal)))
+    ((JobDone codes) (str "done " (string-join (vec-map int->string codes) " ")))))
+
+(: (-> (Result RunError JobState) string))
+(defun (state-text r)
+  (match r
+    ((Ok s) (describe s))
+    ((Err e) (run-error-message e))))
+
+;; ---- the children ----------------------------------------------------------
+
+(: (-> void))
+(defun (interactive-child)
+  (println (str "first: " (code-text (run/interactive '(sh "-c" "read x; echo got $x")))))
+  ;; SIGINT to the whole group, as Ctrl-C sends it. Main is not cancelled.
+  (println (str "after-int: " (code-text (run/interactive '(sh "-c" "kill -INT 0; sleep 1")))))
+  (println (str "after-quit: " (code-text (run/interactive '(sh "-c" "kill -QUIT 0; exit 0")))))
+  (println (str "filter-end: " (code-text (run/interactive '(pipe (echo "a") ,shout)))))
+  (println (str "filter-start: " (code-text (run/interactive '(pipe ,source (tr "a-z" "A-Z"))))))
+  (println (str "filters-only: " (code-text (run/interactive '(pipe ,source ,shout)))))
+  ;; The interrupts above were not counted, so this one is the first, and it
+  ;; cancels main instead of ending the process.
+  (println "before-final")
+  (try
+    (ignore (run/status '(sh "-c" "kill -INT $PPID; sleep 2")))
+    (println "not-cancelled")
+    #:finally (println "cleanup")))
+
+(: (-> void))
+(defun (jobs-child)
+  (match (job-control)
+    ((Err NotATerminal) (println "job-control: not a terminal"))
+    ((Err JobsUnsupported) (println "job-control: unsupported"))
+    ((Ok jc)
+     ;; A filter between two commands, and Ctrl-Z in the last one.
+     (match (job-start jc '(pipe (echo "a") ,shout (sh "-c" "cat; kill -TSTP $$; echo back")) #t)
+       ((Err e) (println (str "start: " (run-error-message e))))
+       ((Ok job)
+        (println (str "first: " (state-text (job-foreground job))))
+        (println (str "second: " (state-text (job-foreground job))))
+        (println (str "result: " (match (job-result job)
+                                    ((Ok _) "ok")
+                                    ((Err e) (run-error-message e)))))))
+
+     ;; One command that stops itself. No other child exits after the
+     ;; stop, so only the stop's own SIGCHLD can report it.
+     (match (job-start jc '(sh "-c" "kill -STOP $$") #t)
+       ((Err e) (println (str "single: " (run-error-message e))))
+       ((Ok job)
+        (println (str "single: " (state-text (job-foreground job))))
+        (job-signal job 9)
+        (println (str "single-killed: " (state-text (job-foreground job))))))
+
+     ;; With TOSTOP, a write from the background stops the writer, unless
+     ;; it ignores SIGTTOU. The filter at the end writes from this process.
+     (ignore (run/status '(sh "-c" "stty tostop </dev/tty")))
+     (println (str "filter-at-end: " (match (job-start jc '(pipe (echo "a") ,shout) #t)
+                                       ((Ok job) (state-text (job-foreground job)))
+                                       ((Err e) (run-error-message e)))))
+     (ignore (run/status '(sh "-c" "stty -tostop </dev/tty")))
+     (println (str "filter-at-start: " (match (job-start jc '(pipe ,source (tr "a-z" "A-Z")) #t)
+                                         ((Ok job) (state-text (job-foreground job)))
+                                         ((Err e) (run-error-message e)))))
+     (println (str "filters-only: " (match (job-start jc '(pipe ,source ,shout) #t)
+                                      ((Ok _) "started")
+                                      ((Err e) (run-error-message e)))))
+
+     ;; The first command reads a file, and the job still gets the terminal.
+     (def input (path-combine (temp-directory) "bjo-run-619-input.txt"))
+     (ignore (file-write-text input "x\n"))
+     (match (job-start jc '(from-file ,input
+                                      (sh "-c" "cat >/dev/null; printf 'in-job: '; awk '{print ($5 == $8) ? \"owns\" : \"not\"}' /proc/$$/stat"))
+                       #t)
+       ((Err e) (println (str "redirected: " (run-error-message e))))
+       ((Ok job) (println (str "redirected: " (state-text (job-foreground job))))))
+     (ignore (file-delete input))
+
+     ;; Changes of a background job.
+     (match (job-start jc '(sh "-c" "sleep 0.5; kill -STOP $$") #f)
+       ((Err e) (println (str "background: " (run-error-message e))))
+       ((Ok job)
+        (match (job-next-change jc)
+          ((Tuple id s)
+           (println (str "change: " (describe s) (if (= id (job-id job)) " (this job)" " (another job)")))))
+        (job-signal job 9)
+        (match (job-next-change jc)
+          ((Tuple id s) (println (str "change: " (describe s))))))))))
+
+;; ---- the parent ------------------------------------------------------------
+
+(: (-> string string))
+(defun (output-of command)
+  (match (run/output '(sh "-c" ,command))
+    ((Ok (Tuple _ text)) text)
+    ((Err e) (str "could not run the child: " (run-error-message e)))))
+
+(: (-> void))
+(defun (parent)
+  (def interactive (output-of (str "echo hello | setsid -w " self " interactive 2>&1; echo exit=$?")))
+  (expect-true "run/interactive: the command reads our stdin and writes our stdout"
+               (string-contains? interactive "got hello"))
+  (expect-true "run/interactive returns the code" (string-contains? interactive "first: 0"))
+  (expect-true "Ctrl-C goes to the command, which exits with 130"
+               (string-contains? interactive "after-int: 130"))
+  (expect-true "Ctrl-\\ goes to the command, and this process does not dump core"
+               (string-contains? interactive "after-quit: "))
+  (expect-true "run/interactive: a filter at the end writes our stdout"
+               (string-contains? interactive "A\nfilter-end: 0"))
+  (expect-true "run/interactive: a filter at the start reads an empty input"
+               (string-contains? interactive "[]FROM-FILTER\nfilter-start: 0"))
+  (expect-true "run/interactive: a form of only filters"
+               (string-contains? interactive "[]FROM-FILTER\nfilters-only: 0"))
+  (expect-true "the next SIGINT cancels main, and finally blocks run"
+               (and (string-contains? interactive "before-final")
+                    (string-contains? interactive "cleanup")
+                    (not (string-contains? interactive "not-cancelled"))))
+  (expect-true "and the program exits with 130" (string-contains? interactive "exit=130"))
+  (unless (string-contains? interactive "exit=130")
+    (println interactive))
+
+  (when (and (file-exists? "/usr/bin/script") (not native-backend?))
+    (expect-true "job control needs the native backend"
+                 (string-contains? (output-of (str "script -qec '" self " jobs' /dev/null"))
+                                   "job-control: unsupported")))
+  (when (and (file-exists? "/usr/bin/script") native-backend?)
+    (def jobs (output-of (str "script -qec '" self " jobs' /dev/null")))
+    (expect-true "Ctrl-Z in a job with a filter stops it" (string-contains? jobs "first: stopped 20"))
+    (expect-true "the job continues and is done" (string-contains? jobs "second: done 0 0"))
+    (expect-true "the filter's output reached the last command" (and (string-contains? jobs "A\r\n") (string-contains? jobs "back\r\n")))
+    (expect-true "job-result of a job that went well" (string-contains? jobs "result: ok"))
+    (expect-true "a single command that stops is reported" (string-contains? jobs "single: stopped 19"))
+    (expect-true "and is done when killed" (string-contains? jobs "single-killed: done 137"))
+    (expect-true "a filter at the end of a job writes the terminal, also with TOSTOP"
+                 (string-contains? jobs "A\r\nfilter-at-end: done 0"))
+    (expect-true "a filter at the start of a job reads an empty input"
+                 (string-contains? jobs "[]FROM-FILTER\r\nfilter-at-start: done 0"))
+    (expect-true "a job of only filters is an invalid form"
+                 (string-contains? jobs "filters-only: a job needs a command"))
+    (expect-true "a job whose first command reads a file gets the terminal"
+                 (and (string-contains? jobs "in-job: owns") (string-contains? jobs "redirected: done 0")))
+    (expect-true "job-next-change reports the stop of a background job"
+                 (string-contains? jobs "change: stopped 19 (this job)"))
+    (expect-true "and its end" (string-contains? jobs "change: done 137"))
+    (unless (string-contains? jobs "change: done 137")
+      (println jobs))))
+
+(defun (main args)
+  (cond
+    ((and (= (vec-length args) 1) (= (vec-ref args 0) "interactive")) (interactive-child))
+    ((and (= (vec-length args) 1) (= (vec-ref args 0) "jobs")) (jobs-child))
+    (else
+     (parent)
+     (println "619 ok")))
+  0)

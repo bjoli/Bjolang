@@ -17,8 +17,13 @@ namespace Bjoml.Tests;
 
 public static class Program
 {
-    public static int Main()
+    public static int Main(string[] args)
     {
+        if (args.Length == 2 && args[0] == SpawnTests.ProbeArgument)
+        {
+            return SpawnTests.Probe(args[1]);
+        }
+
         Scheduler.Start();
 
         Console.WriteLine("BjoML regression tests");
@@ -35,6 +40,8 @@ public static class Program
         RandomTests.RunAll();
         PooledStateTests.RunAll();
         WrapChooseTests.RunAll();
+        SpawnTests.RunAll();
+        if (OperatingSystem.IsLinux()) JobTests.RunAll();
 
         return Harness.Report();
     }
