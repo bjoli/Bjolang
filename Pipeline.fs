@@ -2055,10 +2055,25 @@ let private recordedFacts (bjoPath: string) (built: DateTime) (record: BuildReco
 /// a finished build can write down what it was built from (`Build`'s build
 /// record). A driver outside the compiler has no other way to know — an
 /// `include` is a path in a form, and finding it means reading the file the way
-/// the compiler does. Answered from the cache above, so asking after a build
-/// costs nothing for anything the build already read.
+/// the compiler does.
+///
+/// - Taken from the build record of `bjoPath`'s `.dll` when `recordedFacts`
+///   trusts it, as the staleness check does. A build asks this for every
+///   module it links, and the staleness check took their facts from their
+///   records, so the cache above does not have them.
+/// - Otherwise read from the source, through the cache.
 let sourceClosure (bjoPath: string) : string list =
-    (factsOf bjoPath).Sources |> Set.toList
+    let dllPath = Path.ChangeExtension(bjoPath, ".dll")
+
+    let recorded =
+        if File.Exists dllPath then
+            recordedFacts bjoPath (File.GetLastWriteTimeUtc dllPath) (BuildRecord.ofArtefact dllPath)
+        else
+            None
+
+    match recorded with
+    | Some facts -> facts.Sources |> Set.toList
+    | None -> (factsOf bjoPath).Sources |> Set.toList
 
 /// Whether `bjoPath`'s `.dll` is current, given what each of its imports
 /// resolves to.
