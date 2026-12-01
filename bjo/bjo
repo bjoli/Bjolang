@@ -27,7 +27,8 @@
 #
 # It does ask that about `bjo` itself, which is a different question with a
 # different cost: the answer is in `bjo.bjobuild`, which the last build wrote,
-# and reading it is a stat per entry rather than a walk.
+# and reading it is a stat per entry rather than a walk. A path in the record is
+# relative to the record's directory, `bjo/`, unless it starts with /.
 #
 # `rebjo` is answered here rather than in `bjo.bjo` because it rebuilds
 # `bjo.exe`, which `bjo.bjo` is running from. Nothing else about it needs bash:
@@ -120,11 +121,15 @@ bjo_is_stale() {
     local record="$BJO_DIR/bjo.bjobuild"
     [ -f "$record" ] || return 0
 
-    local key value
+    local key value path
     while read -r key value; do
         case "$key" in
             source|dep|compiler)
-                if [ -e "$value" ] && [ "$value" -nt "$EXE" ]; then
+                case "$value" in
+                    /*) path="$value" ;;
+                    *) path="$BJO_DIR/$value" ;;
+                esac
+                if [ -e "$path" ] && [ "$path" -nt "$EXE" ]; then
                     return 0
                 fi
                 ;;
