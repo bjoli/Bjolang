@@ -1,0 +1,54 @@
+(:doc #:module
+  (summary "Loads a compiled module while the program runs.")
+  (reference """
+    A program can load a module it does not import, such as a module of
+    commands that a user wrote for it, and use one of its exported defs.
+
+    @code{(plugin-load path name)} loads the module's DLL at @code{path}, and
+    returns its exported @code{def} called @code{name}, of the type the
+    caller names. Only a @code{def}: export a @code{def} that holds a
+    function or a record of functions, not a @code{defun}.
+
+    @strong{Types.} A module that the plugin and the program both import is
+    loaded once, so its types are the same in both. A plugin returns a
+    record of a type that a module of the program declares, and the program
+    uses it as its own. The plugin must be compiled against the same version
+    of that module: a plugin compiled against an older one can fail when it
+    calls what changed, with @code{MissingMethodException} or
+    @code{TypeLoadException}.
+
+    @strong{Loading.} Each load has its own load context: the assemblies
+    that the program has come from the program, and any other one from the
+    plugin's directory, such as another module of the plugin's package.
+    Loading the same path again loads it again, so a rebuilt plugin can be
+    loaded while the program runs. Nothing is unloaded.
+
+    @strong{Native AOT.} A program compiled with Native AOT cannot load
+    assemblies. @code{plugin-load} then returns @code{PluginBadFile}.
+    """))
+
+(:doc PluginError
+  (summary "Why @code{plugin-load} failed.")
+  (case PluginNotFound "No file at the path.")
+  (case PluginBadFile "The file is not a Bjolang module, or it cannot be loaded. The second field is the message.")
+  (case PluginNoExport "The module has no exported def of the name: the path and the name.")
+  (case PluginWrongType "The def has another type: the path, the name, the .NET type wanted and the one it has.")
+  (case PluginInitFailed "The module raised while it was initialized: the path, the name and the exception.")
+  (see plugin-load plugin-error-message))
+
+(:doc plugin-load
+  (summary "An exported def of a compiled module, loaded while the program runs.")
+  (arg path "The module's DLL.")
+  (arg name "The Bjolang name of an exported @code{def}.")
+  (returns "The def's value, of the type the caller names, or a @code{PluginError}.")
+  (see PluginError plugin-error-message)
+  (example """
+    (: (Result PluginError Extension))
+    (def loaded (plugin-load "commands/commands.dll" "my-extension"))
+    """))
+
+(:doc plugin-error-message
+  (summary "The text of a @code{PluginError}, for a person.")
+  (arg e "The error.")
+  (returns "One line, which starts with the path.")
+  (see PluginError))

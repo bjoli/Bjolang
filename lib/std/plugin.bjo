@@ -1,0 +1,68 @@
+;; This Source Code Form is subject to the terms of the Mozilla Public
+;; License, v. 2.0. If a copy of the MPL was not distributed with this
+;; file, You can obtain one at http://mozilla.org/MPL/2.0/.
+;;
+;; As a special exception to the Mozilla Public License, version 2.0, if you
+;; compile your application source code and portions of this software are
+;; embedded into the generated object code or executable form as a normal
+;; consequence of the compilation process (such as inline functions,
+;; templates, generics, or macros), you may redistribute such embedded portions
+;; in such object code or executable form without complying with the source code
+;; availability requirements or notice obligations of Section 3 of the MPL 2.0.
+
+;; (std plugin): loads a compiled module while the program runs, and returns
+;; one of its exported defs. The loader is BjolangRuntime/Plugins.cs.
+
+(import (std prelude))
+
+(:doc #:file "plugin.bjodoc")
+
+(export
+  PluginError plugin-load plugin-error-message)
+
+(import/class
+  (PluginException (: Bjolang.Runtime.PluginException)))
+
+(import/extern
+  (load-raw (: Bjolang.Runtime.Plugins.Load (-> string string %a)
+               #:raises (Bjolang.Runtime.PluginException))))
+
+;; Why `plugin-load` failed. Each holds the path of the module.
+(type (: PluginError (Union (: PluginNotFound string)
+                            (: PluginBadFile string string)
+                            (: PluginNoExport string string)
+                            (: PluginWrongType string string string string)
+                            (: PluginInitFailed string string Exception))))
+
+(: (-> PluginException PluginError))
+(defun (error-of e)
+  (def path (.-Path e))
+  (def name (.-Name e))
+  (match (.-Kind e)
+    (0 (PluginNotFound path))
+    (2 (PluginNoExport path name))
+    (3 (PluginWrongType path name (.-Wanted e) (.-Found e)))
+    (4 (PluginInitFailed path name (.-Cause e)))
+    (_ (PluginBadFile path (.-Message e)))))
+
+(: (-> Exception PluginError))
+(defun (error-of-exception e)
+  (match e
+    ((:is Bjolang.Runtime.PluginException) (error-of (cast PluginException e)))
+    (_ (PluginBadFile "" (.-Message e)))))
+
+(: (-> string string (Result PluginError %a)))
+(defun (plugin-load path name)
+  (match (try (load-raw path name) #:catch (Bjolang.Runtime.PluginException))
+    ((Ok v) (Ok v))
+    ((Err e) (Err (error-of-exception e)))))
+
+(: (-> PluginError string))
+(defun (plugin-error-message e)
+  (match e
+    ((PluginNotFound path) (str path ": no such file"))
+    ((PluginBadFile _ message) message)
+    ((PluginNoExport path name) (str path ": no exported def " name))
+    ((PluginWrongType path name wanted found) (str path ": " name " is a " found ", not a " wanted))
+    ((PluginInitFailed path name x)
+     (str path ": the module raised while it was initialized: " (.-Message x)))))

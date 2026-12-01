@@ -1,0 +1,18 @@
+;; A plugin of test 623. The test compiles it, and loads it with
+;; (std plugin); it does not import it.
+
+(import (std prelude))
+(import "api.bjo")
+(import "helper.bjo")
+
+(export greeter ready? count-of-loads)
+
+(: greeter Greeter)
+(def greeter (Greeter (name "good") (greet (fun (who) (exclaim (str "hello " who))))))
+
+;; A name that the compiler spells in C# as ready_QMARK.
+(: ready? bool)
+(def ready? #t)
+
+(: count-of-loads int)
+(def count-of-loads 1)

@@ -1,0 +1,7 @@
+;; The type that test 623 and its plugins share.
+
+(import (std prelude))
+
+(export Greeter)
+
+(type (: Greeter (Record (: name string) (: greet (-> string string)))))
