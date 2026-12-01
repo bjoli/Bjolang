@@ -584,6 +584,21 @@ reached through path sources. *A package fetched from git may not use one* —
 its ~../parser~ is a directory on its author's machine and says nothing about
 yours — and doing so is an error naming the manifest that tried.
 
+*A path dependency is its own project.* It is shared in place by every project
+that names it, so it is resolved and built one way, its own:
+
+- It is resolved with its own manifest, lock and ~.bjo/~, and its modules are
+  built against its own packages, before the project that names it.
+- Its packages are in your roots file with the directories it resolved them
+  to, marked ~(built-by "…")~. The compiler links their ~.dll~s and never
+  compiles them under your project's packages.
+- Your manifest's sources do not reach into it: rule 1 below covers git
+  dependencies, not the dependencies of a path dependency.
+- A git package you ask for that a path dependency also has is its copy. Its
+  locked version has to satisfy your bounds.
+- It restores its own NuGet packages, with the ~NuGet.config~ of its own
+  directory.
+
 A *git* source is fetched. ~commit~ and ~branch~ are refused for now, with a
 message suggesting a version tag or a path source.
 
@@ -595,9 +610,10 @@ message suggesting a version tag or a path source.
 
 means "somebody else in this graph says where this comes from". The rules are:
 
-1. *If your own manifest gives the name a source, yours wins everywhere.* That
-   is how you replace a dependency of a dependency — with a fork, or with a
-   path source while you debug it.
+1. *If your own manifest gives the name a source, yours wins everywhere* in
+   the graph your project resolves: everything except what a path dependency
+   resolves itself. That is how you replace a dependency of a dependency —
+   with a fork, or with a path source while you debug it.
 2. Otherwise every source given for that name has to be the same. URLs are
    compared with a trailing ~/~ and ~.git~ removed, so ~…/x~, ~…/x/~ and
    ~…/x.git~ are one repository.

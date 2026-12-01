@@ -2230,6 +2230,9 @@ let rec ensureLibrary (bjoPath: string) : string =
     // path through it, and a cycle terminates here rather than recurring —
     // an illegal one is `Build.checkNotCyclic`'s to report, and it says so in
     // terms of the import chain rather than as a stack overflow.
+    match Paths.builtBy bjoPath with
+    | Some owner -> builtElsewhere owner bjoPath
+    | None ->
     if memoStandardLibrary.Value && currentStandardLibrary.Contains bjoPath then
         dllPath
     elif not (walking.Add bjoPath) then
@@ -2258,6 +2261,19 @@ let rec ensureLibrary (bjoPath: string) : string =
         // compilation this is about to start, which resolves the same imports
         // again from `loadModuleGraph`.
         if root then walking.Clear()
+
+/// The `.dll` of a module whose package another project builds.
+/// - Linked as it is: its staleness is judged by that project's build, under
+///   that project's roots, frameworks and packages.
+/// - Raises when it has not been built.
+and private builtElsewhere (owner: string) (bjoPath: string) : string =
+    let dllPath = Path.ChangeExtension(bjoPath, ".dll")
+
+    if File.Exists dllPath then
+        dllPath
+    else
+        failwithf
+            $"Import Error: %s{bjoPath} is built by the project at %s{owner}, and has no .dll. Build that project first."
 
 /// The path an import resolves to, which is always an assembly, or why it
 /// resolves to nothing.
@@ -2344,7 +2360,11 @@ let importedSources (bjoPath: string) : string list =
         match resolveImport false bjoPath spec with
         | Ok artefact ->
             let source = Path.ChangeExtension(artefact, ".bjo")
-            if File.Exists source then Some(Path.GetFullPath source) else None
+
+            if File.Exists source && (Paths.builtBy source).IsNone then
+                Some(Path.GetFullPath source)
+            else
+                None
         | Error _ -> None)
     |> List.distinct
 

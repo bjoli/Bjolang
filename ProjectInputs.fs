@@ -54,11 +54,25 @@ let loadRoots (rootsPath: string) : Paths.PackageRoot list =
     let roots =
         entries
         |> List.map (fun entry ->
-            match entry with
-            | Ast.SList([ Ast.SAtom { Token = Lexer.Symbol "root" }
-                          Ast.SList(nameForms, nameRange)
-                          Ast.SAtom { Token = Lexer.StringLit dir } ],
-                        _) ->
+            // `(built-by "dir")`: the project whose build compiles this
+            // package. See `Paths.PackageRoot.BuiltBy`.
+            let parts =
+                match entry with
+                | Ast.SList([ Ast.SAtom { Token = Lexer.Symbol "root" }
+                              Ast.SList(nameForms, nameRange)
+                              Ast.SAtom { Token = Lexer.StringLit dir } ],
+                            _) -> Some(nameForms, nameRange, dir, None)
+                | Ast.SList([ Ast.SAtom { Token = Lexer.Symbol "root" }
+                              Ast.SList(nameForms, nameRange)
+                              Ast.SAtom { Token = Lexer.StringLit dir }
+                              Ast.SList([ Ast.SAtom { Token = Lexer.Symbol "built-by" }
+                                          Ast.SAtom { Token = Lexer.StringLit owner } ],
+                                        _) ],
+                            _) -> Some(nameForms, nameRange, dir, Some owner)
+                | _ -> None
+
+            match parts with
+            | Some(nameForms, nameRange, dir, owner) ->
                 let name =
                     nameForms
                     |> List.map (function
@@ -84,11 +98,19 @@ let loadRoots (rootsPath: string) : Paths.PackageRoot list =
                     failwithf
                         $"Invalid roots file at %s{where entry}: package %s{Paths.showPackageName name} points at '%s{directory}', which is not a directory."
 
+                let owner =
+                    owner
+                    |> Option.map (fun o ->
+                        if Path.IsPathRooted o then Path.GetFullPath o else Path.GetFullPath(Path.Combine(baseDir, o)))
+
                 { Paths.Name = name
                   Paths.Directory = directory.TrimEnd Path.DirectorySeparatorChar
-                  Paths.IsStandardLibrary = false },
+                  Paths.IsStandardLibrary = false
+                  Paths.BuiltBy = owner },
                 entry
-            | bad -> failwithf $"Invalid roots file at %s{where bad}: a root is written (root (package name) \"directory\").")
+            | None ->
+                failwithf
+                    $"Invalid roots file at %s{where entry}: a root is written (root (package name) \"directory\"), optionally followed by (built-by \"project directory\").")
 
     // The standard library is a set of roots already, and a second directory
     // for one of its names would decide `(std prelude)` by list order. Refused

@@ -370,6 +370,21 @@ def test_path_dependency(work, c):
     roots = (app / ".bjo" / "roots").read_text()
     c.that("the roots file names the dependency's src/",
            str(lib / "src") in roots and "(root (lib)" in roots, roots)
+    c.that("built by the dependency's own project",
+           f'(built-by "{lib}")' in roots, roots)
+    c.that("which has a roots file of its own", (lib / ".bjo" / "roots").exists())
+
+    # The dependency is built under its own roots, so its own build and the
+    # app's agree that it is current.
+    dll = lib / "src" / "core.dll"
+    built_at = dll.stat().st_mtime_ns
+    own = run_bjo(lib, "build")
+    c.worked("the dependency builds on its own", own)
+    c.that("without compiling what the app's build built",
+           dll.stat().st_mtime_ns == built_at, said(own))
+    again = run_bjo(app, "run")
+    c.that("and the app's next build compiles nothing of it",
+           dll.stat().st_mtime_ns == built_at and "Built library" not in said(again), said(again))
 
     # 14. The package name is not one of its modules.
     write(app / "src" / "main.bjo",
@@ -477,14 +492,14 @@ def test_dependencies_refused(work, c):
     clash = app_with("clash",
                      '  (depends (package (name (middle)) (source (path (dir "../middle"))))\n'
                      '           (package (name (lib)) (source (path (dir "../lib")))))\n')
-    # The root manifest names lib, so the root's source wins and middle's is
-    # not consulted at all.
+    # A path dependency resolves its own dependencies, so the root's source
+    # for lib does not reach middle, whose own source names the wrong package.
     write(clash / "src" / "main.bjo",
           '(import (std prelude))\n(import (lib core))\n(import (middle core))\n'
           '(defun (main) (println (str (hello) " " (middle-hello))) 0)\n')
     result = run_bjo(clash, "run")
-    c.worked("the root manifest's source wins over a dependency's", result)
-    c.says("and the root's copy is the one that is linked", result, "lib 0.1.0 middle")
+    c.failed("the root's source does not override a path dependency's", result)
+    c.says("and it says which path dependency", result, "While resolving (middle)")
 
     # The same graph without the root naming lib: two manifests, two different
     # directories for one name, and nothing to choose between them. Both
@@ -1534,6 +1549,8 @@ def test_csharp_glue(work, c):
     write(user / "src" / "main.bjo",
           '(import (std prelude))\n(import (gluelib core))\n(defun (main) (println (shout)) 0)\n')
     nuget_config(user, feed)
+    # The dependency restores its own packages, from its own feeds.
+    nuget_config(lib, feed)
     c.says("a dependency's glue, and the package it uses, reach the program",
            run_bjo(user, "run", env=env), "HELLO, LIB FROM 1.0.0")
     c.that("through a glue project of its own",
@@ -1541,6 +1558,19 @@ def test_csharp_glue(work, c):
     user_lock = user / "packages.lock.json"
     c.that("and the lock file names the glue's package",
            user_lock.exists() and GREETER in user_lock.read_text())
+
+    # The dependency's modules are built under its own packages, not the
+    # user's, so neither project's build makes the other's stale.
+    lib_dll = lib / "src" / "core.dll"
+    lib_at = lib_dll.stat().st_mtime_ns if lib_dll.exists() else 0
+    own = run_bjo(lib, "build", env=env)
+    c.that("the dependency's own build compiles nothing the user's build built",
+           own.returncode == 0 and lib_dll.exists() and lib_dll.stat().st_mtime_ns == lib_at,
+           said(own))
+    again = run_bjo(user, "run", env=env)
+    c.that("and the user's next build compiles nothing of the dependency",
+           lib_dll.stat().st_mtime_ns == lib_at and "Built library" not in said(again),
+           said(again))
 
     # 6. A published program loads the glue from beside it.
     published = work / "glue-published"

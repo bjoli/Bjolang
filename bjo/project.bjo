@@ -33,7 +33,7 @@
   lib-dir
 
   ;; The roots file
-  Root root-name root-dir write-roots root-package-dir root-package
+  Root root-name root-dir root-built-by write-roots root-package-dir root-package
   project-frameworks-file write-frameworks
 
   ;; NuGet
@@ -43,7 +43,7 @@
   sources-under
 
   ;; Files, made once
-  write-new parent-directory
+  write-new parent-directory real-directory
 
   ;; Saying no
   fail
@@ -60,6 +60,9 @@
 ;; generated reader calls them.
 (import (text bjodat))
 (import "manifest.bjo")
+
+(import/class
+  (FileInfo (: System.IO.FileInfo (-> string FileInfo) #:raises (System.ArgumentException System.IO.PathTooLongException))))
 
 (import/extern
   (clr-directory-name (: System.IO.Path.GetDirectoryName (-> string string) #:no-raise))
@@ -94,6 +97,26 @@
   (if (clr-null-or-empty? up)
       None
       (Some up)))
+
+;; `dir` with every symbolic link in it resolved: one spelling per directory.
+;;
+;; - Project directories are compared and written into roots files and build
+;;   records. `/home/u/p` and `/var/home/u/p` would be two projects.
+;; - At most 40 links per component, as Linux allows.
+(: (-> string string))
+(defun (real-directory dir)
+  (defun (link-end p steps)
+    (def target (.-LinkTarget (FileInfo. p)))
+    (if (or (clr-null-or-empty? target) (= steps 40))
+        p
+        (link-end (path-absolute (match (parent-directory p)
+                                   ((Some up) (path-combine up target))
+                                   (None target)))
+                  (+ steps 1))))
+  (loop (:for part (string-split (path-absolute dir) "/"))
+        (:when (not (string-empty? part)))
+        (:acc out (folding "/" (link-end (path-combine out part) 0)))
+    => out))
 
 ;; A program on PATH, if there is one. Two ways to have no answer — no PATH at
 ;; all, and nothing on it by that name — and both of them propagate.
@@ -224,7 +247,7 @@
 (: (-> string (Result string Project)))
 (defun (project-at dir)
   (def (Ok package) (read-package (path-combine dir manifest-name)) :propagate)
-  (Ok (Project (dir (path-absolute dir)) (package package))))
+  (Ok (Project (dir (real-directory dir)) (package package))))
 
 ;; ---------------------------------------------------------------------------
 ;; Package names
@@ -329,8 +352,13 @@
 ;; ---------------------------------------------------------------------------
 
 ;; One package, and the directory its modules are in.
+;;
+;; `built-by` is the project directory whose build compiles the package, when
+;; that is another project: a path dependency, or a package it fetched. The
+;; compiler links such a package's `.dll`s and never compiles them.
 (type (: Root (Record (: name (List Symbol))
-                      (: dir string))))
+                      (: dir string)
+                      (: built-by (Option string)))))
 
 (: (-> Root (List Symbol)))
 (defun (root-name r)
@@ -339,6 +367,10 @@
 (: (-> Root string))
 (defun (root-dir r)
   (record-ref r dir))
+
+(: (-> Root (Option string)))
+(defun (root-built-by r)
+  (record-ref r built-by))
 
 ;; A directory as a Bjolang string literal.
 (: (-> string string))
@@ -351,7 +383,14 @@
 (: (-> (List Root) string))
 (defun (roots-text roots)
   (def lines
-    (list-sort (list-map #(str "  (root " (name->string (root-name &)) " " (quoted (root-dir &)) ")")
+    (list-sort (list-map #(str "  (root "
+                               (name->string (root-name &))
+                               " "
+                               (quoted (root-dir &))
+                               (match (root-built-by &)
+                                 ((Some owner) (str " (built-by " (quoted owner) ")"))
+                                 (None ""))
+                               ")")
                          roots)))
   (str "(roots\n" (string-join (list->vec lines) "\n") ")\n"))
 

@@ -26,12 +26,29 @@
 ;;     URLs with a trailing `/` and `.git` removed. Two different ones is an
 ;;     error listing both and which manifest gave each, because picking either
 ;;     silently would build code the other manifest never asked for.
+;;
+;; Path dependencies
+;; -----------------
+;; A path dependency is a project on this disk, shared in place by every project
+;; that names it. It is resolved and built as its own project, never under a
+;; consumer's roots:
+;;
+;;   - `prepare` resolves it with its own manifest and lock, and writes its own
+;;     `.bjo/roots`. Its manifest is not walked as part of the consumer's graph,
+;;     so the consumer's sources do not override its dependencies' sources.
+;;   - Its packages enter the consumer's roots with the directories it
+;;     resolved them to, marked `built-by` it. The compiler links their `.dll`s
+;;     and never compiles them.
+;;   - A git package the consumer also asks for is the path dependency's copy.
+;;     Its version is checked against the consumer's bounds.
+;;   - `prepared-built-elsewhere` lists the path dependencies, dependencies
+;;     first. `bjo` builds them before it builds the consumer.
 
 (export
   Prepared prepared-roots-file prepared-frameworks-file prepared-nuget-dir
   prepared-runtime
   prepared-aot prepared-aot-cpu prepared-aot-trim
-  prepared-roots prepared-dependencies
+  prepared-roots prepared-dependencies prepared-built-elsewhere
   prepare)
 
 (import (std prelude))
@@ -52,7 +69,8 @@
 ;; `runtime` is the root manifest's runtime settings, as `name=value`, and
 ;; `aot` whether it asks for a Native AOT build, and `aot-cpu` the CPU that
 ;; build is for, or "" for the baseline, and `aot-trim` whether it trims
-;; the NuGet packages.
+;; the NuGet packages. `built-elsewhere` is every path dependency, transitively,
+;; with what it was resolved to: dependencies before what depends on them.
 (type (: Prepared (Record (: roots-file string)
                           (: frameworks-file (Option string))
                           (: nuget-dir (Option string))
@@ -60,7 +78,8 @@
                           (: aot bool)
                           (: aot-cpu string)
                           (: aot-trim bool)
-                          (: roots (List Root)))))
+                          (: roots (List Root))
+                          (: built-elsewhere (List (Tuple Project Prepared))))))
 
 ;; A manifest that has been read and whose dependencies have not been walked.
 ;;
@@ -107,6 +126,12 @@
 ;; to choose. A git package is not: every requirement on it makes a *node*, a
 ;; version that some manifest asked for, and which of them is used is only
 ;; known when the walk is over. See `chosen` below.
+;;
+;; - `provided`: the locked version of each git package a path dependency
+;;   placed, for the consumer's bounds.
+;; - `elsewhere`: the path dependencies, dependencies first.
+;; - `visiting`: the project directories being prepared, the outermost last.
+;;   A path dependency among them is a cycle.
 (type (: Walk (Record (: sources (Box (Map string Given)))
                       (: placed (Box (Map string Root)))
                       (: needs (Box (List Need)))
@@ -120,7 +145,11 @@
                       (: own-from string)
                       (: tool Tool)
                       (: dot-bjo string)
-                      (: was-locked (List Locked)))))
+                      (: was-locked (List Locked))
+                      (: provided (Box (Map string Version)))
+                      (: elsewhere (Box (List (Tuple Project Prepared))))
+                      (: visiting (List string))
+                      (: locked? bool))))
 
 (: (-> Prepared string))
 (defun (prepared-roots-file p)
@@ -158,6 +187,10 @@
 (: (-> Prepared int))
 (defun (prepared-dependencies p)
   (- (length (prepared-roots p)) 1))
+
+(: (-> Prepared (List (Tuple Project Prepared))))
+(defun (prepared-built-elsewhere p)
+  (record-ref p built-elsewhere))
 
 ;; ---------------------------------------------------------------------------
 ;; Names and sources, as text
@@ -371,7 +404,7 @@
        ;; Relative to the manifest that named it, never to the working
        ;; directory: the same manifest has to mean the same directory whoever
        ;; runs `bjo` and from wherever.
-       (def dir (path-absolute (path-combine (record-ref want want-dir) (record-ref local dir))))
+       (def dir (real-directory (path-combine (record-ref want want-dir) (record-ref local dir))))
        (unless (record-ref want want-path-ok?)
          (ret (Err (str "bjo: "
                         asked-by
@@ -395,17 +428,101 @@
                         dir
                         " has no src/."
                         " A package keeps its modules in src/, beside its manifest."))))
-       (box-set! (record-ref walk placed)
-                 (map-set (box-ref (record-ref walk placed)) k (Root (name name) (dir src))))
-       (Ok (Some (Task (package package)
-                       (dir dir)
-                       (from (path-combine dir manifest-name))
-                       (path-ok? #t)
-                       (dev? #f)))))
+       (when (any? #(= & dir) (record-ref walk visiting))
+         (ret (Err (str "bjo: "
+                        asked-by
+                        " gives "
+                        (name->string name)
+                        " the path "
+                        dir
+                        ", which depends on this project through path sources."
+                        " A cycle of path dependencies cannot be built."))))
+       ;; Its own project: resolved with its own manifest and lock, and not
+       ;; walked here. See "Path dependencies" above.
+       (def (Ok dep-project) (project-at dir) :propagate)
+       (def (Ok ready) (prepare-in dep-project (record-ref walk locked?) (record-ref walk visiting))
+         :leave ((Err why)
+                 (Err (str why
+                           "\n  While resolving "
+                           (name->string name)
+                           " at "
+                           dir
+                           ", a path dependency of "
+                           asked-by
+                           ". A path dependency resolves its own packages,"
+                           " with its own manifest."))))
+       (def (Ok dep-lock) (read-lock (project-lock-file dep-project)) :propagate)
+       (def (Ok held) (place-provided! walk (prepared-roots ready) dir dep-lock asked-by) :propagate)
+       (add-elsewhere! walk dep-project ready)
+       (Ok None))
 
       ((FromGit source)
        (def (Ok made) (place-git walk want source) :propagate)
        (Ok made)))))
+
+;; Places the roots a path dependency at `dir` resolved, marked `built-by` the
+;; project that builds them: `dir` for its own package and the packages it
+;; fetched, and the owner already marked for its own path dependencies.
+;;
+;; - A name already placed must have the same directory. Two directories for
+;;   one name raise.
+;; - The locked version of each fetched package goes into `provided`.
+(: (-> Walk (List Root) string (List Locked) string (Result string Unit)))
+(defun (place-provided! walk roots dir dep-lock asked-by)
+  (match roots
+    (Nil (Ok unit))
+    ((Cons r rest)
+     (def k (key-of (root-name r)))
+     (def owner
+       (match (root-built-by r)
+         ((Some o) o)
+         (None dir)))
+     (def (Ok placed)
+       (match (map-try-ref (box-ref (record-ref walk placed)) k)
+         ((Some had)
+          (if (= (root-dir had) (root-dir r))
+              (Ok unit)
+              (Err (str "bjo: "
+                        (name->string (root-name r))
+                        " is given two different sources.\n"
+                        "  "
+                        (root-dir had)
+                        "\n"
+                        "  "
+                        (root-dir r)
+                        " through the path dependency at "
+                        dir
+                        ", asked for by "
+                        asked-by
+                        "\n"
+                        "  A path dependency resolves its own packages."
+                        " Give the name the same source in both manifests."))))
+         (None
+          (box-set! (record-ref walk placed)
+                    (map-set (box-ref (record-ref walk placed))
+                             k
+                             (Root (name (root-name r)) (dir (root-dir r)) (built-by (Some owner)))))
+          (Ok unit)))
+       :propagate)
+     (match (lock-entry-for dep-lock (root-name r))
+       ((Some l)
+        (box-set! (record-ref walk provided)
+                  (map-set (box-ref (record-ref walk provided)) k (locked-version l))))
+       (None unit))
+     (place-provided! walk rest dir dep-lock asked-by))))
+
+;; Adds a path dependency and the path dependencies it has to `elsewhere`, each
+;; once, dependencies first.
+(: (-> Walk Project Prepared Unit))
+(defun (add-elsewhere! walk project ready)
+  (def have (box-ref (record-ref walk elsewhere)))
+  (def new
+    (list-filter (fun (entry)
+                   (def (Tuple p _) entry)
+                   (not (any? #(= (project-dir (fst &)) (project-dir p)) have)))
+                 (list-append (prepared-built-elsewhere ready) (list (Tuple project ready)))))
+  (box-set! (record-ref walk elsewhere) (list-append have new))
+  unit)
 
 ;; A git dependency: the node this requirement makes, and the manifest at that
 ;; version.
@@ -671,7 +788,7 @@
                src
                "."
                " A package keeps its modules in src/, beside its manifest.")))
-    (else (Ok (Root (name name) (dir src))))))
+    (else (Ok (Root (name name) (dir src) (built-by None))))))
 
 ;; ---------------------------------------------------------------------------
 ;; Choosing versions
@@ -780,6 +897,41 @@
      (def (Ok held) (check-bounds walk c) :propagate)
      (check-every-bound walk rest))))
 
+;; The chosen git packages that a path dependency placed are its copies, not
+;; this project's. Each one's locked version has to satisfy this graph's
+;; bounds, and one that the path dependency has from a path is two sources.
+(: (-> Walk (List Chosen) (Result string Unit)))
+(defun (check-provided walk chosen)
+  (match chosen
+    (Nil (Ok unit))
+    ((Cons c rest)
+     (def k (key-of (record-ref c chosen-name)))
+     (def (Ok held)
+       (match (map-try-ref (box-ref (record-ref walk placed)) k)
+         (None (Ok unit))
+         ((Some r)
+          (match (map-try-ref (box-ref (record-ref walk provided)) k)
+            ((Some v)
+             (check-bounds walk
+                           (Chosen (chosen-name (record-ref c chosen-name))
+                                   (chosen-version v)
+                                   (chosen-source (record-ref c chosen-source))
+                                   (chosen-clone (record-ref c chosen-clone)))))
+            (None
+             (Err (str "bjo: "
+                       (name->string (record-ref c chosen-name))
+                       " is given two different sources.\n"
+                       "  "
+                       (source-shown (record-ref c chosen-source))
+                       "\n"
+                       "  "
+                       (root-dir r)
+                       " through a path dependency\n"
+                       "  A path dependency resolves its own packages."
+                       " Give the name the same source in both manifests."))))))
+       :propagate)
+     (check-provided walk rest))))
+
 ;; ---------------------------------------------------------------------------
 ;; The lock
 ;; ---------------------------------------------------------------------------
@@ -881,7 +1033,7 @@
                    (version->string picked)
                    " has no src/, so there are no modules in it."
                    " A package keeps its modules in src/, beside its manifest."))
-         (Ok (Cons (Root (name name) (dir src)) more))))))
+         (Ok (Cons (Root (name name) (dir src) (built-by None)) more))))))
 
 ;; ---------------------------------------------------------------------------
 ;; prepare
@@ -894,6 +1046,12 @@
 ;; describes wants.
 (: prepare (-> Project bool (Result string Prepared)) #:sync)
 (defun (prepare project locked?)
+  (prepare-in project locked? Nil))
+
+;; `prepare`, for a project reached through the path dependencies of the
+;; projects in `visiting`.
+(: prepare-in (-> Project bool (List string) (Result string Prepared)) #:sync)
+(defun (prepare-in project locked? visiting)
   (def (Ok own) (root-package-root project) :propagate)
   (def lock-file (project-lock-file project))
   (def (Ok was-locked) (read-lock lock-file) :propagate)
@@ -912,7 +1070,11 @@
           (own-from (path-combine (project-dir project) manifest-name))
           (tool (tool-for (project-tmp project)))
           (dot-bjo (project-dot-bjo project))
-          (was-locked was-locked)))
+          (was-locked was-locked)
+          (provided (make-box (map-empty)))
+          (elsewhere (make-box Nil))
+          (visiting (Cons (project-dir project) visiting))
+          (locked? locked?)))
 
   ;; The root task is the only one whose `dev-depends` and `task-depends`
   ;; count — a dependency's are what its author needs in order to test it or
@@ -929,7 +1091,11 @@
 
   (def (Ok walked) (walk-graph walk (Cons first-task Nil) Nil) :propagate)
 
-  (def chosen (choose walk))
+  (def all-chosen (choose walk))
+  (def (Ok provided-held) (check-provided walk all-chosen) :propagate)
+  (def chosen
+    (list-filter #(not (some? (map-try-ref (box-ref (record-ref walk placed)) (key-of (record-ref & chosen-name)))))
+                 all-chosen))
   (def (Ok bounds-held) (check-every-bound walk chosen) :propagate)
   (def (Ok entries) (lock-entries walk chosen lock-file) :propagate)
   (def (Ok settled) (settle-lock project locked? was-locked entries) :propagate)
@@ -966,7 +1132,8 @@
                 (aot-trim (match (record-ref (project-package project) aot-trim)
                             ((Some trim?) trim?)
                             (None #t)))
-                (roots roots))))
+                (roots roots)
+                (built-elsewhere (box-ref (record-ref walk elsewhere))))))
 
 ;; Writes the lock if it has to, and says what changed.
 ;;

@@ -97,7 +97,13 @@ type PackageRoot =
       Directory: string
       /// True for installed standard library packages (no implicit prelude,
       /// and allowed internal compiler features).
-      IsStandardLibrary: bool }
+      IsStandardLibrary: bool
+      /// The project directory that builds this package's modules, when it is
+      /// not this build: a path dependency, or a package one of them fetched.
+      /// - Its `.dll`s are linked as they are, like a prebuilt library.
+      /// - This build never compiles them, so it never writes a record made
+      ///   under another project's roots, frameworks and packages.
+      BuiltBy: string option }
 
 /// Formats a package name as S-expression syntax for diagnostics.
 let showPackageName (name: string list) : string =
@@ -117,7 +123,8 @@ let private standardRoots: PackageRoot list =
         |> List.map (fun dir ->
             { Name = [ Path.GetFileName(dir.TrimEnd Path.DirectorySeparatorChar) ]
               Directory = Path.GetFullPath(dir.TrimEnd Path.DirectorySeparatorChar)
-              IsStandardLibrary = true })
+              IsStandardLibrary = true
+              BuiltBy = None })
         |> List.sortBy (fun r -> r.Name)
     else
         []
@@ -217,6 +224,11 @@ let identityOf (file: string) : FileIdentity option =
             | stripped -> stripped.Split Path.DirectorySeparatorChar |> List.ofArray
 
         { Root = r; ModuleName = r.Name @ segments })
+
+/// The project that builds `file`'s module, when its package is marked
+/// `built-by` in the roots file. `None` for a module this build compiles.
+let builtBy (file: string) : string option =
+    identityOf file |> Option.bind (fun id -> id.Root.BuiltBy)
 
 /// Checks whether `importer` is allowed to import or include `target`.
 /// Returns `Some reason` if forbidden, or `None` if allowed.

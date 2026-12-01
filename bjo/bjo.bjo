@@ -1040,6 +1040,51 @@
            ((Err why) (Err why)))
   (Ok project))
 
+;; `prepare`, and then every path dependency built under its own roots,
+;; frameworks and packages, dependencies first.
+;;
+;; - A path dependency's own modules are built, except its entry, and every
+;;   module of each package it fetched: the consumer may import any of them,
+;;   and the compiler links them without building them.
+;; - Nothing is compiled when every one of them is current by its record.
+;; - Raises (as `Err`) when a build fails. The compiler has printed why.
+(: prepare-built (-> Project bool (Result string Prepared)) #:sync)
+(defun (prepare-built project locked?)
+  (def (Ok ready) (prepare project locked?) :propagate)
+  (let go ((deps (prepared-built-elsewhere ready)))
+    (match deps
+      (Nil (Ok ready))
+      ((Cons (Tuple dep dep-ready) rest)
+       (if (= (build-elsewhere dep dep-ready) 0)
+           (go rest)
+           (Err (str "bjo: building "
+                     (package-name-of dep)
+                     " at "
+                     (project-dir dep)
+                     ", a path dependency, failed.")))))))
+
+;; Builds the modules of a path dependency that a consumer may link. See
+;; `prepare-built`. Returns the compiler's exit code.
+(: build-elsewhere (-> Project Prepared int) #:sync)
+(defun (build-elsewhere dep ready)
+  (def against (prepared-against ready))
+  (def entry
+    (if (project-has-entry? dep)
+        (path-absolute (project-entry dep))
+        ""))
+  ;; Its own root and the packages it fetched. A path dependency of its own
+  ;; is built by its own step.
+  (def sources
+    (list-filter #(not (= (path-absolute &) entry))
+                 (loop (:for r (prepared-roots ready))
+                       (:when (none? (root-built-by r)))
+                       (:acc out (folding Nil (list-append (sources-under (root-dir r)) out)))
+                   => out)))
+  (if (all? #(or (not (stale? & "release" against)) (current-by-interface? & "release" against))
+            sources)
+      0
+      (compile-graph sources #f against)))
+
 ;; The roots a command compiles against, from where it was run.
 ;;
 ;; `None` outside a project, which is every command behaving as it did before
@@ -1051,7 +1096,7 @@
   (def (Ok (Some project)) (project-around where)
     :leave ((Ok None) (Ok nothing-against))
            ((Err why) (Err why)))
-  (def (Ok ready) (prepare project locked?) :propagate)
+  (def (Ok ready) (prepare-built project locked?) :propagate)
   (Ok (prepared-against ready)))
 
 (: roots-for-file (-> string bool (Result string Against)) #:sync)
@@ -1069,7 +1114,7 @@
 (: build-project (-> Project Cmdline bool (Result int (Option BuildRecord))) #:sync)
 (defun (build-project project line say?)
   (with-return ret
-    (def (Ok ready) (prepare project (record-ref line locked))
+    (def (Ok ready) (prepare-built project (record-ref line locked))
       :leave ((Err why) (Err (fail why))))
     (def roots (prepared-against ready))
 
@@ -1148,7 +1193,7 @@
 (: check-project (-> Project Cmdline int) #:sync)
 (defun (check-project project line)
   (with-return ret
-    (def (Ok ready) (prepare project (record-ref line locked))
+    (def (Ok ready) (prepare-built project (record-ref line locked))
       :leave ((Err why) (fail why)))
     (def sources (sources-under (project-src project)))
     (def files
@@ -1242,7 +1287,7 @@
                       " is a library — there is no "
                       (record-ref (project-package project) entry)
                       " to publish."))))
-    (def (Ok ready) (prepare project (record-ref line locked))
+    (def (Ok ready) (prepare-built project (record-ref line locked))
       :leave ((Err why) (fail why)))
     (match (ensure-built (project-entry project)
                          #f
@@ -1270,7 +1315,7 @@
       (match around
         (None (Ok None))
         ((Some project)
-         (match (prepare project (record-ref line locked))
+         (match (prepare-built project (record-ref line locked))
            ((Ok ready) (Ok (Some (Tuple project ready))))
            ((Err why) (Err why))))))
     (def (Ok prepared) context
@@ -1327,7 +1372,7 @@
       ((Some png) #:when (not (file-exists? png))
        (ret (Err (fail (str what ": the android-icon " png " is not there.")))))
       (_ unit))
-    (def (Ok ready) (prepare project (record-ref line locked))
+    (def (Ok ready) (prepare-built project (record-ref line locked))
       :leave ((Err why) (Err (fail why))))
     (def (Ok (Tuple rec _))
       (ensure-built (project-entry project) #f #f (record-ref line force) (prepared-against ready))
