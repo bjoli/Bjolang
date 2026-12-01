@@ -21,6 +21,12 @@
   (write-string out (string-upcase (read-all in)))
   unit)
 
+;; Shows its input in brackets: empty at the start of a form.
+(: Filter)
+(defbjo (source in out)
+  (write-string out (str "[" (read-all in) "]from-filter\n"))
+  unit)
+
 (: (-> (Result RunError int) string))
 (defun (code-text r)
   (match r
@@ -48,7 +54,9 @@
   ;; SIGINT to the whole group, as Ctrl-C sends it. Main is not cancelled.
   (println (str "after-int: " (code-text (run/interactive '(sh "-c" "kill -INT 0; sleep 1")))))
   (println (str "after-quit: " (code-text (run/interactive '(sh "-c" "kill -QUIT 0; exit 0")))))
-  (println (str "filter: " (code-text (run/interactive '(pipe (echo "a") ,shout)))))
+  (println (str "filter-end: " (code-text (run/interactive '(pipe (echo "a") ,shout)))))
+  (println (str "filter-start: " (code-text (run/interactive '(pipe ,source (tr "a-z" "A-Z"))))))
+  (println (str "filters-only: " (code-text (run/interactive '(pipe ,source ,shout)))))
   ;; The interrupts above were not counted, so this one is the first, and it
   ;; cancels main instead of ending the process.
   (println "before-final")
@@ -82,9 +90,19 @@
         (job-signal job 9)
         (println (str "single-killed: " (state-text (job-foreground job))))))
 
+     ;; With TOSTOP, a write from the background stops the writer, unless
+     ;; it ignores SIGTTOU. The filter at the end writes from this process.
+     (ignore (run/status '(sh "-c" "stty tostop </dev/tty")))
      (println (str "filter-at-end: " (match (job-start jc '(pipe (echo "a") ,shout) #t)
-                                       ((Ok _) "started")
+                                       ((Ok job) (state-text (job-foreground job)))
                                        ((Err e) (run-error-message e)))))
+     (ignore (run/status '(sh "-c" "stty -tostop </dev/tty")))
+     (println (str "filter-at-start: " (match (job-start jc '(pipe ,source (tr "a-z" "A-Z")) #t)
+                                         ((Ok job) (state-text (job-foreground job)))
+                                         ((Err e) (run-error-message e)))))
+     (println (str "filters-only: " (match (job-start jc '(pipe ,source ,shout) #t)
+                                      ((Ok _) "started")
+                                      ((Err e) (run-error-message e)))))
 
      ;; The first command reads a file, and the job still gets the terminal.
      (def input (path-combine (temp-directory) "bjo-run-619-input.txt"))
@@ -125,8 +143,12 @@
                (string-contains? interactive "after-int: 130"))
   (expect-true "Ctrl-\\ goes to the command, and this process does not dump core"
                (string-contains? interactive "after-quit: "))
-  (expect-true "a filter at the end is an invalid form"
-               (string-contains? interactive "filter: a filter cannot be the first or last stage"))
+  (expect-true "run/interactive: a filter at the end writes our stdout"
+               (string-contains? interactive "A\nfilter-end: 0"))
+  (expect-true "run/interactive: a filter at the start reads an empty input"
+               (string-contains? interactive "[]FROM-FILTER\nfilter-start: 0"))
+  (expect-true "run/interactive: a form of only filters"
+               (string-contains? interactive "[]FROM-FILTER\nfilters-only: 0"))
   (expect-true "the next SIGINT cancels main, and finally blocks run"
                (and (string-contains? interactive "before-final")
                     (string-contains? interactive "cleanup")
@@ -147,8 +169,12 @@
     (expect-true "job-result of a job that went well" (string-contains? jobs "result: ok"))
     (expect-true "a single command that stops is reported" (string-contains? jobs "single: stopped 19"))
     (expect-true "and is done when killed" (string-contains? jobs "single-killed: done 137"))
-    (expect-true "a filter at the end of a job is an invalid form"
-                 (string-contains? jobs "filter-at-end: a filter cannot be the first or last stage"))
+    (expect-true "a filter at the end of a job writes the terminal, also with TOSTOP"
+                 (string-contains? jobs "A\r\nfilter-at-end: done 0"))
+    (expect-true "a filter at the start of a job reads an empty input"
+                 (string-contains? jobs "[]FROM-FILTER\r\nfilter-at-start: done 0"))
+    (expect-true "a job of only filters is an invalid form"
+                 (string-contains? jobs "filters-only: a job needs a command"))
     (expect-true "a job whose first command reads a file gets the terminal"
                  (and (string-contains? jobs "in-job: owns") (string-contains? jobs "redirected: done 0")))
     (expect-true "job-next-change reports the stop of a background job"

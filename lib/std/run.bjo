@@ -543,6 +543,14 @@
               (end-in (and first? (record-ref ends end-in)))
               (end-out (and last? (record-ref ends end-out)))))
 
+(: (-> Node bool))
+(defun (has-command? node)
+  (match node
+    ((NCmd _) #t)
+    ((NFilter _) #f)
+    ((NPipe nodes) (any? has-command? nodes))
+    ((NRedirect r) (has-command? (record-ref r inner)))))
+
 (: (-> (List Node) bool))
 (defun (last-stage? rest)
   (match rest
@@ -601,22 +609,34 @@
                           [(bjo (pump-into-tail (output-port (child-stderr child)) w tail))])
                          (None (vec-empty)))))))))
 
-;; Two pipes, because a filter has no ends of its own: one for what is written
-;; to it and one for what it writes.
-(: (-> Filter Wired))
-(defun (start-filter f)
+;; Starts a filter in a fiber of this process.
+;; - Between stages: one pipe for what is written to it, one for what it
+;;   writes.
+;; - `end-in`: it reads an empty input. In a job this process is not in the
+;;   terminal's foreground group, so it cannot read the terminal.
+;; - `end-out`: it writes to `current-output-port`, which is flushed and not
+;;   closed when the filter ends.
+(: (-> Filter Ends Wired))
+(defun (start-filter f ends)
+  (def end-in (record-ref ends end-in))
+  (def end-out (record-ref ends end-out))
   (def in (make-pipe))
+  (when end-in
+    (close-output-port (pipe-output in)))
   (def out (make-pipe))
-  (def done (bjo (f (pipe-input in) (pipe-output out))))
-  (Wired (sink (Some (pipe-output in)))
-         (source (Some (pipe-input out)))
+  (def target (if end-out (parameter-ref current-output-port) (pipe-output out)))
+  (def done (bjo (f (pipe-input in) target)))
+  (Wired (sink (if end-in None (Some (pipe-output in))))
+         (source (if end-out None (Some (pipe-input out))))
          (source-link None)
          (source-child None)
          (piped-in #f)
          (children (vec-empty))
          (commands (vec-empty))
          (exits (vec-empty))
-         (waits [(bjo (close-after done (pipe-output out)))])))
+         (waits [(if end-out
+                     (bjo (flush-after done target))
+                     (bjo (close-after done (pipe-output out))))])))
 
 ;; Closes and raises errors.
 (: (-> (Promise Unit) OutputPort Unit))
@@ -628,6 +648,15 @@
     ((Err e)
      (close-output-port out)
      (raise e))))
+
+;; Flushes and raises errors. The port is the caller's, so it stays open.
+(: (-> (Promise Unit) OutputPort Unit))
+(defbjo (flush-after done out)
+  (def result (sync (promise-join done)))
+  (flush-port out)
+  (match result
+    ((Ok u) unit)
+    ((Err e) (raise e))))
 
 ;; `PumpAsync` closes its target on exhaustion, which is the whole reason it is
 ;; a junction: an unclosed stdin leaves the process downstream waiting forever.
@@ -773,20 +802,11 @@
 ;; Wires `node`. `upstream` is the command before it in a pipeline, which the
 ;; node's first command may read directly. `ends` says which of its ends are
 ;; this process's own.
-;;
-;; A filter cannot have an end that is this process's own: it runs in this
-;; process, so it would read or write the terminal itself, and in a job it
-;; would do so from outside the job's process group.
 (: (-> Node (Option OutputPort) (Option RunChild) Ends (Result RunError Wired)))
 (defun (wire node errors upstream ends)
   (match node
     ((NCmd c) (start-command c errors upstream ends))
-    ((NFilter f)
-     (if (or (record-ref ends end-in) (record-ref ends end-out))
-         (Err (run-error "a filter cannot be the first or last stage of run/interactive or a job, \
-                          since it would use the terminal itself: put from-file or into-file \
-                          around it, or a command before or after it"))
-         (Ok (start-filter f))))
+    ((NFilter f) (Ok (start-filter f ends)))
     ((NPipe nodes) (join-stages nodes errors upstream ends))
     ((NRedirect r) (wire-redirect r errors upstream ends))))
 
@@ -1104,16 +1124,21 @@
 ;; - The first stage reads this process's stdin, and the last writes its
 ;;   stdout, unless `from-file` or `into-file` is around them. So a program
 ;;   on a terminal sees the terminal.
+;; - Flushes `current-output-port` first, so that what this process wrote
+;;   comes before what the commands write.
 ;; - The commands stay in this process's group. Ctrl-Z stops this process
 ;;   and them together, and Ctrl-C reaches them.
 ;; - While it waits, SIGINT and SIGQUIT do not cancel main: the commands
 ;;   decide what Ctrl-C and Ctrl-\ do. A command killed by SIGINT exits
 ;;   with 130, and the caller decides what that means.
-;; - Returns the code of the last command, as `run/status` does.
-;; - A filter as the first or last stage is `InvalidForm`.
+;; - Returns the code of the last command, as `run/status` does, or 0 when
+;;   the form has no command.
+;; - A filter as the first stage reads an empty input. A filter as the last
+;;   stage writes to `current-output-port`, which is flushed when it ends.
 (: (-> Form (Result RunError int)) #:sync)
 (defun (run/interactive form)
   (def (Ok node) (form->node form) :propagate)
+  (flush-port (parameter-ref current-output-port))
   (enter-interactive)
   (try
     (match (wire node None None (inherited-ends None))
@@ -1288,7 +1313,8 @@
 ;; - Makes this process a group leader and the terminal's foreground group,
 ;;   and saves the terminal modes as this process's own.
 ;; - From then on Ctrl-Z, Ctrl-\ and background reads and writes do not stop
-;;   or end this process. Ctrl-C is the program's to handle, with
+;;   or end this process. SIGTTOU is ignored, and children start with
+;;   its default. Ctrl-C is the program's to handle, with
 ;;   `signal-subscribe` or `with-signal-cancel`.
 ;; - Returns the same `JobControl` on each call.
 ;; - The program can end while jobs run or are stopped. A stopped job then
@@ -1309,8 +1335,14 @@
 
 ;; Starts `form` as a job: its commands in a new process group.
 ;; - The first stage reads the terminal and the last writes it, unless
-;;   `from-file` or `into-file` is around them. A filter there is
-;;   `InvalidForm`.
+;;   `from-file` or `into-file` is around them.
+;; - Flushes `current-output-port` first, as `run/interactive` does.
+;; - A filter as the first stage reads an empty input. A filter as the last
+;;   stage writes to `current-output-port`, from this process, which is not
+;;   in the job's group. `job-control` ignores SIGTTOU, so the write does
+;;   not stop this process, also with TOSTOP set.
+;; - A form with no command is `InvalidForm`: the job would have no process
+;;   group. Run it with `run/interactive`.
 ;; - `foreground?`: the job gets the terminal before its first command
 ;;   runs. Call `job-foreground` next to wait for it.
 ;; - Without it the job runs in the background. A command that reads the
@@ -1320,6 +1352,13 @@
 (: (-> JobControl Form bool (Result RunError Job)))
 (defun (job-start jc form foreground?)
   (def (Ok node) (form->node form) :propagate)
+  (if (has-command? node)
+      (job-wire jc node foreground?)
+      (Err (run-error "a job needs a command: a form of only filters has no process group"))))
+
+(: (-> JobControl Node bool (Result RunError Job)))
+(defun (job-wire jc node foreground?)
+  (flush-port (parameter-ref current-output-port))
   (def job (job-begin jc foreground?))
   (match (wire node None None (inherited-ends (Some job)))
     ((Err e)

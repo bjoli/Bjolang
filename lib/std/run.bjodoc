@@ -241,7 +241,9 @@
     """)
   (reference """
     A @code{defbjo}, so it may @code{sync}. @strong{Do not close the output
-    port}: @code{run} does that when the filter returns. A filter that raises
+    port}: @code{run} does that when the filter returns. As the last stage
+    of @code{run/interactive} or a job, the port is
+    @code{current-output-port}, which stays open. A filter that raises
     surfaces through @code{wait} as an @code{Err}, not as an exit code.
     """))
 
@@ -355,8 +357,12 @@
     them to the commands too, and they decide what Ctrl-C does. A command
     killed by SIGINT exits with 130.
 
-    A filter as the first or last stage is @code{InvalidForm}: it runs in
-    this process, and would use the terminal itself.
+    A filter as the first stage reads an empty input. A filter as the last
+    stage writes to @code{current-output-port}, which is flushed, not
+    closed, when the filter ends. A form with no command returns 0.
+
+    @code{current-output-port} is flushed before the commands start, so
+    that what this process wrote comes before what they write.
     """))
 
 (:doc proc-input
@@ -576,7 +582,8 @@
       @item{Makes this process a group leader and the terminal's foreground
         group, and saves the terminal modes as this process's own.}
       @item{From then on Ctrl-Z, Ctrl-\\ and reads or writes from the
-        background do not stop or end this process. Ctrl-C is the program's
+        background do not stop or end this process. SIGTTOU is ignored, and
+        children start with its default. Ctrl-C is the program's
         to handle, with @code{signal-subscribe} or @code{with-signal-cancel}.}
     }
     The program can end while jobs run or are stopped, as a shell can. A
@@ -599,8 +606,20 @@
   (see job-foreground job-background run/interactive)
   (reference """
     The first stage reads the terminal and the last writes it, unless
-    @code{from-file} or @code{into-file} is around them. A filter there is
-    @code{InvalidForm}; a filter between two commands is fine.
+    @code{from-file} or @code{into-file} is around them.
+    @code{current-output-port} is flushed before the commands start, as
+    @code{run/interactive} does.
+
+    A filter runs in this process, which is not in the job's group:
+    @itemlist{
+      @item{As the first stage, it reads an empty input.}
+      @item{As the last stage, it writes to @code{current-output-port},
+        which is flushed, not closed, when the filter ends. The write does
+        not stop this process, also with TOSTOP set: @code{job-control}
+        ignores SIGTTOU.}
+      @item{A form with no command is @code{InvalidForm}: the job would have
+        no process group. Run it with @code{run/interactive}.}
+    }
 
     A job in the background whose command reads the terminal stops with
     SIGTTIN, as in a shell.

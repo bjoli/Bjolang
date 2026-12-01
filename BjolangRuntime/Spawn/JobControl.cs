@@ -21,9 +21,14 @@ namespace Bjolang.Runtime.Spawn;
 /// <item><c>tcsetpgrp</c> and <c>tcsetattr</c> run with SIGTTOU blocked on
 /// the calling thread. Called from the background of the terminal, they
 /// would otherwise send SIGTTOU to this process.</item>
-/// <item>SIGTSTP, SIGTTIN, SIGTTOU and SIGQUIT are cancelled, so Ctrl-Z and
-/// Ctrl-\ at the prompt do not stop or end the shell. SIGINT is left to the
+/// <item>SIGTSTP, SIGTTIN and SIGQUIT are cancelled, so Ctrl-Z and Ctrl-\
+/// at the prompt do not stop or end the shell. SIGINT is left to the
 /// program.</item>
+/// <item>SIGTTOU is ignored (SIG_IGN), not cancelled. The kernel then lets
+/// this process write the terminal from the background, also with TOSTOP
+/// set: a filter at the end of a foreground job does that. With a handler,
+/// the kernel sends SIGTTOU and restarts the write, again and again.
+/// Children start with the default disposition of every signal.</item>
 /// <item>Children's stops raise SIGCHLD from the claim on
 /// (<see cref="Reaper.ReportStops"/>).</item>
 /// <item>Job changes are kept for <see cref="NextChangeAsync"/> only after
@@ -86,17 +91,25 @@ public sealed class JobControl {
             }
 
             var control = new JobControl(tty, pid);
-            foreach (var signal in new[] {
-                         PosixSignal.SIGTSTP, PosixSignal.SIGTTIN, PosixSignal.SIGTTOU, PosixSignal.SIGQUIT }) {
+            foreach (var signal in new[] { PosixSignal.SIGTSTP, PosixSignal.SIGTTIN, PosixSignal.SIGQUIT }) {
                 control.registrations.Add(
                     PosixSignalRegistration.Create(signal, [NonUserCode] (ctx) => ctx.Cancel = true));
             }
+            IgnoreSigttou();
             Reaper.ReportStops();
             if (!control.SetForeground(pid)) throw new Win32Exception(Marshal.GetLastPInvokeError());
             control.SaveOurModes();
             claimed = control;
             return control;
         }
+    }
+
+    /// Sets the disposition of SIGTTOU to SIG_IGN for the whole process.
+    private static unsafe void IgnoreSigttou() {
+        byte* action = stackalloc byte[OpaqueSize];
+        new Span<byte>(action, OpaqueSize).Clear();
+        *(nint*)action = SIG_IGN; // the handler is the first field, in glibc and musl
+        if (sigaction(SIGTTOU, action, null) != 0) throw new Win32Exception(Marshal.GetLastPInvokeError());
     }
 
     /// Makes <paramref name="group"/> the terminal's foreground group.
