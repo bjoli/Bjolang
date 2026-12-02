@@ -353,9 +353,9 @@ let emptyRegistry : TraitRegistry =
       GeneratedCopies = Set.empty
       InferredCopies = Set.empty
       ColourDeclared = Set.empty
-      ReturnOnlyGenerics = Set.empty
-      LambdaOnlyGenerics = Set.empty
-      KeywordOnlyGenerics = Set.empty
+      ReturnOnlyGenerics = NameTest.Empty
+      LambdaOnlyGenerics = NameTest.Empty
+      KeywordOnlyGenerics = NameTest.Empty
       UnitTable = UnitTable.empty }
 
 /// Builtins that stay for one release under their old names. A use of one

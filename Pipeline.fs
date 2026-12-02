@@ -1524,26 +1524,6 @@ let private installAssemblyResolver () =
                 | None -> null)
         )
 
-/// Loads the transformers an imported assembly publishes and hands them to the
-/// expander.
-///
-/// This is the Template Haskell step: the assembly is already loaded (its
-/// metadata was just read off it), and a transformer is an ordinary
-/// `public static` method on the module class, so all that is left is to find
-/// it. `Exports` comes from the same assembly's declarations, because a
-/// template may only name an exported binding of its own module — anything else
-/// has nowhere for rule two to resolve to. `TraitMethods` comes from the same
-/// place, for the names rule three resolves to the trait rather than merely
-/// stripping.
-///
-/// `renaming` is the importing edge's: a macro is registered under the name
-/// *this* import makes it visible as, and one the edge filtered out is not
-/// registered at all. Everything else stays the original's — the transformer to
-/// invoke, and the module its templates resolve against.
-///
-/// A macro the assembly exports again names another module (`MacroEntry`).
-/// Its transformer, exports and trait methods are read from that module's
-/// assembly (`reExportSource`).
 /// What each loaded assembly's metadata says its module's macros see as trait
 /// methods. Read from the metadata alone, so it holds across compilations.
 let private macroTraitMethods =
@@ -1555,7 +1535,7 @@ let private reExportSources =
     System.Collections.Generic.Dictionary<System.Reflection.Assembly, Map<string, string> * Set<string>>()
 
 /// The assembly that defines a re-exported macro, with what its templates
-/// resolve against: the module's exports, as `registerMacros` reads them off
+/// resolve against: the module's exports, as `macroBindingsOf` reads them off
 /// declarations, and the trait methods its metadata lists.
 ///
 /// - The assembly is found by module key, which is its assembly name. The
@@ -1586,7 +1566,30 @@ let private reExportSource (moduleKey: string) (publisher: string) =
             reExportSources[asm] <- (exports, traitMethods)
             asm, exports, traitMethods
 
-let private registerMacros
+/// Finds the transformers an imported assembly publishes, as the bindings one
+/// import edge registers with the expander: each with the table it goes into,
+/// in registration order.
+///
+/// This is the Template Haskell step: the assembly is already loaded (its
+/// metadata was just read off it), and a transformer is an ordinary
+/// `public static` method on the module class, so all that is left is to find
+/// it. `Exports` comes from the same assembly's declarations, because a
+/// template may only name an exported binding of its own module — anything else
+/// has nowhere for rule two to resolve to. `TraitMethods` comes from the same
+/// place, for the names rule three resolves to the trait rather than merely
+/// stripping.
+///
+/// `renaming` is the importing edge's: a macro is bound under the name
+/// *this* import makes it visible as, and one the edge filtered out is not
+/// bound at all. Everything else stays the original's — the transformer to
+/// invoke, and the module its templates resolve against.
+///
+/// A macro the assembly exports again names another module (`MacroEntry`).
+/// Its transformer, exports and trait methods are read from that module's
+/// assembly (`reExportSource`).
+///
+/// Raises when the class or the method of a transformer is not in its assembly.
+let private macroBindingsOf
     (asm: System.Reflection.Assembly)
     (entries: ModuleMetadata.MacroEntry list)
     (patternEntries: ModuleMetadata.MacroEntry list)
@@ -1596,7 +1599,7 @@ let private registerMacros
     (decls: Decl list)
     (renaming: Map<string, string>)
     (hashRenaming: Map<string, string>)
-    : unit =
+    : ((Macro.MacroBinding -> unit) * Macro.MacroBinding) list =
 
     if not (entries.IsEmpty && patternEntries.IsEmpty && hashEntries.IsEmpty && clauseEntries.IsEmpty && accEntries.IsEmpty) then
         // The name, and the module whose class actually holds it. `""` is this
@@ -1672,32 +1675,33 @@ let private registerMacros
               TraitMethods = traitMethods
               Method = method }
 
-        for entry in entries do
-            match Map.tryFind entry.Name renaming with
-            | None -> ()
-            | Some visibleName -> Macro.register (bindingOf "macro" entry entry.Transformer visibleName)
+        [ for entry in entries do
+              match Map.tryFind entry.Name renaming with
+              | None -> ()
+              | Some visibleName -> Macro.register, bindingOf "macro" entry entry.Transformer visibleName
 
-        for entry in patternEntries do
-            match Map.tryFind entry.Name renaming with
-            | None -> ()
-            | Some visibleName -> Macro.registerPattern (bindingOf "pattern macro" entry entry.Transformer visibleName)
+          for entry in patternEntries do
+              match Map.tryFind entry.Name renaming with
+              | None -> ()
+              | Some visibleName -> Macro.registerPattern, bindingOf "pattern macro" entry entry.Transformer visibleName
 
-        for entry in clauseEntries do
-            match Map.tryFind entry.Name renaming with
-            | None -> ()
-            | Some visibleName -> Macro.registerClause (bindingOf "clause macro" entry entry.Transformer visibleName)
+          for entry in clauseEntries do
+              match Map.tryFind entry.Name renaming with
+              | None -> ()
+              | Some visibleName -> Macro.registerClause, bindingOf "clause macro" entry entry.Transformer visibleName
 
-        for entry in accEntries do
-            match Map.tryFind entry.Name renaming with
-            | None -> ()
-            | Some visibleName -> Macro.registerAcc (bindingOf "collector macro" entry entry.Transformer visibleName)
+          for entry in accEntries do
+              match Map.tryFind entry.Name renaming with
+              | None -> ()
+              | Some visibleName -> Macro.registerAcc, bindingOf "collector macro" entry entry.Transformer visibleName
 
-        for entry in hashEntries do
-            match Map.tryFind entry.Name hashRenaming with
-            | None -> ()
-            | Some visibleName -> Macro.registerHash (bindingOf "hash macro" entry ("#" + entry.Transformer) visibleName)
-
-        Macro.install ()
+          for entry in hashEntries do
+              match Map.tryFind entry.Name hashRenaming with
+              | None -> ()
+              | Some visibleName ->
+                  Macro.registerHash, bindingOf "hash macro" entry ("#" + entry.Transformer) visibleName ]
+    else
+        []
 
 /// One module of the graph, parsed once and cached by path.
 ///
@@ -1793,6 +1797,72 @@ type private CachedDll =
       Frameworks: string list }
 
 let private dllCache = System.Collections.Generic.Dictionary<string * int64, CachedDll>()
+
+/// What one import edge makes of a loaded `.dll`: everything `loadModuleGraph`
+/// derives from the module and the import's spec, before it parses the
+/// importer. See `edgeViews`.
+type private EdgeView =
+    { /// The declarations and macro entries the view was made from, compared
+      /// by reference on each read.
+      Decls: Decl list
+      Macros: ModuleMetadata.MacroEntry list
+      Surface: ImportSurface
+      Renaming: Map<string, string>
+      /// Empty for an import of the prelude, which the ambiguity check skips.
+      Offers: (Diagnostics.NameSpace * string * string * string * bool) list
+      ReExportable: string list
+      PlainNames: string list
+      TypeRenaming: (string * string * AliasKind) list
+      KeptSpellings: Set<string>
+      /// Each binding with the macro table it goes into, in registration
+      /// order.
+      MacroBindings: ((Macro.MacroBinding -> unit) * Macro.MacroBinding) list }
+
+/// The `EdgeView` of each import of a `.dll` from `dllCache`, by the `.dll`'s
+/// path and the import's spec. Kept while `cacheLoadedModules` is on.
+///
+/// - Every REPL entry imports the prelude, and making the view of that edge
+///   was about 2 ms of each entry.
+/// - A view is used only while the module's declarations and macro entries
+///   are the objects it was made from. A `.dll` read again makes new ones, and
+///   its view is made again.
+/// - A view is made only after everything in it succeeded: an edge that
+///   raises is not kept, and raises again on the next import.
+let private edgeViews =
+    System.Collections.Concurrent.ConcurrentDictionary<string * ImportSpec, EdgeView>()
+
+/// One import edge as `loadModuleGraph` records it: the renaming, the type
+/// spellings, the keys whose bare names it keeps, and the import's position.
+type private EdgeRecord =
+    Map<string, string> * (string * string * AliasKind) list * Set<string> * Lexer.Range
+
+/// An imported module's declarations as its importers see them, with the
+/// spellings its edges made visible, apart from the edges' positions. See
+/// `moduleViews`.
+type private ModuleView =
+    { /// The module's declarations and the tables of each edge the view was
+      /// made from, compared by reference.
+      Decls: Decl list
+      Edges: (Map<string, string> * (string * string * AliasKind) list * Set<string>) list
+      /// Each spelling with the index of the edge whose position it reports.
+      Spellings: (Diagnostics.NameSpace * string * string * string * bool * int) list
+      /// The type spellings, each with the index of its edge. They become
+      /// `DImportAlias` declarations, which carry the position.
+      TypeSpellings: (string * string * AliasKind * int) list
+      /// The renamed declarations, after the `DImportAlias` declarations.
+      Renamed: Decl list }
+
+/// The `ModuleView` of each imported `.dll` from `dllCache`, by path. Kept
+/// while `cacheLoadedModules` is on.
+///
+/// - Every REPL entry imports the prelude, whose renamed declarations were
+///   about 0.7 ms of each entry.
+/// - A view is used only while the declarations and the tables of every edge
+///   are those it was made from. The tables are the same objects when each
+///   edge comes from `edgeViews`. The positions differ from entry to entry,
+///   since each names the entry's file, and are not part of the view.
+let private moduleViews =
+    System.Collections.Concurrent.ConcurrentDictionary<string, ModuleView>()
 
 /// The trait and impl declarations of a `.dll` that a compilation links and
 /// does not import, as `loadModuleGraph` wraps them: the trait group, then the
@@ -2646,7 +2716,7 @@ let loadModuleGraph
     let edges =
         System.Collections.Generic.Dictionary<
             string,
-            ResizeArray<Map<string, string> * (string * string * AliasKind) list * Set<string> * Lexer.Range>
+            ResizeArray<EdgeRecord>
          >()
 
     /// The modules each `.dll` was built against, which it links but does not
@@ -3214,45 +3284,70 @@ let loadModuleGraph
                         // computed here rather than inside `load`, which is
                         // keyed by path and shared by every importer.
                         let m = resolvedModules[dep]
-                        let surface =
-                            surfaceOf m.ModuleName m.ParsedDecls m.Carried m.Macros m.PatternMacros m.HashMacros m.ClauseMacros m.AccMacros
-                        let renaming = defRenaming r (Path.GetFileName dep) surface spec.Modifiers
 
-                        if not (isPreludePath spec.Path) then
-                            for offer in offeredNames m.ModuleName m.ParsedDecls surface renaming spec.Modifiers do
-                                offers.Add offer
+                        let makeView () : EdgeView =
+                            let surface =
+                                surfaceOf m.ModuleName m.ParsedDecls m.Carried m.Macros m.PatternMacros m.HashMacros m.ClauseMacros m.AccMacros
+                            let renaming = defRenaming r (Path.GetFileName dep) surface spec.Modifiers
 
-                        edgeSurfaces.Add((m.ModuleName, surface, spec.Modifiers))
-                        reExportable.Add((spec.Path, reExportableNames surface renaming spec.Modifiers))
+                            { Decls = m.ParsedDecls
+                              Macros = m.Macros
+                              Surface = surface
+                              Renaming = renaming
+                              Offers =
+                                if isPreludePath spec.Path then
+                                    []
+                                else
+                                    offeredNames m.ModuleName m.ParsedDecls surface renaming spec.Modifiers
+                              ReExportable = reExportableNames surface renaming spec.Modifiers
+                              PlainNames = plainNamesOf m.ParsedDecls surface renaming
+                              TypeRenaming = typeRenaming surface spec.Modifiers
+                              KeptSpellings = keptSpellings surface spec.Modifiers
+                              MacroBindings =
+                                match m.Assembly with
+                                | Some asm ->
+                                    macroBindingsOf
+                                        asm
+                                        m.Macros
+                                        m.PatternMacros
+                                        m.HashMacros
+                                        m.ClauseMacros
+                                        m.AccMacros
+                                        m.ParsedDecls
+                                        renaming
+                                        (hashRenaming surface spec.Modifiers)
+                                | None -> [] }
 
-                        for name in plainNamesOf m.ParsedDecls surface renaming do
+                        let view =
+                            if cacheLoadedModules.Value && m.Assembly.IsSome then
+                                match edgeViews.TryGetValue((dep, spec)) with
+                                | true, kept when obj.ReferenceEquals(kept.Decls, m.ParsedDecls)
+                                                  && obj.ReferenceEquals(kept.Macros, m.Macros) -> kept
+                                | _ ->
+                                    let made = makeView ()
+                                    edgeViews[(dep, spec)] <- made
+                                    made
+                            else
+                                makeView ()
+
+                        for offer in view.Offers do
+                            offers.Add offer
+
+                        edgeSurfaces.Add((m.ModuleName, view.Surface, spec.Modifiers))
+                        reExportable.Add((spec.Path, view.ReExportable))
+
+                        for name in view.PlainNames do
                             plainImports.Add name |> ignore
 
                         if not (edges.ContainsKey dep) then
                             edges[dep] <- ResizeArray()
 
-                        edges[dep].Add(
-                            renaming,
-                            typeRenaming surface spec.Modifiers,
-                            keptSpellings surface spec.Modifiers,
-                            r
-                        )
+                        edges[dep].Add(view.Renaming, view.TypeRenaming, view.KeptSpellings, r)
 
                         // A macro has to be in the table under the name this
                         // import gives it before the form using it is read.
-                        match m.Assembly with
-                        | Some asm ->
-                            registerMacros
-                                asm
-                                m.Macros
-                                m.PatternMacros
-                                m.HashMacros
-                                m.ClauseMacros
-                                m.AccMacros
-                                m.ParsedDecls
-                                renaming
-                                (hashRenaming surface spec.Modifiers)
-                        | None -> ()
+                        for register, binding in view.MacroBindings do
+                            register binding
 
                     // `(:alias new old)` where `old` is a macro, for the same
                     // reason: the parser decides what a head symbol means at the
@@ -3453,81 +3548,119 @@ let loadModuleGraph
     let spellings =
         ResizeArray<Diagnostics.NameSpace * string * string * string * bool * Lexer.Range>()
 
+    /// The view of `m` reached by `edgeList`. See `ModuleView`.
+    let makeView (m: LoadedModule) (edgeList: EdgeRecord list) : ModuleView =
+        let indexed = edgeList |> List.indexed
+
+        let merged =
+            indexed
+            |> Seq.collect (fun (i, (renaming, _, _, _)) ->
+                renaming |> Map.toSeq |> Seq.map (fun (original, visible) -> original, visible, i))
+            |> Seq.distinctBy (fun (original, visible, _) -> original, visible)
+            |> List.ofSeq
+
+        // The spellings for what is not a binding. They are declarations of
+        // their own rather than a rewriting, because the declaration that
+        // introduces the name has to keep it.
+        let typeSpellings =
+            indexed
+            |> Seq.collect (fun (i, (_, types, _, _)) ->
+                types |> Seq.map (fun (original, visible, kind) -> original, visible, kind, i))
+            |> Seq.distinctBy (fun (original, visible, kind, _) -> original, visible, kind)
+            |> List.ofSeq
+
+        let valueSpellings =
+            [ for (original, visible, i) in merged ->
+                  Diagnostics.ValueName, visible, m.ModuleName, original, visible <> original, i ]
+
+        // Reported under the name source writes rather than the key, which
+        // is what the reader of the collision message is looking at. A key
+        // this module did not make is one it re-exported, and there is no
+        // prefix of this module's to take off it — what a reader can act on
+        // is then the whole thing, module and all.
+        let otherSpellings =
+            [ for (key, visible, kind, i) in typeSpellings do
+                  let readable =
+                      match kind with
+                      | AliasTrait
+                      | AliasMethod -> Naming.showTraitName key
+                      | _ ->
+                          let bare = Naming.bareTypeName m.ModuleName key
+                          if bare = key then Naming.showTypeName key else bare
+
+                  let nameSpace =
+                      match kind with
+                      | AliasType -> Diagnostics.TypeName
+                      | AliasTrait -> Diagnostics.TraitName
+                      | AliasDef
+                      | AliasMacro
+                      | AliasConstructor
+                      | AliasMethod -> Diagnostics.ValueName
+
+                  yield nameSpace, visible, m.ModuleName, readable, true, i ]
+
+        let byOriginal =
+            merged
+            |> List.groupBy (fun (original, _, _) -> original)
+            |> List.map (fun (original, g) -> original, g |> List.map (fun (_, visible, _) -> visible))
+            |> Map.ofList
+
+        // The bare names of the module's types, which the `.dll` reader
+        // offers as spellings of their keys. A bare name is kept when an
+        // edge keeps it: no edge spells the types its own way, and no
+        // `only` or `except` leaves the type out.
+        let keptKeys = edgeList |> Seq.map (fun (_, _, kept, _) -> kept) |> Set.unionMany
+
+        let keptDecls =
+            m.ParsedDecls
+            |> List.filter (function
+                | DImportAlias(_, key, (AliasType | AliasConstructor | AliasTrait | AliasMethod), _) ->
+                    Set.contains key keptKeys
+                | _ -> true)
+
+        { Decls = m.ParsedDecls
+          Edges = edgeList |> List.map (fun (renaming, types, kept, _) -> renaming, types, kept)
+          Spellings = valueSpellings @ otherSpellings
+          TypeSpellings = typeSpellings
+          Renamed = applyDefRenaming m.ModuleName byOriginal keptDecls }
+
     /// A module's declarations as its importers see them.
     ///
     /// The main module has no importer and is left exactly as parsed.
     let viewOf (m: LoadedModule) : Decl list =
         match edges.TryGetValue m.FilePath with
         | true, edgeList ->
-            let merged =
-                edgeList
-                |> Seq.collect (fun (renaming, _, _, r) ->
-                    renaming |> Map.toSeq |> Seq.map (fun (original, visible) -> original, visible, r))
-                |> Seq.distinctBy (fun (original, visible, _) -> original, visible)
-                |> List.ofSeq
+            let edgeList = List.ofSeq edgeList
 
-            // The spellings for what is not a binding. They are declarations of
-            // their own rather than a rewriting, because the declaration that
-            // introduces the name has to keep it.
-            let typeSpellings =
-                edgeList
-                |> Seq.collect (fun (_, types, _, r) ->
-                    types |> Seq.map (fun (original, visible, kind) -> original, visible, kind, r))
-                |> Seq.distinctBy (fun (original, visible, kind, _) -> original, visible, kind)
-                |> List.ofSeq
+            let sameEdge (a1, b1, c1) ((a2, b2, c2, _): EdgeRecord) =
+                obj.ReferenceEquals(a1, a2) && obj.ReferenceEquals(b1, b2) && obj.ReferenceEquals(c1, c2)
 
-            for (original, visible, r) in merged do
-                spellings.Add(Diagnostics.ValueName, visible, m.ModuleName, original, visible <> original, r)
-
-            // Reported under the name source writes rather than the key, which
-            // is what the reader of the collision message is looking at. A key
-            // this module did not make is one it re-exported, and there is no
-            // prefix of this module's to take off it — what a reader can act on
-            // is then the whole thing, module and all.
-            for (key, visible, kind, r) in typeSpellings do
-                let readable =
-                    match kind with
-                    | AliasTrait
-                    | AliasMethod -> Naming.showTraitName key
+            let view =
+                if cacheLoadedModules.Value && m.Assembly.IsSome then
+                    match moduleViews.TryGetValue m.FilePath with
+                    | true, kept when
+                        obj.ReferenceEquals(kept.Decls, m.ParsedDecls)
+                        && kept.Edges.Length = edgeList.Length
+                        && List.forall2 sameEdge kept.Edges edgeList
+                        ->
+                        kept
                     | _ ->
-                        let bare = Naming.bareTypeName m.ModuleName key
-                        if bare = key then Naming.showTypeName key else bare
+                        let made = makeView m edgeList
+                        moduleViews[m.FilePath] <- made
+                        made
+                else
+                    makeView m edgeList
 
-                let nameSpace =
-                    match kind with
-                    | AliasType -> Diagnostics.TypeName
-                    | AliasTrait -> Diagnostics.TraitName
-                    | AliasDef
-                    | AliasMacro
-                    | AliasConstructor
-                    | AliasMethod -> Diagnostics.ValueName
+            let positions = edgeList |> List.map (fun (_, _, _, r) -> r) |> Array.ofList
 
-                spellings.Add(nameSpace, visible, m.ModuleName, readable, true, r)
-
-            let byOriginal =
-                merged
-                |> List.groupBy (fun (original, _, _) -> original)
-                |> List.map (fun (original, g) -> original, g |> List.map (fun (_, visible, _) -> visible))
-                |> Map.ofList
+            for (nameSpace, visible, moduleName, original, renamed, i) in view.Spellings do
+                spellings.Add(nameSpace, visible, moduleName, original, renamed, positions[i])
 
             let aliasDecls =
-                typeSpellings
-                |> List.map (fun (original, visible, kind, r) -> DImportAlias(visible, original, kind, r))
+                view.TypeSpellings
+                |> List.map (fun (original, visible, kind, i) -> DImportAlias(visible, original, kind, positions[i]))
 
-            // The bare names of the module's types, which the `.dll` reader
-            // offers as spellings of their keys. A bare name is kept when an
-            // edge keeps it: no edge spells the types its own way, and no
-            // `only` or `except` leaves the type out.
-            let keptKeys = edgeList |> Seq.map (fun (_, _, kept, _) -> kept) |> Set.unionMany
-
-            let keptDecls =
-                m.ParsedDecls
-                |> List.filter (function
-                    | DImportAlias(_, key, (AliasType | AliasConstructor | AliasTrait | AliasMethod), _) ->
-                        Set.contains key keptKeys
-                    | _ -> true)
-
-            aliasDecls @ applyDefRenaming m.ModuleName byOriginal keptDecls
+            aliasDecls @ view.Renamed
         | _ -> m.ParsedDecls
 
     // The implementations of the modules this compilation links and does not
@@ -3614,7 +3747,22 @@ let loadModuleGraph
     // imports offering the same name is the older shadowing rule, where the
     // later import wins, and widening this to cover it would reject programs
     // that have always compiled.
-    for ((_, visible), group) in spellings |> Seq.groupBy (fun (ns, v, _, _, _, _) -> ns, v) do
+    //
+    // A group with no invented spelling passes, so only the groups of the
+    // names a modifier invented are made.
+    let invented =
+        spellings
+        |> Seq.filter (fun (_, _, _, _, renamed, _) -> renamed)
+        |> Seq.map (fun (ns, v, _, _, _, _) -> ns, v)
+        |> System.Collections.Generic.HashSet
+
+    let candidates =
+        if invented.Count = 0 then
+            Seq.empty
+        else
+            spellings |> Seq.filter (fun (ns, v, _, _, _, _) -> invented.Contains((ns, v)))
+
+    for ((_, visible), group) in candidates |> Seq.groupBy (fun (ns, v, _, _, _, _) -> ns, v) do
         let origins =
             group
             |> Seq.map (fun (_, _, originModule, original, _, _) -> originModule, original)

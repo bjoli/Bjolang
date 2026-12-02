@@ -1850,6 +1850,29 @@ type AccessScope =
     /// `(std datetime clr)`.
     | ScopeTree of string
 
+/// A set of binding names whose membership is decided one name at a time, the
+/// first time the name is asked about, and then kept.
+///
+/// - For a test that is cheap per name but would be costly over every binding
+///   in scope, when only a few names are ever asked about.
+/// - Safe to ask from several threads; `decide` may then run twice for a name.
+/// - Equality is by reference.
+[<Sealed>]
+type NameTest(decide: string -> bool) =
+    let answers = System.Collections.Concurrent.ConcurrentDictionary<string, bool>()
+
+    /// Holds no name.
+    static member Empty = NameTest(fun _ -> false)
+
+    /// Whether the set holds `name` exactly as given.
+    member _.Contains(name: string) : bool =
+        answers.GetOrAdd(name, fun n -> decide n)
+
+    /// Whether the set holds `name`, as it is or as written. See
+    /// `Naming.namedIn`.
+    member this.Names(name: string) : bool =
+        this.Contains name || this.Contains(Naming.writtenName name)
+
 type TraitRegistry =
     { LocalTypes: Set<string>
       Traits: Map<string, TraitInfo>
@@ -2140,7 +2163,7 @@ type TraitRegistry =
       /// Tracks these functions because C# cannot infer such parameters, requiring
       /// `Codegen` to explicitly emit type arguments. Additionally, `MustUse` uses 
       /// this to skip discard checks since divergent functions yield no value.
-      ReturnOnlyGenerics: Set<string>
+      ReturnOnlyGenerics: NameTest
 
       /// Bindings with a type parameter that only their keyword parameters and
       /// their result mention.
@@ -2150,7 +2173,7 @@ type TraitRegistry =
       /// `Option` that an argument reaches through an implicit conversion,
       /// which C# type inference does not look through, and an omitted one is
       /// no argument at all. `Codegen` emits their type arguments explicitly.
-      KeywordOnlyGenerics: Set<string>
+      KeywordOnlyGenerics: NameTest
 
       /// Bindings with a type parameter that only the parameters of their
       /// function-typed parameters mention, and that take no dictionary.
@@ -2163,7 +2186,7 @@ type TraitRegistry =
       /// - A binding that takes a dictionary is left out: its C# method has
       ///   type parameters for the trait's associated types too, which the
       ///   call's type arguments do not list.
-      LambdaOnlyGenerics: Set<string>
+      LambdaOnlyGenerics: NameTest
       /// The dimensions, units and prefixes declared so far, by every module
       /// checked: `def/dimension`, `def/unit`, `def/prefix`. See Docs/Units.org.
       UnitTable: UnitTable.Table }

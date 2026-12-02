@@ -5127,11 +5127,11 @@ and private generateApply
                         && (match a.Type with
                             | TFun(ps, _, _) -> ps |> List.exists (fun p -> not (others |> List.exists (occursIn p)))
                             | _ -> false))
-                    || (args |> List.exists isLambda && Naming.namedIn ctx.Registry.LambdaOnlyGenerics name)
+                    || (args |> List.exists isLambda && ctx.Registry.LambdaOnlyGenerics.Names name)
 
                 let uninferable =
-                    Naming.namedIn ctx.Registry.ReturnOnlyGenerics name
-                    || Naming.namedIn ctx.Registry.KeywordOnlyGenerics name
+                    ctx.Registry.ReturnOnlyGenerics.Names name
+                    || ctx.Registry.KeywordOnlyGenerics.Names name
 
                 // Keyword arguments do not stop C# reading type arguments —
                 // `f<int>(a, __kw_b: c)` is an ordinary call — and a diverging

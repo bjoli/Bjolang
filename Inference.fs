@@ -187,13 +187,21 @@ let rec private inferableTypeVarsOf (registry: TraitRegistry) (t: HMType) : Set<
     | TAssoc(_, _, implementor) -> recur implementor
     | TNum(carrier, _) -> recur carrier
 
-/// The bindings whose scheme quantifies a variable that none of the parameters
-/// `inferableFrom` picks out of the flat parameter list mentions. A binding it
-/// answers `None` for is left out.
-let private genericsNotInferableFrom (env: Env) (inferableFrom: string -> HMType list -> HMType list option) : Set<string> =
-    env.Bindings
-    |> Map.toSeq
-    |> Seq.choose (fun (name, binding) ->
+/// Whether the binding `name` quantifies a variable that none of the
+/// parameters `inferableFrom` picks out of the flat parameter list mentions.
+/// Returns false for a name with no binding, and for a binding that
+/// `inferableFrom` returns `None` for.
+let private notInferableFrom
+    (env: Env)
+    (inferableFrom: string -> HMType list -> HMType list option)
+    (name: string)
+    : bool =
+    match Map.tryFind name env.Bindings with
+    | None -> false
+    // Nothing quantified, so no variable for a parameter to miss: most
+    // bindings, and this returns before any set is built for them.
+    | Some { Scheme = Scheme([], _, _) } -> false
+    | Some binding ->
         let (Scheme(_, constraints, scheme)) = binding.Scheme
         // Unit variables are no type arguments: C# infers nothing of them.
         let vars = schemeTypeVars binding.Scheme
@@ -213,23 +221,19 @@ let private genericsNotInferableFrom (env: Env) (inferableFrom: string -> HMType
         match Unification.prune env.Registry scheme with
         | TFun(args, _, _) ->
             match inferableFrom name args with
-            | None -> None
+            | None -> false
             | Some parameters ->
                 let inferable =
                     parameters @ pinned
                     |> List.fold (fun acc a -> Set.union acc (inferableTypeVarsOf env.Registry a)) Set.empty
 
-                if vars |> List.exists (fun v -> not (Set.contains (bareTypeVar v) inferable)) then
-                    Some name
-                else
-                    None
-        | _ -> None)
-    |> Set.ofSeq
+                vars |> List.exists (fun v -> not (Set.contains (bareTypeVar v) inferable))
+        | _ -> false
 
 /// Every binding whose scheme quantifies a type variable that no *parameter*
 /// mentions. See `TraitRegistry.ReturnOnlyGenerics` for what reads it.
-let private returnOnlyGenerics (env: Env) : Set<string> =
-    genericsNotInferableFrom env (fun _ args -> Some args)
+let private returnOnlyGenerics (env: Env) : NameTest =
+    NameTest(notInferableFrom env (fun _ args -> Some args))
 
 /// Every binding with a type variable that only a keyword parameter mentions,
 /// among its parameters. See `TraitRegistry.KeywordOnlyGenerics` for what
@@ -237,14 +241,14 @@ let private returnOnlyGenerics (env: Env) : Set<string> =
 ///
 /// The flat parameter list is laid out mandatory, then keyword, then the rest
 /// array.
-let private keywordOnlyGenerics (env: Env) (returnOnly: Set<string>) : Set<string> =
-    genericsNotInferableFrom env (fun name args ->
+let private keywordOnlyGenerics (env: Env) (returnOnly: NameTest) : NameTest =
+    NameTest(notInferableFrom env (fun name args ->
         match Map.tryFind name env.FunMetas with
-        | Some meta when not meta.KeywordParams.IsEmpty && not (Set.contains name returnOnly) ->
+        | Some meta when not meta.KeywordParams.IsEmpty && not (returnOnly.Contains name) ->
             let mandatory = args |> List.truncate meta.MandatoryCount
             let rest = if meta.RestParam.IsSome && not args.IsEmpty then [ List.last args ] else []
             Some(mandatory @ rest)
-        | _ -> None)
+        | _ -> None))
 
 /// Every binding with a type variable that only the parameters of its
 /// function-typed parameters mention, among its parameters, and no constraint
@@ -253,8 +257,8 @@ let private keywordOnlyGenerics (env: Env) (returnOnly: Set<string>) : Set<strin
 ///
 /// A function-typed parameter counts by its result: C# infers from a lambda's
 /// return type, not from its parameters.
-let private lambdaOnlyGenerics (env: Env) (returnOnly: Set<string>) : Set<string> =
-    genericsNotInferableFrom env (fun name args ->
+let private lambdaOnlyGenerics (env: Env) (returnOnly: NameTest) : NameTest =
+    NameTest(notInferableFrom env (fun name args ->
         let takesDictionary =
             match Map.tryFind name env.Bindings with
             | Some binding ->
@@ -267,7 +271,7 @@ let private lambdaOnlyGenerics (env: Env) (returnOnly: Set<string>) : Set<string
                     | None -> true)
             | None -> true
 
-        if takesDictionary || Set.contains name returnOnly then
+        if takesDictionary || returnOnly.Contains name then
             None
         else
             let rec lambdaView (t: HMType) =
@@ -276,7 +280,7 @@ let private lambdaOnlyGenerics (env: Env) (returnOnly: Set<string>) : Set<string
                 | TFun(_, ret, _) -> lambdaView ret
                 | other -> other
 
-            Some(args |> List.map lambdaView))
+            Some(args |> List.map lambdaView)))
 
 /// Checks declarations that were generated *after* `checkProgram` returned.
 ///
