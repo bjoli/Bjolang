@@ -15,6 +15,8 @@
 ;;
 ;; - The loader is BjolangRuntime/ReplHost.cs. The session is the compiler's
 ;;   REPL (Repl.fs, `openHosted`).
+;; - `repl-open/background` opens on a pool thread and compiles a first entry
+;;   there; `repl-wait` returns the session.
 ;; - Entries share the program's modules, so a value of a type the program
 ;;   declares goes from an entry to the program (`repl-value`).
 
@@ -23,12 +25,15 @@
 (:doc #:file "repl.bjodoc")
 
 (export
-  ReplSession ReplMessage ReplResult ReplError
-  repl-open repl-eval repl-value repl-bound? repl-close
+  ReplSession ReplPending ReplValue ReplMessage ReplResult ReplError
+  repl-open repl-open/background repl-wait repl-ready?
+  repl-eval repl-value repl-bound? repl-close
   repl-error-message)
 
 (import/class
   (ReplSession (: Bjolang.Runtime.IReplSession))
+  (ReplPending (: Bjolang.Runtime.ReplPending))
+  (ReplValue (: System.Object))
   (Outcome (: Bjolang.Runtime.ReplOutcome))
   (RawMessage (: Bjolang.Runtime.ReplMessage))
   (ReplHostException (: Bjolang.Runtime.ReplHostException)))
@@ -38,6 +43,10 @@
                    #:raises (Bjolang.Runtime.ReplHostException)))
   (evaluate-raw (: Bjolang.Runtime.ReplHost.Evaluate (-> ReplSession string Outcome) #:blocking))
   (bound-raw    (: Bjolang.Runtime.ReplHost.IsBound (-> ReplSession string bool)))
+  (open-background-raw (: Bjolang.Runtime.ReplHost.OpenInBackground (-> string string ReplPending)))
+  (wait-raw     (: Bjolang.Runtime.ReplHost.Wait (-> ReplPending ReplSession) #:blocking
+                   #:raises (Bjolang.Runtime.ReplHostException)))
+  (done-raw     (: Bjolang.Runtime.ReplHost.IsDone (-> ReplPending bool)))
   (close-raw    (: Bjolang.Runtime.ReplHost.Close (-> ReplSession void)))
   (value-as     (: Bjolang.Runtime.ReplHost.ValueAs (-> Outcome %a) #:uses-type
                    #:raises (Bjolang.Runtime.ReplHostException))))
@@ -50,8 +59,9 @@
                              (: column int)
                              (: error? bool))))
 
-;; What an entry did.
-(type (: ReplResult (Union (: ReplShown string)
+;; What an entry did. A value is shown as `written` shows it, and is there
+;; as a .NET object too.
+(type (: ReplResult (Union (: ReplShown string ReplValue)
                            ReplDone
                            (: ReplDefined (Vec string))
                            (: ReplFailed (Vec ReplMessage))
@@ -95,10 +105,24 @@
                (column (.-Column m))
                (error? (.-IsError m))))
 
+(: (-> (#:compiler string) (#:roots string) ReplPending))
+(defun (repl-open/background #:compiler "" #:roots "")
+  (open-background-raw compiler roots))
+
+(: (-> ReplPending (Result ReplError ReplSession)))
+(defun (repl-wait pending)
+  (match (try (wait-raw pending) #:catch (Bjolang.Runtime.ReplHostException))
+    ((Ok session) (Ok session))
+    ((Err e) (Err (error-of-exception e)))))
+
+(: (-> ReplPending bool))
+(defun (repl-ready? pending)
+  (done-raw pending))
+
 (: (-> Outcome ReplResult))
 (defun (result-of o)
   (match (.-Kind o)
-    (0 (ReplShown (.-Shown o)))
+    (0 (ReplShown (.-Shown o) (.-Result o)))
     (1 ReplDone)
     (2 (ReplDefined (array->vec (.-Names o))))
     (3 (ReplFailed (vec-map message-of (array->vec (.-Messages o)))))
@@ -113,7 +137,7 @@
 (defun (repl-value session text)
   (def outcome (evaluate-raw session text))
   (match (result-of outcome)
-    ((ReplShown _)
+    ((ReplShown _ _)
      (match (try (value-as outcome) #:catch (Bjolang.Runtime.ReplHostException))
        ((Ok v) (Ok v))
        ((Err e) (Err (error-of-exception e)))))

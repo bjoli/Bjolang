@@ -3,6 +3,22 @@
 
 What each change guarantees, and what it leaves open.
 
+* (std repl): a session opened in the background, and an entry's value
+
+- *~repl-open/background~* starts opening a session on another thread, and
+  compiles a first entry there. ~repl-wait~ returns the session, or why
+  there is none; ~repl-ready?~ says whether it would return at once. A
+  program that opens a session this way at start has a warm one when it
+  needs it, without the 600 ms of the first entry.
+- *~ReplShown~ holds the value too*, as a ~ReplValue~ (a .NET object), next
+  to the text that ~written~ makes. Test its type with ~(:is ...)~.
+- *A position in the entry's text* is written ~<repl>:LINE:COLUMN~ in the
+  message of a diagnostic, as the reader writes its own, and not as the
+  name of the entry's file.
+- *An entry that code generation rejects*, as ~(/ 1 0)~, fails with its
+  message, at the prompt and in a hosted session. It ended the REPL with
+  an exception.
+
 * A function that is not exported may leave out its signature
 
 - *A top-level ~defun~ without a signature* is inferred from its body and

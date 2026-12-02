@@ -101,6 +101,16 @@ public interface IReplSession : IDisposable {
     bool IsBound(string name);
 }
 
+/// <summary>A session that <see cref="ReplHost.OpenInBackground"/> is opening.</summary>
+[NonUserCode]
+public sealed class ReplPending {
+    internal readonly Task<IReplSession> Opening;
+
+    internal ReplPending(Task<IReplSession> opening) {
+        Opening = opening;
+    }
+}
+
 /// <summary>Why <see cref="ReplHost"/> could not do what it was asked.</summary>
 [NonUserCode]
 public sealed class ReplHostException : Exception {
@@ -180,6 +190,32 @@ public static class ReplHost {
                 : new ReplHostException(ReplHostException.BadCompiler, e.InnerException.Message, e.InnerException);
         }
     }
+
+    /// <summary>
+    /// Starts <see cref="Open"/> on a pool thread, and compiles a first entry
+    /// there, so that the caller's first entry does not wait for the
+    /// compiler to start: some 70 ms to open, and 550 ms for the first entry.
+    /// </summary>
+    /// <returns>At once. <see cref="Wait"/> returns the session.</returns>
+    public static ReplPending OpenInBackground(string compilerPath, string rootsFile) =>
+        new(Task.Run([NonUserCode] () => {
+            var session = Open(compilerPath, rootsFile);
+            session.Evaluate("0");
+            return session;
+        }));
+
+    /// <summary>Waits until <see cref="OpenInBackground"/> is done.</summary>
+    /// <returns>The session. Raises the <see cref="ReplHostException"/> that opening raised, each time it is called.</returns>
+    public static IReplSession Wait(ReplPending pending) {
+        try {
+            return pending.Opening.GetAwaiter().GetResult();
+        } catch (Exception e) when (e is not ReplHostException) {
+            throw new ReplHostException(ReplHostException.BadCompiler, e.Message, e);
+        }
+    }
+
+    /// <summary>Whether <see cref="OpenInBackground"/> is done, so that <see cref="Wait"/> returns at once.</summary>
+    public static bool IsDone(ReplPending pending) => pending.Opening.IsCompleted;
 
     /// <summary><see cref="IReplSession.Evaluate"/>, for a caller that imports static methods.</summary>
     public static ReplOutcome Evaluate(IReplSession session, string text) => session.Evaluate(text);

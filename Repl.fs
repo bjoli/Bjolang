@@ -861,8 +861,21 @@ let rec private evaluate (replaying: bool) (state: State) (text: string) : State
         let replayed = definitions |> List.fold (fun s e -> fst (evaluate true s e.Text)) fresh
         evaluate false replayed text
     | Some(env, typedAst, dllDeps, declaredMacros, declaredPatternMacros, declaredHashMacros, declaredClauseMacros, declaredAccMacros) ->
-        let source =
-            Build.generateSource env typedAst dllDeps declaredMacros declaredPatternMacros declaredHashMacros declaredClauseMacros declaredAccMacros sourcePath true
+        // Code generation raises for an entry it rejects, as `(/ 1 0)`. The
+        // entry fails, as one that does not type-check does.
+        let generated =
+            try
+                Ok(
+                    Build.generateSource env typedAst dllDeps declaredMacros declaredPatternMacros declaredHashMacros declaredClauseMacros declaredAccMacros sourcePath true
+                )
+            with ex ->
+                Error(Diagnostics.humanize ex.Message)
+
+        match generated with
+        | Error message ->
+            printfn "%s" message
+            state, EntryFailed isExpression
+        | Ok source ->
 
         let references =
             (Paths.runtimeAssemblies @ dllDeps @ NuGetRefs.compileReferences ())
@@ -1993,11 +2006,33 @@ let private expressionWrapper = $"(def %s{valueName} ".Length
 /// A location written in a message: file, line and column.
 let private writtenLocation = Text.RegularExpressions.Regex(@"\bat (\S+):(\d+):(\d+)")
 
+/// A position in an entry's own file, as a message writes it.
+let private entryPosition =
+    Text.RegularExpressions.Regex(
+        @"\b" + Text.RegularExpressions.Regex.Escape Naming.replEntryModulePrefix + @"\d+\.bjo:(\d+):(\d+)"
+    )
+
+/// A column of an entry's file as a column of the text the program gave: on
+/// an expression's first line, the wrapper is taken off.
+let private unwrapped (expression: bool) (line: int) (column: int) =
+    if expression && line = 1 then max 1 (column - expressionWrapper) else column
+
+/// `text` with each position in the entry's own file written
+/// `<repl>:LINE:COLUMN`, as the reader writes its own, in the text the
+/// program gave.
+let private relocated (expression: bool) (text: string) =
+    entryPosition.Replace(
+        text,
+        fun m ->
+            let l = int m.Groups[1].Value
+            $"<repl>:%d{l}:%d{unwrapped expression l (int m.Groups[2].Value)}"
+    )
+
 /// A diagnostic as the program sees it.
 /// - A position in the entry's own file is a line and a column of the text
-///   the program gave. A position elsewhere, in a module the entry imports,
-///   is only in the text.
-/// - On an expression's first line, the wrapper is taken off the column.
+///   the program gave, in the fields and in the text (see `relocated`).
+/// - A position elsewhere, in a module the entry imports, is only in the
+///   text.
 let private messageOf (expression: bool) (d: Diagnostics.Diagnostic) : Bjolang.Runtime.ReplMessage =
     let inEntry (file: string) =
         Path.GetFileName(file).StartsWith(Naming.replEntryModulePrefix)
@@ -2007,16 +2042,18 @@ let private messageOf (expression: bool) (d: Diagnostics.Diagnostic) : Bjolang.R
         | Some r when inEntry r.File -> r.Start.Line, r.Start.Column + 1
         | _ -> 0, 0
 
-    let column =
-        if expression && line = 1 then max 1 (column - expressionWrapper) else column
-
-    Bjolang.Runtime.ReplMessage(Diagnostics.humanize d.Message, line, column, d.Severity = Diagnostics.Error)
+    Bjolang.Runtime.ReplMessage(
+        relocated expression (Diagnostics.humanize d.Message),
+        line,
+        unwrapped expression line column,
+        d.Severity = Diagnostics.Error
+    )
 
 /// The message of an entry that failed without a diagnostic of the
-/// collector: one the reader raised, or one the REPL wrote itself. Its
-/// location is the one written in it, which is in the text the program gave.
-let private messageOfOutput (output: string) : Bjolang.Runtime.ReplMessage =
-    let text = output.Trim()
+/// collector: one the reader or code generation raised, or one the REPL
+/// wrote itself. Its location is the one written in it (see `relocated`).
+let private messageOfOutput (expression: bool) (output: string) : Bjolang.Runtime.ReplMessage =
+    let text = relocated expression (output.Trim())
     let m = writtenLocation.Match text
 
     if m.Success && m.Groups[1].Value = "<repl>" then
@@ -2059,7 +2096,7 @@ type private HostedSession(directory: string, keep: bool) =
                 | EntryFailed expression ->
                     let messages =
                         match Diagnostics.snapshot () with
-                        | [] -> [| messageOfOutput output |]
+                        | [] -> [| messageOfOutput expression output |]
                         | diagnostics -> diagnostics |> List.map (messageOf expression) |> List.toArray
 
                     make Bjolang.Runtime.ReplOutcome.Failed null "" [||] messages null

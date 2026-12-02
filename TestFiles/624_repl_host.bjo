@@ -1,4 +1,5 @@
-;; (std repl): a REPL session that the program holds.
+;; (std repl): a REPL session that the program holds. One session is opened
+;; at once, and one in the background, which the checks use.
 ;;
 ;; The compiler is the one beside the runtime the program runs, which is
 ;; bin/compiler. The entries import TestFiles/repl_host/shape.bjo, which this
@@ -13,7 +14,7 @@
 (: (-> ReplResult string))
 (defun (kind r)
   (match r
-    ((ReplShown s) (str "shown " s))
+    ((ReplShown s _) (str "shown " s))
     (ReplDone "done")
     ((ReplDefined names) (str "defined " (string-join names " ")))
     ((ReplFailed messages) (str "failed " (int->string (vec-length messages))))
@@ -23,6 +24,14 @@
 (: (-> ReplSession int))
 (defun (checks s)
   (expect "an expression" (kind (repl-eval s "(+ 1 2)")) "shown 3")
+  (expect "the value of an expression"
+          (match (repl-eval s "(str \"a\" \"b\")")
+            ((ReplShown _ v)
+             (match v
+               ((:is string) (cast string v))
+               (_ "not a string")))
+            (other (kind other)))
+          "ab")
   (expect "a definition" (kind (repl-eval s "(defun (double (: x int)) : int (* x 2))")) "defined double")
   (expect "a later entry sees it" (kind (repl-eval s "(double 21)")) "shown 42")
   (expect "a def" (kind (repl-eval s "(def answer (double 21))")) "defined answer")
@@ -67,11 +76,20 @@
      (expect-true "it is an error" (record-ref m error?))
      (expect "its line" (record-ref m line) 1)
      ;; The 1 in (+ 1 "a").
-     (expect "its column" (record-ref m column) 4))
+     (expect "its column" (record-ref m column) 4)
+     (expect-true "the text names the position in the entry"
+                  (string-contains? (record-ref m message) "<repl>:1:4:")))
     (other (fail (str "a type error: " (kind other)))))
   (match (repl-eval s "(+ 1")
     ((ReplFailed messages) (expect-true "an open paren fails" (> (vec-length messages) 0)))
     (other (fail (str "an open paren: " (kind other)))))
+  ;; An error of code generation, which raises in the compiler.
+  (match (repl-eval s "(/ 1 0)")
+    ((ReplFailed messages)
+     (expect "a code generation error has a message" (vec-length messages) 1)
+     (expect-true "at the 0 in the entry"
+                  (string-contains? (record-ref (vec-ref messages 0) message) "<repl>:1:6:")))
+    (other (fail (str "a code generation error: " (kind other)))))
 
   ;; An entry that raises, and a panic, which does not end the program.
   (expect "a raise" (kind (repl-eval s "(/ answer (- answer answer))")) "raised Attempted to divide by zero.")
@@ -80,8 +98,16 @@
   0)
 
 (defun (main args)
+  ;; A second session, opened the plain way, beside the one below.
   (match (repl-open)
     ((Ok s)
+     (expect "a session opened at once" (kind (repl-eval s "(* 6 7)")) "shown 42")
+     (repl-close s))
+    ((Err e) (fail (str "repl-open: " (repl-error-message e)))))
+  (def pending (repl-open/background))
+  (match (repl-wait pending)
+    ((Ok s)
+     (expect-true "ready after the wait" (repl-ready? pending))
      (ignore (checks s))
      (repl-close s)
      (expect "a closed session raises"
@@ -89,5 +115,5 @@
                ((Ok _) "ok")
                ((Err _) "raised"))
              "raised"))
-    ((Err e) (fail (str "repl-open: " (repl-error-message e)))))
+    ((Err e) (fail (str "repl-open/background: " (repl-error-message e)))))
   0)
