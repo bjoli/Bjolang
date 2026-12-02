@@ -844,24 +844,9 @@ type MissingSignature =
       Name: string
       Signature: string }
 
-/// Called with each function that is refused for having no signature, when
-/// the type of its body can be found. With no observer, nothing is inferred
-/// for such a function.
+/// Called with each module-level function that has no signature, with the
+/// signature that its check inferred, when that can be written.
 let observeMissingSignature = Compilation.Per<(MissingSignature -> unit) option>((fun () -> None))
-
-/// Whether `checkDefun` is checking a function with no signature to find the
-/// signature for `observeMissingSignature`. The function is then checked as
-/// `main` is, with a fresh type for each parameter.
-let private inferringSignature = Compilation.Per((fun () -> false))
-
-/// The environment that the check of a function with no signature gave, by
-/// the function's name. Filled only with an `observeMissingSignature`.
-/// - The group's check continues from it after refusing the function, in
-///   place of binding the name to any type, so that a caller's inferred
-///   signature uses the function's inferred type.
-/// - Each entry is taken out when it is used.
-let private inferredEnvs =
-    Compilation.Per((fun () -> System.Collections.Generic.Dictionary<string, Env>()))
 
 /// The signature of a function, as source writes it with no name, from the
 /// scheme that its check gave it. `None` when it cannot be written: a type
@@ -1443,42 +1428,15 @@ and private checkDefun (env: Env) (sigs: Sigs) (decl: Decl) (name: string) (defu
     // arrives `ESync` and is repainted before anything is unified with it.
     let effect = colourEffect colour
 
-    // Enforce mandatory signature for all top-level defuns except 'main'
+    // A function without a signature is inferred, as `main` is: a fresh
+    // type for each parameter, generalized at the end. An exported function
+    // must have one; `checkDeclGroup` checks that for every `(export ...)`.
     let sigOpt = Map.tryFind name sigs
-    if name <> "main" && sigOpt.IsNone && not inferringSignature.Value then
-        // For a tool that offers to write the signature: the function is
-        // checked as if it could have none, and what that gives is handed
-        // over. The function is refused whatever the check gives, and what
-        // the check leaves behind is what a failed check of a body leaves.
-        let bodyError =
-            match observeMissingSignature.Value with
-            | Some tell ->
-                let level = snapshotLevel ()
-                inferringSignature.Value <- true
 
-                try
-                    try
-                        let checkedEnv, _, _ = checkDefun env sigs decl name defunArgs body colour r
-                        inferredEnvs.Value[name] <- checkedEnv
-
-                        writtenSignature checkedEnv.Registry defunArgs (lookup checkedEnv name).Scheme
-                        |> Option.iter (fun text -> tell { Range = r; Name = name; Signature = text })
-
-                        None
-                    with ex when Diagnostics.isDiagnostic ex ->
-                        Some ex.Message
-                finally
-                    inferringSignature.Value <- false
-                    restoreLevel level
-            | None -> None
-
-        let because =
-            match bodyError with
-            | Some why -> $"\n  Its body does not check without one either, so none can be inferred:\n  %s{why}"
-            | None -> ""
-
-        failwithf
-            $"Type Error: Function '%s{name}' requires a type signature (: %s{name} ...) at %s{Lexer.formatPos r}%s{because}"
+    // A module-level function of the module's own, not an implementation's
+    // method, whose type is inferred. What `observeMissingSignature` is told
+    // of, and what may take an inferred .NET constraint.
+    let inferred = sigOpt.IsNone && name <> "main" && env.ImplMethod.IsNone
 
     // Extract structured keyword/rest info from the raw FType (if available)
     let mandatoryFTypes, keywordFTypes, restFTypeOpt, retFType =
@@ -1537,6 +1495,11 @@ and private checkDefun (env: Env) (sigs: Sigs) (decl: Decl) (name: string) (defu
     // and yields a dozen names. A thrown type error leaves
     // the counter elevated, and `Session.restore` is the one that takes it down.
     enterLevel ()
+
+    // For a function without a signature, where each parameter's type is
+    // decided: see `Unification.decisionOf`. Stopped below, or by
+    // `poisonFailed` when the check fails.
+    Unification.recordBindings inferred
 
     // Match defun args with the signature types
     let mandatoryArgNames = mandatoryNames defunArgs
@@ -1794,9 +1757,9 @@ and private checkDefun (env: Env) (sigs: Sigs) (decl: Decl) (name: string) (defu
     // anyone may implement one, and inferring it from the body says no more
     // than the body already said. `Num` is not that. Nothing declared in
     // Bjolang can ever satisfy it, so the constraint is an enumeration of
-    // the types .NET ships — a statement about what the type *is*, and this
-    // language writes types down. Every top-level `defun` needs a signature
-    // for the same reason.
+    // the types .NET ships — a statement about what the type *is*. A
+    // function with a signature must write it there. A function without one
+    // keeps the inferred constraint (see the check below).
     //
     // Inferred silently it also made a published contract depend on a body:
     // adding a `/` widened a signature with no diff in it, and a partial
@@ -1812,9 +1775,10 @@ and private checkDefun (env: Env) (sigs: Sigs) (decl: Decl) (name: string) (defu
                 |> List.exists (fun d -> d.TraitName = c.TraitName && d.TargetType = c.TargetType)
             ))
 
-    // A function checked for the signature it lacks has no clause yet: the
-    // signature that is offered has it.
-    if not undeclared.IsEmpty && not inferringSignature.Value then
+    // A function without a signature has nowhere to write the clause, and
+    // publishes nothing: an exported function has a signature. Its inferred
+    // constraint stays.
+    if not undeclared.IsEmpty && not inferred then
         // The whole clause, explicit ones included, so the message is
         // something to paste rather than something to merge by hand.
         let shown (c: TraitConstraint) =
@@ -1842,6 +1806,31 @@ and private checkDefun (env: Env) (sigs: Sigs) (decl: Decl) (name: string) (defu
             $"Type Error at %s{Lexer.formatPos r}: '%s{name}' needs %s{needs}, which its signature does not declare. A constraint on a .NET interface says which types this *is* rather than what they can do, and nothing written in Bjolang can ever satisfy one — so it belongs in the signature. Write:\n  (: %s{name} ... (where %s{clause}))"
 
     let schemeWithConstraints = Scheme(vars, allConstraints, schemeType)
+
+    // For a mismatch at a call, and for a tool that offers to write the
+    // signature.
+    if inferred then
+        let written = writtenSignature env.Registry defunArgs schemeWithConstraints
+
+        // In the order of the function's type.
+        let parameters =
+            [ for (n, t) in mandatoryTypes -> $"'%s{n}'", Unification.decisionOf t
+              for (n, t) in keywordTypes -> $"#:%s{n}", Unification.decisionOf t
+              match restArgName, restArgType with
+              | Some n, Some t -> yield $"'%s{n}'", Unification.decisionOf (TCon("Array", [ t ]))
+              | _ -> () ]
+
+        Unification.recordBindings false
+
+        unsignedFunctions[name] <-
+            { Scheme = schemeWithConstraints
+              Signature =
+                written |> Option.defaultWith (fun () -> DotNetInterop.showType (prune env.Registry schemeType))
+              Parameters = parameters }
+
+        match observeMissingSignature.Value with
+        | Some tell -> written |> Option.iter (fun text -> tell { Range = r; Name = name; Signature = text })
+        | None -> ()
 
     let finalEnv =
         addBinding
@@ -4689,7 +4678,19 @@ and internal checkDeclGroup
                         || Map.containsKey name env.Registry.TraitSpellings
                     )
                 then
-                    failwithf "Export Error: Exported item '%s' is missing a mandatory type signature at %s" name (Lexer.formatPos exprRange)
+                    // The other declarations are not checked yet, so the
+                    // message cannot give the inferred type.
+                    let definition =
+                        decls
+                        |> List.tryPick (fun d ->
+                            match d with
+                            | DDefun(n, _, _, _, _) when n = name -> Some(declRange d)
+                            | _ -> None)
+                        |> Option.map (fun r -> $" above its definition at %s{Lexer.formatPos r}")
+                        |> Option.defaultValue ""
+
+                    failwithf
+                        $"Export Error at %s{Lexer.formatPos exprRange}: `%s{name}` is exported and has no type signature. The type of an exported name is part of the module's interface, so it is written down: add `(: %s{name} ...)`%s{definition}."
         | _ -> ())
 
     let combinedSigs = Map.fold (fun acc k v -> Map.add k v acc) sigs explicitSigs
@@ -4815,22 +4816,7 @@ and internal checkDeclGroup
     /// checked, and the signature is better information than a placeholder.
     let poisonFailed (env: Env) (d: Decl) : Env =
         Diagnostics.poison (poisonableNames d)
-
-        // A function refused only for having no signature, whose body
-        // checked: see `inferredEnvs`.
-        let inferred =
-            match d with
-            | DDefun(name, _, _, _, _) ->
-                match inferredEnvs.Value.TryGetValue name with
-                | true, e ->
-                    inferredEnvs.Value.Remove name |> ignore
-                    Some e
-                | _ -> None
-            | _ -> None
-
-        match inferred with
-        | Some e -> e
-        | None ->
+        Unification.recordBindings false
 
         declaredNames d
         |> List.fold
@@ -4912,6 +4898,10 @@ and internal checkDeclGroup
 
     /// Refuses a use of a name above the module's own definition of it.
     ///
+    /// A function without a signature is in scope from its definition down,
+    /// so such a use is refused with a message that says so. A function with
+    /// one is in `forwardDeclared`, and in scope in the whole group.
+    ///
     /// Module-level values are in scope from their definition down, so with
     /// nothing else of that name the use is an unbound variable. With an import
     /// or a builtin of the name, inference took the use to mean that one, but
@@ -4934,6 +4924,11 @@ and internal checkDeclGroup
 
         for (n, r) in usesOf d do
             match Map.tryFind n contested with
+            // Without a signature, nothing binds the function above its
+            // definition. This covers mutual recursion too.
+            | Some defined when Map.containsKey n declaredFunctions && not (Set.contains n forwardDeclared) ->
+                failwithf
+                    $"Type Error at %s{Lexer.formatPos r}: `%s{n}` is used above its definition at %s{Lexer.formatPos defined}, and has no type signature. A function without one is in scope from its definition down: move the definition up, or give the function a signature."
             | Some defined when not (Set.contains n forwardDeclared) && Map.containsKey n env.Bindings ->
                 let where =
                     if defined = declRange d then
@@ -4964,9 +4959,6 @@ and internal checkDeclGroup
                 (Some(declRange d))
                 (fun () -> poisonFailed currEnv d, currSigs, [])
                 (reportingHoles (fun () ->
-                    for n in declaredNames d do
-                        inferredEnvs.Value.Remove n |> ignore
-
                     Holes.declaring.Value <- Set.ofList (declaredNames d)
                     refuseUsesAboveDefinitions currEnv index d
 

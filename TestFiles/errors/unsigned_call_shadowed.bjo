@@ -1,0 +1,16 @@
+;; A local of the same name as a function without a signature. The mismatch
+;; is the local's, so the message gives no signature.
+
+;; EXPECT-ERROR: '3' is a number, and it is being used where a 'bool' is wanted.
+;; EXPECT-NO-ERROR: has no type signature
+
+(import (std prelude))
+
+(defun (label n h)
+  (str (string-upcase h) (int->string n)))
+
+(defun (main args)
+  (println (label 1 "a"))
+  (def label (fun (a) (not a)))
+  (println (label 3))
+  0)

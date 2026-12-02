@@ -198,6 +198,33 @@ let internal quantityDefaults = Compilation.PerList<HMType * HMType>()
 /// type, for the literals the compiler wrote: the factor of a `number-in`.
 let internal fractionNotes = Compilation.PerDictionary<Range * string, unit -> string>()
 
+/// A module-level function without a type signature, as `unsignedFunctions`
+/// holds it.
+type UnsignedFunction =
+    { /// The scheme that `CheckDecl.checkDefun` bound the name to.
+      Scheme: Scheme
+      /// The inferred signature, as source writes it.
+      Signature: string
+      /// Each parameter in the order of the function's type (positional,
+      /// keyword, rest): its name as a message shows it, and where its type
+      /// was decided.
+      Parameters: (string * Decision) list }
+
+/// The module-level functions without a type signature, by name. A mismatch
+/// at a call to one names the inferred signature, and where the parameter's
+/// type was decided, since the types the call is checked against come from
+/// the body.
+///
+/// - A name is the function only where its binding is that scheme. A local
+///   of the same name is not.
+let unsignedFunctions = Compilation.PerDictionary<string, UnsignedFunction>()
+
+/// The lines to add when an open literal meets a type no number can have, by
+/// the literal's range, from the type it met. Set for a literal that is an
+/// argument to a function in `unsignedFunctions`, or an element of a literal
+/// that is one. Made only when the error is raised.
+let internal literalNotes = Compilation.PerDictionary<Range, HMType -> string>()
+
 /// A use of a case name that cases of several unions in scope have, where the
 /// type does not yet say which union it is.
 ///
@@ -375,6 +402,7 @@ let clearNumericLiterals () : unit =
     openNumbers.Clear()
     quantityDefaults.Clear()
     fractionNotes.Clear()
+    literalNotes.Clear()
     openCases.Clear()
 
 /// Refuses a literal the type it has ended up at cannot hold.
@@ -484,7 +512,10 @@ let internal settleLiterals (types: HMType list) : unit =
     if not (Set.isEmpty waiting) then
         for (t, _, _) in openLiterals do
             match literalCarrier t with
-            | TMeta m when Set.contains m.Id waiting -> m.Value <- Some(literalDefault m.Id)
+            | TMeta m when Set.contains m.Id waiting ->
+                let settled = literalDefault m.Id
+                m.Value <- Some settled
+                recordBinding m settled inferenceSite.Value
             | _ -> ()
 
 /// Whether `t` is a numeric literal whose type is still open.

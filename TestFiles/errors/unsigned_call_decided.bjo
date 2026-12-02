@@ -1,0 +1,35 @@
+;; Where a parameter's type was decided, for the part of the type that does
+;; not match. Each def below is a separate error.
+;;
+;; - The head differs, `Vec` for `Option`: the expression that made the
+;;   parameter an `Option`. The match spans lines, so it has no text.
+;; - The head is the same, `Vec`, and its element differs: the expression
+;;   that decided the element.
+;; - A tail position: the body of `choose` is the `if`.
+
+;; EXPECT-ERROR: Its parameter 'o' gets its type from the expression at unsigned_call_decided.bjo:19:3.
+;; EXPECT-ERROR: Its parameter 'names' gets the string in its type from (string-upcase p) at unsigned_call_decided.bjo:24:21.
+;; EXPECT-ERROR: Its parameter 'flag' gets its type from (if flag 1 2) at unsigned_call_decided.bjo:26:22.
+
+(import (std prelude))
+(export head-differs element-differs tail-position)
+
+;; Gives `o` the type (Option int).
+(defun (or-zero o)
+  (match o
+    ((Some x) x)
+    (None 0)))
+
+(defun (loud-all names)
+  (vec-map (fun (p) (string-upcase p)) names))
+
+(defun (choose flag) (if flag 1 2))
+
+(: int)
+(def head-differs (or-zero [1]))
+
+(: (Vec string))
+(def element-differs (loud-all [1 2]))
+
+(: int)
+(def tail-position (choose "yes"))

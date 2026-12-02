@@ -1,0 +1,19 @@
+;; A call to a function without a signature, above its definition. Such a
+;; function is in scope from its definition down. This is mutual recursion
+;; too: the first of the two calls the second.
+
+;; EXPECT-ERROR: `odd-ish?` is used above its definition at unsigned_forward_call.bjo:14:1
+;; EXPECT-ERROR: has no type signature
+;; EXPECT-ERROR: move the definition up, or give the function a signature
+
+(import (std prelude))
+
+(defun (even-ish? n)
+  (if (= n 0) #t (odd-ish? (- n 1))))
+
+(defun (odd-ish? n)
+  (if (= n 0) #f (even-ish? (- n 1))))
+
+(defun (main args)
+  (println (even-ish? 4))
+  0)

@@ -1,0 +1,16 @@
+;; A literal argument of the wrong type, to a function without a signature.
+;; The parameter's type was inferred from the body, so the message gives the
+;; inferred signature, and the expression that decided the parameter's type.
+
+;; EXPECT-ERROR: '2' is a number, and it is being used where a 'string' is wanted.
+;; EXPECT-ERROR: 'label' has no type signature. The one inferred from its body is (: (-> int string string)).
+;; EXPECT-ERROR: Its parameter 'h' gets its type from (string-upcase h) at unsigned_call_literal.bjo:12:8.
+
+(import (std prelude))
+
+(defun (label n h)
+  (str (string-upcase h) (int->string n)))
+
+(defun (main args)
+  (println (label 1 2))
+  0)

@@ -44,6 +44,128 @@ let private literalPayloadHeads (expr: Expr) : string list option =
         | _ -> None
     | _ -> None
 
+/// The source text of the form that starts at `r`, read as the compiler read
+/// it (`Paths.readSource`). `None` when the form does not end on its line,
+/// or is longer than 50 characters.
+let private formTextAt (r: Range) : string option =
+    try
+        let lines = (Paths.readSource r.File).Split('\n')
+
+        if r.Start.Line < 1 || r.Start.Line > lines.Length then
+            None
+        else
+            let line = lines[r.Start.Line - 1].TrimEnd('\r')
+            let start = Lexer.utf16Index line r.Start.Column
+            let mutable depth = 0
+            let mutable inString = false
+            let mutable stop = -1
+            let mutable i = start
+
+            while stop < 0 && i < line.Length do
+                let c = line[i]
+
+                if inString then
+                    if c = '\\' then i <- i + 1
+                    elif c = '"' then inString <- false
+                elif c = '"' then
+                    inString <- true
+                elif c = '(' || c = '[' || c = '{' then
+                    depth <- depth + 1
+                elif c = ')' || c = ']' || c = '}' then
+                    if depth = 0 then
+                        stop <- i
+                    else
+                        depth <- depth - 1
+
+                        if depth = 0 then
+                            stop <- i + 1
+                elif depth = 0 && (System.Char.IsWhiteSpace c || c = ';') then
+                    stop <- i
+
+                i <- i + 1
+
+            let stop = if stop < 0 && depth = 0 && not inString then line.Length else stop
+
+            if stop > start && stop - start <= 50 then Some(line.Substring(start, stop - start)) else None
+    with _ ->
+        None
+
+/// The callee of a call, when it is a module-level function without a type
+/// signature (`unsignedFunctions`), with its name.
+let private unsignedCallee (env: Env) (target: Expr) : (string * UnsignedFunction) option =
+    match target with
+    | EIdent(name, _) ->
+        match unsignedFunctions.TryGetValue name, Map.tryFind name env.Bindings with
+        | (true, f), Some b when obj.ReferenceEquals(b.Scheme, f.Scheme) -> Some(name, f)
+        | _ -> None
+    | _ -> None
+
+/// Whether two types have the same head, so that a mismatch between them is
+/// in the arguments of the head. A metavariable has any head.
+let private sameHead (a: HMType) (b: HMType) : bool =
+    match a, b with
+    | TMeta _, _
+    | _, TMeta _ -> true
+    | TCon(n1, xs), TCon(n2, ys) -> n1 = n2 && xs.Length = ys.Length
+    | TFun(xs, _, _), TFun(ys, _, _) -> xs.Length = ys.Length
+    | TTuple xs, TTuple ys -> xs.Length = ys.Length
+    | TNum _, TNum _ -> true
+    | TVar x, TVar y -> x = y
+    | TAssoc _, TAssoc _ -> true
+    | _ -> false
+
+/// The arguments of a type's head, in the order of `Unification.Decision`.
+let private headArgs (t: HMType) : HMType list =
+    match t with
+    | TCon(_, args)
+    | TTuple args -> args
+    | TFun(args, ret, _) -> args @ [ ret ]
+    | _ -> []
+
+/// Where `expected` and `found` differ. `None` at the head, else the index of
+/// the first argument of the head that differs, with that argument of
+/// `expected`.
+let private mismatchAt (registry: TraitRegistry) (expected: HMType) (found: HMType) : (int * HMType) option =
+    let expected = prune registry expected
+    let found = prune registry found
+    let expectedArgs = headArgs expected
+    let foundArgs = headArgs found
+
+    if not (sameHead expected found) || expectedArgs.IsEmpty || expectedArgs.Length <> foundArgs.Length then
+        None
+    else
+        let pairs = List.zip expectedArgs foundArgs
+
+        pairs
+        |> List.tryFindIndex (fun (a, b) -> not (sameHead a b))
+        |> Option.orElse (pairs |> List.tryFindIndex (fun (a, b) -> a <> b))
+        |> Option.map (fun j -> j, fst pairs[j])
+
+/// The lines that a mismatch at a call to a function without a type
+/// signature adds:
+/// - the signature inferred for the function;
+/// - for the parameter at `index` in the function's type, the expression
+///   that decided the part of its type that does not match, when that is
+///   known. `at` is that part: `None` for the head, else the argument of the
+///   head, as `mismatchAt` returns it.
+let private unsignedNote (name: string) (f: UnsignedFunction) (index: int option) (at: (int * HMType) option) : string =
+    let decided =
+        match index |> Option.bind (fun i -> List.tryItem i f.Parameters) with
+        | Some(parameter, decision) ->
+            let site, part =
+                match at with
+                | None -> decision.Head, "its type"
+                | Some(j, t) -> List.tryItem j decision.Args |> Option.flatten, $"the %s{DotNetInterop.showType t} in its type"
+
+            match site with
+            | Some site ->
+                let what = formTextAt site |> Option.defaultValue "the expression"
+                $"\n  Its parameter %s{parameter} gets %s{part} from %s{what} at %s{Lexer.formatPos site}."
+            | None -> ""
+        | None -> ""
+
+    $"'%s{name}' has no type signature. The one inferred from its body is %s{f.Signature}.%s{decided}"
+
 /// `a`, `a or b`, `a, b or c`.
 /// Gives the unresolved type arguments of a cast's operand the target's.
 ///
@@ -3028,6 +3150,9 @@ and private inferGeneralApp (env: Env) (target: Expr) (args: Expr list) (r: Rang
     // side effects.
     let slots: (HMType * TypedExpr) option array = Array.create (List.length positionalExprs) None
 
+    // The callee, when it is a module-level function without a signature.
+    let unsigned = unsignedCallee env target
+
     /// Pin an argument to the parameter it fills, ahead of the flat
     /// unification below, so that a later lambda argument can read its own
     /// parameter types off the callee's arrow.
@@ -3043,15 +3168,31 @@ and private inferGeneralApp (env: Env) (target: Expr) (args: Expr list) (r: Rang
     /// until `v` has been inferred.
     ///
     /// `what` names the argument in a mismatch, which is reported at the
-    /// argument rather than at the whole call.
-    let pin (expected: HMType option) (argType: HMType) (what: string) (where: Range) =
+    /// argument rather than at the whole call. `index` is the parameter's
+    /// place in the callee's type, for `unsignedNote`. The note goes after
+    /// the location, since it names a position of its own.
+    let pin (expected: HMType option) (argType: HMType) (what: string) (where: Range) (index: int option) =
         match expected with
         | Some paramTy when not (awaitsImplementor env.Registry paramTy || awaitsImplementor env.Registry argType) ->
             try
                 unifyExpecting env.Registry paramTy argType what
             with ex when Diagnostics.needsLocation ex ->
-                raise (Diagnostics.withLocation where ex)
+                let located = Diagnostics.withLocation where ex
+
+                match unsigned with
+                | Some(name, f) ->
+                    let at = mismatchAt env.Registry paramTy argType
+                    raise (System.Exception($"%s{located.Message}\n  %s{unsignedNote name f index at}"))
+                | None -> raise located
         | _ -> ()
+
+    /// The place of keyword parameter `kwName` in the callee's type.
+    let keywordIndex (kwName: string) : int option =
+        funMeta
+        |> Option.bind (fun meta ->
+            meta.KeywordParams
+            |> List.tryFindIndex (fun (k, _) -> k = kwName)
+            |> Option.map (fun k -> meta.MandatoryCount + k))
 
     let callee =
         match target with
@@ -3060,7 +3201,7 @@ and private inferGeneralApp (env: Env) (target: Expr) (args: Expr list) (r: Rang
 
     /// An argument that is not a lambda, inferred against the type its
     /// parameter declares.
-    let inferArg (arg: Expr) (expected: HMType option) =
+    let inferArg (arg: Expr) (expected: HMType option) (index: int option) =
         match arg, expected with
         // At a parameter whose type is a production of a grammar, the
         // argument is read as an element of a literal of it is: a literal
@@ -3075,6 +3216,27 @@ and private inferGeneralApp (env: Env) (target: Expr) (args: Expr list) (r: Rang
         // names can elaborate it: `(f 'x)` is a `T` because the
         // signature says so, the same way `(f '(pipe …))` is a `Form`.
         | (EList _ | EVec _ | EArray _ | EString _ | EQuotedSymbol _ | EInt _), Some paramTy ->
+            // A number literal's mismatch is found later, by
+            // `Traits.defaultNumericLiterals`: the note waits for it. A
+            // literal in a collection literal is an argument of the head.
+            match unsigned with
+            | Some(name, f) ->
+                let noteAt (r: Range) (inside: bool) =
+                    literalNotes[r] <-
+                        fun met -> unsignedNote name f index (if inside then Some(0, met) else None)
+
+                match arg with
+                | EInt(_, r) -> noteAt r false
+                | EList(items, _)
+                | EVec(items, _)
+                | EArray(items, _) ->
+                    for item in items do
+                        match item with
+                        | EInt(_, r) -> noteAt r true
+                        | _ -> ()
+                | _ -> ()
+            | None -> ()
+
             inferChecked paramTy env arg
         // So is a form that ends in one, `(f (if c '(a) '(b)))`. Not
         // at a parameter still waiting on an implementor, which
@@ -3103,8 +3265,8 @@ and private inferGeneralApp (env: Env) (target: Expr) (args: Expr list) (r: Rang
         match arg with
         | EFun _ -> ()
         | _ ->
-            let argType, typedArg = inferArg arg (expectedParam i)
-            pin (declaredParam i) argType $"the %s{ordinal (i + 1)} argument to %s{callee}" (Ast.exprRange arg)
+            let argType, typedArg = inferArg arg (expectedParam i) (Some i)
+            pin (declaredParam i) argType $"the %s{ordinal (i + 1)} argument to %s{callee}" (Ast.exprRange arg) (Some i)
             slots[i] <- Some(argType, typedArg))
 
     // Keyword arguments get the same treatment, so `(f #:mode 'fast)`
@@ -3117,8 +3279,8 @@ and private inferGeneralApp (env: Env) (target: Expr) (args: Expr list) (r: Rang
         match value with
         | EFun _ -> ()
         | _ ->
-            let argType, typedArg = inferArg value (expectedKeyword kwName)
-            pin (expectedKeyword kwName) argType $"the #:%s{kwName} argument to %s{callee}" (Ast.exprRange value)
+            let argType, typedArg = inferArg value (expectedKeyword kwName) (keywordIndex kwName)
+            pin (expectedKeyword kwName) argType $"the #:%s{kwName} argument to %s{callee}" (Ast.exprRange value) (keywordIndex kwName)
             keywordSlots[i] <- Some(argType, typedArg))
 
     // A pinned associated type in the callee's where clause can be known
@@ -3134,7 +3296,7 @@ and private inferGeneralApp (env: Env) (target: Expr) (args: Expr list) (r: Rang
         match arg with
         | EFun _ ->
             let lambdaType, typedLambda = inferLambdaArg arg (expectedParam i)
-            pin (expectedParam i) lambdaType $"the %s{ordinal (i + 1)} argument to %s{callee}" (Ast.exprRange arg)
+            pin (expectedParam i) lambdaType $"the %s{ordinal (i + 1)} argument to %s{callee}" (Ast.exprRange arg) (Some i)
             slots[i] <- Some(lambdaType, typedLambda)
         | _ -> ())
 
@@ -4324,10 +4486,17 @@ and private inferCheckedLiteral
         |> fun pieces -> assembleSplicedLiteral ctor elemTy pieces r
 
 and internal inferChecked (expected: HMType) (env: Env) (expr: Expr) : HMType * TypedExpr =
+    // As in `infer`: a tail position is checked here, not there.
+    let outer = Unification.inferenceSite.Value
+    Unification.inferenceSite.Value <- Some(exprRange expr)
+
     try
-        inferCheckedNode expected env expr
-    with ex when Diagnostics.needsLocation ex ->
-        raise (Diagnostics.withLocation (exprRange expr) ex)
+        try
+            inferCheckedNode expected env expr
+        with ex when Diagnostics.needsLocation ex ->
+            raise (Diagnostics.withLocation (exprRange expr) ex)
+    finally
+        Unification.inferenceSite.Value <- outer
 
 and private inferCheckedNode (expected: HMType) (env: Env) (expr: Expr) : HMType * TypedExpr =
     // A bare `.field` is checked as the lambda it stands for.

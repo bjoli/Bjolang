@@ -1,0 +1,11 @@
+;; An exported function needs a type signature. The type of an exported name
+;; is part of the module's interface.
+
+;; EXPECT-ERROR: Export Error at unsigned_export.bjo:8:1: `area` is exported and has no type signature
+;; EXPECT-ERROR: add `(: area ...)` above its definition at unsigned_export.bjo:10:1
+
+(import (std prelude))
+(export area)
+
+(defun (area w h)
+  (* w h))

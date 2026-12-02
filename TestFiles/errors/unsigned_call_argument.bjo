@@ -1,0 +1,17 @@
+;; An argument of the wrong type, to a function without a signature. The
+;; message gives the inferred signature, and the expression that decided the
+;; parameter's type.
+
+;; EXPECT-ERROR: the 2nd argument to 'label' has the wrong type.
+;; EXPECT-ERROR: 'label' has no type signature. The one inferred from its body is (: (-> int string string)).
+;; EXPECT-ERROR: Its parameter 'h' gets its type from (string-upcase h) at unsigned_call_argument.bjo:12:8.
+
+(import (std prelude))
+
+(defun (label n h)
+  (str (string-upcase h) (int->string n)))
+
+(defun (main args)
+  (def flag #t)
+  (println (label 1 flag))
+  0)

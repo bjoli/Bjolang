@@ -1,0 +1,13 @@
+;; For 625_unsigned_functions.bjo: an exported function with a signature that
+;; uses a private, generic function without one.
+
+(import (std prelude))
+
+(export describe-all)
+
+(defun (describe x)
+  (str "<" (displayed x) ">"))
+
+(: (-> (Vec %a) string) (where (Displayed %a)))
+(defun (describe-all xs)
+  (string-join (vec-map describe xs) " "))

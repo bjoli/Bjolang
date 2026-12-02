@@ -727,6 +727,7 @@ let private defaultNumericLiterals (env: Env) : unit =
         | TMeta m ->
             let settled = literalDefault m.Id
             m.Value <- Some settled
+            recordBinding m settled (Some r)
             checkNotedFraction settled text r
             checkLiteralFits settled text r |> ignore
         | numeric when NumericLiteral.isNumeric numeric && fractionNotes.ContainsKey((r, text)) ->
@@ -752,10 +753,16 @@ let private defaultNumericLiterals (env: Env) : unit =
             failwithf
                 $"Type Error at %s{Lexer.formatPos r}: nothing says what type '%s{text}' has. Its type is '%s{DotNetInterop.showType projection}': the %%%s{assocName} of an implementation of '%s{traitName}', and nothing says which implementation. Give the value it goes with a type, for example with a parameter annotation."
         | other ->
+            let note =
+                match literalNotes.TryGetValue r with
+                | true, lines -> $"\n  %s{lines other}"
+                | _ -> ""
+
             failwithf
-                $"Type Error at %s{Lexer.formatPos r}: these types do not match. '%s{text}' is a number, and it is being used where a '%s{DotNetInterop.showType other}' is wanted.%s{dynPackHintFor other}"
+                $"Type Error at %s{Lexer.formatPos r}: these types do not match. '%s{text}' is a number, and it is being used where a '%s{DotNetInterop.showType other}' is wanted.%s{dynPackHintFor other}%s{note}"
 
     openLiterals.Clear()
+    literalNotes.Clear()
     quantityDefaults.Clear()
     fractionNotes.Clear()
 

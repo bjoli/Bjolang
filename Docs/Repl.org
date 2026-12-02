@@ -96,10 +96,10 @@ plain imports, and it is what makes redefinition shadow.
 
 * Signatures at the prompt
 
-~Inference~ requires a signature on every top-level ~defun~ but ~main~, and
-~Exports~ requires one on every exported name. At a prompt a complete form is a
-complete entry, so a signature and the definition it belongs to arrive
-separately unless they are written as one form.
+~Exports~ requires a signature on every exported name, and an entry exports
+every name it defines. At a prompt a complete form is a complete entry, so a
+signature and the definition it belongs to arrive separately unless they are
+written as one form.
 
 Three mechanisms, all of which keep an entry meaning what the same lines in a
 file mean:
@@ -123,11 +123,11 @@ file mean:
   double
   #+end_src
 
-- *An unsignatured ~def~ is compiled twice*: once to infer its type, and then 
-  again with the inferred type explicitly annotated. This is necessary because 
-  exported bindings require explicit signatures. Since the REPL automatically 
-  exports entries, the two-pass compilation ensures the entry behaves identically 
-  to a hand-annotated definition in a file.
+- *A ~def~ or ~defun~ without a signature is compiled twice*: once to infer
+  its type, and then again with the inferred type written as its signature.
+  This is necessary because exported bindings require explicit signatures.
+  Since the REPL exports entries, the two-pass compilation ensures the entry
+  behaves identically to a hand-annotated definition in a file.
 
   This is the only case that incurs a second frontend pass; expression entries 
   remain single-pass.
@@ -154,10 +154,9 @@ An expression entry becomes:
 (def __bjo_show (written __bjo_value))
 #+end_src
 
-~def~ rather than ~defun~ because a top-level ~defun~ needs a signature and the
-wrapper exists precisely because the type is not known yet. A top-level ~def~
-runs its initializer in the class's static constructor, so *reading the field is
-what evaluates the entry*.
+~def~ rather than ~defun~ because the entry is a value, and its type is not
+known yet. A top-level ~def~ runs its initializer in the class's static
+constructor, so *reading the field is what evaluates the entry*.
 
 Two bindings rather than one, so that the type of the value is still readable
 off ~env~ afterwards: ~__bjo_show~ is a ~string~ whatever it wrapped, and

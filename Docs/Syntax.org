@@ -322,7 +322,39 @@ Type annotations for top-level definitions use ~:~.
 (defun (add x y) (+ x y))
 #+END_SRC
 
-A top-level ~defun~ must have a signature — ~main~ is the only exception.
+A top-level ~defun~ may leave its signature out. Its type is then inferred
+from its body and generalized, as the type of ~main~ is:
+#+BEGIN_SRC scheme
+(defun (twice f x) (f (f x)))
+;; Inferred: (: (-> (-> %a %a) %a %a))
+#+END_SRC
+
+The limits:
+- *An exported function needs a signature.* The type of an exported name is
+  part of the module's interface.
+- *A function without a signature is in scope from its definition down.* A
+  function with one is in scope in the whole module. For two functions that
+  call each other, the one that is called above its definition needs a
+  signature.
+- *A ~defbjouble~ needs a signature*: its two bodies are checked against it.
+- *A parameter that takes a function of either colour* (~-?->~) is written
+  in a signature. Without one, a function parameter is an ordinary function.
+
+When a call to a function without a signature has an argument of the wrong
+type, the error gives the signature that was inferred for the function, and
+the expression in its body that decided the parameter's type. So the error
+is at the call, and names the place to look in the body:
+#+BEGIN_SRC text
+Type error: the 2nd argument to 'label' has the wrong type.
+  expected string
+  found    bool
+  at call.bjo:8:21
+  'label' has no type signature. The one inferred from its body is (: (-> int string string)).
+  Its parameter 'h' gets its type from (string-upcase h) at call.bjo:4:8.
+#+END_SRC
+
+When the types differ inside, such as ~(Vec string)~ against ~(Vec int)~, the
+expression named is the one that decided the part that differs.
 
 *** A signature without a name
 Day to day, a signature is written without its name, directly above the

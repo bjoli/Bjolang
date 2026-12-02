@@ -611,6 +611,111 @@ let rec private occursAndLower (registry: TraitRegistry) (m: MetaVar) (t: HMType
         occursAndLower registry m carrier
     | TVar _ -> false
 
+/// The expression that inference is in, for the location of a deferred
+/// equation that fails later, and of a recorded binding. `InferExpr.infer`
+/// sets it.
+let inferenceSite = Compilation.Per<Lexer.Range option>((fun () -> None))
+
+/// The binding of a metavariable, as `recordBinding` keeps it.
+type BindingRecord =
+    { /// The expression whose check bound it, if known.
+      Site: Lexer.Range option
+      /// The order of the binding among the recorded ones.
+      Order: int
+      /// The type it was bound to. `prune` shortens chains of metavariables
+      /// in place, so this keeps the chain that `decidedAt` follows.
+      Target: HMType }
+
+/// Whether bindings are recorded. Set by `recordBindings`.
+let private recordingBindings = Compilation.Per((fun () -> false))
+
+/// The recorded bindings, by metavariable id.
+let private recordedBindings = Compilation.PerDictionary<int, BindingRecord>()
+
+/// Starts or stops recording where metavariables are bound, and drops what
+/// was recorded.
+///
+/// - `CheckDecl.checkDefun` records while it checks a function without a
+///   signature, and reads where each parameter's type was decided with
+///   `decidedAt`.
+/// - Other code pays one flag test per binding.
+let recordBindings (on: bool) =
+    recordingBindings.Value <- on
+    recordedBindings.Clear()
+
+/// Records that `m` was bound to `t` at `site`, while recording is on.
+/// `bindMeta` calls it, and so does each place that sets a metavariable
+/// without `bindMeta`, such as the defaulting of a numeric literal.
+let recordBinding (m: MetaVar) (t: HMType) (site: Lexer.Range option) =
+    if recordingBindings.Value then
+        recordedBindings[m.Id] <-
+            { Site = site
+              Order = recordedBindings.Count
+              Target = t }
+
+/// Where a type was decided, as `decisionOf` returns it. A site is `None`
+/// when it is not known.
+type Decision =
+    { /// The expression that decided the head of the type: `Vec` in
+      /// `(Vec string)`.
+      Head: Lexer.Range option
+      /// For each argument of the head, the expression that decided the
+      /// argument's own head: `string` in `(Vec string)`. A function's
+      /// arguments are its parameters, then its result.
+      Args: Lexer.Range option list }
+
+/// Follows the recorded bindings from `t` through metavariables, to a type
+/// that is not one. Returns that type and the latest binding on the way.
+/// `None` when the way passes a metavariable that was bound without being
+/// recorded: then the answer is not known.
+let rec private followHead (t: HMType) (latest: BindingRecord option) : (HMType * BindingRecord option) option =
+    match t with
+    | TMeta m ->
+        match recordedBindings.TryGetValue m.Id with
+        | true, b ->
+            let later =
+                match latest with
+                | Some l when l.Order > b.Order -> latest
+                | _ -> Some b
+
+            followHead b.Target later
+        | _ ->
+            match m.Value with
+            // Open, or made a type variable by generalization.
+            | None
+            | Some(TVar _) -> Some(t, latest)
+            | Some _ -> None
+    | _ -> Some(t, latest)
+
+/// Where the type `t` was decided, from the recorded bindings: for its head
+/// and for each argument of the head, the site of the latest binding on the
+/// way to it. That is the binding that gave the part its type.
+///
+/// - An argument that came with the head, or that is still open, has the
+///   head's site.
+let decisionOf (t: HMType) : Decision =
+    match followHead t None with
+    | None -> { Head = None; Args = [] }
+    | Some(head, latest) ->
+        let headSite = latest |> Option.bind (fun b -> b.Site)
+        let headOrder = latest |> Option.map (fun b -> b.Order) |> Option.defaultValue -1
+
+        let args =
+            match head with
+            | TCon(_, args)
+            | TTuple args -> args
+            | TFun(args, ret, _) -> args @ [ ret ]
+            | _ -> []
+
+        let argSite (a: HMType) =
+            match followHead a None with
+            | None -> None
+            | Some(_, Some b) when b.Order > headOrder -> b.Site
+            | Some _ -> headSite
+
+        { Head = headSite
+          Args = List.map argSite args }
+
 let bindMeta (registry: TraitRegistry) (m: MetaVar) (t: HMType) =
     match t with
     | TMeta m2 when m.Id = m2.Id -> ()
@@ -619,6 +724,7 @@ let bindMeta (registry: TraitRegistry) (m: MetaVar) (t: HMType) =
             failwith "Type error: Infinite type (occurs check failed)"
         else
             m.Value <- Some t
+            recordBinding m t inferenceSite.Value
 
 /// Does this type still hide an associated-type projection whose implementor is
 /// unknown? `prune` resolves a projection as soon as one implementation
@@ -671,10 +777,6 @@ let rec private projectionWaits (registry: TraitRegistry) (t: HMType) : bool =
 /// waits on are not generalized (see `Traits.heldProjections`), so that the
 /// use site can pin them.
 let deferredProjections = Compilation.PerList<HMType * HMType * Lexer.Range option>()
-
-/// The expression that inference is in, for the location of a deferred
-/// equation that fails later. `InferExpr.infer` sets it.
-let inferenceSite = Compilation.Per<Lexer.Range option>((fun () -> None))
 
 /// Two arrows meet only at the same effect.
 ///

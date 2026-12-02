@@ -3,6 +3,26 @@
 
 What each change guarantees, and what it leaves open.
 
+* A function that is not exported may leave out its signature
+
+- *A top-level ~defun~ without a signature* is inferred from its body and
+  generalized, as ~main~ is. A trait constraint is inferred too, ~Num~ and
+  the other .NET constraints included.
+- *An exported function still needs a signature.* The error now names the
+  definition where it goes.
+- *Such a function is in scope from its definition down.* A use above it is
+  an error that says so. A function with a signature is in scope in the
+  whole module, as before.
+- *A wrong argument to such a function* gives, under the mismatch, the
+  signature that was inferred for it, and the expression in its body that
+  decided the parameter's type. When the types differ inside, as
+  ~(Vec string)~ against ~(Vec int)~, it is the expression that decided the
+  part that differs. When that is not known, the line is left out.
+- ~defbjouble~ still needs a signature, and so does a parameter of either
+  colour (~-?->~).
+- At the prompt, a ~defun~ without a signature is compiled twice, as a ~def~
+  without one already was.
+
 * A program can hold a REPL session: (std repl)
 
 - *~(std repl)~* opens a session in the program's process
