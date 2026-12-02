@@ -1465,8 +1465,22 @@ let compile (options: Options) (inputFilePath: string) : int =
                     let sdkDir = Path.Combine(dotnetRoot, "sdk")
                     if not (Directory.Exists(sdkDir)) then None
                     else
-                        let cscFiles = Directory.GetFiles(sdkDir, "csc.dll", SearchOption.AllDirectories)
-                        match cscFiles |> Array.tryHead with
+                        // Where an SDK keeps it, in the order the directory
+                        // lists the SDKs, which is the order the search below
+                        // finds them in. That search of the whole SDK tree cost
+                        // ~20 ms on every build, and is the fallback for a
+                        // layout that is not this one.
+                        let atUsualPlace =
+                            Directory.GetDirectories sdkDir
+                            |> Array.map (fun dir -> Path.Combine(dir, "Roslyn", "bincore", "csc.dll"))
+                            |> Array.tryFind File.Exists
+
+                        let cscFile =
+                            match atUsualPlace with
+                            | Some _ -> atUsualPlace
+                            | None -> Directory.GetFiles(sdkDir, "csc.dll", SearchOption.AllDirectories) |> Array.tryHead
+
+                        match cscFile with
                         | None -> None
                         | Some cscDll ->
                             let target = if isLibrary then "library" else "exe"

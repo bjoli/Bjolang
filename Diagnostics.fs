@@ -42,7 +42,7 @@ module Diagnostics =
     let isDiagnostic (ex: exn) = ex.GetType() = typeof<System.Exception>
 
     /// `file.bjo:12`, in any position in a message.
-    let private located = Regex(@"\bat \S+:\d+", RegexOptions.Compiled)
+    let private located = Regex(@"\bat \S+:\d+")
 
     /// Whether a diagnostic should have a location attached to it.
     ///
@@ -70,11 +70,11 @@ module Diagnostics =
             raise (withLocation where ex)
 
     /// An invented name's `__12` suffix, wherever one appears in a message.
-    let private invented = Regex(@"(?<=[A-Za-z0-9_?!*/<>=+'&.-])__\d+\b", RegexOptions.Compiled)
+    let private invented = Regex(@"(?<=[A-Za-z0-9_?!*/<>=+'&.-])__\d+\b")
 
     /// The suffix `Naming.suspendingCopy` adds to a generated second body.
     let private generatedCopy =
-        Regex(@"(?<=[A-Za-z0-9_?!*/<>=+'&.-])__bjo\b", RegexOptions.Compiled)
+        Regex(@"(?<=[A-Za-z0-9_?!*/<>=+'&.-])__bjo\b")
 
     /// The infix `Naming.specializedCopy` adds to a monomorphised copy, and
     /// everything after it — the type arguments it was made at.
@@ -84,7 +84,7 @@ module Diagnostics =
     /// a compiler error naming it sends the reader looking for something that
     /// is not there.
     let private specializedCopy =
-        Regex(@"(?<=[A-Za-z0-9_?!*/<>=+'&.-])__at_[A-Za-z0-9_]+", RegexOptions.Compiled)
+        Regex(@"(?<=[A-Za-z0-9_?!*/<>=+'&.-])__at_[A-Za-z0-9_]+")
 
     /// The qualifier on a landing pad — the impl's own method, named directly
     /// instead of dispatched: `Fetcher_System_Int32.Instance::fetch`.
@@ -95,7 +95,7 @@ module Diagnostics =
     /// went through a dictionary is the compiler's business, and a message that
     /// leaks the answer is asking the reader to care about it.
     let private landingPad =
-        Regex(@"[A-Za-z0-9_.]+::(?=[A-Za-z0-9_?!*/<>=+'&.-])", RegexOptions.Compiled)
+        Regex(@"[A-Za-z0-9_.]+::(?=[A-Za-z0-9_?!*/<>=+'&.-])")
 
     /// Each trait key and method key in a message, shown as the name source
     /// wrote: `'kitchen__Labelled'` reads `'Labelled'`.
@@ -262,7 +262,7 @@ module Diagnostics =
 
     /// `file.bjo:12:5`, with the parts pulled out rather than matched. The
     /// column is optional, as a location written before it had one has none.
-    let private locationParts = Regex(@"\bat ([^\s:]+):(\d+)(?::(\d+))?", RegexOptions.Compiled)
+    let private locationParts = Regex(@"\bat ([^\s:]+):(\d+)(?::(\d+))?")
 
     /// Where a diagnostic sorts: file, then line, then column.
     ///

@@ -43,12 +43,13 @@ let private exprsOf (d: Decl) : Expr list =
     List.ofSeq found
 
 /// A local binding: its name, the binding form's range, the value's, and
-/// whether its scope reads it.
+/// whether its scope reads it. `Read` is lazy: it traverses the scope, and most
+/// bindings are filtered out first.
 type private Local =
     { Name: string
       Form: Range
       Value: Range
-      Read: bool }
+      Read: Lazy<bool> }
 
 /// Every local binding in `e`.
 let rec private locals (e: Expr) : Local list =
@@ -64,17 +65,17 @@ let rec private locals (e: Expr) : Local list =
         match e with
         | ELet(name, _, _, _, value, body, r)
         | ELetMono(name, value, body, r)
-        | ELetMutable(name, _, value, body, r) -> [ local name r value (readIn name body) ]
+        | ELetMutable(name, _, value, body, r) -> [ local name r value (lazy (readIn name body)) ]
         | ELetTuple(names, value, body, r) ->
-            let read = freeNames Set.empty body
-            names |> List.map (fun name -> local name r value (Set.contains name read))
+            let read = lazy (freeNames Set.empty body)
+            names |> List.map (fun name -> local name r value (lazy (Set.contains name read.Value)))
         | ELetRec(bindings, body, r) ->
             bindings
             |> List.map (fun (name, _, _, _, value) ->
-                let byOthers =
+                let byOthers () =
                     bindings |> List.exists (fun (other, _, _, _, v) -> other <> name && readIn name v)
 
-                local name r value (readIn name body || byOthers))
+                local name r value (lazy (readIn name body || byOthers ())))
         | _ -> []
 
     here @ (exprChildren e |> List.collect locals)
@@ -95,7 +96,7 @@ let private warnLocals (written: Range -> bool) (exprs: Expr list) : unit =
     |> List.filter (fun l -> not (exempt l.Name) && written l.Form)
     |> List.groupBy (fun l -> l.Name, l.Value)
     |> List.iter (fun ((name, value), bindings) ->
-        if bindings |> List.forall (fun l -> not l.Read) then
+        if bindings |> List.forall (fun l -> not l.Read.Value) then
             Diagnostics.warn
                 $"'%s{name}' is bound to the value at %s{formatPos value} and nothing reads it. Remove it, or write _ in place of the name.")
 

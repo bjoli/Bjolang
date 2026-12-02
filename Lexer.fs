@@ -444,8 +444,7 @@ module Lexer =
             + "|0[oO][0-7]+(?:[uU][lL]?|[lL])?"
             + "|[0-9]+(?:uy|us|[uU][lL]?|s|[lL]|[dD]|[mM]|I)?"
             + "|[0-9]+(?:\\.[0-9]+(?:[eE][-+]?[0-9]+)?|[eE][-+]?[0-9]+)[dDmM]?"
-            + ")$",
-            System.Text.RegularExpressions.RegexOptions.Compiled
+            + ")$"
         )
 
     /// An octal literal, `0o755` or `-0o17L`, as decimal text with its sign and
