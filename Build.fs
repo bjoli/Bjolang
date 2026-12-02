@@ -1499,15 +1499,37 @@ let compile (options: Options) (inputFilePath: string) : int =
                     let sdkDir = Path.Combine(dotnetRoot, "sdk")
                     if not (Directory.Exists(sdkDir)) then None
                     else
-                        // Where an SDK keeps it, in the order the directory
-                        // lists the SDKs, which is the order the search below
-                        // finds them in. That search of the whole SDK tree cost
-                        // ~20 ms on every build, and is the fallback for a
-                        // layout that is not this one.
+                        // Where an SDK keeps it. The SDK is chosen by its
+                        // version:
+                        // - one whose major version is the runtime's, so that
+                        //   the C# language version is the one that goes with
+                        //   the reference assemblies;
+                        // - then the newest, a release before a prerelease of
+                        //   the same version.
+                        // The search of the whole SDK tree below cost ~20 ms
+                        // on every build, and is the fallback for a layout
+                        // that is not this one.
                         let atUsualPlace =
+                            let runtimeMajor = System.Environment.Version.Major
+
+                            let versionOf (dir: string) =
+                                let name = Path.GetFileName dir
+                                let release = name.Split('-').[0]
+
+                                match System.Version.TryParse release with
+                                | true, v -> Some(v, not (name.Contains '-'))
+                                | _ -> None
+
                             Directory.GetDirectories sdkDir
-                            |> Array.map (fun dir -> Path.Combine(dir, "Roslyn", "bincore", "csc.dll"))
-                            |> Array.tryFind File.Exists
+                            |> Array.choose (fun dir ->
+                                let csc = Path.Combine(dir, "Roslyn", "bincore", "csc.dll")
+
+                                match versionOf dir with
+                                | Some(v, isRelease) when File.Exists csc -> Some((v.Major = runtimeMajor, v, isRelease), csc)
+                                | _ -> None)
+                            |> Array.sortByDescending fst
+                            |> Array.tryHead
+                            |> Option.map snd
 
                         let cscFile =
                             match atUsualPlace with
