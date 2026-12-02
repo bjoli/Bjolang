@@ -571,7 +571,7 @@ let private localFunShape (env: Env) (args: DefunArg list) (retAnn: FType option
 let private shieldLocal (name: string) (env: Env) (args: Expr list) : Env * Expr list * (TypedExpr -> TypedExpr) =
     let local = Map.tryFind name env.Bindings
     let escape = Map.tryFind name env.Escapes
-    let shadowed = escape.IsSome || (local.IsSome && local <> Map.tryFind name env.Resolved)
+    let shadowed = escape.IsSome || (local.IsSome && shadowsModuleLevel env name)
 
     let mentioned () =
         args |> List.exists (fun a -> AlphaRename.freeNames Set.empty a |> Seq.contains name)
@@ -691,7 +691,7 @@ and private resolveAliasedHead (env: Env) (expr: Expr) : Expr =
         // rather than a mere `containsKey` because a declaration's own name can
         // be bound under its bare spelling too, and that binding *is* what the
         // spelling stands for rather than something in its way.
-        if Map.tryFind name env.Bindings <> Map.tryFind name env.Resolved then
+        if shadowsModuleLevel env name then
             name
         // A name several unions have a case of is resolved by type, in
         // `inferCheckedNode` or as an open case.

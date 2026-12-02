@@ -240,11 +240,21 @@ let private openCaseCounter = Compilation.Per((fun () -> 0))
 
 let isOpenCaseName (name: string) = name.StartsWith openCasePrefix
 
+/// Whether `name` is bound in scope to something other than its module-level
+/// binding: a local, or nothing where module level has a binding.
+///
+/// Compared by reference. A local of the module-level binding's type is a
+/// `Binding` equal to it by value, and it is still a local.
+let internal shadowsModuleLevel (env: Env) (name: string) : bool =
+    match Map.tryFind name env.Bindings, Map.tryFind name env.Resolved with
+    | Some here, Some atModule -> not (obj.ReferenceEquals(here, atModule))
+    | here, atModule -> here.IsSome <> atModule.IsSome
+
 /// The keys of the union cases a name written at module level may mean, when
 /// there are two or more; otherwise empty. A binding of the name in scope is
 /// not a spelling of anything, and wins.
 let internal caseCandidates (env: Env) (name: string) : string list =
-    if Map.tryFind name env.Bindings <> Map.tryFind name env.Resolved then
+    if shadowsModuleLevel env name then
         []
     else
         match Map.tryFind name env.Registry.CaseSpellings with
@@ -654,7 +664,7 @@ let reachTraitMethods
 /// its meaning through the registry, where nothing in scope can interfere.
 let internal unshadow (name: string) (env: Env) : Env =
     let env =
-        if Map.tryFind name env.Bindings <> Map.tryFind name env.Resolved then
+        if shadowsModuleLevel env name then
             { env with Unshadowed = Set.add name env.Unshadowed }
         else
             env
@@ -678,7 +688,7 @@ let internal unshadow (name: string) (env: Env) : Env =
         | _ -> env
 
     match Map.tryFind name env.Resolved with
-    | Some binding when Map.tryFind name env.Bindings <> Some binding ->
+    | Some binding when shadowsModuleLevel env name ->
         { env with Bindings = Map.add name binding env.Bindings }
 
     // Nothing at module level had this name, and yet something in scope does.
@@ -687,7 +697,7 @@ let internal unshadow (name: string) (env: Env) : Env =
     // the module-level meaning: `resolveAliasedHead` compares what is bound
     // against module level, and with the local gone the two agree again.
     | _ when
-        Map.tryFind name env.Bindings <> Map.tryFind name env.Resolved
+        shadowsModuleLevel env name
         && originalName env.Registry name <> name
         ->
         { env with
@@ -713,7 +723,7 @@ let internal unshadow (name: string) (env: Env) : Env =
 /// there still emits the bare name — which is what every case did before.
 let private resolvedSpelling (name: string) (env: Env) : string option =
     let shadowed =
-        Map.tryFind name env.Bindings <> Map.tryFind name env.Resolved
+        shadowsModuleLevel env name
         || Set.contains name env.Unshadowed
 
     if not shadowed || isScopedTraitMethod env.Registry name then

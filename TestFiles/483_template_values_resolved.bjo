@@ -18,6 +18,11 @@
 
 (defun (main)
   (expect "under a parameter" (lengths (fun (s) 99)) [2 3])
+  ;; Called through a value, so that `lengths` is not inlined: the parameter
+  ;; has the global's type, and the template still names the global.
+  (expect "under a parameter, not inlined"
+          (match (Some lengths) ((Some f) (f (fun (s) 99))) (None []))
+          [2 3])
   (expect "under a parameter of another type" (joined 0) "1,2")
   (expect "under a def" (shadowed-by-def) [4])
   (println "done"))
