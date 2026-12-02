@@ -4,11 +4,42 @@
 ;; The compiler is the one beside the runtime the program runs, which is
 ;; bin/compiler. The entries import TestFiles/repl_host/shape.bjo, which this
 ;; program imports too, so a Shape goes from an entry to the program.
+;;
+;; An entry also imports a module that this program does not, written to a
+;; temporary directory, which then changes: the session loads its new build.
 
 (import (std prelude))
 (import (std simpletest))
 (import (std repl))
 (import "repl_host/shape.bjo")
+
+(import/extern
+  (temp-dir (: System.IO.Path.GetTempPath (-> string)))
+  (process-id (: System.Environment.ProcessId int #:get #:no-raise))
+  (sleep-ms (: System.Threading.Thread.Sleep (-> int void))))
+
+;; Writes a module that exports `version`, which returns `n`.
+(: (-> string int void))
+(defun (write-versioned path n)
+  (match (file-write-text path (str "(import (std prelude))\n(export version)\n"
+                                    "(: (-> int))\n(defun (version) " (int->string n) ")\n"))
+    ((Ok _) unit)
+    ((Err e) (fail (fs-error-message e)))))
+
+;; A module that only the session imports, edited while the session runs.
+(: (-> ReplSession void))
+(defun (reload-checks s)
+  (def dir (path-combine (temp-dir) (str "bjo-repl-host-" (int->string process-id))))
+  (ignore (directory-create dir))
+  (def path (path-combine dir "versioned.bjo"))
+  (write-versioned path 1)
+  (ignore (repl-eval s (str "(import " (written path) ")")))
+  (expect "a module that only the session imports" (kind (repl-eval s "(version)")) "shown 1")
+  ;; The build compares times, and a file system can keep them coarse.
+  (sleep-ms 1100)
+  (write-versioned path 2)
+  (expect "it is loaded again when it changes" (kind (repl-eval s "(version)")) "shown 2")
+  (ignore (directory-delete-tree dir)))
 
 ;; The case of a result, for the checks.
 (: (-> ReplResult string))
@@ -124,6 +155,7 @@
              "defined triple")
      (expect "a later entry sees it" (kind (repl-eval s "(triple 3)")) "shown 9")
      (ignore (checks s))
+     (reload-checks s)
      (repl-close s)
      (expect "a closed session raises"
              (match (try (repl-eval s "1") #:catch (System.ObjectDisposedException))

@@ -505,6 +505,11 @@ for Bjolang at its prompt.
   goes from the entry to the program. Such a module is not reloaded when it
   is rebuilt. Give ~repl-open~ the package's roots file to import its
   modules by module path.
+- *Modules of the session only.* A module that the program does not have is
+  loaded in the session's generation, and is reloaded when it is rebuilt, as
+  at the prompt. While the generation asks the program for an assembly, the
+  compiler's own assembly resolver is off (~Pipeline.withoutModuleResolver~):
+  it would load the module into the program's default context.
 - *The same entries.* An entry goes through ~evaluate~, as at the prompt.
   The session runs it inside ~Diagnostics.captured~, so what the prompt
   would print is collected, in order, as the outcome's ~Output~. The

@@ -3,6 +3,25 @@
 
 What each change guarantees, and what it leaves open.
 
+* (std repl): a module that only the session imports is loaded again when it is rebuilt
+
+- *A session that a program holds* loads a module again when it is rebuilt,
+  as the terminal REPL does, when the program does not have that module
+  itself. Before, the session ran the first build for as long as it was
+  open. The compiler's assembly resolver had loaded the module into the
+  program's default context, where nothing can load it again.
+- A module that the program has is still the program's copy, and is not
+  loaded again.
+
+* A second copy of a NuGet glue assembly is the one the process has
+
+- *Compiling against a package's NuGet glue* (~BjoGlue.NAME.dll~) uses the
+  assembly of that full name that the process has loaded already, from
+  another package's directory. Before, the compile failed with "A different
+  copy of assembly ... is already loaded". This happened in a REPL session
+  of one package, held by a program of another package that both depend on
+  the same NuGet package.
+
 * (std repl): a session of a package uses its frameworks and NuGet packages
 
 - *A session opened with a package's roots* (~#:roots~ of ~repl-open~ and

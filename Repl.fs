@@ -80,12 +80,18 @@ type private Generation(directory: string, share: bool) =
     member _.Share = share
 
     /// The program's own copy of an assembly, or null when it has none.
+    ///
+    /// The program's: what its default context has or resolves itself. The
+    /// compiler's resolver is off meanwhile, or it would load a module that
+    /// only the session imports into the default context, which no
+    /// generation can load again once it is rebuilt.
     static member private FromProgram(name: Reflection.AssemblyName) : Reflection.Assembly =
-        try
-            AssemblyLoadContext.Default.LoadFromAssemblyName name
-        with
-        | :? FileNotFoundException -> null
-        | :? FileLoadException -> null
+        Pipeline.withoutModuleResolver (fun () ->
+            try
+                AssemblyLoadContext.Default.LoadFromAssemblyName name
+            with
+            | :? FileNotFoundException -> null
+            | :? FileLoadException -> null)
 
     /// Can this assembly be rebuilt while the session runs? Everything outside
     /// the standard library can.

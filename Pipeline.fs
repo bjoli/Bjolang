@@ -1474,6 +1474,27 @@ let private metadataOf (absPath: string) : System.Reflection.Assembly * ModuleMe
 
 let mutable private resolverInstalled = false
 
+/// Set on a thread while `withoutModuleResolver` runs there.
+let private resolverPaused = new System.Threading.ThreadLocal<bool>(fun () -> false)
+
+/// Runs `f` with the resolver below off on this thread.
+///
+/// - For a REPL session that a program holds (`Repl.openHosted`). Its
+///   generation asks the program's default context for an assembly first,
+///   and shares it when the program has it.
+/// - Without this, the resolver answers for the program: it loads any
+///   module the compiler has compiled against into the default context. A
+///   module that only the session imports is then never loaded again when
+///   it is rebuilt.
+let withoutModuleResolver (f: unit -> 'a) : 'a =
+    let before = resolverPaused.Value
+    resolverPaused.Value <- true
+
+    try
+        f ()
+    finally
+        resolverPaused.Value <- before
+
 /// Lets a transformer call into the modules its own module was compiled against.
 ///
 /// `Assembly.LoadFile` resolves the file it is handed and nothing else. A
@@ -1498,18 +1519,21 @@ let private installAssemblyResolver () =
 
         System.AppDomain.CurrentDomain.add_AssemblyResolve (
             System.ResolveEventHandler(fun _ args ->
-                let simple = System.Reflection.AssemblyName(args.Name).Name
+                if resolverPaused.Value then
+                    null
+                else
+                    let simple = System.Reflection.AssemblyName(args.Name).Name
 
-                let path =
-                    match assemblyPaths.TryGetValue simple with
-                    | true, p -> Some p
-                    | _ ->
-                        let probe = Path.Combine(Paths.runtimeDir, simple + ".dll")
-                        if File.Exists probe then Some probe else None
+                    let path =
+                        match assemblyPaths.TryGetValue simple with
+                        | true, p -> Some p
+                        | _ ->
+                            let probe = Path.Combine(Paths.runtimeDir, simple + ".dll")
+                            if File.Exists probe then Some probe else None
 
-                match path with
-                | Some p -> System.Runtime.Loader.AssemblyLoadContext.Default.LoadFromAssemblyPath p
-                | None -> null)
+                    match path with
+                    | Some p -> System.Runtime.Loader.AssemblyLoadContext.Default.LoadFromAssemblyPath p
+                    | None -> null)
         )
 
 /// What each loaded assembly's metadata says its module's macros see as trait
