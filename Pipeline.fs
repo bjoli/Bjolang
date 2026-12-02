@@ -3655,15 +3655,9 @@ let loadModuleGraph
     // and an importer checks its copy of the body here (`Monomorphise`,
     // `TraitInline`). Without the trait, the method was an unbound name there,
     // and the trait's implementations were refused for want of their trait.
-    let linkedImpls =
-        let loaded = resolvedModules.Keys |> Set.ofSeq
+    let loaded = resolvedModules.Keys |> Set.ofSeq
 
-        let linked =
-            dllDeps
-            |> Seq.filter (fun dll -> not (Set.contains (Path.GetFullPath dll) loaded))
-            |> Seq.distinctBy Path.GetFullPath
-            |> List.ofSeq
-
+    let linkedGroups =
         let groupOf (dll: string) (code: ModuleMetadata.Code list) =
             let moduleKey = Naming.moduleKeyOfPath dll
 
@@ -3697,9 +3691,39 @@ let loadModuleGraph
             else
                 read ()
 
-        let groups = linked |> List.map groupsOf
+        groupsOf
+
+    let linkedImpls =
+        let linked =
+            dllDeps
+            |> Seq.filter (fun dll -> not (Set.contains (Path.GetFullPath dll) loaded))
+            |> Seq.distinctBy Path.GetFullPath
+            |> List.ofSeq
+
+        let groups = linked |> List.map linkedGroups
 
         (groups |> List.choose fst) @ (groups |> List.choose snd)
+
+    // The traits of the linked modules an imported assembly was built
+    // against, read before its own declarations. One of its traits may
+    // require a trait of such a module, and its declaration is checked again
+    // here. They are registered as `linkedImpls` registers them; reading them
+    // there again changes nothing.
+    // - A module's `Deps` hold everything it was built against, so one that
+    //   needs another lists more: fewer first is a dependency order.
+    // - Each is read once, before the first module that needs it.
+    let linkedTraitsBefore =
+        let placed = System.Collections.Generic.HashSet<string>()
+
+        fun (m: LoadedModule) ->
+            match linkedOf.TryGetValue m.FilePath with
+            | true, deps ->
+                deps
+                |> List.map Path.GetFullPath
+                |> List.filter (fun dll -> not (Set.contains dll loaded) && placed.Add dll)
+                |> List.sortBy (fun dll -> (snd (metadataOf dll)).Deps |> List.filter ((<>) "") |> List.length)
+                |> List.choose (linkedGroups >> fst)
+            | _ -> []
 
     let allDecls =
         let groups =
@@ -3711,7 +3735,7 @@ let loadModuleGraph
                 // after they exist. A module reached both directly and through a
                 // facade therefore has its types registered twice, under one key
                 // and with one meaning, which is the whole point of the key.
-                m.Carried @ wrapInModule m.ModuleName m.FilePath (viewOf m))
+                m.Carried @ linkedTraitsBefore m @ wrapInModule m.ModuleName m.FilePath (viewOf m))
             |> List.ofSeq
 
         // The module being compiled is the last one sorted.

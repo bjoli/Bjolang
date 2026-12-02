@@ -1,0 +1,17 @@
+;; A module that imports both a trait and a module whose trait requires it
+;; reads the trait's declaration twice: once from each. Both are one trait.
+(import (std prelude))
+(import (std simpletest))
+(import "inc/carried_trait_mid.bjo")
+(import "inc/carried_trait_base.bjo")
+
+(type (: Flag (Record (: on? bool))))
+
+(impl (Shown Flag)
+  (defun (shown f) (if (.on? f) "yes" "no")))
+
+(defun (main)
+  (expect "the required trait's method, by its name" (shown 3) "#3")
+  (expect "the blanket impl at an impl written here" (label (Flag (on? #t))) "<yes>")
+  (expect "an impl of the base module" (label 4) "<#4>")
+  0)

@@ -1,0 +1,18 @@
+;; A module can use another module's trait that requires a trait of a module
+;; it does not import. The required trait's declaration crosses with the
+;; module that names it, under no name: `Shown` and `shown` stay unbound here.
+(import (std prelude))
+(import (std simpletest))
+(import "inc/carried_trait_mid.bjo")
+
+(: (-> %a string) (where (Label %a)))
+(defun (labelled x) (str "[" (label x) "]"))
+
+(defun (main)
+  (expect "a method of the trait, at its own impl" (label "s") "s")
+  (expect "through a constrained function of this module" (labelled "t") "[t]")
+  (expect "the blanket impl, at an impl of the required trait" (label 5) "<#5>")
+  (expect "and through a constrained function" (labelled 6) "[<#6>]")
+  (expect "an impl whose where clause names the required trait" (wrapped-label [1 2]) "#1,#2")
+  (expect "an export whose signature names it" (shown-twice "a") "'a''a'")
+  0)

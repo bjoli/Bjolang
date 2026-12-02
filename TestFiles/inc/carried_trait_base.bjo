@@ -1,0 +1,12 @@
+;; A trait that carried_trait_mid.bjo's trait requires.
+(import (std prelude))
+(export Shown shown)
+
+(def/trait (Shown %a)
+  (: shown (-> %a string)))
+
+(impl (Shown int)
+  (defun (shown n) (str "#" (int->string n))))
+
+(impl (Shown string)
+  (defun (shown s) (str "'" s "'")))

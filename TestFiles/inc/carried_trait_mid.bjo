@@ -1,0 +1,26 @@
+;; A trait that requires carried_trait_base.bjo's, and names it in an impl's
+;; and an export's constraints. It does not export that trait.
+(import (std prelude))
+(import "carried_trait_base.bjo")
+(export Label label WrappedLabel wrapped-label shown-twice)
+
+(def/trait (Label %a)
+  (where (Shown %a))
+  (: label (-> %a string)))
+
+(impl (Label %a)
+  (defun (label x) (str "<" (shown x) ">")))
+
+(impl (Label string)
+  (defun (label s) s))
+
+
+(def/trait (WrappedLabel %a)
+  (: wrapped-label (-> %a string)))
+
+(impl (WrappedLabel (Vec %a))
+  (where (Shown %a))
+  (defun (wrapped-label xs) (string-join (vec-map shown xs) ",")))
+
+(: (-> %a string) (where (Shown %a)))
+(defun (shown-twice x) (str (shown x) (shown x)))

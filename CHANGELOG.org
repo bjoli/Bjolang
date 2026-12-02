@@ -3,6 +3,16 @@
 
 What each change guarantees, and what it leaves open.
 
+* A trait can require a trait of a module its importer does not import
+
+- *A module that imports a library whose trait requires another module's
+  trait* compiles without importing that module. Before, it failed with
+  "'Label' cannot require 'base__Shown': no trait of that name is declared
+  before it". The importer read the required trait's declaration, from the
+  modules it links, only after the library's.
+- The required trait is registered, not named: its name and its methods are
+  unbound in the importer, as before. Its impls are found as before.
+
 * A stage that stops reading ends the stage before it; REPL entries that define through begin or a macro
 
 - *(std run): a stage that stops reading* ends the stage before it, as in

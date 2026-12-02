@@ -1,0 +1,7 @@
+;; A trait that another module's trait requires is known to a module that
+;; does not import it, and is not a name there.
+;; EXPECT-ERROR: Unbound variable: shown
+(import (std prelude))
+(import "../inc/carried_trait_mid.bjo")
+
+(defun (main) (string-length (shown 3)))
