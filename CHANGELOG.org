@@ -15,8 +15,9 @@ What each change guarantees, and what it leaves open.
   it did, so the names a compilation invents are what they were.
 - *Equal metadata gives equal bytes:* rebuilding the standard library gives
   the same ~.bjoi~ files.
-- The ~.bjoi~ files are about 10% larger: 5.2 MB for the standard library,
-  from 4.7 MB. The ranges of the forms are the difference.
+- *The ~.bjoi~ files are smaller:* 3.9 MB for the standard library, from
+  4.7 MB. ~prelude.bjoi~'s metadata is 0.63 MB. Each position in a range is
+  stored relative to the one before it, and is usually one byte.
 - *Behavior change:* a ~.bjoi~ written before this (~bjoi 1~) is refused as
   "not an interface file this compiler reads". Rebuild the module.
 

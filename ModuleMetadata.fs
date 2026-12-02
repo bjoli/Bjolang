@@ -150,7 +150,9 @@ open Bjolang.Lexer
 /// 38: the section is binary: a string table, the names to reserve, and each
 /// code field as forms rather than text (see "The format" below). An exported
 /// binding carries its signature as one declaration.
-let currentVersion = 38
+/// 39: a form's range is two positions, each relative to the one before it. A
+/// reader of 38 would read them as four absolute numbers.
+let currentVersion = 39
 
 /// Published code as an importer reads it: the forms the reader made of one
 /// text, decoded from the interface file when asked for.
@@ -520,10 +522,15 @@ let hasInterface (m: Metadata<'code>) (docs: string) : bool = not (isEmpty m) ||
 //   (line, then column).
 // - The byte length of its forms, so that a reader can skip them and decode
 //   them later (`Code.Forms`).
-// - The forms: a count, then each form. A list is the byte 0, its range, a
-//   count and its items. An atom is its token's tag (`tokenTag`), the token's
-//   payload, and its range. A range is four varints: start line and column,
-//   end line and column.
+// - The forms: a count, then each form. A list is the byte 0, its start, a
+//   count, its items and its end. An atom is its token's tag (`tokenTag`),
+//   the token's payload, its start and its end.
+// - A position is relative to the one written before it in the same code
+//   field; the first is relative to line 1, column 0. One varint `v`: when
+//   bit 0 is clear, the line is the same and `v >>> 1` is the column's
+//   difference, zigzag-encoded. When it is set, `v >>> 1` is the line's
+//   difference, zigzag-encoded, and the column follows as a varint. A
+//   token's start and end are usually one byte each.
 //
 // Forms rather than text because lexing and reading the published code was
 // about a tenth of every compile that imports the prelude. Forms rather than
@@ -575,6 +582,9 @@ type private Writer =
       Table: ResizeArray<string>
       Symbols: HashSet<int>
       SymbolOrder: ResizeArray<int>
+      /// The position written last in the current code field (`putAt`).
+      mutable Line: int
+      mutable Column: int
       /// The forms of a text: read as a body (`true`) or as a type
       /// declaration (`false`). See `serialize`.
       Read: bool -> string -> SExpr list }
@@ -602,16 +612,29 @@ let private putPosition (out: Stream) (p: Lexer.Position) =
     putUInt out p.Line
     putUInt out p.Column
 
-let private putRange (out: Stream) (r: Lexer.Range) =
-    putPosition out r.Start
-    putPosition out r.End
+/// `n` as a non-negative number: 0, -1, 1, -2, ... become 0, 1, 2, 3, ...
+let private zigzag (n: int) : int = (n <<< 1) ^^^ (n >>> 31)
+
+let private unzigzag (n: int) : int = int (uint32 n >>> 1) ^^^ -(n &&& 1)
+
+/// `p`, relative to the position written before it (see "The format").
+let private putAt (w: Writer) (out: Stream) (p: Lexer.Position) =
+    if p.Line = w.Line then
+        putUInt out (zigzag (p.Column - w.Column) <<< 1)
+    else
+        putUInt out ((zigzag (p.Line - w.Line) <<< 1) ||| 1)
+        putUInt out p.Column
+
+    w.Line <- p.Line
+    w.Column <- p.Column
 
 let rec private putForm (w: Writer) (out: Stream) (form: SExpr) =
     match form with
     | SList(items, r) ->
         out.WriteByte 0uy
-        putRange out r
+        putAt w out r.Start
         putList out (putForm w) items
+        putAt w out r.End
     | SAtom t ->
         out.WriteByte(tokenTag t.Token)
 
@@ -633,7 +656,8 @@ let rec private putForm (w: Writer) (out: Stream) (form: SExpr) =
         | Lexer.BoolLit b -> putFlag out b
         | _ -> ()
 
-        putRange out t.Range
+        putAt w out t.Range.Start
+        putAt w out t.Range.End
 
 /// `text` as a code field, read as a body when `asBody`.
 let private putCodeAs (asBody: bool) (w: Writer) (out: Stream) (text: string) =
@@ -650,6 +674,8 @@ let private putCodeAs (asBody: bool) (w: Writer) (out: Stream) (text: string) =
     putPosition out finish
 
     use blob = new MemoryStream()
+    w.Line <- 1
+    w.Column <- 0
     putList blob (putForm w) forms
     putUInt out (int blob.Length)
     blob.WriteTo out
@@ -724,6 +750,8 @@ let serialize (read: bool -> string -> SExpr list) (m: Published) : byte[] =
           Table = ResizeArray()
           Symbols = HashSet()
           SymbolOrder = ResizeArray()
+          Line = 1
+          Column = 0
           Read = read }
 
     use body = new MemoryStream()
@@ -782,7 +810,10 @@ type private Cursor =
     { Bytes: byte[]
       mutable Pos: int
       Limit: int
-      Strings: string[] }
+      Strings: string[]
+      /// The position read last in the current code field (`getAt`).
+      mutable Line: int
+      mutable Column: int }
 
 let private getUInt (c: Cursor) : int =
     let mutable result = 0u
@@ -835,24 +866,32 @@ let private getPosition (c: Cursor) : Lexer.Position =
     let column = getUInt c
     { Line = line; Column = column }
 
+/// The position at the cursor, written by `putAt`, every line moved down by
+/// `shift`.
+let private getAt (shift: int) (c: Cursor) : Lexer.Position =
+    let v = getUInt c
+
+    if v &&& 1 = 0 then
+        c.Column <- c.Column + unzigzag (v >>> 1)
+    else
+        c.Line <- c.Line + unzigzag (v >>> 1)
+        c.Column <- getUInt c
+
+    { Line = c.Line + shift; Column = c.Column }
+
 /// The forms at the cursor, in `file`, every line moved down by `shift`.
 let rec private getForm (file: string) (shift: int) (c: Cursor) : SExpr =
-    let getRange () : Lexer.Range =
-        let startLine = getUInt c
-        let startColumn = getUInt c
-        let endLine = getUInt c
-        let endColumn = getUInt c
-
-        { Start = { Line = startLine + shift; Column = startColumn }
-          End = { Line = endLine + shift; Column = endColumn }
+    let range (start: Lexer.Position) (finish: Lexer.Position) : Lexer.Range =
+        { Start = start
+          End = finish
           File = file
           Module = "" }
 
     match getByte c with
     | 0uy ->
-        let range = getRange ()
+        let start = getAt shift c
         let items = getList (getForm file shift) c
-        SList(items, range)
+        SList(items, range start (getAt shift c))
     | tag ->
         let token =
             match tag with
@@ -881,7 +920,8 @@ let rec private getForm (file: string) (shift: int) (c: Cursor) : SExpr =
             | 23uy -> Lexer.QuotedSymbol(getStr c)
             | _ -> malformed ()
 
-        SAtom { Token = token; Range = getRange () }
+        let start = getAt shift c
+        SAtom { Token = token; Range = range start (getAt shift c) }
 
 /// The code field at the cursor. Its forms stay undecoded until asked for.
 let private getCode (file: string) (c: Cursor) : Code =
@@ -906,7 +946,9 @@ let private getCode (file: string) (c: Cursor) : Code =
                 { Bytes = bytes
                   Pos = at
                   Limit = at + length
-                  Strings = strings }
+                  Strings = strings
+                  Line = 1
+                  Column = 0 }
 
             getList (getForm file shift) forms }
 
@@ -1003,7 +1045,9 @@ let deserialize (assemblyPath: string) (section: System.ArraySegment<byte>) : Me
         { Bytes = section.Array
           Pos = section.Offset
           Limit = section.Offset + section.Count
-          Strings = [||] }
+          Strings = [||]
+          Line = 1
+          Column = 0 }
 
     let version =
         try
