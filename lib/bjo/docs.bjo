@@ -12,8 +12,8 @@
 
 ;; bjo/docs.bjo — a module's published docs, as records.
 ;;
-;; The compiler publishes a module's `(:doc ...)` forms in its assembly, under
-;; the metadata key `BjolangDocs` (Docs/Documentation.org, "Where the
+;; The compiler publishes a module's `(:doc ...)` forms in its interface file,
+;; the `.bjoi` beside its assembly (Docs/Documentation.org, "Where the
 ;; documentation goes"). This reads them back without loading the assembly, so
 ;; a tool can read the docs of a module it also links, or of many modules,
 ;; without keeping them loaded.
@@ -31,10 +31,10 @@
 (import (bjo modules))
 
 (import/extern
-  (clr-read-metadata (: Bjolang.Runtime.BjoAssemblyMetadata.Read (-> string string string)
-                        #:exceptions (System.IO.IOException
-                                      System.UnauthorizedAccessException
-                                      System.BadImageFormatException) #:no-raise)))
+  (clr-read-docs (: Bjolang.Runtime.BjoInterfaceFile.ReadDocs (-> string string)
+                    #:exceptions (System.IO.IOException
+                                  System.UnauthorizedAccessException
+                                  System.BadImageFormatException) #:no-raise)))
 
 (:doc #:module (summary "A module's published docs, read back as records.")
   (see module-docs assembly-docs Doc)
@@ -304,7 +304,7 @@
 (defun (assembly-docs path)
   (if (not (file-exists? path))
       (Err #"no such file: ${path}")
-      (match (clr-read-metadata path "BjolangDocs")
+      (match (clr-read-docs path)
         ((Err e) (Err #"${path}: ${(.-Message e)}"))
         ((Ok text) (result-map-err (fun (why) #"${path}: ${why}") (parse-docs text))))))
 

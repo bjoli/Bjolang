@@ -14,7 +14,8 @@
 /// What a compiled module publishes about itself, and the only reader and
 /// writer for it.
 ///
-/// One `[AssemblyMetadata]` string, read back by `Pipeline` when somebody
+/// One string, the metadata section of the module's interface file
+/// (`Bjolang.Runtime.BjoInterfaceFile`), read back by `Pipeline` when somebody
 /// imports the resulting `.dll`. It carries everything an importer needs that
 /// the emitted C# cannot express: the types of exported bindings, the traits
 /// and impls those bindings dispatch through, the foreign imports they resolve
@@ -435,6 +436,10 @@ let isEmpty (m: Metadata) =
     // says nothing at all.
     && m.Frameworks.IsEmpty
     && m.UnitDecls.IsEmpty
+
+/// Whether a module has an interface file (`Bjolang.Runtime.BjoInterfaceFile`):
+/// it publishes metadata, or docs.
+let hasInterface (m: Metadata) (docs: string) : bool = not (isEmpty m) || docs <> ""
 
 
 // ---------------------------------------------------------------------------

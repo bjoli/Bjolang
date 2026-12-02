@@ -605,8 +605,8 @@
 
 ;; `.bjo` holds everything fetched and everything generated, `publish` is where
 ;; `bjo publish` writes by default, and the rest is what the compiler writes
-;; beside a source: one artefact, its debug symbols, the two files the runtime
-;; needs to start an executable, and the build record.
+;; beside a source: one artefact, its interface file, its debug symbols, the
+;; two files the runtime needs to start an executable, and the build record.
 (: string)
 (def gitignore-template
   (str ".bjo/\n"
@@ -614,6 +614,7 @@
        "*.dll\n"
        "*.exe\n"
        "*.pdb\n"
+       "*.bjoi\n"
        "*.bjobuild\n"
        "*.runtimeconfig.json\n"
        "*.deps.json\n"))

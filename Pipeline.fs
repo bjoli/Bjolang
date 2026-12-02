@@ -1469,12 +1469,29 @@ let private metadataOf (absPath: string) : System.Reflection.Assembly * ModuleMe
     // perfectly good thing to link — a hand-written C# library is exactly that.
     // One carrying the attributes an older compiler wrote is a different
     // thing, and saying so beats reporting every name it was meant to export
-    // as unbound.
+    // as unbound. So is a Bjolang module whose interface file is missing or of
+    // another build.
     let meta =
-        match metadataValue "BjolangMetadata" with
-        | Some text -> Timing.phase "import: read metadata" (fun () -> ModuleMetadata.deserialize absPath text)
+        match metadataValue Bjolang.Runtime.BjoInterfaceFile.MarkerKey with
+        | Some _ ->
+            Timing.phase "import: read metadata" (fun () ->
+                let interfacePath = Bjolang.Runtime.BjoInterfaceFile.PathFor absPath
+
+                let status, text, _ =
+                    Bjolang.Runtime.BjoInterfaceFile.Read(absPath, asm.ManifestModule.ModuleVersionId, false)
+
+                match status with
+                | Bjolang.Runtime.BjoInterfaceFile.Status.Ok ->
+                    if text = "" then ModuleMetadata.empty else ModuleMetadata.deserialize absPath text
+                | Bjolang.Runtime.BjoInterfaceFile.Status.Missing ->
+                    failwithf $"'%s{absPath}' has no interface file '%s{interfacePath}' beside it. Rebuild it."
+                | Bjolang.Runtime.BjoInterfaceFile.Status.OtherBuild ->
+                    failwithf $"The interface file '%s{interfacePath}' is of another build of '%s{absPath}'. Rebuild it."
+                | _ ->
+                    failwithf $"'%s{interfacePath}' is not an interface file this compiler reads. Rebuild '%s{absPath}' with this compiler version.")
         | None ->
-            let legacyKeys = [ "BjolangExports"; "BjolangDeps"; "BjolangInlineImpls"; "BjolangMacros" ]
+            let legacyKeys =
+                [ "BjolangMetadata"; "BjolangExports"; "BjolangDeps"; "BjolangInlineImpls"; "BjolangMacros" ]
 
             if legacyKeys |> List.exists (metadataValue >> Option.isSome) then
                 failwithf
@@ -2188,7 +2205,9 @@ let private upToDateAgainst (resolve: ImportSpec -> Result<string, string>) (bjo
         else
             DateTime.MinValue
 
+    // Every library has an interface file. Without it, nothing can import it.
     File.Exists dllPath
+    && File.Exists(Bjolang.Runtime.BjoInterfaceFile.PathFor dllPath)
     && (let built = File.GetLastWriteTimeUtc dllPath
         let record = BuildRecord.ofArtefact dllPath
 

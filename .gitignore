@@ -3,6 +3,8 @@
 # .dll for every test compiled with --lib.
 *.exe
 *.dll
+# A compiled module's interface file, beside its .dll or .exe.
+*.bjoi
 
 # Where the test runner last built the fixture libraries. A compiled module
 # records the absolute paths of its dependencies, so a checkout that moved has

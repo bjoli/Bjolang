@@ -748,7 +748,7 @@ which is what the hundred-level expansion limit is for.
 | ~def/macro~, ~def/pattern~, ~def/loop-clause~, ~def/acc-clause~ | ~DeclParser.parseDeclForms~ |
 | where clause and collector macros' clauses go | ~LoopDesugar.placeClauses~ |
 | marshalling, renaming, the call | ~Macro.fs~                     |
-| the ~BjolangMacros~ metadata   | ~Program.fs~, ~Pipeline.parseMacroEntries~ |
+| the ~Macros~ metadata field   | ~Program.fs~, ~Pipeline.parseMacroEntries~ |
 | ~begin~ splicing               | ~Parser.parseDeclForms~, ~Parser.parseBody~ |
 | ~(:view step p)~               | ~Parser.parsePattern~, ~Inference.checkPattern~, ~Codegen.generatePattern~ |
 | the exhaustiveness check       | ~Exhaustiveness.fs~             |

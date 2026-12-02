@@ -269,7 +269,7 @@ def result_for(results, bjo_file):
 def remove_artifacts(bjo_file, extra=()):
     """Raderar det en kompilering av `bjo_file` lämnar efter sig."""
     path = Path(bjo_file)
-    for suffix in (".exe", ".dll", ".runtimeconfig.json", ".deps.json", ".pdb") + tuple(extra):
+    for suffix in (".exe", ".dll", ".bjoi", ".runtimeconfig.json", ".deps.json", ".pdb") + tuple(extra):
         path.with_suffix(suffix).unlink(missing_ok=True)
 
 
@@ -703,7 +703,7 @@ def run_package_tests():
         check_that("and the program linking it runs", ran.stdout == "hello, x!\n", ran.stdout + ran.stderr)
 
         # 12. Metadata namnger modulen, inte sökvägen.
-        deps = (base / "src" / "loud.dll").read_bytes()
+        deps = (base / "src" / "loud.bjoi").read_bytes()
         check_that("a library records a dependency by module name",
                    b"(std prelude)" in deps,
                    "no module entry in the metadata")
@@ -1432,9 +1432,9 @@ def run_reproducibility():
         return "repro", 0, 0, []
         
     def repro_build(env_var, val):
-        for ext in (".dll", ".pdb"):
+        for ext in (".dll", ".bjoi", ".pdb"):
             REPRO_DEP.with_suffix(ext).unlink(missing_ok=True)
-        for ext in (".exe", ".dll", ".runtimeconfig.json", ".deps.json", ".pdb"):
+        for ext in (".exe", ".dll", ".bjoi", ".runtimeconfig.json", ".deps.json", ".pdb"):
             REPRO_MAIN.with_suffix(ext).unlink(missing_ok=True)
             
         env = os.environ.copy()
@@ -1467,9 +1467,9 @@ def run_reproducibility():
         rp_failed = 1
         rp_failures.append("a reproducibility build did not compile")
         
-    for ext in (".dll", ".pdb"):
+    for ext in (".dll", ".bjoi", ".pdb"):
         REPRO_DEP.with_suffix(ext).unlink(missing_ok=True)
-    for ext in (".exe", ".dll", ".runtimeconfig.json", ".deps.json", ".pdb"):
+    for ext in (".exe", ".dll", ".bjoi", ".runtimeconfig.json", ".deps.json", ".pdb"):
         REPRO_MAIN.with_suffix(ext).unlink(missing_ok=True)
         
     return "repro", 0, rp_failed, rp_failures
@@ -1511,6 +1511,13 @@ def run_staleness():
             
         res3 = subprocess.run(["dotnet", COMPILER_DLL, str(STALE_DIR / "app.bjo")], capture_output=True, text=True)
         stale_check("a build with nothing changed rebuilds nothing", 0, res3.stdout.count("Building imported module"))
+
+        # A library without its interface file cannot be imported, so it is
+        # out of date: the next build rebuilds it, and only it.
+        (STALE_DIR / "leaf.bjoi").unlink()
+        res4 = subprocess.run(["dotnet", COMPILER_DLL, str(STALE_DIR / "app.bjo")], capture_output=True, text=True)
+        stale_check("a library whose interface file is gone is rebuilt", (0, 1, True),
+                    (res4.returncode, res4.stdout.count("Building imported module"), (STALE_DIR / "leaf.bjoi").exists()))
     else:
         stale_check("a chain of three modules builds", "a banana\n", "it did not compile")
 

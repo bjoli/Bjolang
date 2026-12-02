@@ -1607,10 +1607,9 @@ let getUnionTypeString (hm: HMType) (parentName: string) : string =
     | None ->
         sanitizeIdent parentName
 
-/// Backslashes are doubled *first*, for the same reason `escapeAttribute` does
-/// it first: escaping only the quotes turns a `\` the source already had into
-/// the start of an escape sequence C# does not recognize, and `"a\c"` emits
-/// source that does not parse.
+/// Backslashes are doubled *first*: escaping only the quotes turns a `\` the
+/// source already had into the start of an escape sequence C# does not
+/// recognize, and `"a\c"` emits source that does not parse.
 ///
 /// C# also ends a line at U+0085, U+2028 and U+2029, and a regular string
 /// literal cannot hold a line end, so these are written as `\u` escapes.
@@ -10439,25 +10438,11 @@ let generateProgram
     for className in moduleUsings do
         appendLine ctx $"using static %s{className};"
         
-    // Backslashes are doubled *first* to avoid double escapes. U+0085, U+2028
-    // and U+2029 end a line in C#, so they are escaped too.
-    let escapeAttribute (s: string) =
-        s.Replace("\\", "\\\\").Replace("\"", "\\\"").Replace("\n", "\\n").Replace("\r", "\\r")
-         .Replace("\u0085", "\\u0085").Replace("\u2028", "\\u2028").Replace("\u2029", "\\u2029")
-
-    // One attribute for all of it. The parts have different readers on the far
-    // side — a macro entry is read before the importing module is parsed, a
-    // signature long after — but they are written together because they are
-    // one version of one thing, and a reader that found three of four would
-    // have no way to say so.
-    if not (ModuleMetadata.isEmpty metadata) then
-        let escaped = escapeAttribute (ModuleMetadata.serialize metadata)
-        appendLine ctx $"[assembly: System.Reflection.AssemblyMetadata(\"BjolangMetadata\", \"%s{escaped}\")]"
-
-    // A key of its own, so that an importing compilation, which reads the one
-    // above, never parses the docs. See Docs/Documentation.org.
-    if Docs.published.Value <> "" then
-        appendLine ctx $"[assembly: System.Reflection.AssemblyMetadata(\"BjolangDocs\", \"%s{escapeAttribute Docs.published.Value}\")]"
+    // What an importer reads, and the docs, go in the module's interface file
+    // (`Bjolang.Runtime.BjoInterfaceFile`), which the build writes beside the
+    // assembly. The assembly only says that it has one.
+    if ModuleMetadata.hasInterface metadata Docs.published.Value then
+        appendLine ctx $"[assembly: System.Reflection.AssemblyMetadata(\"%s{Bjolang.Runtime.BjoInterfaceFile.MarkerKey}\", \"bjoi\")]"
 
     
     appendLine ctx ""

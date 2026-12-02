@@ -849,6 +849,8 @@ let rec private evaluate (replaying: bool) (state: State) (text: string) : State
             state
         | CSharpEmit.Emitted(bytes, _) ->
             File.WriteAllBytes(dllPath, bytes)
+            // The entries after this one import it.
+            Build.writeInterfaceFile dllPath |> ignore
 
             try
                 match shape with
@@ -1100,7 +1102,7 @@ let private docsOf (dll: string) : Map<string, SExpr> =
 
         let docs =
             try
-                match Bjolang.Runtime.BjoAssemblyMetadata.Read(dll, "BjolangDocs") with
+                match Bjolang.Runtime.BjoInterfaceFile.ReadDocs dll with
                 | text when String.IsNullOrWhiteSpace text -> Map.empty
                 | text ->
                     Lexer.tokenize dll text

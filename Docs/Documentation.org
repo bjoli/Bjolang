@@ -230,9 +230,11 @@ names was defined by an earlier entry.
 
 ** Where the documentation goes
 
-The compiler stores the module's documentation in its assembly, under the
-metadata key ~BjolangDocs~, beside what an importer reads. It is read only by
-whatever asks for it, so it costs an importing compilation nothing.
+The compiler stores the module's documentation in its interface file, the
+~.bjoi~ beside its assembly, after what an importer reads (see "The interface
+file" in ~Docs/MODULES.org~). It is read only by whatever asks for it, so it
+costs an importing compilation nothing. A program's docs are in the ~.bjoi~
+beside its ~.exe~.
 
 It is one bjodat vec: each ~(:doc ...)~ form as it was written, raw strings
 and comments included, with clauses the compiler adds after the name:

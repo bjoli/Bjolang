@@ -3,6 +3,26 @@
 
 What each change guarantees, and what it leaves open.
 
+* A module's metadata and docs are in an interface file beside its assembly
+
+- *~core.bjoi~ beside ~core.dll~* holds what an importer reads and the
+  module's docs. The assembly holds neither. The standard library's
+  assemblies went from 24.7 MB to about 19 MB: ~core.dll~ from 3.6 MB to
+  2.7 MB, ~prelude.dll~ from 1.5 MB to 0.4 MB.
+- *A program never reads it.* A published program does not need the
+  ~.bjoi~ files of what it links.
+- *The file records the assembly's MVID*, and is read only with the build
+  of the assembly it was written for. Importing a Bjolang module whose file
+  is missing, or of another build, is refused with "Rebuild it".
+- *Every library has one.* A library whose ~.bjoi~ is missing is out of
+  date and is rebuilt at its next import. A program has one when it has
+  docs.
+- ~Bjolang.Runtime.BjoInterfaceFile~ reads and writes the format.
+  ~(bjo docs)~ and the REPL read docs through it.
+  ~Bjolang.Runtime.BjoAssemblyMetadata~ is removed.
+- *Behavior change:* an assembly built before this is refused as built by
+  an earlier version. Rebuild it.
+
 * (std run): run/interactive, and job control for a shell
 
 - *~run/interactive~* runs a form on this process's terminal: the first

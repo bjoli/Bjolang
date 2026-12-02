@@ -12,7 +12,7 @@ things.
 | ~(import (std prelude))~ | yes, the imported one | its exports and re-exports   | yes               |
 | ~(import "helper.bjo")~  | yes, the imported one | its exports and re-exports   | yes               |
 | ~(include "helper.bjo")~ | no — splices into /this/ module | everything in the file       | n/a               |
-| transitive ~BjolangDeps~ | no                    | nothing                      | yes               |
+| transitive ~Deps~        | no                    | nothing                      | yes               |
 
 "Its exports" means exactly that, and includes its *types*: a type that is not
 named in an ~(export ...)~ does not cross an import (see [[*Exporting a
@@ -887,7 +887,8 @@ it beside another.
 
 ** Linking is not importing
 
-A compiled library records its dependencies in ~BjolangDeps~. Those assemblies
+A compiled library records its dependencies in ~Deps~, a field of its
+metadata (see [[*The interface file][The interface file]]). Those assemblies
 are *referenced* when you build against the library, because that is where the
 code of anything re-exported through it actually lives — but their exports are
 not imported. Only what a module explicitly exports or re-exports is visible
@@ -981,16 +982,15 @@ builtins. Nothing at a call site should have to know which is which.
 
 ** Macros travel as metadata
 
-A module that defines a ~def/macro~ publishes it in a fourth assembly
-attribute, ~BjolangMacros~:
+A module that defines a ~def/macro~ publishes it in the ~Macros~ field of its
+metadata:
 
 #+BEGIN_SRC scheme
 (macro "or-else" "macros")
 #+END_SRC
 
-The name, and the module that defines it. Macro metadata is published in 
-~BjolangMacros~ rather than ~BjolangExports~ because it must be read *before* 
-the importing module is parsed. The expander needs to know a name is a macro 
+The name, and the module that defines it. Macro entries are a field of their
+own because they must be read *before* the importing module is parsed. The expander needs to know a name is a macro 
 the moment the parser encounters it. Dependency discovery therefore reads 
 ~(import ...)~ from the raw S-expressions.
 
@@ -998,11 +998,41 @@ Every macro is published. There is no ~(export ...)~ for them, because a macro
 that no other module can reach is unusable — it cannot be used in the module
 that defines it. See ~Docs/MACROS.org~.
 
-** What a ~.dll~ says about its types, and the version that says how to read it
+** The interface file
 
-Everything a compiled module publishes about itself is one ~BjolangMetadata~
-attribute, and the first thing in it is a format version. A mismatch is
-reported rather than guessed at:
+What a compiled module publishes about itself is not in its ~.dll~. It is in
+the interface file beside it, ~core.bjoi~ for ~core.dll~:
+
+- a header line, ~bjoi 1 MVID LENGTH~: the format, the assembly's module
+  version id, and the length of the metadata section in bytes;
+- the metadata section, what an importer reads (see the next section);
+- the docs section, the rest of the file (see ~Docs/Documentation.org~).
+
+The compiler reads the metadata section and stops there. A program never reads
+the file at run time, so a published program does not need it.
+
+The MVID pairs the file with one build of the assembly. Builds are
+deterministic and crossgen2 keeps the MVID, so it changes exactly when the
+assembly's code does. The assembly itself carries one small attribute,
+~[AssemblyMetadata("BjolangInterface", "bjoi")]~, so that the compiler can tell
+a Bjolang module from a .NET library that has no interface file. Importing a
+Bjolang module is refused when:
+
+- its interface file is missing: "has no interface file ... Rebuild it";
+- the file is of another build of the assembly: "is of another build ...
+  Rebuild it".
+
+Every library has an interface file, even one that publishes nothing. A
+library whose ~.bjoi~ is missing is out of date, so it is rebuilt at its next
+import when its source is there. A program has one only when it has docs.
+
+~Bjolang.Runtime.BjoInterfaceFile~ reads and writes the format. It is in the
+runtime so that tools such as ~(bjo docs)~ read it the same way.
+
+** What a module says about its types, and the version that says how to read it
+
+The metadata section of the interface file is one string, and the first thing
+in it is a format version. A mismatch is reported rather than guessed at:
 
 #+BEGIN_SRC text
 '/.../prelude.dll' was built by a different version of the Bjolang compiler
@@ -1077,7 +1107,7 @@ installs an assembly resolver that loads dependencies from the directories they
 were built in. A compiled binary therefore points back at this checkout —
 setting ~BJOLANG_LIB~ redirects it at run time.
 
-~BjolangDeps~ stores *absolute* paths, and a dependency that no longer exists
+~Deps~ stores *absolute* paths, and a dependency that no longer exists
 at its recorded path is silently skipped. Moving the checkout therefore breaks
 re-exported names with a confusing "Unbound variable" rather than a missing-file
 error, and already-built programs stop finding the standard library. Re-run

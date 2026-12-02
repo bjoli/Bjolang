@@ -1165,9 +1165,10 @@ let publish (decls: Decl list) (entries: Entry list) (raised: Map<string, Map<st
 
         "[" + String.concat "\n" (entries |> List.map entryText) + "]"
 
-/// What `Codegen` writes under the metadata key `BjolangDocs`: the published
-/// docs of the module being compiled, or `""` for none. Set by `Pipeline` once
-/// they are checked, and read once, when the module is emitted.
+/// The docs section of the module's interface file
+/// (`Bjolang.Runtime.BjoInterfaceFile`): the published docs of the module
+/// being compiled, or `""` for none. Set by `Pipeline` once they are checked,
+/// and read once, when the module is emitted.
 let published = Compilation.Per((fun () -> ""))
 
 /// Checks every doc of the module being compiled, and warns about the exports

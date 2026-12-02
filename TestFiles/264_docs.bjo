@@ -126,25 +126,21 @@
 
 ;; --- What the assembly carries ----------------------------------------------
 ;;
-;; The docs are published under the metadata key BjolangDocs, as a bjodat vec
-;; of the forms as written, each with (kind ...) added, and a function's
-;; (signature ...) and (definition ...). This program reads its own.
+;; The docs are published in the program's interface file, the .bjoi beside
+;; it, as a bjodat vec of the forms as written, each with (kind ...) added,
+;; and a function's (signature ...) and (definition ...). This program reads
+;; its own.
 
 (import/class
   (Assembly (: System.Reflection.Assembly)))
 
 (import/extern
   (entry-assembly (: System.Reflection.Assembly.GetEntryAssembly (-> Assembly)))
-  (attributes-of (: System.Reflection.Assembly.GetCustomAttributes)))
+  (docs-of (: Bjolang.Runtime.BjoInterfaceFile.ReadDocs (-> string string))))
 
 (: (-> string))
 (defun (published-docs)
-  (loop (:for a (attributes-of (entry-assembly) #f))
-        (:acc found (folding ""
-                             (match a
-                               ((:is System.Reflection.AssemblyMetadataAttribute m)
-                                (if (= (.-Key m) "BjolangDocs") (.-Value m) found))
-                               (_ found))))))
+  (docs-of (.-Location (entry-assembly))))
 
 ;; The published form of one name, as bjodat reads it back.
 (: (-> (Vec Bjodat) string (Option (List Bjodat))))

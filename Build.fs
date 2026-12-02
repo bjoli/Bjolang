@@ -265,6 +265,9 @@ let besidePath (inputFilePath: string) = Path.ChangeExtension(Path.GetFullPath i
 ///              compiler does not trust it
 ///     interface  for a library: a digest of what an importer is compiled
 ///              against. See `BuildRecord`
+///     interface-file  alone on its line: the build wrote the output's
+///              interface file (`Bjolang.Runtime.BjoInterfaceFile`). A record
+///              whose interface file is gone describes no build
 ///     interface-of  `interface-of <digest> <path>`, one per linked module, as
 ///              this build saw it. This is the compiler's early cutoff: a
 ///              module whose interface did not change does not make its
@@ -287,6 +290,7 @@ let private writeBuildRecord
     (links: (string * string) list)
     (natives: (string * string) list)
     (iface: string option)
+    (interfaceFile: bool)
     =
     try
         // The modules in `linked` are already transitive: a dependency's own
@@ -406,6 +410,7 @@ let private writeBuildRecord
         let ownLines =
             [ $"written %d{File.GetLastWriteTimeUtc(outputFilePath).Ticks}" ]
             @ (iface |> Option.map (fun h -> $"interface %s{h}") |> Option.toList)
+            @ (if interfaceFile then [ "interface-file" ] else [])
 
         let lines =
             [ $"""mode %s{if options.Debug then "debug" else "release"}"""
@@ -800,8 +805,8 @@ let private isToolOutput (outputFilePath: string) =
     Path.GetDirectoryName(Path.GetFullPath outputFilePath) = Path.Combine(Paths.root, "bjo")
 
 
-/// The C# for a checked program, with the metadata attribute an importer reads
-/// it back through.
+/// The C# for a checked program. Also keeps the sections of its interface file,
+/// which `writeInterfaceFile` writes once the assembly is built.
 ///
 /// Shared with the REPL, which is the reason it is a function. An entry is
 /// imported by the entries after it, so it has to publish its bindings the same
@@ -809,6 +814,24 @@ let private isToolOutput (outputFilePath: string) =
 /// that built its own view of "what entry 3 defined" would be a second answer
 /// to a question the compiler already answers, and the two would drift.
 let private lastInterface = Compilation.Per<string option>((fun () -> None))
+
+/// The sections of the interface file (`Bjolang.Runtime.BjoInterfaceFile`) the
+/// last `generateSource` produced: the metadata and the docs. `None` for an
+/// executable that publishes neither.
+let private lastInterfaceFile = Compilation.Per<(string * string) option>((fun () -> None))
+
+/// Writes the interface file of the assembly at `assemblyPath`, which the last
+/// `generateSource` produced, or removes the one an earlier build left.
+/// - The assembly must be in its final form: the file records its MVID.
+/// - Returns whether a file was written.
+let writeInterfaceFile (assemblyPath: string) : bool =
+    match lastInterfaceFile.Value with
+    | Some(metadata, docs) ->
+        Bjolang.Runtime.BjoInterfaceFile.Write(assemblyPath, metadata, docs)
+        true
+    | None ->
+        Bjolang.Runtime.BjoInterfaceFile.Delete assemblyPath
+        false
 
 let generateSource
     (env: TypedAST.Env)
@@ -835,6 +858,16 @@ let generateSource
             Frameworks = if isLibrary then Frameworks.usedHere () else [] }
 
     let code = Timing.phase "codegen" (fun () -> Codegen.generateProgram env metadata dllDeps inputFilePath typedAst)
+    let serialized = ModuleMetadata.serialize metadata
+    let docs = Docs.published.Value
+
+    // Every library has one, so that the staleness check can take a missing
+    // file for a module to rebuild (`Pipeline.upToDateAgainst`).
+    lastInterfaceFile.Value <-
+        if isLibrary || ModuleMetadata.hasInterface metadata docs then
+            Some((if ModuleMetadata.isEmpty metadata then "" else serialized), docs)
+        else
+            None
 
     // What an importer is compiled against: the metadata, and the defaults the
     // C# compiler copies into its call sites. See `BuildRecord.Record.Interface`
@@ -842,7 +875,7 @@ let generateSource
     lastInterface.Value <-
         if isLibrary && metadata.Macros.IsEmpty && metadata.PatternMacros.IsEmpty && metadata.HashMacros.IsEmpty && metadata.ClauseMacros.IsEmpty && metadata.AccMacros.IsEmpty then
             let defaults = List.rev Codegen.emittedConstantDefaults.Value
-            Some(BuildRecord.digest (String.concat "\n" (ModuleMetadata.serialize metadata :: defaults)))
+            Some(BuildRecord.digest (String.concat "\n" (serialized :: defaults)))
         else
             None
 
@@ -1906,7 +1939,10 @@ let compile (options: Options) (inputFilePath: string) : int =
                 if precompiled && not options.Debug && Paths.readyToRun then
                     precompile (Path.GetFullPath outputFilePath) linkedAssemblies
 
-                writeBuildRecord options inputFilePath outputFilePath linkedAssemblies links natives lastInterface.Value
+                // After every rewrite of the assembly: the file records its MVID.
+                let interfaceFile = writeInterfaceFile (Path.GetFullPath outputFilePath)
+
+                writeBuildRecord options inputFilePath outputFilePath linkedAssemblies links natives lastInterface.Value interfaceFile
 
             buildStatus
         | None ->

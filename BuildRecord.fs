@@ -33,6 +33,9 @@ type Record =
       /// none: what an importer gets from it is code that runs during the
       /// importer's compile, which no digest of declarations covers.
       Interface: string option
+      /// Whether the build wrote the artefact's interface file
+      /// (`Bjolang.Runtime.BjoInterfaceFile`).
+      InterfaceFile: bool
       /// Every assembly the build linked.
       Deps: string list
       /// The interface digest of each linked module as this build saw it. A
@@ -107,6 +110,7 @@ let private parse (dir: string) (lines: string seq) : Record =
         { Output = ""
           Written = None
           Interface = None
+          InterfaceFile = false
           Deps = []
           InterfaceOf = Map.empty
           Facts = None }
@@ -128,6 +132,7 @@ let private parse (dir: string) (lines: string seq) : Record =
                 | true, n -> { r with Written = Some n }
                 | _ -> r
             | [| "interface"; v |] -> { r with Interface = Some v }
+            | [| "interface-file" |] -> { r with InterfaceFile = true }
             | [| "dep"; v |] -> { r with Deps = v :: r.Deps }
             | [| "interface-of"; v |] ->
                 match v.Split(' ', 2) with
@@ -143,8 +148,9 @@ let private parse (dir: string) (lines: string seq) : Record =
             Facts = r.Facts |> Option.map (fun (sources, imports) -> List.rev sources, List.rev imports) }
 
 /// The record of the build that produced `artefact`, if that is what is on
-/// disk now: a record left from an earlier build, or one whose write failed
-/// after the artefact was replaced, answers nothing.
+/// disk now: a record left from an earlier build, one whose write failed after
+/// the artefact was replaced, or one whose interface file is gone, answers
+/// nothing.
 let ofArtefact (artefact: string) : Record option =
     try
         let full = Path.GetFullPath artefact
@@ -155,7 +161,11 @@ let ofArtefact (artefact: string) : Record option =
         else
             let r = parse (Path.GetDirectoryName path) (File.ReadLines path)
 
-            if r.Output = full && r.Written = Some(File.GetLastWriteTimeUtc(full).Ticks) then
+            if
+                r.Output = full
+                && r.Written = Some(File.GetLastWriteTimeUtc(full).Ticks)
+                && (not r.InterfaceFile || File.Exists(Bjolang.Runtime.BjoInterfaceFile.PathFor full))
+            then
                 Some { r with Deps = List.rev r.Deps }
             else
                 None
