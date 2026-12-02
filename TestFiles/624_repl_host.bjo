@@ -1,0 +1,93 @@
+;; (std repl): a REPL session that the program holds.
+;;
+;; The compiler is the one beside the runtime the program runs, which is
+;; bin/compiler. The entries import TestFiles/repl_host/shape.bjo, which this
+;; program imports too, so a Shape goes from an entry to the program.
+
+(import (std prelude))
+(import (std simpletest))
+(import (std repl))
+(import "repl_host/shape.bjo")
+
+;; The case of a result, for the checks.
+(: (-> ReplResult string))
+(defun (kind r)
+  (match r
+    ((ReplShown s) (str "shown " s))
+    (ReplDone "done")
+    ((ReplDefined names) (str "defined " (string-join names " ")))
+    ((ReplFailed messages) (str "failed " (int->string (vec-length messages))))
+    ((ReplRaised x) (str "raised " (.-Message x)))
+    (ReplNothing "nothing")))
+
+(: (-> ReplSession int))
+(defun (checks s)
+  (expect "an expression" (kind (repl-eval s "(+ 1 2)")) "shown 3")
+  (expect "a definition" (kind (repl-eval s "(defun (double (: x int)) : int (* x 2))")) "defined double")
+  (expect "a later entry sees it" (kind (repl-eval s "(double 21)")) "shown 42")
+  (expect "a def" (kind (repl-eval s "(def answer (double 21))")) "defined answer")
+  (expect "an expression without a value" (kind (repl-eval s "(ignore answer)")) "done")
+  (expect "an empty entry" (kind (repl-eval s "; nothing")) "nothing")
+
+  (expect-true "repl-bound? of a definition" (repl-bound? s "double"))
+  (expect-true "repl-bound? of a def" (repl-bound? s "answer"))
+  (expect-true "repl-bound? of nothing" (not (repl-bound? s "nope")))
+
+  ;; A value as the type the program names.
+  (expect "repl-value"
+          (match (: (repl-value s "(double 4)") (Result ReplError int))
+            ((Ok n) n)
+            ((Err e) -1))
+          8)
+  (expect "repl-value of another type"
+          (match (: (repl-value s "(double 4)") (Result ReplError string))
+            ((Ok _) "ok")
+            ((Err (ReplWrongType _)) "wrong type")
+            ((Err e) (repl-error-message e)))
+          "wrong type")
+  (expect "repl-value of a definition"
+          (match (: (repl-value s "(def two 2)") (Result ReplError int))
+            ((Err (ReplNotAValue (ReplDefined names))) (string-join names " "))
+            (_ "other"))
+          "two")
+
+  ;; A module the program imports is the program's copy in the entry.
+  (expect "an import" (kind (repl-eval s "(import \"TestFiles/repl_host/shape.bjo\")")) "defined ")
+  (expect "a type of the program's module"
+          (match (: (repl-value s "(make-square 3)") (Result ReplError Shape))
+            ((Ok shape) (str (record-ref shape name) " " (int->string (record-ref shape side))))
+            ((Err e) (repl-error-message e)))
+          "square 3")
+
+  ;; Diagnostics, with positions in the entry's text.
+  (match (repl-eval s "(+ 1 \"a\")")
+    ((ReplFailed messages)
+     (expect-true "a type error has a message" (> (vec-length messages) 0))
+     (def m (vec-ref messages 0))
+     (expect-true "it is an error" (record-ref m error?))
+     (expect "its line" (record-ref m line) 1)
+     ;; The 1 in (+ 1 "a").
+     (expect "its column" (record-ref m column) 4))
+    (other (fail (str "a type error: " (kind other)))))
+  (match (repl-eval s "(+ 1")
+    ((ReplFailed messages) (expect-true "an open paren fails" (> (vec-length messages) 0)))
+    (other (fail (str "an open paren: " (kind other)))))
+
+  ;; An entry that raises, and a panic, which does not end the program.
+  (expect "a raise" (kind (repl-eval s "(/ answer (- answer answer))")) "raised Attempted to divide by zero.")
+  (expect "a panic" (kind (repl-eval s "(+ 1 (panic! \"stop\"))")) "raised stop")
+  (expect "the session goes on" (kind (repl-eval s "(double 5)")) "shown 10")
+  0)
+
+(defun (main args)
+  (match (repl-open)
+    ((Ok s)
+     (ignore (checks s))
+     (repl-close s)
+     (expect "a closed session raises"
+             (match (try (repl-eval s "1") #:catch (System.ObjectDisposedException))
+               ((Ok _) "ok")
+               ((Err _) "raised"))
+             "raised"))
+    ((Err e) (fail (str "repl-open: " (repl-error-message e)))))
+  0)

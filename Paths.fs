@@ -48,6 +48,15 @@ let private libCandidates () : string seq =
         for dir in ancestorsOf AppContext.BaseDirectory do
             yield Path.Combine(dir, "lib")
 
+        // The compiler's own directory. For the CLI it is the base directory
+        // above. A program that hosts the compiler (`ReplHost`) has a base
+        // directory of its own.
+        match Reflection.Assembly.GetExecutingAssembly().Location with
+        | null | "" -> ()
+        | location ->
+            for dir in ancestorsOf (Path.GetDirectoryName location) do
+                yield Path.Combine(dir, "lib")
+
         for dir in ancestorsOf Environment.CurrentDirectory do
             yield Path.Combine(dir, "lib")
     }

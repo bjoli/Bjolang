@@ -69,8 +69,23 @@ type private Entry =
 /// through the default context, as they would in a program, so every
 /// generation shares one copy of them, and with it the session scope and the
 /// ports the runtime holds.
-type private Generation(directory: string) =
+///
+/// `share` is set in a session that a program hosts (`openHosted`). An
+/// assembly the program can load then comes from the program, so an entry and
+/// the program share the program's modules and their types. Such a module is
+/// not loaded again when it is rebuilt.
+type private Generation(directory: string, share: bool) =
     inherit AssemblyLoadContext("Bjolang REPL session", true)
+
+    member _.Share = share
+
+    /// The program's own copy of an assembly, or null when it has none.
+    static member private FromProgram(name: Reflection.AssemblyName) : Reflection.Assembly =
+        try
+            AssemblyLoadContext.Default.LoadFromAssemblyName name
+        with
+        | :? FileNotFoundException -> null
+        | :? FileLoadException -> null
 
     /// Can this assembly be rebuilt while the session runs? Everything outside
     /// the standard library can.
@@ -93,14 +108,17 @@ type private Generation(directory: string) =
             if File.Exists entry then
                 this.LoadFromAssemblyPath entry
             else
-                // From its bytes rather than its path. The runtime keeps the
-                // image it mapped for a path, and a module rebuilt at the same
-                // path is then refused as a corrupt copy of the old one.
-                match Pipeline.assemblyPathOf simple with
-                | Some path when Generation.Reloadable path ->
-                    use bytes = new MemoryStream(File.ReadAllBytes path)
-                    this.LoadFromStream bytes
-                | _ -> null
+                match (if share then Generation.FromProgram name else null) with
+                | null ->
+                    // From its bytes rather than its path. The runtime keeps the
+                    // image it mapped for a path, and a module rebuilt at the same
+                    // path is then refused as a corrupt copy of the old one.
+                    match Pipeline.assemblyPathOf simple with
+                    | Some path when Generation.Reloadable path ->
+                        use bytes = new MemoryStream(File.ReadAllBytes path)
+                        this.LoadFromStream bytes
+                    | _ -> null
+                | fromProgram -> fromProgram
 
 type private State =
     { Next: int
@@ -631,6 +649,23 @@ let private force (context: Generation) (dllPath: string) (moduleName: string) :
 // One entry
 // ---------------------------------------------------------------------------
 
+/// What an entry did. The terminal loop has printed it already; a hosted
+/// session returns it to the program (`openHosted`).
+type private EntryOutcome =
+    /// An expression's value, and the text `written` gave for it.
+    | EntryValue of value: obj * shown: string
+    /// An expression whose value is `unit` or `void`. It ran.
+    | EntryDone
+    /// A group of definitions, and the names it defined.
+    | EntryDefined of names: string list
+    /// It did not read or compile. `expression`: it was compiled as an
+    /// expression entry, whose first line has the wrapper in front of it.
+    | EntryFailed of expression: bool
+    /// It raised while it ran.
+    | EntryRaised of exn
+    /// Nothing ran: no forms, or a signature that waits for its definition.
+    | EntryNothing
+
 /// Warns when a name is being defined over one an earlier entry defined.
 ///
 /// Shadowing, not replacement, and the difference is visible: entry 3's
@@ -666,27 +701,27 @@ let private noteCompiled (state: State) (dllDeps: string list) : Map<string, int
 
 /// Evaluates one entry. `replaying` is set while a reload compiles the
 /// session's definitions again, which then says nothing about each of them.
-let rec private evaluate (replaying: bool) (state: State) (text: string) : State =
+let rec private evaluate (replaying: bool) (state: State) (text: string) : State * EntryOutcome =
     // The collector is process-global and a prompt reuses the process, so each
     // entry starts with an empty one. Without it the phase gates would see the
     // entry before last's errors and refuse to check this one.
     Diagnostics.reset ()
 
-    let forms =
+    let forms, unreadable =
         try
-            Lexer.tokenize "<repl>" text |> Pipeline.read |> fst
+            (Lexer.tokenize "<repl>" text |> Pipeline.read |> fst), false
         with ex ->
             printfn "%s" (Diagnostics.humanize ex.Message)
-            []
+            [], true
 
     if forms.IsEmpty then
-        state
+        state, (if unreadable then EntryFailed false else EntryNothing)
     else
 
     match forms with
     | [ form ] when Parser.isNamelessSignature form && not replaying ->
         printfn "The signature takes the name of the definition in the next entry."
-        { state with Unnamed = Some text }
+        { state with Unnamed = Some text }, EntryNothing
     | _ ->
 
     // A signature without a name, typed as the entry before, goes in front,
@@ -722,8 +757,13 @@ let rec private evaluate (replaying: bool) (state: State) (text: string) : State
     match shapeOf forms with
     | Malformed reason ->
         printfn $"%s{reason}"
-        state
+        state, EntryFailed false
     | shape ->
+
+    let isExpression =
+        match shape with
+        | Expression -> true
+        | _ -> false
 
     let index = state.Next
     let moduleName = $"%s{Naming.replEntryModulePrefix}%d{index}"
@@ -780,7 +820,7 @@ let rec private evaluate (replaying: bool) (state: State) (text: string) : State
     | None ->
         // The diagnostic has already been printed by the pipeline, naming the
         // entry's file and the line the user typed on.
-        state
+        state, EntryFailed isExpression
     | Some _ when not replaying && not (changedModules state).IsEmpty ->
         // A module the session ran was rebuilt, and the generation it ran in
         // cannot load the new one. The session is compiled again in a fresh
@@ -815,10 +855,10 @@ let rec private evaluate (replaying: bool) (state: State) (text: string) : State
                 Pending = []
                 Unnamed = None
                 Entries = []
-                Generation = new Generation(state.Directory)
+                Generation = new Generation(state.Directory, state.Generation.Share)
                 Compiled = Map.empty }
 
-        let replayed = definitions |> List.fold (fun s e -> evaluate true s e.Text) fresh
+        let replayed = definitions |> List.fold (fun s e -> fst (evaluate true s e.Text)) fresh
         evaluate false replayed text
     | Some(env, typedAst, dllDeps, declaredMacros, declaredPatternMacros, declaredHashMacros, declaredClauseMacros, declaredAccMacros) ->
         let source =
@@ -846,42 +886,58 @@ let rec private evaluate (replaying: bool) (state: State) (text: string) : State
         | CSharpEmit.Failed diagnostics ->
             printfn "The generated C# did not compile. This is a compiler bug:"
             for d in diagnostics do printfn "  %s" d
-            state
+            state, EntryFailed isExpression
         | CSharpEmit.Emitted(bytes, _) ->
             File.WriteAllBytes(dllPath, bytes)
             // The entries after this one import it.
             Build.writeInterfaceFile dllPath |> ignore
 
-            try
-                match shape with
-                | Expression ->
-                    if producesAValue env then
-                        match readBinding state.Generation dllPath moduleName showName with
-                        | :? string as rendered -> printfn "%s" rendered
-                        | other -> printfn "%A" other
-                    else
-                        // Read for the effect, not the value: `(println "hi")`
-                        // happens in the static constructor.
-                        readBinding state.Generation dllPath moduleName valueName |> ignore
-                | Definitions _ -> force state.Generation dllPath moduleName
-                | Malformed _ -> ()
-            with
-            | ex ->
-               // Unwrap the exceptions so we can see what is wrong in the repl. 
-               // TODO: when I have fixed the compiler crashing and burning with exceptions
-               // this is not needed
-                let rec unwrap (e: exn) =
-                    match e with
-                    | :? Reflection.TargetInvocationException when not (isNull e.InnerException) ->
-                        unwrap e.InnerException
-                    | :? TypeInitializationException when not (isNull e.InnerException) ->
-                        unwrap e.InnerException
-                    | _ -> e
+            let outcome =
+                try
+                    match shape with
+                    | Expression ->
+                        if producesAValue env then
+                            // Reading the value runs the entry; `showName` is
+                            // computed from it in the same static constructor.
+                            let value = readBinding state.Generation dllPath moduleName valueName
 
-                match unwrap ex with
-                // Special treatments for panicexceptions. They should not kill the repl.
-                | :? BjolangRuntime.PanicException as panic -> printfn $"panic: %s{panic.Message}"
-                | ex -> printfn $"%s{ex.GetType().Name}: %s{Diagnostics.humanize ex.Message}"
+                            match readBinding state.Generation dllPath moduleName showName with
+                            | :? string as rendered ->
+                                printfn "%s" rendered
+                                EntryValue(value, rendered)
+                            | other ->
+                                printfn "%A" other
+                                EntryValue(value, sprintf "%A" other)
+                        else
+                            // Read for the effect, not the value: `(println "hi")`
+                            // happens in the static constructor.
+                            readBinding state.Generation dllPath moduleName valueName |> ignore
+                            EntryDone
+                    | Definitions _ ->
+                        force state.Generation dllPath moduleName
+                        EntryDefined defined
+                    | Malformed _ -> EntryNothing
+                with
+                | ex ->
+                    // Unwrap the exceptions so we can see what is wrong in the repl.
+                    // TODO: when I have fixed the compiler crashing and burning with exceptions
+                    // this is not needed
+                    let rec unwrap (e: exn) =
+                        match e with
+                        | :? Reflection.TargetInvocationException when not (isNull e.InnerException) ->
+                            unwrap e.InnerException
+                        | :? TypeInitializationException when not (isNull e.InnerException) ->
+                            unwrap e.InnerException
+                        | _ -> e
+
+                    let cause = unwrap ex
+
+                    match cause with
+                    // Special treatments for panicexceptions. They should not kill the repl.
+                    | :? BjolangRuntime.PanicException as panic -> printfn $"panic: %s{panic.Message}"
+                    | ex -> printfn $"%s{ex.GetType().Name}: %s{Diagnostics.humanize ex.Message}"
+
+                    EntryRaised cause
 
             if not replaying then
                 warnAboutShadowing state defined
@@ -889,7 +945,7 @@ let rec private evaluate (replaying: bool) (state: State) (text: string) : State
                 if not defined.IsEmpty then
                     printfn "%s" (String.concat " " defined)
 
-            { state with
+            ({ state with
                 Next = index + 1
                 Compiled = noteCompiled state dllDeps
                 Imports =
@@ -923,7 +979,8 @@ let rec private evaluate (replaying: bool) (state: State) (text: string) : State
                         match shape with
                         | Definitions _ -> true
                         | _ -> false }
-                    :: state.Entries }
+                    :: state.Entries },
+             outcome)
 
 // ---------------------------------------------------------------------------
 // :show
@@ -1762,7 +1819,14 @@ let private help () =
     printfn "              per line with where it comes from after a tab. A"
     printfn "              completion source for an editor."
 
-let run () : int =
+/// Whether `prepare` has run.
+let mutable private prepared = false
+
+/// Sets up this process for REPL entries, once: the compiler's caches and
+/// the assemblies an entry can reference. Shared by `run` and `openHosted`.
+let private prepare () =
+  if not prepared then
+    prepared <- true
     // Nothing narrates a REPL entry. Six step banners per keystroke is not what
     // a prompt is for.
     Diagnostics.verbose.Value <- false
@@ -1799,10 +1863,14 @@ let run () : int =
 
     NuGetRefs.installNativeResolver ()
 
-    // `BJOLANG_REPL_DIR` keeps the entries where they can be read. What an
-    // entry becomes is the whole of what this module decides, so being able to
-    // look at one is the difference between debugging the REPL and guessing at
-    // it.
+/// The directory a session writes its entries to, created, and whether to
+/// keep it when the session ends.
+///
+/// `BJOLANG_REPL_DIR` keeps the entries where they can be read. What an
+/// entry becomes is the whole of what this module decides, so being able to
+/// look at one is the difference between debugging the REPL and guessing at
+/// it.
+let private sessionDirectory () : string * bool =
     let directory =
         match Environment.GetEnvironmentVariable "BJOLANG_REPL_DIR" with
         | null | "" -> Path.Combine(Path.GetTempPath(), "Bjolang_repl_" + Guid.NewGuid().ToString("N"))
@@ -1810,6 +1878,22 @@ let run () : int =
 
     let keep = Environment.GetEnvironmentVariable "BJOLANG_REPL_DIR" |> String.IsNullOrEmpty |> not
     Directory.CreateDirectory directory |> ignore
+    directory, keep
+
+/// A session before its first entry.
+let private initialState (directory: string) (share: bool) : State =
+    { Next = 1
+      Imports = []
+      Pending = []
+      Unnamed = None
+      Entries = []
+      Directory = directory
+      Generation = new Generation(directory, share)
+      Compiled = Map.empty }
+
+let run () : int =
+    prepare ()
+    let directory, keep = sessionDirectory ()
 
     // Every entry runs with `currently-in-repl` bound, which is what makes
     // `panic!` raise instead of calling `Environment.Exit`.
@@ -1877,19 +1961,10 @@ let run () : int =
                 complete state (raw.Substring(":complete ".Length))
                 loop state
             | entry ->
-                let next = Timing.phase "repl entry" (fun () -> evaluate false state entry)
+                let next = Timing.phase "repl entry" (fun () -> evaluate false state entry |> fst)
                 loop next
 
-    loop
-        { Next = 1
-          Imports = []
-          Pending = []
-          Unnamed = None
-          Entries = []
-          Directory = directory
-          Generation = new Generation(directory)
-          Compiled = Map.empty }
-    |> ignore
+    loop (initialState directory false) |> ignore
 
     editor |> Option.iter (fun (prompt, _) -> prompt.DisposeAsync().AsTask().Wait())
 
@@ -1903,3 +1978,147 @@ let run () : int =
         try Directory.Delete(directory, true) with _ -> ()
 
     0
+
+// ---------------------------------------------------------------------------
+// A session that a program holds
+// ---------------------------------------------------------------------------
+
+/// Hosted entries run one at a time: the compiler's state is the process's.
+let private hostedLock = obj ()
+
+/// The width of what an expression entry's first line has in front of the
+/// text: see `entrySource`.
+let private expressionWrapper = $"(def %s{valueName} ".Length
+
+/// A location written in a message: file, line and column.
+let private writtenLocation = Text.RegularExpressions.Regex(@"\bat (\S+):(\d+):(\d+)")
+
+/// A diagnostic as the program sees it.
+/// - A position in the entry's own file is a line and a column of the text
+///   the program gave. A position elsewhere, in a module the entry imports,
+///   is only in the text.
+/// - On an expression's first line, the wrapper is taken off the column.
+let private messageOf (expression: bool) (d: Diagnostics.Diagnostic) : Bjolang.Runtime.ReplMessage =
+    let inEntry (file: string) =
+        Path.GetFileName(file).StartsWith(Naming.replEntryModulePrefix)
+
+    let line, column =
+        match Diagnostics.rangeOf d with
+        | Some r when inEntry r.File -> r.Start.Line, r.Start.Column + 1
+        | _ -> 0, 0
+
+    let column =
+        if expression && line = 1 then max 1 (column - expressionWrapper) else column
+
+    Bjolang.Runtime.ReplMessage(Diagnostics.humanize d.Message, line, column, d.Severity = Diagnostics.Error)
+
+/// The message of an entry that failed without a diagnostic of the
+/// collector: one the reader raised, or one the REPL wrote itself. Its
+/// location is the one written in it, which is in the text the program gave.
+let private messageOfOutput (output: string) : Bjolang.Runtime.ReplMessage =
+    let text = output.Trim()
+    let m = writtenLocation.Match text
+
+    if m.Success && m.Groups[1].Value = "<repl>" then
+        Bjolang.Runtime.ReplMessage(text, int m.Groups[2].Value, int m.Groups[3].Value, true)
+    else
+        Bjolang.Runtime.ReplMessage(text, 0, 0, true)
+
+/// A session that a program holds: see `openHosted`.
+type private HostedSession(directory: string, keep: bool) =
+    let mutable state = initialState directory true
+    let mutable closed = false
+
+    interface Bjolang.Runtime.IReplSession with
+        member _.Evaluate(text: string) : Bjolang.Runtime.ReplOutcome =
+            lock hostedLock (fun () ->
+                if closed then
+                    raise (ObjectDisposedException "the REPL session is closed")
+
+                // `panic!` in an entry raises, as at the prompt, and only
+                // while the entry runs: in the program's own code it ends the
+                // program.
+                let saved =
+                    BjolangRuntime.parametersubpush_BANG (BjolangRuntime.currentlysubinsubrepl, true)
+
+                let (next, outcome), output =
+                    try
+                        Diagnostics.captured (fun () -> evaluate false state text)
+                    finally
+                        BjolangRuntime.dynsubrestore_BANG saved |> ignore
+
+                state <- next
+
+                let make kind (result: obj) shown names messages (raised: exn) =
+                    Bjolang.Runtime.ReplOutcome(kind, result, shown, names, messages, raised, output)
+
+                match outcome with
+                | EntryValue(value, shown) -> make Bjolang.Runtime.ReplOutcome.Value value shown [||] [||] null
+                | EntryDone -> make Bjolang.Runtime.ReplOutcome.Done null "" [||] [||] null
+                | EntryDefined names -> make Bjolang.Runtime.ReplOutcome.Defined null "" (List.toArray names) [||] null
+                | EntryFailed expression ->
+                    let messages =
+                        match Diagnostics.snapshot () with
+                        | [] -> [| messageOfOutput output |]
+                        | diagnostics -> diagnostics |> List.map (messageOf expression) |> List.toArray
+
+                    make Bjolang.Runtime.ReplOutcome.Failed null "" [||] messages null
+                | EntryRaised ex -> make Bjolang.Runtime.ReplOutcome.Raised null "" [||] [||] ex
+                | EntryNothing -> make Bjolang.Runtime.ReplOutcome.Nothing null "" [||] [||] null)
+
+        member _.IsBound(name: string) =
+            lock hostedLock (fun () -> state.Entries |> List.exists (fun e -> Set.contains name e.Provides))
+
+    interface IDisposable with
+        member _.Dispose() =
+            lock hostedLock (fun () ->
+                if not closed then
+                    closed <- true
+
+                    if not keep then
+                        try
+                            Directory.Delete(directory, true)
+                        with _ ->
+                            ())
+
+/// Raises `ReplHostException` when the program runs another build of the
+/// runtime than the one entries are compiled against. An entry would then
+/// fail at a call that changed, with `MissingMethodException`.
+let private checkSameBuild () =
+    let loaded = typeof<BjolangRuntime>.Assembly
+
+    match Paths.runtimeAssemblies |> List.tryFind (fun p -> Path.GetFileName p = "BjolangRuntime.dll") with
+    | Some file when File.Exists file ->
+        if Bjolang.Runtime.BjoInterfaceFile.MvidOf file <> loaded.ManifestModule.ModuleVersionId then
+            raise (
+                Bjolang.Runtime.ReplHostException(
+                    Bjolang.Runtime.ReplHostException.OtherBuild,
+                    $"the program runs the Bjolang runtime at %s{loaded.Location}, and the compiler compiles entries against %s{file}, which is of another build. Build the program with this compiler."
+                )
+            )
+    | _ -> ()
+
+/// Opens a session for a program that hosts the compiler.
+///
+/// - `Bjolang.Runtime.ReplHost.Open` calls this by reflection, after it has
+///   loaded the compiler into a load context of its own.
+/// - `rootsFile`: the program's package roots (`.bjo/roots`), for entries
+///   that import its modules, or "".
+/// - The session's generation takes the program's assemblies, so entries and
+///   the program share their types.
+/// - Raises `ReplHostException`: a runtime of another build, or a roots file
+///   that cannot be read.
+[<CompiledName("OpenHosted")>]
+let openHosted (rootsFile: string) : Bjolang.Runtime.IReplSession =
+    lock hostedLock (fun () ->
+        checkSameBuild ()
+        Build.installDependencyBackend ()
+
+        match ProjectInputs.install (if rootsFile = "" then None else Some rootsFile) None [] None with
+        | Ok() -> ()
+        | Error message ->
+            raise (Bjolang.Runtime.ReplHostException(Bjolang.Runtime.ReplHostException.BadCompiler, message))
+
+        prepare ()
+        let directory, keep = sessionDirectory ()
+        new HostedSession(directory, keep) :> Bjolang.Runtime.IReplSession)

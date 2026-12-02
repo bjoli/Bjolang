@@ -1,0 +1,12 @@
+;; A module that 624_repl_host.bjo and its entries both import: a value of
+;; its type goes from an entry to the program.
+
+(import (std prelude))
+
+(export Shape make-square)
+
+(type (: Shape (Record (: name string) (: side int))))
+
+(: (-> int Shape))
+(defun (make-square side)
+  (Shape (name "square") (side side)))

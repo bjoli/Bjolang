@@ -3,6 +3,24 @@
 
 What each change guarantees, and what it leaves open.
 
+* A program can hold a REPL session: (std repl)
+
+- *~(std repl)~* opens a session in the program's process
+  (~repl-open~), and compiles and runs entries in it, as ~bjo repl~ does
+  (~repl-eval~). ~repl-value~ returns an expression's value as the type the
+  caller names, checked at run time.
+- Entries share the program's runtime, standard library and modules, so a
+  value of a type the program declares goes from an entry to the program.
+- An entry that does not compile returns its diagnostics, with the line and
+  column in the entry's text. One that raises, ~panic!~ included, returns
+  the exception; the program goes on.
+- The compiler must be of the build whose runtime the program runs;
+  otherwise ~repl-open~ returns ~ReplOtherBuild~.
+- The terminal REPL is unchanged: the hosted session runs the same
+  ~evaluate~, with its output collected.
+- The compiler finds the standard library from its own directory as well, so
+  a program that hosts it need not set ~BJOLANG_HOME~.
+
 * A filter's standard error follows errors-into-file
 
 - *A filter under ~errors-into-file~ or ~errors-append-to-file~* runs
