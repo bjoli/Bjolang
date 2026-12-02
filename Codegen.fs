@@ -5018,6 +5018,37 @@ and private generateApply
         let positionalEmitters =
             argEmitters |> List.truncate args.Length |> liftedOperands target args
 
+        // A trait method's landing pad, `Trait_Impl<...>.Instance.method`, is
+        // written with the impl class's type arguments only: the method's own
+        // are not known here. C# infers them from the arguments, and a lambda
+        // without parameter types gives it too little when its body returns a
+        // lambda (CS0411). So a lambda argument is cast to its delegate type,
+        // as `liftedOperands` casts one.
+        let positionalEmitters =
+            match target.Node with
+            | TIdent(name, tArgs) when name.Contains("::") && not tArgs.IsEmpty && not (isModuleQualified name) ->
+                let paramTypes =
+                    match target.Type with
+                    | TFun(ps, _, _) -> ps
+                    | _ -> []
+
+                // A lambda that `liftedOperands` wraps is cast there already.
+                let lifted (i: int) (arg: TypedExpr) =
+                    match List.tryItem i paramTypes with
+                    | Some wanted -> TypeVisitor.liftsToSuspending wanted arg.Type
+                    | None -> false
+
+                List.zip args positionalEmitters
+                |> List.mapi (fun i (arg, emit) ->
+                    match arg.Node with
+                    | TLambda _ when not (lifted i arg) ->
+                        fun (c: CodegenContext) ->
+                            append c $"((%s{typeToString arg.Type})("
+                            emit c
+                            append c "))"
+                    | _ -> emit)
+            | _ -> positionalEmitters
+
         // A lambda is cast to its own delegate type, as `lifted` casts one. A
         // keyword parameter whose default C# cannot hold as a constant is an
         // `Option`, which a typed value reaches through the runtime's implicit

@@ -76,24 +76,25 @@ let private namespaceCandidates (fullName: string) =
 
     [ for i in parts.Length .. -1 .. 1 -> String.Join(".", parts[0 .. i - 1]) ]
 
-/// Assembly names `tryLoad` failed to load. A failed load raises, and
-/// `resolveExact` tries about twenty names for each type it does not find.
-let private failedLoads = ConcurrentDictionary<string, unit>()
+/// What `tryLoad` returned for each assembly name. A failed load raises, a
+/// load that succeeds still costs a lookup in the binder, and `resolveExact`
+/// tries about twenty names for each type it does not find.
+let private loads = ConcurrentDictionary<string, Assembly option>()
 
 /// Loads the assembly `name` by name, or returns None.
 ///
-/// - A name that failed once is not tried again. An assembly loaded later
-///   from a file (`registerAssemblyFile`) is found by `searchLoaded`, which
-///   is what the load is for.
+/// - Each name is tried once. An assembly loaded later from a file
+///   (`registerAssemblyFile`) is found by `searchLoaded`, which is what the
+///   load is for.
 let private tryLoad (name: string) : Assembly option =
-    if failedLoads.ContainsKey name then
-        None
-    else
-        try
-            Some(Assembly.Load(AssemblyName name))
-        with _ ->
-            failedLoads.TryAdd(name, ()) |> ignore
-            None
+    loads.GetOrAdd(
+        name,
+        fun name ->
+            try
+                Some(Assembly.Load(AssemblyName name))
+            with _ ->
+                None
+    )
 
 /// Registers an assembly the compiler should also search, given its path.
 ///
@@ -195,24 +196,25 @@ let private frameworkMisses = ConcurrentDictionary<string * string, bool>()
 let private frameworkKey (frameworks: Set<string>) = String.Join(";", Set.toList frameworks)
 
 /// The file of each assembly a type was resolved from, or "" for one with no
-/// file. `Assembly.Location` is slow, and `noteFramework` reads it on every
-/// lookup.
+/// file. `Assembly.Location` is slow, and `noteFramework` and `checkNameable`
+/// read it on every lookup.
 let private assemblyLocations = ConcurrentDictionary<Assembly, string>()
+
+/// The file `asm` was loaded from, or "" for one with no file.
+let private locationOf (asm: Assembly) : string =
+    assemblyLocations.GetOrAdd(
+        asm,
+        fun asm ->
+            try
+                asm.Location
+            with _ ->
+                ""
+    )
 
 /// Records that this module resolved a type out of a shared framework, which is
 /// what makes the framework part of what the module needs at run time.
 let private noteFramework (t: Type) : unit =
-    let location =
-        assemblyLocations.GetOrAdd(
-            t.Assembly,
-            fun asm ->
-                try
-                    asm.Location
-                with _ ->
-                    ""
-        )
-
-    match Frameworks.frameworkOfAssemblyFile location with
+    match Frameworks.frameworkOfAssemblyFile (locationOf t.Assembly) with
     | Some framework -> Frameworks.noteUsed framework
     | None -> ()
 
@@ -290,13 +292,7 @@ let checkNameable (r: Lexer.Range) (fullName: string) (t: Type) : unit =
             $"Type Error at %s{Lexer.formatPos r}: '%s{t.FullName}' cannot be used from Bjolang. It can make a read-only span or memory writable, or read and write memory with no checks, and the bytes of a Bjolang string must never change. Use the members of the span, the memory or the collection itself, or write a C# function that does the one thing that is needed."
     | _ -> ()
 
-    let location =
-        try
-            t.Assembly.Location
-        with _ ->
-            ""
-
-    match Frameworks.frameworkOfAssemblyFile location with
+    match Frameworks.frameworkOfAssemblyFile (locationOf t.Assembly) with
     | None -> ()
     | Some framework ->
         if String.IsNullOrEmpty r.File then

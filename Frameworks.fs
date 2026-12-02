@@ -111,10 +111,22 @@ let setGlobal (names: string list) : unit =
 
 let declarationFilePath () : string option = declarationFile.Value
 
+/// What `inStandardLibrary` returned for each file in this compilation.
+/// `Paths.identityOf` resolves the path against the working directory and
+/// every package root, and `declaredFor` asks for each type a module names.
+let private inStandardLibraryByFile = Compilation.PerDictionary<string, bool>()
+
 let private inStandardLibrary (sourceFile: string) =
-    match Paths.identityOf sourceFile with
-    | Some identity -> identity.Root.IsStandardLibrary
-    | None -> false
+    match inStandardLibraryByFile.TryGetValue sourceFile with
+    | true, answer -> answer
+    | _ ->
+        let answer =
+            match Paths.identityOf sourceFile with
+            | Some identity -> identity.Root.IsStandardLibrary
+            | None -> false
+
+        inStandardLibraryByFile[sourceFile] <- answer
+        answer
 
 /// Do the declarations of this build count as an input of this module?
 ///
