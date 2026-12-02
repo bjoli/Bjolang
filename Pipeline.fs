@@ -4084,7 +4084,12 @@ let runFrontend (codegen: bool) (mainFilePath: string) =
         // emits no C#.
         let uniquifiedAst =
             if codegen then
-                Timing.phase "alpha rename" (fun () -> AlphaRename.uniquifyProgram Prelude.builtinNames loopLoweredAst)
+                let renamed =
+                    Timing.phase "alpha rename" (fun () -> AlphaRename.uniquifyProgram Prelude.builtinNames loopLoweredAst)
+
+                // After the renaming, so that each name is bound once and the
+                // names a pass assigns are exactly the bindings it assigns.
+                Timing.phase "copy propagation" (fun () -> Simplify.propagateCopies env renamed)
             else
                 loopLoweredAst
 

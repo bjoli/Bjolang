@@ -725,3 +725,73 @@ let run (env: Env) (decls: TDecl list) : TDecl list =
 
     let ctx = { Cases = cases; Written = written }
     decls |> List.map (TypeVisitor.mapDecl (simplify ctx))
+
+// ---------------------------------------------------------------------------
+// Copies left by the later passes
+// ---------------------------------------------------------------------------
+
+/// Removes the copies that the passes after `run` leave, just before code
+/// generation. Dictionary lowering and loop lowering bind a name to another
+/// name, or to a block that only returns a local, and each becomes a line of
+/// C# that copies a variable. In prelude/core.bjo they were 6% of the lines.
+///
+/// - `(let ((a b)) body)`: each read of `a` reads `b`, under the conditions
+///   the rule in `simplifyNode` has. In addition, `b` is not a slot or a local
+///   of a lowered loop: a recur assigns those, and a C# closure that read `b`
+///   would see the next iteration's value.
+/// - `(let ((a v)) a)`: `v`. The block no longer needs a temporary in C#.
+let propagateCopies (env: Env) (decls: TDecl list) : TDecl list =
+    let cases =
+        env.Registry.Unions
+        |> Map.toSeq
+        |> Seq.collect (fun (_, (_, cases)) -> cases |> Seq.map (fun (n, _) -> n))
+        |> Set.ofSeq
+
+    let written =
+        let acc = System.Collections.Generic.HashSet<string>()
+
+        let collect (e: TypedExpr) =
+            e
+            |> TypeVisitor.foldExpr
+                (fun () x ->
+                    match x.Node with
+                    | TLetMutable(n, _, _)
+                    | TSet(n, _)
+                    | TRecordSet(n, _) -> acc.Add n |> ignore
+                    | TLoop(members, _) ->
+                        for m in members do
+                            for (slot, _) in m.Slots do
+                                acc.Add slot |> ignore
+
+                            for local in m.Locals do
+                                acc.Add local |> ignore
+                    | _ -> ())
+                ()
+
+            e
+
+        decls |> List.iter (fun d -> TypeVisitor.mapDecl collect d |> ignore)
+        acc
+
+    let rec go (expr: TypedExpr) : TypedExpr =
+        let expr = TypeVisitor.mapChildren go expr
+
+        match expr.Node with
+        | TLet(a, false, fn, ({ Node = TIdent(b, []) } as v), body) when
+            fn = noParams
+            && a <> "_"
+            && not (cases.Contains b)
+            && not (written.Contains a)
+            && not (written.Contains b)
+            && not (rebinds a body)
+            && not (rebinds b body)
+            && (match settled v.Type with
+                | TFun _ -> false
+                | _ -> true)
+            ->
+            { renameRefs a b body with Type = expr.Type }
+        | TLet(a, false, fn, value, { Node = TIdent(read, []) }) when fn = noParams && read = a && a <> "_" ->
+            value
+        | _ -> expr
+
+    decls |> List.map (TypeVisitor.mapDecl go)
