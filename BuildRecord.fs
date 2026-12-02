@@ -97,10 +97,10 @@ let private mapPath (f: string -> string) (line: string) : string =
 let toWritten (dir: string) (lines: string list) : string list =
     lines |> List.map (mapPath (relativeTo dir))
 
-let digest (text: string) : string =
-    Text.Encoding.UTF8.GetBytes text
-    |> Security.Cryptography.SHA256.HashData
-    |> Convert.ToHexString
+let digestBytes (bytes: byte[]) : string =
+    bytes |> Security.Cryptography.SHA256.HashData |> Convert.ToHexString
+
+let digest (text: string) : string = digestBytes (Text.Encoding.UTF8.GetBytes text)
 
 /// Parses the lines of a record in `dir`, its paths resolved against it.
 let private parse (dir: string) (lines: string seq) : Record =

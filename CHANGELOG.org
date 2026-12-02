@@ -3,6 +3,23 @@
 
 What each change guarantees, and what it leaves open.
 
+* An import reads published code as forms, not text
+
+- *The metadata section of a ~.bjoi~ is binary.* Published bodies,
+  declarations and signatures are stored as the reader's forms of their
+  text, so an import no longer lexes and reads them. Compiling a small
+  program that imports the prelude takes about 100 ms less: 1.04 s, from
+  1.14 s. The test suite takes 52 s, from 58 s.
+- *An inline body is decoded only when it is spliced.* The names in a
+  module's published code are reserved when its metadata is read, as lexing
+  it did, so the names a compilation invents are what they were.
+- *Equal metadata gives equal bytes:* rebuilding the standard library gives
+  the same ~.bjoi~ files.
+- The ~.bjoi~ files are about 10% larger: 5.2 MB for the standard library,
+  from 4.7 MB. The ranges of the forms are the difference.
+- *Behavior change:* a ~.bjoi~ written before this (~bjoi 1~) is refused as
+  "not an interface file this compiler reads". Rebuild the module.
+
 * A module's metadata and docs are in an interface file beside its assembly
 
 - *~core.bjoi~ beside ~core.dll~* holds what an importer reads and the

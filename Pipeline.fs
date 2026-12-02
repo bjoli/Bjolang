@@ -416,33 +416,12 @@ let rec private expandIncludes
 
     expanded, visited
 
-/// The tokens of text an assembly's metadata holds, `source` being the
-/// assembly: inline templates, constrained bodies and declarations.
-///
-/// Read once per process. A batch compiles hundreds of files that each import
-/// the prelude, whose metadata has some eight hundred inline templates, and
-/// lexing them again for every file was most of what an error test cost. The
-/// tokens are kept and not what is parsed from them: parsing invents names
-/// (`Gensym.fresh`), and a compilation's invented names must not depend on what
-/// the process compiled before it. Lexing has one effect on the session, the
-/// names it reserves, and a cached read reserves them again.
-let private metadataTokens =
-    System.Collections.Concurrent.ConcurrentDictionary<struct (string * string), Lexer.LexedToken list>()
-
-let tokenizeMetadata (source: string) (text: string) : Lexer.LexedToken list =
-    let mutable tokens = []
-
-    if metadataTokens.TryGetValue(struct (source, text), &tokens) then
-        for t in tokens do
-            match t.Token with
-            | Symbol s -> Gensym.reserve s
-            | _ -> ()
-
-        tokens
-    else
-        let tokens = Lexer.tokenize source text |> Lexer.joinQualified
-        metadataTokens[struct (source, text)] <- tokens
-        tokens
+/// The reader's forms of code the compiler publishes, for
+/// `ModuleMetadata.serialize`: a body when `asBody`, and a type declaration
+/// otherwise, which is lexed without `Lexer.joinQualified`.
+let readPublished (asBody: bool) (text: string) : SExpr list =
+    let tokens = Lexer.tokenize "" text
+    (if asBody then Lexer.joinQualified tokens else tokens) |> read |> fst
 
 /// `f` run with the macros as they were at `at`, and then as they are again.
 ///
@@ -469,28 +448,22 @@ let private withMacrosOf (at: Macro.State) (f: unit -> 'a) : 'a =
 let private constrainedBodyTemplate
     (macros: Macro.State)
     (source: string)
-    (entry: ModuleMetadata.ConstrainedBodyEntry)
+    (entry: ModuleMetadata.ConstrainedBodyEntry<ModuleMetadata.Code>)
     : TypedAST.InlineTemplate =
-    let tokens = tokenizeMetadata source entry.Body
-
     let parse () =
-        match read tokens |> fst with
+        match entry.Body.Forms 0 with
         | [ form ] -> LetRecify.letrecifyExpr (Parser.parseExpr (readOrigins entry.OriginModule form))
         | _ -> failwithf $"Malformed constrained body in metadata for '%s{entry.Name}'."
 
     let body = lazy (withMacrosOf macros parse)
 
-    // The defaults are lexed now for the reason the body is (see
-    // `inlineImplDecl`), and parsed with it, when the body is first spliced.
-    let defaultTokens = entry.Keywords |> List.map (fun (_, text) -> tokenizeMetadata source text)
-
-    let parseDefault (name: string) (tokens: _ list) =
-        match read tokens |> fst with
+    // Parsed with the body, when it is first spliced.
+    let parseDefault (name: string, code: ModuleMetadata.Code) =
+        match code.Forms 0 with
         | [ form ] -> LetRecify.letrecifyExpr (Parser.parseExpr (readOrigins entry.OriginModule form))
         | _ -> failwithf $"Malformed default of #:%s{name} in metadata for '%s{entry.Name}'."
 
-    let defaults =
-        lazy (withMacrosOf macros (fun () -> List.map2 parseDefault (List.map fst entry.Keywords) defaultTokens))
+    let defaults = lazy (withMacrosOf macros (fun () -> List.map parseDefault entry.Keywords))
 
     { Params = entry.Params
       Keywords = entry.Keywords |> List.map fst
@@ -507,26 +480,24 @@ let private constrainedBodyTemplate
 /// parameter names, the untyped body and the qualification map stay three
 /// separate things exactly as they were written.
 ///
-/// The body is parsed when it is first spliced. The prelude publishes some
-/// eight hundred templates and a module uses a few, and parsing them all for
-/// every module that imports it was most of what compiling a small one cost.
-/// It is lexed now, though: lexing reserves the names of `Gensym.fresh`'s shape
-/// that the body has, which a name this compilation invents must not be, from
-/// the start of it.
+/// The body is decoded and parsed when it is first spliced. The prelude
+/// publishes some eight hundred templates and a module uses a few, and parsing
+/// them all for every module that imports it was most of what compiling a
+/// small one cost. The names it holds were reserved when the metadata was read
+/// (`ModuleMetadata.deserialize`).
 let private inlineImplDecl
     (macros: Macro.State)
     (source: string)
-    (entry: ModuleMetadata.InlineTemplateEntry)
+    (entry: ModuleMetadata.InlineTemplateEntry<ModuleMetadata.Code>)
     : Decl =
-    let tokens = tokenizeMetadata source entry.Body
-
-    let range =
-        match tokens with
-        | [] -> failwithf $"Empty inline template body in metadata for '%s{entry.TraitName}.%s{entry.MethodName}'."
-        | first :: _ -> { first.Range with End = (List.last tokens).Range.End }
+    let range: Lexer.Range =
+        { Start = entry.Body.Start
+          End = entry.Body.End
+          File = source
+          Module = "" }
 
     let parse () =
-        match read tokens |> fst with
+        match entry.Body.Forms 0 with
         // The reader joins consecutive `defun`s into one group. `SeqFusion`
         // recognizes a loop only in the split shape `LetRecify` gives it.
         | [ form ] -> LetRecify.letrecifyExpr (Parser.parseExpr (readOrigins entry.OriginModule form))
@@ -1454,7 +1425,7 @@ let private loadForMetadata (absPath: string) : System.Reflection.Assembly =
     asm
 
 /// A compiled module's assembly and the Bjolang metadata it carries.
-let private metadataOf (absPath: string) : System.Reflection.Assembly * ModuleMetadata.Metadata =
+let private metadataOf (absPath: string) : System.Reflection.Assembly * ModuleMetadata.Metadata<ModuleMetadata.Code> =
     let asm = Timing.phase "import: load assembly" (fun () -> loadForMetadata absPath)
     let attr = asm.GetCustomAttributes(typeof<System.Reflection.AssemblyMetadataAttribute>, false)
 
@@ -1477,12 +1448,12 @@ let private metadataOf (absPath: string) : System.Reflection.Assembly * ModuleMe
             Timing.phase "import: read metadata" (fun () ->
                 let interfacePath = Bjolang.Runtime.BjoInterfaceFile.PathFor absPath
 
-                let status, text, _ =
+                let status, section, _ =
                     Bjolang.Runtime.BjoInterfaceFile.Read(absPath, asm.ManifestModule.ModuleVersionId, false)
 
                 match status with
                 | Bjolang.Runtime.BjoInterfaceFile.Status.Ok ->
-                    if text = "" then ModuleMetadata.empty else ModuleMetadata.deserialize absPath text
+                    if section.Count = 0 then ModuleMetadata.empty else ModuleMetadata.deserialize absPath section
                 | Bjolang.Runtime.BjoInterfaceFile.Status.Missing ->
                     failwithf $"'%s{absPath}' has no interface file '%s{interfacePath}' beside it. Rebuild it."
                 | Bjolang.Runtime.BjoInterfaceFile.Status.OtherBuild ->
@@ -2919,21 +2890,18 @@ let loadModuleGraph
                     // introduced, and an impl's inline template may call an
                     // `import/extern` one. Impls follow the traits they belong
                     // to, because reading one back needs the trait registered.
-                    let declText =
+                    let declCode =
                         meta.UnitDecls @ meta.TypeDecls @ meta.ExternDecls @ meta.TraitDecls @ meta.ImplDecls
-                        |> String.concat "\n"
 
                     let declsFromText =
-                        if System.String.IsNullOrWhiteSpace declText then
+                        if declCode.IsEmpty then
                             []
                         else
                             // A trait's default bodies are in here, and are
                             // code: they are spliced at every impl that leaves
                             // the method out.
                             Timing.phase "import: declarations" (fun () ->
-                                tokenizeMetadata absPath declText
-                                |> read
-                                |> fst
+                                ModuleMetadata.formsOf declCode
                                 |> List.map (readOrigins (Naming.moduleKeyOfPath absPath))
                                 |> DeclParser.parseModule)
 
@@ -3037,8 +3005,8 @@ let loadModuleGraph
                     // without them would be a type nothing could take apart.
                     let reExportedGroups =
                         meta.ReExportedTypes
-                        |> List.map (fun (entry: ModuleMetadata.ReExportedType) ->
-                            entry, (Lexer.tokenize absPath entry.Decl |> read |> fst |> DeclParser.parseModule))
+                        |> List.map (fun (entry: ModuleMetadata.ReExportedType<ModuleMetadata.Code>) ->
+                            entry, DeclParser.parseModule (entry.Decl.Forms 0))
                         |> List.filter (fun (_, decls) -> not decls.IsEmpty)
 
                     let reExportedSpellings =
@@ -3079,8 +3047,8 @@ let loadModuleGraph
                     // a value of the type, not a name for it.
                     let carriedGroups =
                         meta.CarriedTypes
-                        |> List.map (fun (entry: ModuleMetadata.ReExportedType) ->
-                            entry, (Lexer.tokenize absPath entry.Decl |> read |> fst |> DeclParser.parseModule))
+                        |> List.map (fun (entry: ModuleMetadata.ReExportedType<ModuleMetadata.Code>) ->
+                            entry, DeclParser.parseModule (entry.Decl.Forms 0))
                         |> List.filter (fun (_, decls) -> not decls.IsEmpty)
 
                     let carriedDecls =
@@ -3093,24 +3061,15 @@ let loadModuleGraph
 
                     // An exported binding becomes an extern: a name with a type
                     // and no body, which is exactly what an importer can say
-                    // about it. The signature is rebuilt as source because a
-                    // type is stored as the syntax it was written in, and there
-                    // is one parser for that.
+                    // about it. The signature is a declaration
+                    // (`ModuleMetadata.signatureText`) because a type is stored
+                    // as the syntax it was written in, and there is one parser
+                    // for that.
                     let externDecls =
                       Timing.phase "import: signatures" (fun () ->
                         meta.Defs
                         |> List.collect (fun d ->
-                            let text =
-                                if d.ConstraintsText = "" then
-                                    $"(: %s{d.Name} %s{d.TypeText})"
-                                else
-                                    $"(: %s{d.Name} %s{d.TypeText} %s{d.ConstraintsText})"
-
-                            // As metadata: an implicit export that a macro
-                            // expansion named is a qualified reference.
-                            tokenizeMetadata absPath text
-                            |> read
-                            |> fst
+                            d.Signature.Forms 0
                             |> DeclParser.parseModule
                             |> List.map (function
                                 // The visible name is the one this module
@@ -3705,16 +3664,14 @@ let loadModuleGraph
             |> Seq.distinctBy Path.GetFullPath
             |> List.ofSeq
 
-        let groupOf (dll: string) (texts: string list) =
+        let groupOf (dll: string) (code: ModuleMetadata.Code list) =
             let moduleKey = Naming.moduleKeyOfPath dll
 
             let decls =
-                if texts.IsEmpty then
+                if code.IsEmpty then
                     []
                 else
-                    tokenizeMetadata dll (String.concat "\n" texts)
-                    |> read
-                    |> fst
+                    ModuleMetadata.formsOf code
                     |> List.map (readOrigins moduleKey)
                     |> DeclParser.parseModule
                     |> List.map DLinked

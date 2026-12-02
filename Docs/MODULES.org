@@ -1003,9 +1003,9 @@ that defines it. See ~Docs/MACROS.org~.
 What a compiled module publishes about itself is not in its ~.dll~. It is in
 the interface file beside it, ~core.bjoi~ for ~core.dll~:
 
-- a header line, ~bjoi 1 MVID LENGTH~: the format, the assembly's module
+- a header line, ~bjoi 2 MVID LENGTH~: the format, the assembly's module
   version id, and the length of the metadata section in bytes;
-- the metadata section, what an importer reads (see the next section);
+- the metadata section, binary, what an importer reads (see the next section);
 - the docs section, the rest of the file (see ~Docs/Documentation.org~).
 
 The compiler reads the metadata section and stops there. A program never reads
@@ -1031,8 +1031,8 @@ runtime so that tools such as ~(bjo docs)~ read it the same way.
 
 ** What a module says about its types, and the version that says how to read it
 
-The metadata section of the interface file is one string, and the first thing
-in it is a format version. A mismatch is reported rather than guessed at:
+The metadata section of the interface file is binary, and the first thing in
+it is a format version. A mismatch is reported rather than guessed at:
 
 #+BEGIN_SRC text
 '/.../prelude.dll' was built by a different version of the Bjolang compiler
@@ -1046,6 +1046,14 @@ be read as somebody else's. Version 4 is where the type declarations became the
 *exported* ones rather than every one declared: an older assembly offers its
 private types as though they were public, and knows nothing of the ~(Opaque
 ...)~ shape an ~#:opaque~ export is published as.
+
+Published code (inline bodies, constrained bodies, declarations and
+signatures) is stored as the forms the reader made of its text when the module
+was built, not as the text. An importer parses those forms and does not lex or
+read the code again, which was about a tenth of compiling a small program. The
+names in that code are reserved for the importing compilation when the section
+is read, as lexing them did, so a name the compiler invents never equals one.
+The format is described in ~ModuleMetadata.fs~.
 
 Two shapes cross the boundary, and the difference is the whole of how a key
 travels:

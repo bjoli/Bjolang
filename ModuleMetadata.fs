@@ -14,9 +14,9 @@
 /// What a compiled module publishes about itself, and the only reader and
 /// writer for it.
 ///
-/// One string, the metadata section of the module's interface file
-/// (`Bjolang.Runtime.BjoInterfaceFile`), read back by `Pipeline` when somebody
-/// imports the resulting `.dll`. It carries everything an importer needs that
+/// The metadata section of the module's interface file
+/// (`Bjolang.Runtime.BjoInterfaceFile`), binary, read back by `Pipeline` when
+/// somebody imports the resulting `.dll`. It carries everything an importer needs that
 /// the emitted C# cannot express: the types of exported bindings, the traits
 /// and impls those bindings dispatch through, the foreign imports they resolve
 /// overloads against, the bodies that may be inlined at a call site, and the
@@ -26,9 +26,19 @@
 /// They are re-resolved against the *importing* module's registry anyway, so a
 /// second representation would be a second parser to keep in step with the
 /// first.
+///
+/// Code (bodies, declarations, signatures) is a type parameter of the records:
+/// - `Exports` builds them with source text (`Published`).
+/// - `deserialize` returns them with `Code`, the forms the reader made of that
+///   text when the module was written. An importer parses those, and does not
+///   lex or read the text again.
 module Bjolang.ModuleMetadata
 
+open System.Collections.Generic
+open System.IO
 open System.Text
+open Bjolang.Ast
+open Bjolang.Lexer
 
 /// Bumped whenever a field's meaning changes such that an older assembly would
 /// be misread. Adding an optional field does not require it: a reader of the
@@ -137,15 +147,44 @@ open System.Text
 /// `DefectTypes`. A reader of 35 would stop before it.
 /// 37: a published type definition can carry `#:carries (T ...)`, which a
 /// reader of 36 rejects.
-let currentVersion = 37
+/// 38: the section is binary: a string table, the names to reserve, and each
+/// code field as forms rather than text (see "The format" below). An exported
+/// binding carries its signature as one declaration.
+let currentVersion = 38
+
+/// Published code as an importer reads it: the forms the reader made of one
+/// text, decoded from the interface file when asked for.
+///
+/// - `Forms shift` decodes the forms, every line moved down by `shift`. Each
+///   call decodes again: a caller that needs them twice keeps them.
+/// - `Lines`, `Start` and `End` are those of the text. `formsOf` uses `Lines`
+///   to give texts read as one the ranges of the text they would make joined
+///   by newlines, which is how the importer read them before.
+/// - A range's `File` is the assembly's path and its `Module` is `""`, as
+///   lexing the text there made them.
+type Code =
+    { Lines: int
+      Start: Lexer.Position
+      End: Lexer.Position
+      Forms: int -> SExpr list }
+
+/// The forms of `codes`, read as one text: each one's lines follow the
+/// previous one's.
+let formsOf (codes: Code list) : SExpr list =
+    let rec go (shift: int) (codes: Code list) =
+        match codes with
+        | [] -> []
+        | c :: rest -> c.Forms shift @ go (shift + c.Lines) rest
+
+    go 0 codes
 
 /// An exported binding: enough to bind its name and give it a type.
-type ExportedDef = {
+type ExportedDef<'code> = {
     Name: string
-    /// Bjolang type syntax, as `Exports.exportedDef` wrote it.
-    TypeText: string
-    /// `(where ...)` as written, or `""` for an unconstrained binding.
-    ConstraintsText: string
+    /// The declaration `(: name type)` or `(: name type (where ...))`, as
+    /// `signatureText` writes it. One declaration rather than its parts, so
+    /// that an importer parses what the writer read.
+    Signature: 'code
     /// The module and original name this export ultimately came from, when the
     /// exporting module was only a facade for it. The importer then emits a
     /// qualified reference to the origin instead of binding a local extern.
@@ -166,7 +205,7 @@ type ExportedDef = {
 }
 
 /// A method body an importing module may splice at a call site.
-type InlineTemplateEntry = {
+type InlineTemplateEntry<'code> = {
     TraitName: string
     MethodName: string
     /// The implementation the body belongs to, by its `TypedAST.implKey`.
@@ -179,7 +218,7 @@ type InlineTemplateEntry = {
     /// argument types the inliner supplies.
     Params: string list
     /// A serialized Bjolang expression.
-    Body: string
+    Body: 'code
     Qualification: (string * string) list
 }
 
@@ -189,15 +228,15 @@ type InlineTemplateEntry = {
 /// The same four fields an `InlineTemplateEntry` carries, and for the same
 /// reasons — the signature is not among them because it is already in `Defs`,
 /// under this same name.
-type ConstrainedBodyEntry = {
+type ConstrainedBodyEntry<'code> = {
     Name: string
     OriginModule: string
     Params: string list
     /// The keyword parameters in the order they were declared, each with its
     /// default as a serialized Bjolang expression.
-    Keywords: (string * string) list
+    Keywords: (string * 'code) list
     /// A serialized Bjolang expression.
-    Body: string
+    Body: 'code
     Qualification: (string * string) list
     /// Written `#:inline`, so an importer copies it at every plain call.
     Inline: bool
@@ -217,7 +256,7 @@ type ConstrainedBodyEntry = {
 /// It is deliberately not in `TypeDecls`. Everything there was declared *here*
 /// and is re-keyed to this module when it is read back; one of these is
 /// already keyed and must not be.
-type ReExportedType = {
+type ReExportedType<'code> = {
     /// The spelling this module publishes it under, which is the name its
     /// `(re-export ...)` wrote.
     Name: string
@@ -228,7 +267,7 @@ type ReExportedType = {
     /// each of a union's cases can be derived rather than published beside it.
     OriginModule: string
     /// The declaration itself, as `Exports.serializeTypeDef` wrote it.
-    Decl: string
+    Decl: 'code
 }
 
 /// One macro an assembly publishes.
@@ -272,7 +311,7 @@ let reExportedMacroScope = Compilation.Per<(string * string) list>((fun () -> []
 /// Declaration groups are separate fields because an importer has to read them
 /// in this order: a trait's signature may name a type an `import/class` alias
 /// introduced, and an impl's inline template may call an `import/extern` one.
-type Metadata = {
+type Metadata<'code> = {
     Version: int
     /// Assemblies to link. Transitive, and deliberately not imported: this is
     /// where the code of anything re-exported through this module lives.
@@ -285,20 +324,20 @@ type Metadata = {
     /// is what is left for an assembly with no source and for a file under no
     /// package, neither of which has a name to resolve.
     Deps: string list
-    TypeDecls: string list
+    TypeDecls: 'code list
     /// The types this module re-exported: somebody else's declarations, under
     /// somebody else's keys. Read before `TypeDecls`, because one of this
     /// module's own types may name one of these.
-    ReExportedTypes: ReExportedType list
+    ReExportedTypes: ReExportedType<'code> list
     /// The declarations of other modules' types that something published here
     /// names, and of the types those name in turn. An importer that does not
     /// import the declaring module still has a value of such a type, and needs
     /// the declaration to read its fields or take it apart. Unlike a
     /// re-exported type, no spelling goes with it: `Name` is empty, and nothing
     /// comes into scope.
-    CarriedTypes: ReExportedType list
-    ExternDecls: string list
-    TraitDecls: string list
+    CarriedTypes: ReExportedType<'code> list
+    ExternDecls: 'code list
+    TraitDecls: 'code list
     /// The module that declared each trait in `TraitDecls` another module
     /// declared, by trait name. A trait declared here is not listed.
     ///
@@ -306,9 +345,9 @@ type Metadata = {
     /// importer would take a re-exported trait for this module's: the REPL
     /// would look for its doc here, where none is published.
     TraitOrigins: (string * string) list
-    ImplDecls: string list
-    Defs: ExportedDef list
-    InlineTemplates: InlineTemplateEntry list
+    ImplDecls: 'code list
+    Defs: ExportedDef<'code> list
+    InlineTemplates: InlineTemplateEntry<'code> list
     Macros: MacroEntry list
     /// The `def/pattern`s. A separate list because they are registered into a
     /// separate table: a name may be an ordinary export and a pattern macro.
@@ -355,7 +394,7 @@ type Metadata = {
     /// Unlike `DoubleDefs`, the copy cannot be derived on the far side: which
     /// instantiations exist is the importer's business and not this module's,
     /// so what crosses is the body and the importer makes the copies it needs.
-    ConstrainedBodies: ConstrainedBodyEntry list
+    ConstrainedBodies: ConstrainedBodyEntry<'code> list
     /// The shared frameworks this module needs at run time: the ones a type was
     /// actually resolved from while it was compiled, and the ones its imports
     /// recorded.
@@ -367,7 +406,7 @@ type Metadata = {
     Frameworks: string list
     /// The module's `def/dimension`, `def/unit` and `def/prefix`, as source,
     /// in the order written. An importer checks them as its own.
-    UnitDecls: string list
+    UnitDecls: 'code list
     /// The exception types that the module's `import/class` clauses mark
     /// `#:defect`, by their .NET names (`DotNetInterop.clrTypeName`).
     ///
@@ -383,7 +422,23 @@ type Metadata = {
     RaisingDefs: string list
 }
 
-let empty = {
+/// What `Exports` builds and `serialize` writes: code as source text.
+type Published = Metadata<string>
+
+/// The declaration an `ExportedDef` carries for `name`, of type `typeText`,
+/// with the `(where ...)` clause `constraintsText` unless it is `""`.
+let signatureText (name: string) (typeText: string) (constraintsText: string) : string =
+    if constraintsText = "" then
+        $"(: %s{name} %s{typeText})"
+    else
+        $"(: %s{name} %s{typeText} %s{constraintsText})"
+
+/// The text of `signature` (`signatureText name ...`) after the name: the type
+/// and the constraints.
+let signatureTypes (name: string) (signature: string) : string =
+    signature.Substring(3 + name.Length, signature.Length - 4 - name.Length)
+
+let empty<'code> : Metadata<'code> = {
     Version = currentVersion
     Deps = []
     TypeDecls = []
@@ -417,7 +472,7 @@ let empty = {
 ///
 /// `BlockingDefs` is not among the tests: it names definitions that are already
 /// in `Defs`, so it cannot be the only thing a module has.
-let isEmpty (m: Metadata) =
+let isEmpty (m: Metadata<'code>) =
     m.Deps.IsEmpty
     && m.TypeDecls.IsEmpty
     && m.ReExportedTypes.IsEmpty
@@ -439,115 +494,446 @@ let isEmpty (m: Metadata) =
 
 /// Whether a module has an interface file (`Bjolang.Runtime.BjoInterfaceFile`):
 /// it publishes metadata, or docs.
-let hasInterface (m: Metadata) (docs: string) : bool = not (isEmpty m) || docs <> ""
+let hasInterface (m: Metadata<'code>) (docs: string) : bool = not (isEmpty m) || docs <> ""
+
+
 
 
 // ---------------------------------------------------------------------------
 // The format
 // ---------------------------------------------------------------------------
 //
-// Every value is a length-prefixed string: `<chars>:<text>`. Lists write their
-// count as one of those and then their items.
+// Binary. Every integer is an unsigned LEB128 varint, and every string is an
+// index into the string table.
 //
-// Length prefixes rather than delimiters because the payload is arbitrary
-// source text — an inline template body carries quotes, parentheses and
-// newlines by construction, and every delimiter worth choosing appears in one.
-// Nothing here escapes anything, so nothing here can disagree with an escaper
-// about what it did.
+// - The version, as a varint, so that a reader of another version stops there.
+// - The string table: a count, then each string as a byte length and UTF-8.
+// - The names to reserve: a count, then strings. Every symbol of every code
+//   field, once. `deserialize` passes each to `Gensym.reserve`, which lexing
+//   the text did when the text was what crossed.
+// - The fields, in the order `serialize` writes them. A list is a count and
+//   its items, an option is 0, or 1 and the value, and a flag is 0 or 1.
+//
+// A code field is the reader's forms of the text, not the text:
+//
+// - Its lines, the start of its first form and the end of its last, as varints
+//   (line, then column).
+// - The byte length of its forms, so that a reader can skip them and decode
+//   them later (`Code.Forms`).
+// - The forms: a count, then each form. A list is the byte 0, its range, a
+//   count and its items. An atom is its token's tag (`tokenTag`), the token's
+//   payload, and its range. A range is four varints: start line and column,
+//   end line and column.
+//
+// Forms rather than text because lexing and reading the published code was
+// about a tenth of every compile that imports the prelude. Forms rather than
+// parsed declarations because parsing invents names (`Gensym.fresh`) and
+// consults the macros of the importing compilation, and reading does neither
+// for anything a module publishes: published code holds no `#(...)`, the one
+// form the reader invents names for.
 
-let private putStr (sb: StringBuilder) (s: string) =
-    sb.Append(s.Length).Append(':').Append(s) |> ignore
+/// The byte that starts an atom whose token is `t`. A list starts with 0.
+let private tokenTag (t: Lexer.Token) : byte =
+    match t with
+    | Lexer.Hash -> 1uy
+    | Lexer.Quote -> 2uy
+    | Lexer.LParen -> 3uy
+    | Lexer.RParen -> 4uy
+    | Lexer.LBracket -> 5uy
+    | Lexer.RBracket -> 6uy
+    | Lexer.LBrace -> 7uy
+    | Lexer.RBrace -> 8uy
+    | Lexer.Comma -> 9uy
+    | Lexer.CommaAt -> 10uy
+    | Lexer.SynQuote -> 11uy
+    | Lexer.Colon -> 12uy
+    | Lexer.Dot -> 13uy
+    | Lexer.Spread -> 14uy
+    | Lexer.StringLit _ -> 15uy
+    | Lexer.CharLit _ -> 16uy
+    | Lexer.BoolLit _ -> 17uy
+    | Lexer.ResolvedSymbol _ -> 18uy
+    | Lexer.NumberLit _ -> 19uy
+    | Lexer.Keyword _ -> 20uy
+    | Lexer.Symbol _ -> 21uy
+    | Lexer.TypeVar _ -> 22uy
+    | Lexer.QuotedSymbol _ -> 23uy
 
-let private putList (sb: StringBuilder) (put: StringBuilder -> 'a -> unit) (items: 'a list) =
-    putStr sb (string items.Length)
+let private putUInt (out: Stream) (n: int) =
+    let mutable v = uint32 n
+
+    while v >= 0x80u do
+        out.WriteByte(byte (v ||| 0x80u))
+        v <- v >>> 7
+
+    out.WriteByte(byte v)
+
+/// The state of one `serialize`: the string table and the symbols to reserve,
+/// both in the order first met, so that equal metadata gives equal bytes.
+type private Writer =
+    { Indices: Dictionary<string, int>
+      Table: ResizeArray<string>
+      Symbols: HashSet<int>
+      SymbolOrder: ResizeArray<int>
+      /// The forms of a text: read as a body (`true`) or as a type
+      /// declaration (`false`). See `serialize`.
+      Read: bool -> string -> SExpr list }
+
+let private indexOf (w: Writer) (s: string) : int =
+    match w.Indices.TryGetValue s with
+    | true, i -> i
+    | _ ->
+        let i = w.Table.Count
+        w.Indices[s] <- i
+        w.Table.Add s
+        i
+
+let private putStr (w: Writer) (out: Stream) (s: string) = putUInt out (indexOf w s)
+
+let private putFlag (out: Stream) (b: bool) = out.WriteByte(if b then 1uy else 0uy)
+
+let private putList (out: Stream) (put: Stream -> 'a -> unit) (items: 'a list) =
+    putUInt out items.Length
+
     for item in items do
-        put sb item
+        put out item
 
-let private putPair (sb: StringBuilder) (a: string, b: string) =
-    putStr sb a
-    putStr sb b
+let private putPosition (out: Stream) (p: Lexer.Position) =
+    putUInt out p.Line
+    putUInt out p.Column
 
-let private putOpt (sb: StringBuilder) (put: StringBuilder -> 'a -> unit) (x: 'a option) =
-    match x with
-    | Some v ->
-        putStr sb "1"
-        put sb v
-    | None -> putStr sb "0"
+let private putRange (out: Stream) (r: Lexer.Range) =
+    putPosition out r.Start
+    putPosition out r.End
 
-type private Cursor = { Text: string; mutable Pos: int }
+let rec private putForm (w: Writer) (out: Stream) (form: SExpr) =
+    match form with
+    | SList(items, r) ->
+        out.WriteByte 0uy
+        putRange out r
+        putList out (putForm w) items
+    | SAtom t ->
+        out.WriteByte(tokenTag t.Token)
+
+        match t.Token with
+        | Lexer.Symbol s ->
+            let i = indexOf w s
+
+            if w.Symbols.Add i then
+                w.SymbolOrder.Add i
+
+            putUInt out i
+        | Lexer.StringLit s
+        | Lexer.ResolvedSymbol s
+        | Lexer.NumberLit s
+        | Lexer.Keyword s
+        | Lexer.TypeVar s
+        | Lexer.QuotedSymbol s -> putStr w out s
+        | Lexer.CharLit c -> putUInt out c
+        | Lexer.BoolLit b -> putFlag out b
+        | _ -> ()
+
+        putRange out t.Range
+
+/// `text` as a code field, read as a body when `asBody`.
+let private putCodeAs (asBody: bool) (w: Writer) (out: Stream) (text: string) =
+    let forms = w.Read asBody text
+    let lines = 1 + (text |> Seq.filter (fun c -> c = '\n') |> Seq.length)
+
+    let start, finish =
+        match forms with
+        | [] -> { Line = 1; Column = 0 }, { Line = 1; Column = 0 }
+        | first :: _ -> (getRange first).Start, (getRange (List.last forms)).End
+
+    putUInt out lines
+    putPosition out start
+    putPosition out finish
+
+    use blob = new MemoryStream()
+    putList blob (putForm w) forms
+    putUInt out (int blob.Length)
+    blob.WriteTo out
+
+let private putCode = putCodeAs true
+
+let private putPair (w: Writer) (out: Stream) (a: string, b: string) =
+    putStr w out a
+    putStr w out b
+
+let private putDef (w: Writer) (out: Stream) (d: ExportedDef<string>) =
+    putStr w out d.Name
+    putCode w out d.Signature
+
+    match d.Origin with
+    | Some origin ->
+        putFlag out true
+        putPair w out origin
+    | None -> putFlag out false
+
+    putFlag out d.IsMethod
+    putFlag out d.IsMutable
+    putFlag out d.IsImplicit
+    putStr w out d.Deprecated
+
+let private putTemplate (w: Writer) (out: Stream) (t: InlineTemplateEntry<string>) =
+    putStr w out t.TraitName
+    putStr w out t.MethodName
+    putStr w out t.ImplKey
+    putStr w out t.OriginModule
+    putList out (putStr w) t.Params
+    putCode w out t.Body
+    putList out (putPair w) t.Qualification
+
+let private putConstrainedBody (w: Writer) (out: Stream) (b: ConstrainedBodyEntry<string>) =
+    putStr w out b.Name
+    putStr w out b.OriginModule
+    putList out (putStr w) b.Params
+
+    putList
+        out
+        (fun out (name, text) ->
+            putStr w out name
+            putCode w out text)
+        b.Keywords
+
+    putCode w out b.Body
+    putList out (putPair w) b.Qualification
+    putFlag out b.Inline
+
+let private putReExportedType (w: Writer) (out: Stream) (t: ReExportedType<string>) =
+    putStr w out t.Name
+    putStr w out t.Key
+    putStr w out t.OriginModule
+    putCodeAs false w out t.Decl
+
+let private putMacro (w: Writer) (out: Stream) (m: MacroEntry) =
+    putStr w out m.Name
+    putStr w out m.ModuleName
+    putStr w out m.Transformer
+
+/// The metadata section for `m`.
+///
+/// - `read asBody text` returns the reader's forms of `text`, lexed with
+///   `Lexer.joinQualified` when `asBody`. A type declaration is lexed without
+///   it, as it always was; everything else is lexed with it.
+/// - Lexing reserves the names it reads (`Gensym.reserve`) in the compilation
+///   that writes. Call this after code generation, so that it changes no name.
+let serialize (read: bool -> string -> SExpr list) (m: Published) : byte[] =
+    let w =
+        { Indices = Dictionary()
+          Table = ResizeArray()
+          Symbols = HashSet()
+          SymbolOrder = ResizeArray()
+          Read = read }
+
+    use body = new MemoryStream()
+    let strs = putList body (putStr w)
+
+    strs m.Deps
+    putList body (putCode w) m.TypeDecls
+    putList body (putReExportedType w) m.ReExportedTypes
+    putList body (putReExportedType w) m.CarriedTypes
+    putList body (putCode w) m.ExternDecls
+    putList body (putCode w) m.TraitDecls
+    putList body (putPair w) m.TraitOrigins
+    putList body (putCode w) m.ImplDecls
+    putList body (putDef w) m.Defs
+    putList body (putTemplate w) m.InlineTemplates
+    putList body (putMacro w) m.Macros
+    putList body (putMacro w) m.PatternMacros
+    putList body (putMacro w) m.HashMacros
+    putList body (putMacro w) m.ClauseMacros
+    putList body (putMacro w) m.AccMacros
+    strs m.MacroTraitMethods
+    strs m.BlockingDefs
+    strs m.WaitingDefs
+    strs m.RunTimeTypeParams
+    strs m.ElsewhereParams
+    strs m.DoubleDefs
+    putList body (putConstrainedBody w) m.ConstrainedBodies
+    strs m.Frameworks
+    putList body (putCode w) m.UnitDecls
+    strs m.DefectTypes
+    strs m.RaisingDefs
+
+    use out = new MemoryStream()
+    putUInt out m.Version
+    putUInt out w.Table.Count
+    let utf8 = UTF8Encoding(false)
+
+    for s in w.Table do
+        let bytes = utf8.GetBytes s
+        putUInt out bytes.Length
+        out.Write(bytes, 0, bytes.Length)
+
+    putUInt out w.SymbolOrder.Count
+
+    for i in w.SymbolOrder do
+        putUInt out i
+
+    body.WriteTo out
+    out.ToArray()
+
+let private malformed () =
+    failwith "Malformed module metadata. Rebuild the module with this compiler version."
+
+/// A position in the section, which every `get` moves past what it reads.
+type private Cursor =
+    { Bytes: byte[]
+      mutable Pos: int
+      Limit: int
+      Strings: string[] }
+
+let private getUInt (c: Cursor) : int =
+    let mutable result = 0u
+    let mutable shift = 0
+    let mutable more = true
+
+    while more do
+        if c.Pos >= c.Limit || shift > 28 then
+            malformed ()
+
+        let b = c.Bytes[c.Pos]
+        c.Pos <- c.Pos + 1
+        result <- result ||| (uint32 (b &&& 0x7Fuy) <<< shift)
+        shift <- shift + 7
+        more <- b &&& 0x80uy <> 0uy
+
+    if result > uint32 System.Int32.MaxValue then
+        malformed ()
+
+    int result
+
+let private getByte (c: Cursor) : byte =
+    if c.Pos >= c.Limit then
+        malformed ()
+
+    c.Pos <- c.Pos + 1
+    c.Bytes[c.Pos - 1]
 
 let private getStr (c: Cursor) : string =
-    let colon = c.Text.IndexOf(':', c.Pos)
+    let i = getUInt c
 
-    if colon < 0 then
-        failwith "Malformed module metadata: expected a length-prefixed value."
+    if i >= c.Strings.Length then
+        malformed ()
 
-    let len =
-        match System.Int32.TryParse(c.Text.Substring(c.Pos, colon - c.Pos)) with
-        | true, n when n >= 0 && colon + 1 + n <= c.Text.Length -> n
-        | _ -> failwith "Malformed module metadata: bad length prefix."
+    c.Strings[i]
 
-    let s = c.Text.Substring(colon + 1, len)
-    c.Pos <- colon + 1 + len
-    s
+let private getFlag (c: Cursor) : bool = getByte c <> 0uy
 
 let private getList (get: Cursor -> 'a) (c: Cursor) : 'a list =
-    let n = int (getStr c)
-    [ for _ in 1..n -> get c ]
+    let n = getUInt c
+    List.init n (fun _ -> get c)
 
 let private getPair (c: Cursor) : string * string =
     let a = getStr c
     let b = getStr c
     a, b
 
-let private getOpt (get: Cursor -> 'a) (c: Cursor) : 'a option =
-    if getStr c = "1" then Some(get c) else None
+let private getPosition (c: Cursor) : Lexer.Position =
+    let line = getUInt c
+    let column = getUInt c
+    { Line = line; Column = column }
 
-let private putDef (sb: StringBuilder) (d: ExportedDef) =
-    putStr sb d.Name
-    putStr sb d.TypeText
-    putStr sb d.ConstraintsText
-    putOpt sb putPair d.Origin
-    putStr sb (if d.IsMethod then "1" else "0")
-    putStr sb (if d.IsMutable then "1" else "0")
-    putStr sb (if d.IsImplicit then "1" else "0")
-    putStr sb d.Deprecated
+/// The forms at the cursor, in `file`, every line moved down by `shift`.
+let rec private getForm (file: string) (shift: int) (c: Cursor) : SExpr =
+    let getRange () : Lexer.Range =
+        let startLine = getUInt c
+        let startColumn = getUInt c
+        let endLine = getUInt c
+        let endColumn = getUInt c
 
-let private getDef (c: Cursor) : ExportedDef =
+        { Start = { Line = startLine + shift; Column = startColumn }
+          End = { Line = endLine + shift; Column = endColumn }
+          File = file
+          Module = "" }
+
+    match getByte c with
+    | 0uy ->
+        let range = getRange ()
+        let items = getList (getForm file shift) c
+        SList(items, range)
+    | tag ->
+        let token =
+            match tag with
+            | 1uy -> Lexer.Hash
+            | 2uy -> Lexer.Quote
+            | 3uy -> Lexer.LParen
+            | 4uy -> Lexer.RParen
+            | 5uy -> Lexer.LBracket
+            | 6uy -> Lexer.RBracket
+            | 7uy -> Lexer.LBrace
+            | 8uy -> Lexer.RBrace
+            | 9uy -> Lexer.Comma
+            | 10uy -> Lexer.CommaAt
+            | 11uy -> Lexer.SynQuote
+            | 12uy -> Lexer.Colon
+            | 13uy -> Lexer.Dot
+            | 14uy -> Lexer.Spread
+            | 15uy -> Lexer.StringLit(getStr c)
+            | 16uy -> Lexer.CharLit(getUInt c)
+            | 17uy -> Lexer.BoolLit(getFlag c)
+            | 18uy -> Lexer.ResolvedSymbol(getStr c)
+            | 19uy -> Lexer.NumberLit(getStr c)
+            | 20uy -> Lexer.Keyword(getStr c)
+            | 21uy -> Lexer.Symbol(getStr c)
+            | 22uy -> Lexer.TypeVar(getStr c)
+            | 23uy -> Lexer.QuotedSymbol(getStr c)
+            | _ -> malformed ()
+
+        SAtom { Token = token; Range = getRange () }
+
+/// The code field at the cursor. Its forms stay undecoded until asked for.
+let private getCode (file: string) (c: Cursor) : Code =
+    let lines = getUInt c
+    let start = getPosition c
+    let finish = getPosition c
+    let length = getUInt c
+    let at = c.Pos
+
+    if length > c.Limit - at then
+        malformed ()
+
+    c.Pos <- at + length
+    let bytes, strings = c.Bytes, c.Strings
+
+    { Lines = lines
+      Start = start
+      End = finish
+      Forms =
+        fun shift ->
+            let forms =
+                { Bytes = bytes
+                  Pos = at
+                  Limit = at + length
+                  Strings = strings }
+
+            getList (getForm file shift) forms }
+
+let private getDef (file: string) (c: Cursor) : ExportedDef<Code> =
     let name = getStr c
-    let typeText = getStr c
-    let constraintsText = getStr c
-    let origin = getOpt getPair c
-    let isMethod = getStr c = "1"
-    let isMutable = getStr c = "1"
-    let isImplicit = getStr c = "1"
+    let signature = getCode file c
+    let origin = if getFlag c then Some(getPair c) else None
+    let isMethod = getFlag c
+    let isMutable = getFlag c
+    let isImplicit = getFlag c
     let deprecated = getStr c
 
     { Name = name
-      TypeText = typeText
-      ConstraintsText = constraintsText
+      Signature = signature
       Origin = origin
       IsMethod = isMethod
       IsMutable = isMutable
       IsImplicit = isImplicit
       Deprecated = deprecated }
 
-let private putTemplate (sb: StringBuilder) (t: InlineTemplateEntry) =
-    putStr sb t.TraitName
-    putStr sb t.MethodName
-    putStr sb t.ImplKey
-    putStr sb t.OriginModule
-    putList sb putStr t.Params
-    putStr sb t.Body
-    putList sb putPair t.Qualification
-
-let private getTemplate (c: Cursor) : InlineTemplateEntry =
+let private getTemplate (file: string) (c: Cursor) : InlineTemplateEntry<Code> =
     let traitName = getStr c
     let methodName = getStr c
     let implKey = getStr c
     let originModule = getStr c
     let params' = getList getStr c
-    let body = getStr c
+    let body = getCode file c
     let qualification = getList getPair c
 
     { TraitName = traitName
@@ -558,23 +944,21 @@ let private getTemplate (c: Cursor) : InlineTemplateEntry =
       Body = body
       Qualification = qualification }
 
-let private putConstrainedBody (sb: StringBuilder) (b: ConstrainedBodyEntry) =
-    putStr sb b.Name
-    putStr sb b.OriginModule
-    putList sb putStr b.Params
-    putList sb putPair b.Keywords
-    putStr sb b.Body
-    putList sb putPair b.Qualification
-    putStr sb (if b.Inline then "1" else "0")
-
-let private getConstrainedBody (c: Cursor) : ConstrainedBodyEntry =
+let private getConstrainedBody (file: string) (c: Cursor) : ConstrainedBodyEntry<Code> =
     let name = getStr c
     let originModule = getStr c
     let params' = getList getStr c
-    let keywords = getList getPair c
-    let body = getStr c
+
+    let keywords =
+        getList
+            (fun c ->
+                let keyword = getStr c
+                keyword, getCode file c)
+            c
+
+    let body = getCode file c
     let qualification = getList getPair c
-    let isInline = getStr c = "1"
+    let isInline = getFlag c
 
     { Name = name
       OriginModule = originModule
@@ -584,27 +968,16 @@ let private getConstrainedBody (c: Cursor) : ConstrainedBodyEntry =
       Qualification = qualification
       Inline = isInline }
 
-let private putReExportedType (sb: StringBuilder) (t: ReExportedType) =
-    putStr sb t.Name
-    putStr sb t.Key
-    putStr sb t.OriginModule
-    putStr sb t.Decl
-
-let private getReExportedType (c: Cursor) : ReExportedType =
+let private getReExportedType (file: string) (c: Cursor) : ReExportedType<Code> =
     let name = getStr c
     let key = getStr c
     let originModule = getStr c
-    let decl = getStr c
+    let decl = getCode file c
 
     { Name = name
       Key = key
       OriginModule = originModule
       Decl = decl }
-
-let private putMacro (sb: StringBuilder) (m: MacroEntry) =
-    putStr sb m.Name
-    putStr sb m.ModuleName
-    putStr sb m.Transformer
 
 let private getMacro (c: Cursor) : MacroEntry =
     let name = getStr c
@@ -615,63 +988,60 @@ let private getMacro (c: Cursor) : MacroEntry =
       ModuleName = moduleName
       Transformer = transformer }
 
-let serialize (m: Metadata) : string =
-    let sb = StringBuilder()
-    putStr sb (string m.Version)
-    putList sb putStr m.Deps
-    putList sb putStr m.TypeDecls
-    putList sb putReExportedType m.ReExportedTypes
-    putList sb putReExportedType m.CarriedTypes
-    putList sb putStr m.ExternDecls
-    putList sb putStr m.TraitDecls
-    putList sb putPair m.TraitOrigins
-    putList sb putStr m.ImplDecls
-    putList sb putDef m.Defs
-    putList sb putTemplate m.InlineTemplates
-    putList sb putMacro m.Macros
-    putList sb putMacro m.PatternMacros
-    putList sb putMacro m.HashMacros
-    putList sb putMacro m.ClauseMacros
-    putList sb putMacro m.AccMacros
-    putList sb putStr m.MacroTraitMethods
-    putList sb putStr m.BlockingDefs
-    putList sb putStr m.WaitingDefs
-    putList sb putStr m.RunTimeTypeParams
-    putList sb putStr m.ElsewhereParams
-    putList sb putStr m.DoubleDefs
-    putList sb putConstrainedBody m.ConstrainedBodies
-    putList sb putStr m.Frameworks
-    putList sb putStr m.UnitDecls
-    putList sb putStr m.DefectTypes
-    putList sb putStr m.RaisingDefs
-    sb.ToString()
-
-/// `assemblyPath` names the dependency in the error, because the fix is to
-/// rebuild *it* and the compilation that fails is somebody else's.
-let deserialize (assemblyPath: string) (text: string) : Metadata =
-    let c = { Text = text; Pos = 0 }
+/// Reads the metadata section `section` of the assembly at `assemblyPath`.
+///
+/// - Reserves every symbol of the module's code (`Gensym.reserve`), as lexing
+///   the code did when text crossed. Call it once per import, in the
+///   compilation that imports.
+/// - Code is decoded when its `Forms` is called. The ranges name
+///   `assemblyPath` as their file.
+/// - Raises for a section of another version or a malformed one, naming
+///   `assemblyPath`: the fix is to rebuild that module, and the compilation
+///   that fails is somebody else's.
+let deserialize (assemblyPath: string) (section: System.ArraySegment<byte>) : Metadata<Code> =
+    let c =
+        { Bytes = section.Array
+          Pos = section.Offset
+          Limit = section.Offset + section.Count
+          Strings = [||] }
 
     let version =
-        match System.Int32.TryParse(getStr c) with
-        | true, v -> v
-        | _ ->
-            failwithf
-                $"'%s{assemblyPath}' has unreadable Bjolang metadata. Rebuild it with this compiler version."
+        try
+            getUInt c
+        with _ ->
+            failwithf $"'%s{assemblyPath}' has unreadable Bjolang metadata. Rebuild it with this compiler version."
 
     if version <> currentVersion then
         failwithf
             $"'%s{assemblyPath}' was built by a different version of the Bjolang compiler (metadata version %d{version}, this compiler reads %d{currentVersion}). Rebuild it with this compiler version."
 
+    let strings =
+        Array.init (getUInt c) (fun _ ->
+            let length = getUInt c
+
+            if length > c.Limit - c.Pos then
+                malformed ()
+
+            let s = Encoding.UTF8.GetString(c.Bytes, c.Pos, length)
+            c.Pos <- c.Pos + length
+            s)
+
+    let c = { c with Strings = strings }
+
+    for _ in 1 .. getUInt c do
+        Gensym.reserve (getStr c)
+
+    let file = assemblyPath
     let deps = getList getStr c
-    let typeDecls = getList getStr c
-    let reExportedTypes = getList getReExportedType c
-    let carriedTypes = getList getReExportedType c
-    let externDecls = getList getStr c
-    let traitDecls = getList getStr c
+    let typeDecls = getList (getCode file) c
+    let reExportedTypes = getList (getReExportedType file) c
+    let carriedTypes = getList (getReExportedType file) c
+    let externDecls = getList (getCode file) c
+    let traitDecls = getList (getCode file) c
     let traitOrigins = getList getPair c
-    let implDecls = getList getStr c
-    let defs = getList getDef c
-    let templates = getList getTemplate c
+    let implDecls = getList (getCode file) c
+    let defs = getList (getDef file) c
+    let templates = getList (getTemplate file) c
     let macros = getList getMacro c
     let patternMacros = getList getMacro c
     let hashMacros = getList getMacro c
@@ -683,11 +1053,14 @@ let deserialize (assemblyPath: string) (text: string) : Metadata =
     let runTimeTypeParams = getList getStr c
     let elsewhereParams = getList getStr c
     let doubleDefs = getList getStr c
-    let constrainedBodies = getList getConstrainedBody c
+    let constrainedBodies = getList (getConstrainedBody file) c
     let frameworks = getList getStr c
-    let unitDecls = getList getStr c
+    let unitDecls = getList (getCode file) c
     let defectTypes = getList getStr c
     let raisingDefs = getList getStr c
+
+    if c.Pos <> c.Limit then
+        malformed ()
 
     { Version = version
       Deps = deps

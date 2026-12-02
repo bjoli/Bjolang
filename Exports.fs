@@ -115,7 +115,7 @@ let metadata
     (declaredAccMacros: string list)
     (inputFilePath: string)
     (isLibrary: bool)
-    : ModuleMetadata.Metadata =
+    : ModuleMetadata.Published =
     // The values this module imports and its macros' templates name: a
     // template's name is a quoted symbol in the transformer's code. Each is
     // published as an implicit export below, with the module that defines it,
@@ -1166,7 +1166,7 @@ let metadata
 
             /// `name` published as itself, or, for an implicit export, as the
             /// name its body writes while its binding is read under `key`.
-            let rec exportedDef name : ModuleMetadata.ExportedDef option =
+            let rec exportedDef name : ModuleMetadata.ExportedDef<string> option =
                 match List.tryFind (fun (n, _) -> n = name) autoExportKeys with
                 | Some(_, key) when not (List.contains name exports) ->
                     exportedDefAs name key true
@@ -1174,7 +1174,7 @@ let metadata
                 | _ when Set.contains name implicitTwins -> exportedDefAs name name true
                 | _ -> exportedDefAs name name false
 
-            and exportedDefAs (name: string) (key: string) (implicit: bool) : ModuleMetadata.ExportedDef option =
+            and exportedDefAs (name: string) (key: string) (implicit: bool) : ModuleMetadata.ExportedDef<string> option =
                 Map.tryFind key env.Bindings
                 |> Option.map (fun b ->
                     let (TypedAST.Scheme(_, constraints, t)) = b.Scheme
@@ -1188,8 +1188,7 @@ let metadata
                             "(where " + String.concat " " constraintStrs + ")"
 
                     ({ Name = name
-                       TypeText = serializeSignature key t
-                       ConstraintsText = constraintsText
+                       Signature = ModuleMetadata.signatureText name (serializeSignature key t) constraintsText
                        Origin = originOf key
                        IsMethod = isMethod key
                        // This module's own `def/mutable`. An imported one is
@@ -1199,7 +1198,7 @@ let metadata
                        IsImplicit = implicit
                        // A facade passes on what it was told.
                        Deprecated = Map.tryFind key env.DeprecatedNames |> Option.defaultValue "" }
-                    : ModuleMetadata.ExportedDef))
+                    : ModuleMetadata.ExportedDef<string>))
                 
             // A field or payload type is written as the type it resolves to,
             // as a signature is. Written as source had it, an `import/class`
@@ -1301,7 +1300,7 @@ let metadata
                            Key = key
                            OriginModule = originModule
                            Decl = serializeTypeDef (td, isRec) }
-                        : ModuleMetadata.ReExportedType)
+                        : ModuleMetadata.ReExportedType<string>)
                     | None ->
                         // Reached only if the name resolved as a type and no
                         // declaration answers to its key, which means the type
@@ -1585,7 +1584,7 @@ let metadata
                     | None -> ()
 
                 for d in defs do
-                    check $"the exported binding '%s{d.Name}'" (d.TypeText + " " + d.ConstraintsText)
+                    check $"the exported binding '%s{d.Name}'" (ModuleMetadata.signatureTypes d.Name d.Signature)
 
                 // An opaque type's representation may name types this module
                 // keeps: only this module's code may use it, and a type name
@@ -1630,7 +1629,7 @@ let metadata
                         |> List.ofArray)
                     |> Set.ofList
 
-                let rec grow (named: Set<string>) (carried: Set<string>) (acc: ModuleMetadata.ReExportedType list) =
+                let rec grow (named: Set<string>) (carried: Set<string>) (acc: ModuleMetadata.ReExportedType<string> list) =
                     let found =
                         foreign
                         |> List.filter (fun (_, td, _) -> named.Contains td.Name && not (carried.Contains td.Name))
@@ -1645,7 +1644,7 @@ let metadata
                                    Key = td.Name
                                    OriginModule = m
                                    Decl = serializeTypeDef (td, isRec) }
-                                : ModuleMetadata.ReExportedType))
+                                : ModuleMetadata.ReExportedType<string>))
 
                         grow
                             (tokens (entries |> List.map (fun e -> e.Decl)))
@@ -1658,7 +1657,7 @@ let metadata
                     @ externDecls
                     @ traitDecls
                     @ implDecls
-                    @ (defs |> List.map (fun d -> d.TypeText + " " + d.ConstraintsText))
+                    @ (defs |> List.map (fun d -> ModuleMetadata.signatureTypes d.Name d.Signature))
 
                 grow (tokens published) Set.empty []
 
@@ -1682,7 +1681,7 @@ let metadata
                    Params = tpl.Params
                    Body = Codegen.serializeExprFrom tpl.OriginModule body
                    Qualification = tpl.Qualification |> Map.toList }
-                : ModuleMetadata.InlineTemplateEntry))
+                : ModuleMetadata.InlineTemplateEntry<string>))
         else []
 
     let constrainedBodies =
@@ -1706,7 +1705,7 @@ let metadata
                    Body = Codegen.serializeExprFrom tpl.OriginModule body
                    Qualification = tpl.Qualification |> Map.toList
                    Inline = tpl.Inline }
-                : ModuleMetadata.ConstrainedBodyEntry))
+                : ModuleMetadata.ConstrainedBodyEntry<string>))
         else []
 
     if isLibrary && not constrainedBodies.IsEmpty then

@@ -818,7 +818,7 @@ let private lastInterface = Compilation.Per<string option>((fun () -> None))
 /// The sections of the interface file (`Bjolang.Runtime.BjoInterfaceFile`) the
 /// last `generateSource` produced: the metadata and the docs. `None` for an
 /// executable that publishes neither.
-let private lastInterfaceFile = Compilation.Per<(string * string) option>((fun () -> None))
+let private lastInterfaceFile = Compilation.Per<(byte[] * string) option>((fun () -> None))
 
 /// Writes the interface file of the assembly at `assemblyPath`, which the last
 /// `generateSource` produced, or removes the one an earlier build left.
@@ -858,14 +858,14 @@ let generateSource
             Frameworks = if isLibrary then Frameworks.usedHere () else [] }
 
     let code = Timing.phase "codegen" (fun () -> Codegen.generateProgram env metadata dllDeps inputFilePath typedAst)
-    let serialized = ModuleMetadata.serialize metadata
+    let serialized = ModuleMetadata.serialize Pipeline.readPublished metadata
     let docs = Docs.published.Value
 
     // Every library has one, so that the staleness check can take a missing
     // file for a module to rebuild (`Pipeline.upToDateAgainst`).
     lastInterfaceFile.Value <-
         if isLibrary || ModuleMetadata.hasInterface metadata docs then
-            Some((if ModuleMetadata.isEmpty metadata then "" else serialized), docs)
+            Some((if ModuleMetadata.isEmpty metadata then [||] else serialized), docs)
         else
             None
 
@@ -875,7 +875,8 @@ let generateSource
     lastInterface.Value <-
         if isLibrary && metadata.Macros.IsEmpty && metadata.PatternMacros.IsEmpty && metadata.HashMacros.IsEmpty && metadata.ClauseMacros.IsEmpty && metadata.AccMacros.IsEmpty then
             let defaults = List.rev Codegen.emittedConstantDefaults.Value
-            Some(BuildRecord.digest (String.concat "\n" (serialized :: defaults)))
+            let defaultsText = System.Text.Encoding.UTF8.GetBytes(String.concat "\n" ("" :: defaults))
+            Some(BuildRecord.digestBytes (Array.append serialized defaultsText))
         else
             None
 

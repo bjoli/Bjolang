@@ -23,14 +23,14 @@ namespace Bjolang.Runtime;
 /// </summary>
 ///
 /// <remarks>
-/// <para>Format, UTF-8 text:</para>
+/// <para>Format:</para>
 /// <list type="bullet">
-///   <item>A header line: <c>bjoi 1 MVID LENGTH</c>. <c>MVID</c> is the
-///   assembly's module version id. <c>LENGTH</c> is the length of the
+///   <item>A header line, ASCII: <c>bjoi 2 MVID LENGTH</c>. <c>MVID</c> is
+///   the assembly's module version id. <c>LENGTH</c> is the length of the
 ///   metadata section, in bytes.</item>
-///   <item>The metadata section: <c>ModuleMetadata.serialize</c>'s text, or
-///   nothing for a module that publishes none.</item>
-///   <item>The docs section: the rest of the file.</item>
+///   <item>The metadata section, binary: <c>ModuleMetadata.serialize</c>'s
+///   bytes, or nothing for a module that publishes none.</item>
+///   <item>The docs section, UTF-8 text: the rest of the file.</item>
 /// </list>
 ///
 /// <para>The MVID pairs the file with one build of the assembly. Builds are
@@ -50,7 +50,7 @@ public static class BjoInterfaceFile {
     public const string MarkerKey = "BjolangInterface";
 
     private const string Magic = "bjoi";
-    private const int FormatVersion = 1;
+    private const int FormatVersion = 2;
 
     /// <summary>What <see cref="Read"/> found.</summary>
     public enum Status { Ok, Missing, OtherBuild, Malformed }
@@ -76,17 +76,16 @@ public static class BjoInterfaceFile {
     /// which must be in its final form: its MVID is read from the file.
     /// Replaces any earlier file at once, through a temporary file.
     /// </summary>
-    public static void Write(string assemblyPath, string metadata, string docs) {
+    public static void Write(string assemblyPath, byte[] metadata, string docs) {
         var mvid = MvidOf(assemblyPath);
         var path = PathFor(assemblyPath);
         var temp = path + "." + Guid.NewGuid().ToString("N") + ".tmp";
         var utf8 = new System.Text.UTF8Encoding(false);
-        var metadataBytes = utf8.GetBytes(metadata);
 
         try {
             using (var stream = new FileStream(temp, FileMode.Create, FileAccess.Write)) {
-                stream.Write(utf8.GetBytes($"{Magic} {FormatVersion} {mvid:D} {metadataBytes.Length}\n"));
-                stream.Write(metadataBytes);
+                stream.Write(utf8.GetBytes($"{Magic} {FormatVersion} {mvid:D} {metadata.Length}\n"));
+                stream.Write(metadata);
                 stream.Write(utf8.GetBytes(docs));
             }
             File.Move(temp, path, true);
@@ -107,15 +106,15 @@ public static class BjoInterfaceFile {
     /// <param name="assemblyPath">The module's assembly.</param>
     /// <param name="mvid">The assembly's MVID, or <c>Guid.Empty</c> to read it from the assembly.</param>
     /// <param name="withDocs">Whether to return the docs section; when false, <paramref name="docs"/> is empty.</param>
-    /// <param name="metadata">The metadata section, or empty.</param>
+    /// <param name="metadata">The metadata section, or an empty segment.</param>
     /// <param name="docs">The docs section, or empty.</param>
     /// <returns>
     /// <c>Ok</c>, or why nothing was read: no file, a file of another build
     /// of the assembly, or a file that is not an interface file. Raises the
     /// usual IO exceptions.
     /// </returns>
-    public static Status Read(string assemblyPath, Guid mvid, bool withDocs, out string metadata, out string docs) {
-        metadata = "";
+    public static Status Read(string assemblyPath, Guid mvid, bool withDocs, out ArraySegment<byte> metadata, out string docs) {
+        metadata = ArraySegment<byte>.Empty;
         docs = "";
         byte[] bytes;
         try {
@@ -124,8 +123,8 @@ public static class BjoInterfaceFile {
             return Status.Missing;
         }
 
-        // Only the sections asked for are decoded: the docs can be a quarter
-        // of the file.
+        // The docs are decoded only when asked for: they can be a quarter of
+        // the file.
         var end = Array.IndexOf(bytes, (byte)'\n');
         if (end < 0) return Status.Malformed;
 
@@ -140,7 +139,7 @@ public static class BjoInterfaceFile {
         if (recorded != mvid) return Status.OtherBuild;
 
         var start = end + 1;
-        metadata = System.Text.Encoding.UTF8.GetString(bytes, start, length);
+        metadata = new ArraySegment<byte>(bytes, start, length);
         if (withDocs) docs = System.Text.Encoding.UTF8.GetString(bytes, start + length, bytes.Length - start - length);
         return Status.Ok;
     }

@@ -10160,7 +10160,7 @@ let rec private eraseNewtypeTerms (decl: TDecl) : TDecl =
 
 let generateProgram
     (env: Env)
-    (metadata: ModuleMetadata.Metadata)
+    (metadata: ModuleMetadata.Published)
     (linkedDlls: string list)
     (mainModulePath: string)
     (decls: TDecl list)
