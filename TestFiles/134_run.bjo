@@ -31,6 +31,14 @@
   (write-string out (string-append (string-trim-right (read-all in)) "!\n"))
   unit)
 
+;; A filter that writes a line to `current-error-port` and passes its input
+;; on.
+(: Filter)
+(defbjo (grumble in out)
+  (writeln (parameter-ref current-error-port) "grumble")
+  (write-string out (read-all in))
+  unit)
+
 ;; A filter that suspends, which is the point of writing one in Bjolang: an
 ;; ordinary function could not do this.
 (: Filter)
@@ -538,6 +546,26 @@
                 ((Ok c) (string-length (text-of errs)))
                 ((Err e) -1))
               8)
+
+      ;; A filter's current-error-port is the file too, and errors-to-output
+      ;; does not move it into the stream.
+      (expect "errors-into-file catches a filter's stderr"
+              (match (run/string '(errors-into-file ,errs (pipe (echo "x") ,grumble (cat))))
+                ((Ok s) (str s (text-of errs)))
+                ((Err e) "ERR"))
+              "x\ngrumble\n")
+
+      ;; Under errors-to-output the outer file does not apply, and a filter's
+      ;; stderr cannot go into the stream: it goes to the caller's
+      ;; current-error-port.
+      (let ((caller (open-output-string)))
+        (expect "errors-to-output leaves a filter's stderr with the caller"
+                (match (parameterize ((current-error-port caller))
+                         (run/string '(errors-into-file ,errs
+                                                        (errors-to-output (pipe (echo "x") ,grumble)))))
+                  ((Ok s) (str s "|" (text-of errs) "|" (get-output-string caller)))
+                  ((Err e) "ERR"))
+                "x\n||grumble\n"))
 
       (expect "stdout is untouched by an errors redirect"
               (match (run/string '(errors-into-file ,errs (echo "on stdout")))

@@ -59,6 +59,12 @@
     or @code{errors-to-output} says otherwise. When they nest, the innermost
     one wins for the commands under it.
 
+    A filter writes its standard error to @code{current-error-port}. Under
+    @code{errors-into-file} or @code{errors-append-to-file}, that is the
+    file. @code{errors-to-output} does not apply to a filter: its text would
+    go into the next stage's input. Under it, a filter writes to the
+    caller's @code{current-error-port}.
+
     @strong{Errors.} Every runner returns a @code{Result} whose error is a
     @code{RunError}. @code{run/string}, @code{run/strings} and
     @code{running} make an exit code other than 0 an @code{Exited} error.
@@ -88,7 +94,9 @@
     @item{After @code{into-file}, @code{run/string} gives @code{""}. Use
     @code{run/status}.}
     @item{stderr is inherited unless @code{errors-into-file} or
-    @code{errors-to-output} says otherwise.}
+    @code{errors-to-output} says otherwise. A filter's
+    @code{current-error-port} follows @code{errors-into-file}, not
+    @code{errors-to-output}.}
     @item{A filter must not close its output port, and a raising one
     surfaces through @code{wait} rather than as an exit code.}
     @item{The blocking entry points inside a bjoroutine park a pool thread.}
@@ -217,9 +225,9 @@
   (case FFrom "@code{(from-file path form)}: stdin from a file.")
   (case FInto "@code{(into-file path form)}: stdout to a file, truncating it.")
   (case FAppend "@code{(append-to-file path form)}: stdout to a file, appending.")
-  (case FErrInto "@code{(errors-into-file path form)}: stderr of every command inside to a file, truncating it.")
+  (case FErrInto "@code{(errors-into-file path form)}: stderr of every command inside to a file, truncating it. A filter inside runs with @code{current-error-port} bound to the file.")
   (case FErrAppend "@code{(errors-append-to-file path form)}: the same, appending.")
-  (case FErrToOut "@code{(errors-to-output form)}: the stderr of every command inside to where its stdout goes, as 2>&1. Not the stderr of a filter.")
+  (case FErrToOut "@code{(errors-to-output form)}: the stderr of every command inside to where its stdout goes, as 2>&1. Not the stderr of a filter, which goes to the caller's @code{current-error-port}.")
   (case FOutToErr "@code{(output-to-errors form)}: the form's stdout to where stderr goes, as >&2: this process's stderr, or the file of an @code{errors-into-file} around it. This process copies it, so the commands' stdout is a pipe, not a terminal. The form then has no output.")
   (see run Word)
   (reference """
@@ -253,6 +261,8 @@
     of @code{run/interactive} or a job, the port is
     @code{current-output-port}, which stays open. A filter that raises
     surfaces through @code{wait} as an @code{Err}, not as an exit code.
+    Under @code{errors-into-file} or @code{errors-append-to-file}, the
+    filter's @code{current-error-port} is the file.
     """))
 
 (:doc Reader

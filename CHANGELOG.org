@@ -3,6 +3,17 @@
 
 What each change guarantees, and what it leaves open.
 
+* A filter's standard error follows errors-into-file
+
+- *A filter under ~errors-into-file~ or ~errors-append-to-file~* runs
+  with ~current-error-port~ bound to the file, so what it writes there goes
+  where the commands' stderr goes. Before, it went to the caller's
+  ~current-error-port~.
+- ~errors-to-output~ still does not apply to a filter, since its text would
+  go into the next stage's input. Under it, a filter writes to the caller's
+  ~current-error-port~, as before.
+- A form with no error redirection is unchanged.
+
 * The C# compiler comes from the SDK that matches the runtime
 
 - *The ~csc~ that compiles the generated C#* is the one in the newest SDK

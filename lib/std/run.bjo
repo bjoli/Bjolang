@@ -643,8 +643,11 @@
 ;;   terminal's foreground group, so it cannot read the terminal.
 ;; - `end-out`: it writes to `current-output-port`, which is flushed and not
 ;;   closed when the filter ends.
-(: (-> Filter Ends Wired))
-(defun (start-filter f ends)
+;; - `errors`: the file of an `errors-into-file` around it. The filter runs
+;;   with `current-error-port` bound to it. `errors-to-output` does not apply
+;;   to a filter: its stderr text would go into the next stage's input.
+(: (-> Filter (Option OutputPort) Ends Wired))
+(defun (start-filter f errors ends)
   (def end-in (record-ref ends end-in))
   (def end-out (record-ref ends end-out))
   (def in (make-pipe))
@@ -653,7 +656,11 @@
     (ignore (try (close-output-port (pipe-output in)) #:catch (System.IO.IOException))))
   (def out (make-pipe))
   (def target (if end-out (parameter-ref current-output-port) (pipe-output out)))
-  (def done (bjo (f (pipe-input in) target)))
+  ;; The binding is made inside the fiber, so it holds where the filter runs.
+  (def done (match errors
+              ((Some e) (bjo (parameterize ((current-error-port e))
+                               (f (pipe-input in) target))))
+              (None (bjo (f (pipe-input in) target)))))
   (Wired (sink (if end-in None (Some (pipe-output in))))
          (source (if end-out None (Some (pipe-input out))))
          (source-link None)
@@ -840,7 +847,7 @@
 (defun (wire node errors upstream ends)
   (match node
     ((NCmd c) (start-command c errors upstream ends))
-    ((NFilter f) (Ok (start-filter f ends)))
+    ((NFilter f) (Ok (start-filter f errors ends)))
     ((NPipe nodes) (join-stages nodes errors upstream ends))
     ((NRedirect r) (wire-redirect r errors upstream ends))))
 
