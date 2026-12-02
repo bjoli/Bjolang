@@ -94,6 +94,13 @@ Imports are emitted in ascending entry order, so when two entries provide the
 same name the later one wins. That is the rule ~loadModuleGraph~ gives any two
 plain imports, and it is what makes redefinition shadow.
 
+An entry's definition also shadows a name that one of the session's imports
+offers: an entry imports the session's imports first and the entries it links
+after them. Two imports that offer one name as two different things are an
+error in a file when the name is used. At the prompt they are not when one of
+them is an entry: the entry's definition wins, as a module's own definition
+does in a file.
+
 * Signatures at the prompt
 
 ~Exports~ requires a signature on every exported name, and an entry exports

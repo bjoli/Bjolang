@@ -2167,6 +2167,12 @@ let private checkSameBuild () =
 ///   loaded the compiler into a load context of its own.
 /// - `rootsFile`: the program's package roots (`.bjo/roots`), for entries
 ///   that import its modules, or "".
+/// - The package's frameworks file and restored NuGet packages are read from
+///   beside the roots file, where `bjo` writes them (`.bjo/frameworks`,
+///   `.bjo/nuget/root`), when they are there. A module of the package is then
+///   compiled as `bjo build` compiled it, and its build record matches: without
+///   them, the session took every module `bjo build` had built for stale, and
+///   built it again under the program that had loaded it.
 /// - The session's generation takes the program's assemblies, so entries and
 ///   the program share their types.
 /// - Raises `ReplHostException`: a runtime of another build, or a roots file
@@ -2177,7 +2183,17 @@ let openHosted (rootsFile: string) : Bjolang.Runtime.IReplSession =
         checkSameBuild ()
         Build.installDependencyBackend ()
 
-        match ProjectInputs.install (if rootsFile = "" then None else Some rootsFile) None [] None with
+        let beside (relative: string) (exists: string -> bool) =
+            if rootsFile = "" then
+                None
+            else
+                let path = Path.Combine(Path.GetDirectoryName(Path.GetFullPath rootsFile), relative)
+                if exists path then Some path else None
+
+        let frameworks = beside "frameworks" File.Exists
+        let nuget = beside (Path.Combine("nuget", "root")) Directory.Exists
+
+        match ProjectInputs.install (if rootsFile = "" then None else Some rootsFile) frameworks [] nuget with
         | Ok() -> ()
         | Error message ->
             raise (Bjolang.Runtime.ReplHostException(Bjolang.Runtime.ReplHostException.BadCompiler, message))

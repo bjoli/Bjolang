@@ -3364,18 +3364,26 @@ let loadModuleGraph
                     // parsed. This module's own macros are its own.
                     let ownKey = Naming.moduleKeyOfPath absPath
 
-                    // At the prompt a later entry's definition takes the place
-                    // of an earlier one's, and the later import's spelling is
-                    // filed last, so a name only earlier entries offer is no
-                    // ambiguity. Two of them are linked at once when both are
-                    // linked unconditionally, as an entry declaring a trait is.
+                    // At the prompt a name that an earlier entry offers is no
+                    // ambiguity: the entry's definition wins.
+                    // - An entry imports the session's imports first and the
+                    //   entries it links after them (`Repl.entrySource`), so
+                    //   an entry's spelling is filed last, and the later
+                    //   import wins.
+                    // - Of two entries, the later one's definition takes the
+                    //   place of the earlier one's. Two are linked at once when
+                    //   both are linked unconditionally, as an entry declaring
+                    //   a trait is.
+                    // - A definition that reuses a name an import of the
+                    //   session offers therefore shadows it, as a module's own
+                    //   definition does in a file.
                     let ambiguous =
-                        let fromEntries (providers: string list) =
-                            providers |> List.forall (fun p -> p.StartsWith Naming.replEntryModulePrefix)
+                        let fromEntry (providers: string list) =
+                            providers |> List.exists (fun p -> p.StartsWith Naming.replEntryModulePrefix)
 
                         ambiguousNames offers
                         |> Map.filter (fun _ (providers, _) ->
-                            not (TypeEnv.compilingReplEntry.Value && fromEntries providers))
+                            not (TypeEnv.compilingReplEntry.Value && fromEntry providers))
 
                     let setAmbiguous (own: Set<string>) =
                         let kept =

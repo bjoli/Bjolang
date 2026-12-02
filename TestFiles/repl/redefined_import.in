@@ -1,0 +1,4 @@
+(import "TestFiles/repl/helper.bjo")
+(helped 2)
+(defun (helped (: x int)) : int (+ x 1))
+(helped 2)

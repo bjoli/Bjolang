@@ -3,6 +3,23 @@
 
 What each change guarantees, and what it leaves open.
 
+* (std repl): a session of a package uses its frameworks and NuGet packages
+
+- *A session opened with a package's roots* (~#:roots~ of ~repl-open~ and
+  ~repl-open/background~) also reads ~.bjo/frameworks~ and
+  ~.bjo/nuget/root~ beside the roots file, when they are there, as ~bjo
+  build~ does. Before, the session took every module ~bjo build~ had built
+  for stale and built it again, under the program that had loaded it: the
+  program's copy then failed with "is of another build".
+
+* REPL: a definition shadows a name that an import of the session offers
+
+- *An entry that defines a name an earlier import offers*, such as
+  ~(defun (helped x) ...)~ after ~(import "helper.bjo")~, shadows the
+  import in later entries. Before, a use of the name was refused: "Ambiguous
+  name: 'helped' is imported from helper and Bjo_Repl_3". A redefinition of
+  another entry's name already shadowed it.
+
 * A trait can require a trait of a module its importer does not import
 
 - *A module that imports a library whose trait requires another module's
