@@ -104,9 +104,9 @@ public interface IReplSession : IDisposable {
 /// <summary>A session that <see cref="ReplHost.OpenInBackground"/> is opening.</summary>
 [NonUserCode]
 public sealed class ReplPending {
-    internal readonly Task<IReplSession> Opening;
+    internal readonly Task<(IReplSession Session, ReplOutcome First)> Opening;
 
-    internal ReplPending(Task<IReplSession> opening) {
+    internal ReplPending(Task<(IReplSession, ReplOutcome)> opening) {
         Opening = opening;
     }
 }
@@ -196,17 +196,24 @@ public static class ReplHost {
     /// there, so that the caller's first entry does not wait for the
     /// compiler to start: some 70 ms to open, and 550 ms for the first entry.
     /// </summary>
-    /// <returns>At once. <see cref="Wait"/> returns the session.</returns>
-    public static ReplPending OpenInBackground(string compilerPath, string rootsFile) =>
+    /// <param name="first">The first entry, such as the session's imports. <c>"0"</c> when the caller has none.</param>
+    /// <returns>At once. <see cref="Wait"/> returns the session, and <see cref="First"/> what the first entry did.</returns>
+    public static ReplPending OpenInBackground(string compilerPath, string rootsFile, string first) =>
         new(Task.Run([NonUserCode] () => {
             var session = Open(compilerPath, rootsFile);
-            session.Evaluate("0");
-            return session;
+            var outcome = session.Evaluate(first);
+            return (session, outcome);
         }));
 
     /// <summary>Waits until <see cref="OpenInBackground"/> is done.</summary>
     /// <returns>The session. Raises the <see cref="ReplHostException"/> that opening raised, each time it is called.</returns>
-    public static IReplSession Wait(ReplPending pending) {
+    public static IReplSession Wait(ReplPending pending) => Opened(pending).Session;
+
+    /// <summary>Waits until <see cref="OpenInBackground"/> is done.</summary>
+    /// <returns>What its first entry did. Raises as <see cref="Wait"/> does.</returns>
+    public static ReplOutcome First(ReplPending pending) => Opened(pending).First;
+
+    private static (IReplSession Session, ReplOutcome First) Opened(ReplPending pending) {
         try {
             return pending.Opening.GetAwaiter().GetResult();
         } catch (Exception e) when (e is not ReplHostException) {

@@ -59,8 +59,13 @@ public sealed class BjoPipe {
         // the writer is what makes the reader see end of stream. `std/run`
         // depends on that: it is how a closed stdin reaches the far end of a
         // filter.
+        //
+        // A write after the reader has closed its end raises
+        // `ReaderGoneException`, as a write into the input of a process that
+        // has exited raises an IOException: `PipeWriter` itself drops the
+        // bytes and only says so in its `FlushResult`.
         writer = new Bjolang.Runtime.BjoOutputPort(
-            pipe.Writer.AsStream(), Bjolang.Runtime.BjoOutputPort.SmallBufferSize, ownsInner: true) {
+            new BjoPipeWriterStream(pipe.Writer), Bjolang.Runtime.BjoOutputPort.SmallBufferSize, ownsInner: true) {
             Mode = Bjolang.Runtime.BufferMode.None,
         };
     }
@@ -69,6 +74,72 @@ public sealed class BjoPipe {
 
     public Bjolang.Runtime.BjoInputPort Reader => reader;
     public Bjolang.Runtime.BjoOutputPort Writer => writer;
+}
+
+/// A write into a pipe whose reader has closed its end: the reader stopped
+/// early, as `head -n 1` does. `std/run` takes it as the end of the writer's
+/// output, not as a failure.
+[NonUserCode]
+public sealed class ReaderGoneException : IOException {
+    public ReaderGoneException() : base("the reader of the pipe has closed it") { }
+}
+
+/// The writing end of a `BjoPipe`, as a stream.
+/// - A write or flush after the reader has completed raises
+///   `ReaderGoneException`.
+/// - Disposing it completes the writer, so the reader sees end of stream.
+[NonUserCode]
+sealed class BjoPipeWriterStream : Stream {
+    private readonly PipeWriter writer;
+    private bool done;
+
+    public BjoPipeWriterStream(PipeWriter writer) { this.writer = writer; }
+
+    public override bool CanRead => false;
+    public override bool CanSeek => false;
+    public override bool CanWrite => true;
+    public override long Length => throw new NotSupportedException();
+    public override long Position {
+        get => throw new NotSupportedException();
+        set => throw new NotSupportedException();
+    }
+    public override int Read(byte[] buffer, int offset, int count) => throw new NotSupportedException();
+    public override long Seek(long offset, SeekOrigin origin) => throw new NotSupportedException();
+    public override void SetLength(long value) => throw new NotSupportedException();
+
+    static void Check(FlushResult r) {
+        if (r.IsCompleted) { throw new ReaderGoneException(); }
+    }
+
+    public override void Write(byte[] buffer, int offset, int count) =>
+        WriteAsync(buffer.AsMemory(offset, count)).AsTask().GetAwaiter().GetResult();
+
+    public override Task WriteAsync(byte[] buffer, int offset, int count, CancellationToken cancel) =>
+        WriteAsync(buffer.AsMemory(offset, count), cancel).AsTask();
+
+    public override async ValueTask WriteAsync(ReadOnlyMemory<byte> buffer, CancellationToken cancel = default) =>
+        Check(await writer.WriteAsync(buffer, cancel).ConfigureAwait(false));
+
+    public override void Flush() => FlushAsync(CancellationToken.None).GetAwaiter().GetResult();
+
+    public override async Task FlushAsync(CancellationToken cancel) =>
+        Check(await writer.FlushAsync(cancel).ConfigureAwait(false));
+
+    protected override void Dispose(bool disposing) {
+        if (disposing && !done) {
+            done = true;
+            writer.Complete();
+        }
+        base.Dispose(disposing);
+    }
+
+    public override async ValueTask DisposeAsync() {
+        if (!done) {
+            done = true;
+            await writer.CompleteAsync().ConfigureAwait(false);
+        }
+        await base.DisposeAsync().ConfigureAwait(false);
+    }
 }
 
 /// The parts of running a pipeline that have no Bjolang spelling.
@@ -127,7 +198,7 @@ public static class BjoProc {
                 if (n == 0) { break; }
                 try {
                     await to.WriteBytesAsync(buffer.AsMemory(0, n), cancel).ConfigureAwait(false);
-                } catch (IOException) when (IsProcessInput(to)) {
+                } catch (IOException e) when (ReaderGone(to, e)) {
                     readerGone = true;
                     break;
                 }
@@ -135,7 +206,7 @@ public static class BjoProc {
             if (!readerGone) {
                 try {
                     await to.FlushValueAsync(cancel).ConfigureAwait(false);
-                } catch (IOException) when (IsProcessInput(to)) {
+                } catch (IOException e) when (ReaderGone(to, e)) {
                     readerGone = true;
                 }
             }
@@ -154,6 +225,11 @@ public static class BjoProc {
     /// Standard input of a started process: a pipe whose reader is the process.
     static bool IsProcessInput(Bjolang.Runtime.BjoOutputPort to) =>
         to.Inner is System.IO.Pipes.PipeStream;
+
+    /// Whether `e`, from a write into `to`, says that the reader stopped
+    /// reading: a process's input, or a filter's that the filter closed.
+    static bool ReaderGone(Bjolang.Runtime.BjoOutputPort to, IOException e) =>
+        IsProcessInput(to) || e is ReaderGoneException;
 
     /// A number as it has to appear in an argv.
     ///

@@ -16,7 +16,8 @@
 ;; - The loader is BjolangRuntime/ReplHost.cs. The session is the compiler's
 ;;   REPL (Repl.fs, `openHosted`).
 ;; - `repl-open/background` opens on a pool thread and compiles a first entry
-;;   there; `repl-wait` returns the session.
+;;   there; `repl-wait` returns the session, and `repl-first` what the first
+;;   entry did.
 ;; - Entries share the program's modules, so a value of a type the program
 ;;   declares goes from an entry to the program (`repl-value`).
 
@@ -26,7 +27,7 @@
 
 (export
   ReplSession ReplPending ReplValue ReplMessage ReplResult ReplError
-  repl-open repl-open/background repl-wait repl-ready?
+  repl-open repl-open/background repl-wait repl-first repl-ready?
   repl-eval repl-value repl-bound? repl-close
   repl-error-message)
 
@@ -43,8 +44,10 @@
                    #:raises (Bjolang.Runtime.ReplHostException)))
   (evaluate-raw (: Bjolang.Runtime.ReplHost.Evaluate (-> ReplSession string Outcome) #:blocking))
   (bound-raw    (: Bjolang.Runtime.ReplHost.IsBound (-> ReplSession string bool)))
-  (open-background-raw (: Bjolang.Runtime.ReplHost.OpenInBackground (-> string string ReplPending)))
+  (open-background-raw (: Bjolang.Runtime.ReplHost.OpenInBackground (-> string string string ReplPending)))
   (wait-raw     (: Bjolang.Runtime.ReplHost.Wait (-> ReplPending ReplSession) #:blocking
+                   #:raises (Bjolang.Runtime.ReplHostException)))
+  (first-raw    (: Bjolang.Runtime.ReplHost.First (-> ReplPending Outcome) #:blocking
                    #:raises (Bjolang.Runtime.ReplHostException)))
   (done-raw     (: Bjolang.Runtime.ReplHost.IsDone (-> ReplPending bool)))
   (close-raw    (: Bjolang.Runtime.ReplHost.Close (-> ReplSession void)))
@@ -105,14 +108,20 @@
                (column (.-Column m))
                (error? (.-IsError m))))
 
-(: (-> (#:compiler string) (#:roots string) ReplPending))
-(defun (repl-open/background #:compiler "" #:roots "")
-  (open-background-raw compiler roots))
+(: (-> (#:compiler string) (#:roots string) (#:first string) ReplPending))
+(defun (repl-open/background #:compiler "" #:roots "" #:first "0")
+  (open-background-raw compiler roots first))
 
 (: (-> ReplPending (Result ReplError ReplSession)))
 (defun (repl-wait pending)
   (match (try (wait-raw pending) #:catch (Bjolang.Runtime.ReplHostException))
     ((Ok session) (Ok session))
+    ((Err e) (Err (error-of-exception e)))))
+
+(: (-> ReplPending (Result ReplError ReplResult)))
+(defun (repl-first pending)
+  (match (try (first-raw pending) #:catch (Bjolang.Runtime.ReplHostException))
+    ((Ok outcome) (Ok (result-of outcome)))
     ((Err e) (Err (error-of-exception e)))))
 
 (: (-> ReplPending bool))

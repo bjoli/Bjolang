@@ -1,7 +1,8 @@
 ;; Running programs, written as literals: tags, pipelines and redirection.
 ;;
 ;; Only programs every POSIX system has, and none with options that differ
-;; between GNU and BSD: `cat`, `tr`, `wc`, `sort`, `head`, `echo`, `false`. The
+;; between GNU and BSD: `cat`, `tr`, `wc`, `sort`, `head`, `echo`, `false`,
+;; and `yes`, which GNU and BSD have. The
 ;; shapes under test are the grammar and the wiring — which end belongs to whom
 ;; and who closes it — not the programs.
 
@@ -46,6 +47,21 @@
   (sync (timeout (milliseconds 20)))
   (write-string out (read-all in))
   unit)
+
+;; A filter that reads one line and closes its input, as `head -n 1` does.
+(: Filter)
+(defbjo (first-line in out)
+  (def line (read-line in))
+  (close-input-port in)
+  (write-string out (string-append line "\n"))
+  unit)
+
+;; A filter that writes lines until the stage after it stops reading.
+(: Filter)
+(defbjo (endless in out)
+  (let go ((i 0))
+    (write-string out (string-append (int->string i) "\n"))
+    (go (+ i 1))))
 
 ;; A filter that raises. `run` closes its output anyway — a downstream stage
 ;; waiting on end of stream would otherwise hang — and the exception comes back
@@ -661,6 +677,30 @@
                  ((Err e) "ERR"))))
             ((Err e) "ERR"))
           "1,0")
+
+  ;; A stage that stops reading early ends the stage before it: a program
+  ;; gets a broken pipe, and a filter's next write raises, as in a shell.
+  ;; Neither is a failure. `yes` writes until it is stopped.
+  (expect "a filter that stops reading ends the program before it"
+          (match (run/string '(pipe (yes) ,first-line))
+            ((Ok s) s)
+            ((Err e) (run-error-message e)))
+          "y\n")
+  (expect "and its status is 0"
+          (match (run/status '(pipe (yes) ,first-line))
+            ((Ok c) (int->string c))
+            ((Err e) (run-error-message e)))
+          "0")
+  (expect "a program that stops reading ends the filter before it"
+          (match (run/string '(pipe ,endless (head -n 2)))
+            ((Ok s) s)
+            ((Err e) (run-error-message e)))
+          "0\n1\n")
+  (expect "a filter that stops reading ends the filter before it"
+          (match (run/string '(pipe ,endless ,first-line))
+            ((Ok s) s)
+            ((Err e) (run-error-message e)))
+          "0\n")
 
   ;; ---- failure at run time -----------------------------------------------
   (expect-true "a missing program is an Err" (failed? (run/string '(no-such-program-anywhere-4f2a))))

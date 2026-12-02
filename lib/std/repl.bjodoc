@@ -110,8 +110,9 @@
   (summary "Starts opening a session on another thread, and compiling a first entry there.")
   (key compiler "As for @code{repl-open}.")
   (key roots "As for @code{repl-open}.")
-  (returns "At once: what @code{repl-wait} takes.")
-  (see repl-wait repl-ready? repl-open)
+  (key first "The first entry, such as the imports every later entry needs. @code{\"0\"} when not given.")
+  (returns "At once: what @code{repl-wait} and @code{repl-first} take.")
+  (see repl-wait repl-first repl-ready? repl-open)
   (reference """
     Opening takes some 70 ms, and the first entry some 550 ms. After this,
     the first entry of the program takes as long as any other.
@@ -124,6 +125,15 @@
   (see repl-open/background repl-ready?)
   (reference """
     It blocks. Inside a bjoroutine, call it through @code{(blocking ...)}.
+    """))
+
+(:doc repl-first
+  (summary "Waits until a session that @code{repl-open/background} opens is ready, and returns what its first entry did.")
+  (arg pending "What @code{repl-open/background} returned.")
+  (returns "The result of the first entry, or why there is no session, as from @code{repl-wait}.")
+  (see repl-open/background repl-wait)
+  (reference """
+    It blocks, as @code{repl-wait} does.
     """))
 
 (:doc repl-ready?

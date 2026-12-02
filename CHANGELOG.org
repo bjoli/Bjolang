@@ -3,6 +3,28 @@
 
 What each change guarantees, and what it leaves open.
 
+* A stage that stops reading ends the stage before it; REPL entries that define through begin or a macro
+
+- *(std run): a stage that stops reading* ends the stage before it, as in
+  a shell.
+  - A program before a filter that closes its input gets a broken pipe and
+    ends. Its status does not count as a failure, even when it is the last
+    program of the form. Before, ~(pipe (yes) ,first-line)~ never ended:
+    writes into the filter's pipe were dropped without an error.
+  - A filter before a stage that stops reading: its next write raises
+    ~ReaderGoneException~ (an ~IOException~), which ends the filter
+    without a failure.
+- *The status of a form* is 0 when its last program was ended this way
+  (~run/status~, ~run/interactive~, and ~job-result~ for jobs).
+- *REPL: an entry that is a ~(begin ...)~ of definitions, or a macro call
+  that expands to them*, as ~(def/json-type ...)~, is a group of
+  definitions, as in a file. It was read as an expression and failed with
+  "Invalid type syntax".
+- *(std repl): ~repl-open/background~ takes ~#:first~*, the first entry to
+  compile on the other thread, such as the imports later entries need.
+  ~repl-first~ returns what it did. A program then does not compile it on
+  its own thread when it first uses the session.
+
 * (std repl): a session opened in the background, and an entry's value
 
 - *~repl-open/background~* starts opening a session on another thread, and

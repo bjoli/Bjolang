@@ -319,6 +319,22 @@ let private shapeOf (forms: SExpr list) : Shape =
             // real diagnostic comes from compiling it, where it has a position.
             Some [ Ast.DExport([], getRange form), form ]
 
+    // The forms of a file that `form` is at the top level: a `begin` is its
+    // forms, and a macro call its expansion, as `(def/json-type ...)` is a
+    // `begin` of a type and its impls. Expanding uses the macros of the
+    // session's imports. A macro that raises leaves the form as it is: the
+    // compile reports it.
+    let rec spliced (form: SExpr) : SExpr list =
+        match form with
+        // A `begin` a macro wrote arrives renamed.
+        | SList(SAtom { Token = Symbol head } :: inner, _) when Hygiene.headName head = "begin" ->
+            List.collect spliced inner
+        | SList(SAtom { Token = Symbol _ } :: _, _) ->
+            match (try Macro.expand form with _ -> None) with
+            | Some expansion -> spliced expansion.Form
+            | None -> [ form ]
+        | _ -> [ form ]
+
     match forms with
     | [] -> Malformed "nothing to evaluate"
     // Each entry is a module of its own, so a doc of an earlier entry's
@@ -327,7 +343,17 @@ let private shapeOf (forms: SExpr list) : Shape =
         Malformed
             "(:doc ...) documents what its own entry defines. At the prompt, write it in the same entry as the definition, on the same line or inside (begin ...)."
     | _ ->
-        let parsed = forms |> List.map asDecls
+        // A `begin` or a macro call whose forms are all declarations is a
+        // group of definitions. Otherwise the forms are read as written.
+        let parsed =
+            let direct = forms |> List.map asDecls
+
+            if direct |> List.forall Option.isSome then
+                direct
+            else
+                let expanded = forms |> List.collect spliced |> Parser.nameSignatures |> List.map asDecls
+
+                if expanded |> List.forall Option.isSome then expanded else direct
 
         if parsed |> List.forall Option.isSome then
             let decls = parsed |> List.collect Option.get

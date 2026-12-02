@@ -673,6 +673,15 @@
                      (bjo (flush-after done target))
                      (bjo (close-after done (pipe-output out))))])))
 
+;; Whether a filter's failure is a write after the stage reading its output
+;; stopped, as `head -n 1` does: the end of the filter, as SIGPIPE is the end
+;; of a program in a shell.
+(: (-> Exception bool))
+(defun (reader-gone-error? e)
+  (match e
+    ((:is ReaderGoneException) #t)
+    (_ #f)))
+
 ;; Closes and raises errors.
 (: (-> (Promise Unit) OutputPort Unit))
 (defbjo (close-after done out)
@@ -681,8 +690,9 @@
      (close-output-port out)
      unit)
     ((Err e)
-     (close-output-port out)
-     (raise e))))
+     ;; Closing flushes, which fails again once the reader is gone.
+     (ignore (try (close-output-port out) #:catch (System.IO.IOException)))
+     (if (reader-gone-error? e) unit (raise e)))))
 
 ;; Flushes and raises errors. The port is the caller's, so it stays open.
 (: (-> (Promise Unit) OutputPort Unit))
@@ -691,7 +701,7 @@
   (flush-port out)
   (match result
     ((Ok u) unit)
-    ((Err e) (raise e))))
+    ((Err e) (if (reader-gone-error? e) unit (raise e)))))
 
 ;; `PumpAsync` closes its target on exhaustion, which is the whole reason it is
 ;; a junction: an unclosed stdin leaves the process downstream waiting forever.
@@ -1000,24 +1010,29 @@
           ((Err e) (Err (stage-failure e)))
           ((Ok u) (go (+ i 1)))))))
 
-;; Awaits process completion.
+;; Awaits process completion. Returns the code of the last command: 0 when
+;; there is none, or when a stage after it, a filter, stopped reading its
+;; output.
 (: (-> Proc (Result RunError int)))
 (defbjo (waiting p)
   (def (Ok _) (join-all (record-ref p exits)) :propagate)
   (def (Ok _) (join-all (record-ref p waits)) :propagate)
   (def children (record-ref p children))
-  (Ok (if (vec-empty? children)
+  (def commands (record-ref p commands))
+  (def last (- (vec-length children) 1))
+  (Ok (if (or (< last 0) (reader-gone? (record-ref (vec-ref commands last) command-link)))
           0
-          (child-code (vec-ref children (- (vec-length children) 1))))))
+          (child-code (vec-ref children last)))))
 
 ;; `Exited` for the rightmost command that exited with a code other than 0.
 ;;
-;; A command before the last does not count when:
-;; - it exited with 141: SIGPIPE killed it because a later stage stopped
-;;   reading, as `head` does.
+;; A command does not count when:
+;; - it is before the last command, and exited with 141: SIGPIPE killed it
+;;   because a later stage stopped reading, as `head` does.
 ;; - a pump joins it to the next stage, and that stage stopped reading. A
 ;;   `Process` child inherits the ignored SIGPIPE of .NET, so it gets EPIPE
-;;   and exits with an ordinary error code.
+;;   and exits with an ordinary error code. The next stage can be a filter,
+;;   so this holds for the last command too.
 ;; Two native commands share a kernel pipe. Nothing here sees the reader go
 ;; away, so only 141 is excused there.
 (: (-> Proc (Result RunError Unit)))
@@ -1031,7 +1046,8 @@
       (:def code (child-code (vec-ref children i)))
       (:def command (vec-ref commands i))
       ((or (= code 0)
-           (and (< i last) (or (= code 141) (reader-gone? (record-ref command command-link)))))
+           (and (< i last) (= code 141))
+           (reader-gone? (record-ref command command-link)))
        (go (- i 1)))
       (else
        (Err (Exited (Stage (stage-index i) (stage-argv (record-ref command command-argv)))

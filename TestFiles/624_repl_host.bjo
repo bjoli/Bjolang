@@ -42,6 +42,15 @@
   (expect-true "repl-bound? of a def" (repl-bound? s "answer"))
   (expect-true "repl-bound? of nothing" (not (repl-bound? s "nope")))
 
+  ;; A begin, and a macro call, whose forms are definitions: as in a file.
+  (expect "a begin of definitions" (kind (repl-eval s "(begin (type (: Cell (Record (: v int)))))")) "defined Cell")
+  (expect "its type is there" (kind (repl-eval s "(record-ref (Cell (v 7)) v)")) "shown 7")
+  (expect "a begin of expressions" (kind (repl-eval s "(begin (ignore 1) 2)")) "shown 2")
+  (ignore (repl-eval s "(import (text json))\n(import (text json-codec))"))
+  (expect "a macro that writes definitions"
+          (kind (repl-eval s "(def/json-type (: Spot (Record (: x int))))"))
+          "defined Spot Spot->json json->Spot")
+
   ;; A value as the type the program names.
   (expect "repl-value"
           (match (: (repl-value s "(double 4)") (Result ReplError int))
@@ -104,10 +113,16 @@
      (expect "a session opened at once" (kind (repl-eval s "(* 6 7)")) "shown 42")
      (repl-close s))
     ((Err e) (fail (str "repl-open: " (repl-error-message e)))))
-  (def pending (repl-open/background))
+  (def pending (repl-open/background #:first "(defun (triple (: x int)) : int (* x 3))"))
   (match (repl-wait pending)
     ((Ok s)
      (expect-true "ready after the wait" (repl-ready? pending))
+     (expect "the first entry ran on the other thread"
+             (match (repl-first pending)
+               ((Ok r) (kind r))
+               ((Err e) (repl-error-message e)))
+             "defined triple")
+     (expect "a later entry sees it" (kind (repl-eval s "(triple 3)")) "shown 9")
      (ignore (checks s))
      (repl-close s)
      (expect "a closed session raises"
