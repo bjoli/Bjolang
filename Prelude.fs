@@ -1240,6 +1240,12 @@ let prelude : Env =
         // Ends a walk that stops before the end: disposes the enumerator, so
         // that a file the sequence opened for the walk is closed now.
         "seq-enumerator-end!", {Scheme = Scheme(["a"], [], makeFunType [makeSeqEnumeratorType (TVar "a")] unitType); IsMutable = false }
+        // The same, for a walk that an exception leaves: the sequence's own
+        // loops end their cursors with `iterable-cleanup` then.
+        "seq-enumerator-abort!", {Scheme = Scheme(["a"], [], makeFunType [makeSeqEnumeratorType (TVar "a")] unitType); IsMutable = false }
+        // A loop guard's test in a sequence: its yield flag is set, and no
+        // abort disposes the sequence. See `LoopDesugar.guardLoop`.
+        "seq-stopped-at-yield?", {Scheme = Scheme([], [], makeFunType [boolType] boolType); IsMutable = false }
         "vec-cursor-current", {Scheme = Scheme(["a"], [], makeFunType [makeVecCursorType (TVar "a")] (TVar "a")); IsMutable = false }
         // A vec cursor is a value: `next` answers the cursor one element on,
         // and the cursor it was given still stands where it stood.

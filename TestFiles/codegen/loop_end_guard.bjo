@@ -3,10 +3,16 @@
 ;; `looplive`, and a `try` whose `finally` reads it. Where every
 ;; `iterable-cleanup` is a no-op, which is the default, `Simplify` removes the
 ;; guard again. A `Seq`'s cleanup disposes its enumerator, so a loop over one
-;; keeps its guard. An `iterable-end` alone does not keep it.
+;; keeps its guard. An `iterable-end` alone does not keep the guard of a loop
+;; that does not yield.
+;;
+;; A loop that yields also has a yield flag, `loopatyield`, which is set while
+;; the sequence waits at a yield. A consumer that stops there disposes the
+;; sequence, and the guard calls `iterable-end`. So an `iterable-end` keeps
+;; that guard: the `->seq` and the other `seql`s the impl inherits keep theirs.
 ;;
 ;; A cell's declaration names the sequence and cursor types, on one line, which
-;; tells the loops apart.
+;; tells the loops apart. A pattern that names a method looks only inside it.
 
 (type (: Counter (Struct (: n int))))
 
@@ -25,7 +31,10 @@
 (defun (sum-array a)
   {summing x (:for x a)})
 
-;; EXPECT-NO-CS: looplive.*Counter
+;; EXPECT-NO-CS: (?s)sumsubcounter\([^)]*\) \{(?:(?!\n        \}\n).)*?looplive
+;; EXPECT-CS: looplive.*Counter
+;; EXPECT-CS: loopatyield__\d+ = true;\s*(#line[^\n]*\n\s*)*yield return
+;; EXPECT-CS: if \(seqsubstoppedsubatsubyield_QMARK\(loopatyield
 (: (-> Counter int))
 (defun (sum-counter c)
   {summing x (:for x c)})

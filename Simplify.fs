@@ -263,6 +263,16 @@ let private coversAll (clauses: TMatchClause list) : bool =
     || (let cases = plain |> List.choose caseOf |> Set.ofList
         Set.contains "Some" cases && Set.contains "None" cases)
 
+/// The test of a loop guard's cleanup on its yield flag, `(seq-stopped-at-yield?
+/// flag)` (see `LoopDesugar.guardLoop`): the flag.
+let private (|YieldTest|_|) (expr: TypedExpr) : string option =
+    match expr.Node with
+    | TApply({ Node = TIdent("seq-stopped-at-yield?", _) }, [ { Node = TIdent(flag, _) } ], []) when
+        LoopDesugar.isYieldFlag flag
+        ->
+        Some flag
+    | _ -> None
+
 /// Evaluating it has no effect and gives no value: the empty `void`, unit, and
 /// bindings, sequences and matches that cannot fail of such expressions. A
 /// no-op `iterable-cleanup` in a loop guard's cleanup has this shape once spliced.
@@ -278,6 +288,8 @@ let rec private isNoop (ctx: Ctx) (expr: TypedExpr) : bool =
         && coversAll clauses
         && clauses
            |> List.forall (fun c -> c.Guard.IsNone && isPlainPattern c.Pattern && isNoop ctx c.Body)
+    // A guard's cleanup on its yield flag (`LoopDesugar.guardLoop`).
+    | TIf(YieldTest _, a, b) -> isNoop ctx a && isNoop ctx b
     | _ -> false
 
 let private isGuardCell = LoopDesugar.isGuardCell
@@ -664,6 +676,11 @@ and private simplifyNode (ctx: Ctx) (expr: TypedExpr) : TypedExpr =
         | Some stripped -> { stripped with Type = expr.Type }
         | None -> expr
 
+    // A yield flag that nothing reads, after a case above removed its guard's
+    // cleanup. `markYields` writes it later, and only where the cleanup is.
+    | TLetMutable(flag, _, body) when LoopDesugar.isYieldFlag flag && not (mentions flag body) ->
+        { body with Type = expr.Type }
+
     // A constant condition, as the type check of `(:finish test value)` leaves.
     | TIf({ Node = TBool true }, t, _) -> { t with Type = expr.Type }
     | TIf({ Node = TBool false }, _, f) -> { f with Type = expr.Type }
@@ -698,6 +715,53 @@ and private simplifyNode (ctx: Ctx) (expr: TypedExpr) : TypedExpr =
 // The pass
 // ---------------------------------------------------------------------------
 
+/// `expr` with each yield flag (`LoopDesugar.guardLoop`) set around the
+/// yields in its guard's `try`: true from just before a yield until the
+/// sequence resumes. A consumer that stops at the yield disposes the sequence,
+/// which runs the guard's `finally` with the flag set.
+///
+/// - A yielded value that is not a name is bound first, so that an exception
+///   it raises runs the `finally` with the flag clear.
+/// - Runs after the rules, which have removed each guard whose `finally` does
+///   nothing, and after `SeqFusion`, which has put a fused consumer's yields
+///   inside the producer's `try`.
+/// - Nested guards each set their own flag.
+let rec private markYields (expr: TypedExpr) : TypedExpr =
+    let expr = TypeVisitor.mapChildren markYields expr
+
+    match expr.Node with
+    | TTryFinally(body, ({ Node = TIf(YieldTest flag, _, _) } as cleanup)) ->
+        { expr with Node = TTryFinally(flagYields flag body, cleanup) }
+    | _ -> expr
+
+/// `expr` with `flag` set around each yield it holds outside a nested `seq`.
+/// See `markYields`. The loop's members are still local functions here, and
+/// `LoopLowering` puts a member that yields in the sequence's own body: only
+/// such a lambda can hold a yield of this sequence.
+and private flagYields (flag: string) (expr: TypedExpr) : TypedExpr =
+    let at (t: HMType) (node: TExprNode) : TypedExpr = { Type = t; Range = expr.Range; Node = node }
+
+    let store (value: bool) (rest: TypedExpr) =
+        let set = at TypeConstants.unitType (TSet(flag, at TypeConstants.boolType (TBool value)))
+        at rest.Type (TLet("_", false, noParams, set, rest))
+
+    let flagged (yieldOf: TypedExpr -> TExprNode) (value: TypedExpr) =
+        let around (v: TypedExpr) =
+            let unset = at TypeConstants.unitType (TSet(flag, at TypeConstants.boolType (TBool false)))
+            store true (at expr.Type (TLet("_", false, noParams, at expr.Type (yieldOf v), unset)))
+
+        match value.Node with
+        | TIdent _ -> around value
+        | _ ->
+            let name = Gensym.fresh "yielded"
+            at expr.Type (TLet(name, false, noParams, value, around { value with Node = TIdent(name, []) }))
+
+    match expr.Node with
+    | TYield value -> flagged TYield value
+    | TYieldFrom value -> flagged TYieldFrom value
+    | TSeq _ -> expr
+    | _ -> TypeVisitor.mapChildren (flagYields flag) expr
+
 let run (env: Env) (decls: TDecl list) : TDecl list =
     let cases =
         env.Registry.Unions
@@ -724,7 +788,7 @@ let run (env: Env) (decls: TDecl list) : TDecl list =
         Set.ofSeq acc
 
     let ctx = { Cases = cases; Written = written }
-    decls |> List.map (TypeVisitor.mapDecl (simplify ctx))
+    decls |> List.map (TypeVisitor.mapDecl (simplify ctx >> markYields))
 
 // ---------------------------------------------------------------------------
 // Copies left by the later passes

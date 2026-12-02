@@ -1726,9 +1726,10 @@
   ;; this walk.
   (defun (iterable-end s e)
     (seq-enumerator-end! e))
-  ;; The same on an exception, so that a file is closed then too.
+  ;; The same on an exception, so that a file is closed then too. The
+  ;; sequence's own loops end their cursors with `iterable-cleanup` then.
   (defun (iterable-cleanup s e)
-    (seq-enumerator-end! e))
+    (seq-enumerator-abort! e))
 
   (defun (->seq s)
     s))

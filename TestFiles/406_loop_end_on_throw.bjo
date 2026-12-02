@@ -54,6 +54,14 @@
   (ignore (try (walk log) #:catch (System.InvalidOperationException)))
   (mutablevec->list log))
 
+;; A seql that a function returns, so that its consumer is compiled apart from
+;; it: the sequence is a C# iterator, and a consumer that stops early disposes
+;; it at a yield.
+(: (-> (MutableVec string) (Seq int)))
+(defun (made log)
+  (seql (:for x (res log "a" 10))
+        (:yield x)))
+
 ;; A loop that awaits in its body, so that the guard is in an async method.
 (: (-bjo-> int int))
 (defbjo (work x) (* x 2))
@@ -212,6 +220,29 @@
                            (:do (when (= y 4)
                                   (ignore (boom)))))))
           (list "a!"))
+  ;; The same four, with a sequence that fusion does not see: the seql's own
+  ;; guard ends its cursor when the consumer disposes it.
+  (expect "a returned seql that take stops"
+          (ends-of (fun (log) (ignore (->list (take 2 (made log))))))
+          (list "a"))
+  (expect "a seql held in an option that take stops"
+          (ends-of (fun (log)
+                     (match (Some (seql (:for x (res log "a" 10)) (:yield x)))
+                       ((Some s) (ignore (->list (take 2 s))))
+                       (None (ignore 0)))))
+          (list "a"))
+  (expect "find over map over ->seq"
+          (ends-of (fun (log) (ignore (find (fun (x) (> x 2)) (map (fun (x) (* x 1)) (->seq (res log "a" 10)))))))
+          (list "a"))
+  (expect "a returned seql whose consumer throws"
+          (ends-of (fun (log)
+                     (loop (:for y (made log))
+                           (:do (when (= y 4)
+                                  (ignore (boom)))))))
+          (list "a!"))
+  (expect "a returned seql that runs to its end"
+          (ends-of (fun (log) (ignore (->list (made log)))))
+          (list))
   (expect "a comprehension that throws"
           (ends-of (fun (log) (ignore {listing (if (= x 2) (boom) x) (:for x (res log "a" 5))})))
           (list "a!"))

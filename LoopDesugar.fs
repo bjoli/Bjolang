@@ -270,6 +270,17 @@ let private staysInGroup (clauses: LoopClause list) : bool =
 // The guard that ends live cursors when the loop is left abnormally
 // ---------------------------------------------------------------------------
 
+/// `prefix` with the gensym suffix of `cursor`, or a fresh name if source
+/// wrote that one. See `guardOf`.
+let private guardName (cursor: string) (prefix: string) : string =
+    let suffix =
+        match cursor.LastIndexOf "__" with
+        | -1 -> "__" + cursor
+        | i -> cursor.Substring i
+
+    let n = prefix + suffix
+    if Gensym.isWritten n then Gensym.fresh prefix else n
+
 /// The guard of one cursor: (cursor, cell, sequence binder, cursor binder).
 /// The cell holds `(Some (Tuple seq cursor))` while the cursor is live, and
 /// `None` before it starts and after it is ended or exhausted. The two binders
@@ -279,72 +290,94 @@ let private staysInGroup (clauses: LoopClause list) : bool =
 /// `Gensym.fresh`. Thus a loop whose guard `Simplify` removes has the same
 /// gensym numbers as before, and gives the same C#.
 let private guardOf (cursor: string) : string * string * string * string =
-    let suffix =
-        match cursor.LastIndexOf "__" with
-        | -1 -> "__" + cursor
-        | i -> cursor.Substring i
+    cursor, guardName cursor "looplive", guardName cursor "looplivseq", guardName cursor "looplivcur"
 
-    let name (prefix: string) =
-        let n = prefix + suffix
-        if Gensym.isWritten n then Gensym.fresh prefix else n
+/// `name` without every `__N` suffix. Later passes rename a binder by adding
+/// one.
+let rec private rootName (name: string) : string =
+    let stripped = Gensym.baseName name
+    if stripped = name then name else rootName stripped
 
-    cursor, name "looplive", name "looplivseq", name "looplivcur"
+/// Whether `name` is a guard cell that `guardLoop` binds.
+let isGuardCell (name: string) : bool = rootName name = "looplive"
 
-/// Whether `name` is a guard cell that `guardLoop` binds. Later passes rename
-/// a binder by adding a `__N` suffix, so every suffix is removed first.
-let isGuardCell (name: string) : bool =
-    let rec root (n: string) =
-        let stripped = Gensym.baseName n
-        if stripped = n then n else root stripped
+/// Whether `name` is the cell of a guard that says its loop is stopped at a
+/// yield. See `guardLoop`.
+let isYieldFlag (name: string) : bool = rootName name = "loopatyield"
 
-    root name = "looplive"
+/// Whether `expr` yields to the sequence that holds it: a yield outside any
+/// nested `seq` or lambda.
+let rec private yieldsIn (expr: Expr) : bool =
+    match expr with
+    | EYield _
+    | EYieldFrom _ -> true
+    | ESeq _
+    | EFun _ -> false
+    | _ -> exprChildren expr |> List.exists yieldsIn
 
 /// The size of `expr` in nodes, without the nodes of loop guards. Inlining
 /// limits are measured with this, so that a guard that `Simplify` later
 /// removes does not change what is inlined.
 let rec guardFreeSize (expr: Expr) : int =
     match expr with
-    | ELetMutable(n, _, _, body, _) when isGuardCell n ->
+    | ELetMutable(n, _, _, body, _) when isGuardCell n || isYieldFlag n ->
         match body with
         | ETryFinally(inner, _, _) -> guardFreeSize inner
         | _ -> guardFreeSize body
     | ELet("_", _, _, _, ESet(n, _, _), rest, _) when isGuardCell n -> guardFreeSize rest
     | _ -> 1 + (exprChildren expr |> List.sumBy guardFreeSize)
 
-/// Wraps a loop in the guard of its cursors: a `try` whose `finally` calls
-/// `iterable-cleanup` on each cursor that its cell shows as live, inner levels
-/// first. A normal exit has set every cell to `None`, so the `finally` ends
-/// only cursors that an exception or a non-local exit (such as `ret`) left
-/// behind. The cells are bound outside the `try`, so that the loop's members
-/// can write them and the `finally` can read them.
+/// Wraps a loop in the guard of its cursors: a `try` whose `finally` ends
+/// each cursor that its cell shows as live, inner levels first.
 ///
-/// `Simplify` removes the guard again where every `iterable-cleanup` is a no-op,
-/// which is the case for every library iterable except `Seq`.
+/// - A normal exit has set every cell to `None`, so the `finally` ends only
+///   cursors that an exception or a non-local exit (such as `ret`) left
+///   behind. It calls `iterable-cleanup` on them.
+/// - The cells are bound outside the `try`, so that the loop's members can
+///   write them and the `finally` can read them.
+/// - A loop that yields has one more cell, its yield flag (`isYieldFlag`).
+///   `Simplify.markYields` sets it around each yield in the `try`. A consumer
+///   that stops at a yield disposes the sequence, which runs the `finally`
+///   there. The `finally` then calls `iterable-end`, unless the consumer
+///   disposes because an exception left it (`seq-stopped-at-yield?`).
+///
+/// `Simplify` removes the guard again where every call in the `finally` is a
+/// no-op, which is the case for every library iterable except `Seq`.
 let private guardLoop (guards: (string * string * string * string) list) (loop: Expr) (r: Range) : Expr =
     if guards.IsEmpty then
         loop
     else
         let noop = EWhen(EBool(false, r), ETuple([], r), false, r)
 
-        let endIfLive (_, cell, s, c) =
+        let endIfLive (method: string) (_, cell, s, c) =
             EMatch(
                 EIdent(cell, r),
                 [ PConstruct("Some", [ PTuple([ PIdent(s, r); PIdent(c, r) ], r) ], r),
                   None,
-                  EApp(EResolved("iterable-cleanup", r), [ EIdent(s, r); EIdent(c, r) ], r)
+                  EApp(EResolved(method, r), [ EIdent(s, r); EIdent(c, r) ], r)
                   PConstruct("None", [], r), None, noop ],
                 r
             )
 
-        let cleanup =
-            match List.rev guards |> List.map endIfLive with
+        let ending (method: string) =
+            match List.rev guards |> List.map (endIfLive method) with
             | [] -> noop
             | ends -> List.reduceBack (fun e acc -> ELet("_", false, [], None, e, acc, r)) ends
+
+        let guarded =
+            if yieldsIn loop then
+                let (cursor, _, _, _) = List.head guards
+                let flag = guardName cursor "loopatyield"
+                let stopped = EApp(EResolved("seq-stopped-at-yield?", r), [ EIdent(flag, r) ], r)
+                let cleanup = EIf(stopped, ending "iterable-end", ending "iterable-cleanup", r)
+                ELetMutable(flag, None, EBool(false, r), ETryFinally(loop, cleanup, r), r)
+            else
+                ETryFinally(loop, ending "iterable-cleanup", r)
 
         List.foldBack
             (fun (_, cell, _, _) acc -> ELetMutable(cell, None, EResolved("None", r), acc, r))
             guards
-            (ETryFinally(loop, cleanup, r))
+            guarded
 
 // ---------------------------------------------------------------------------
 // n-ary arithmetic and comparison

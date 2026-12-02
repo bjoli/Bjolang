@@ -825,6 +825,9 @@ let private tryFuse (expr: TypedExpr) : TypedExpr option =
             // into its cells are removed.
             | TLetMutable(cell, _, body) when LoopDesugar.isGuardCell cell ->
                 descend body producerBody |> Option.map (withoutStores (Set.singleton cell))
+            // A consumer that yields has a yield flag too, which only its
+            // guard's cleanup reads.
+            | TLetMutable(flag, _, body) when LoopDesugar.isYieldFlag flag -> descend body producerBody
             | TTryFinally(body, cleanup) when readsGuardCell cleanup -> descend body producerBody
             | _ -> None
 

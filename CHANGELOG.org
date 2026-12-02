@@ -3,6 +3,23 @@
 
 What each change guarantees, and what it leaves open.
 
+* A seql that its consumer stops early ends its walks, fused or not
+
+- *A consumer that stops a ~seql~ early* gives the walks the ~seql~ has
+  open ~iterable-end~, and one that an exception leaves gives them
+  ~iterable-cleanup~. Before, only a consumer fused into the ~seql~ did:
+  a ~seql~ returned from a function, held in a value, or reached through
+  ~find~ over ~map~ gave ~iterable-cleanup~ for a stop, and nothing at all
+  with the default cleanup.
+- A ~seql~ is a C# iterator, and a consumer stops it by disposing it, which
+  runs its loop's ~finally~. The loop's guard has a flag that is set while
+  the sequence waits at a yield. ~iterable-cleanup~ on a ~Seq~ cursor now
+  disposes with ~seq-enumerator-abort!~, so the guard can tell a stop from
+  an exception.
+- A loop in a ~seql~ keeps its ~try~ when its ~iterable-end~ does
+  something, as it did when its ~iterable-cleanup~ does. Core has as many
+  ~try~ blocks as before: 156.
+
 * An import reads published code as forms, not text
 
 - *The metadata section of a ~.bjoi~ is binary.* Published bodies,

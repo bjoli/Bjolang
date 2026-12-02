@@ -192,14 +192,14 @@ let rec foldExpr (f: 'S -> TypedExpr -> 'S) (state: 'S) (expr: TypedExpr) : 'S =
 /// Applies `f` to every expression directly held by `decl`, recursing into
 /// nested declaration groups (`TModule`, `TImpl`).
 /// The nodes of a loop guard (see `LoopDesugar.guardLoop`) that `expr` holds at
-/// its own level: a guard cell's binding with its initial value and, for the
-/// innermost cell, the `try` and its cleanup; or a store into a cell. The nodes
-/// of the loop in the guard are not included.
+/// its own level: the binding of a guard cell or a yield flag with its initial
+/// value and, for the innermost one, the `try` and its cleanup; or a store into
+/// a cell. The nodes of the loop in the guard are not included.
 let guardNodesAt (expr: TypedExpr) : int =
     let size (e: TypedExpr) = foldExpr (fun n _ -> n + 1) 0 e
 
     match expr.Node with
-    | TLetMutable(n, init, body) when LoopDesugar.isGuardCell n ->
+    | TLetMutable(n, init, body) when LoopDesugar.isGuardCell n || LoopDesugar.isYieldFlag n ->
         let tryNodes =
             match body.Node with
             | TTryFinally(_, cleanup) -> 1 + size cleanup

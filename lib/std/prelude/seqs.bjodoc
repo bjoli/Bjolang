@@ -63,10 +63,11 @@
 
     When an exception or a non-local exit leaves the loop, the loop calls
     @code{iterable-cleanup} instead. When the consumer of a lazy @code{seql}
-    stops early, the cursors that the @code{seql} has open get one of the
-    two: @code{iterable-end} if the consumer was fused into the
-    @code{seql}'s loop, and @code{iterable-cleanup} if not. A cursor that
-    holds a resource releases it in both.
+    stops early, the cursors that the @code{seql} has open get
+    @code{iterable-end}, and when an exception leaves the consumer, they get
+    @code{iterable-cleanup}. This holds whether or not the consumer was fused
+    into the @code{seql}'s loop. A cursor that holds a resource releases it in
+    both.
 
     The default does nothing. Implement it for a cursor that holds a resource
     for the traversal.

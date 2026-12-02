@@ -958,6 +958,10 @@ public static partial class BjolangRuntime {
     /// A walk that no loop stops is not ended here: a `seql` whose consumer
     /// stops early, and a walk that an exception leaves. A file port is still
     /// closed when the scope it was registered with ends.
+    ///
+    /// `Abort` disposes the same way, for a loop that an exception leaves
+    /// (`iterable-cleanup`). The sequence's own loops then end their cursors
+    /// with `iterable-cleanup` too: see <see cref="seqsubstoppedsubatsubyield_QMARK"/>.
     /// </summary>
     [NonUserCode]
     public sealed class SeqEnumerator<T> {
@@ -982,13 +986,41 @@ public static partial class BjolangRuntime {
         /// Ends the walk before it is exhausted: disposes the enumerator, which
         /// closes what the sequence opened for this walk.
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
-        public void End() {
+        public void End() => Dispose(false);
+
+        /// Ends the walk because an exception left the loop that walks it.
+        public void Abort() => Dispose(true);
+
+        private void Dispose(bool aborting) {
             var e = _e;
             if (e is null) return;
             _e = null;
-            e.Dispose();
+            var saved = seqAborting;
+            seqAborting = aborting;
+
+            try {
+                e.Dispose();
+            } finally {
+                seqAborting = saved;
+            }
         }
     }
+
+    /// Whether the enumerator that this thread disposes is disposed by
+    /// <see cref="SeqEnumerator{T}.Abort"/>. The innermost dispose decides.
+    [ThreadStatic] private static bool seqAborting;
+
+    /// <summary>
+    /// Whether a loop guard's <c>finally</c> in a sequence runs because the
+    /// sequence's consumer stopped it at a yield: <paramref name="atYield"/>,
+    /// the guard's yield flag, is set and no <c>Abort</c> disposes the
+    /// sequence. The guard then calls <c>iterable-end</c>, and otherwise
+    /// <c>iterable-cleanup</c> (<c>LoopDesugar.guardLoop</c>).
+    /// </summary>
+    /// <remarks>A dispose by code that does not say why, such as a C#
+    /// <c>foreach</c>, counts as a stop.</remarks>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    public static bool seqsubstoppedsubatsubyield_QMARK(bool atYield) => atYield && !seqAborting;
 
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     public static SeqEnumerator<T> seqsubenumerator<T>(IEnumerable<T> source) => new SeqEnumerator<T>(source);
@@ -1002,6 +1034,11 @@ public static partial class BjolangRuntime {
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     public static Unit seqsubenumeratorsubend_BANG<T>(SeqEnumerator<T> e) {
         e.End();
+        return default;
+    }
+
+    public static Unit seqsubenumeratorsubabort_BANG<T>(SeqEnumerator<T> e) {
+        e.Abort();
         return default;
     }
 
