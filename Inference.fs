@@ -357,6 +357,24 @@ let forgetCheckedModules () =
     checkedModules.Clear()
     checkedFrom.Value <- None
 
+/// Whether two declarations are equal, comparing by reference first at each
+/// module and each declaration in it.
+///
+/// - Structural `=` on the prelude's module costs about 1 ms. Its `DModule`
+///   is made again in each compilation, but with `Ast.keepPassOutput` on, the
+///   declarations in it are the objects the kept module holds.
+let rec private sameDecl (a: Decl) (b: Decl) : bool =
+    LanguagePrimitives.PhysicalEquality a b
+    || match a, b with
+       | DModule(n1, ds1, r1), DModule(n2, ds2, r2) -> n1 = n2 && r1 = r2 && sameDecls ds1 ds2
+       | _ -> a = b
+
+and private sameDecls (xs: Decl list) (ys: Decl list) : bool =
+    LanguagePrimitives.PhysicalEquality xs ys
+    || match xs, ys with
+       | x :: xs, y :: ys -> sameDecl x y && sameDecls xs ys
+       | _ -> false
+
 /// The top-level modules, checked one at a time, in order, as
 /// `checkDeclGroup` checks a group of modules: none of its passes before or
 /// after the fold reads a `DModule`, and the fold gives each module the
@@ -387,7 +405,7 @@ let private checkModulesKept (initialEnv: Env) (program: Decl list) : Env * TDec
             let kept = if taking && index < checkedModules.Count then Some checkedModules[index] else None
 
             match kept with
-            | Some k when LanguagePrimitives.PhysicalEquality k.Module m || k.Module = m ->
+            | Some k when sameDecl k.Module m ->
                 go (index + 1) true k.Env k.Sigs (k.Typed :: acc) rest
             | _ ->
                 if index < checkedModules.Count then

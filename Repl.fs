@@ -1783,6 +1783,10 @@ let run () : int =
     // The modules an entry imports, checked once and taken by each entry
     // after: see `Inference.checkModulesKept`.
     Inference.cacheCheckedModules.Value <- true
+    // The passes before type checking keep their output per declaration, so
+    // that the prelude's declarations reach `checkModulesKept` as the same
+    // objects: see `Ast.keepPassOutput`.
+    Ast.keepPassOutput.Value <- true
 
     for assemblyPath in Paths.runtimeAssemblies do
         if File.Exists assemblyPath then

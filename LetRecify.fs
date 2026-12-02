@@ -374,6 +374,10 @@ let rec letrecifyExpr (expr: Expr) : Expr =
             orderedSccs
             optBody
 
+/// What `letrecifyDecl` returned for each declaration. See `keptPass`.
+let private letrecified =
+    System.Runtime.CompilerServices.ConditionalWeakTable<Decl, Decl>()
+
 /// Walks declarations, applying the LetRecify pass to all inner bodies.
 let rec letrecifyDecl (decl: Decl) : Decl =
     match decl with
@@ -407,4 +411,4 @@ let rec letrecifyDecl (decl: Decl) : Decl =
     // Types, imports, exports and signatures carry no executable body.
     | _ -> decl
 
-and letrecifyModule (decls: Decl list) : Decl list = List.map letrecifyDecl decls
+and letrecifyModule (decls: Decl list) : Decl list = List.map (keptPass letrecified letrecifyDecl) decls

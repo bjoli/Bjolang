@@ -304,6 +304,12 @@ let private operatorParams (before: DefunArg list) (after: DefunArg list) : Map<
         | _ -> None)
     |> Map.ofList
 
+/// What `normalizeDecl` returned for each declaration. See `keptPass`. The
+/// result depends on `spelledNames` too, which is the same in each compilation
+/// that keeps it: `Prelude.builtinNames` and the names spelling emits.
+let private normalized =
+    System.Runtime.CompilerServices.ConditionalWeakTable<Decl, Decl>()
+
 /// Walks declarations, normalizing every body.
 let rec normalizeDecl (decl: Decl) : Decl =
     match decl with
@@ -377,7 +383,7 @@ let rec normalizeDecl (decl: Decl) : Decl =
     | DImplVia _
     | DLinked _ -> decl
 
-and normalizeModule (decls: Decl list) : Decl list = List.map normalizeDecl decls
+and normalizeModule (decls: Decl list) : Decl list = List.map (keptPass normalized normalizeDecl) decls
 
 /// `normalizeModule`, renaming locals named like any of `builtins` as well.
 let normalizeModuleWith (builtins: Set<string>) (decls: Decl list) : Decl list =

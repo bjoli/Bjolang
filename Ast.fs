@@ -1671,3 +1671,30 @@ let rec mapDeclExprs (f: Expr -> Expr) (d: Decl) : Decl =
     | DImplVia _
     | DLinked _ -> d
 
+
+/// Whether `keptPass` keeps each pass's output per declaration object. On for
+/// a REPL only.
+///
+/// - Every REPL entry carries the prelude's declarations, as the same objects
+///   each time (see `Pipeline.cacheLoadedModules`). A pass that keeps its
+///   output for them returns the same objects too, which is what lets
+///   `Inference.checkModulesKept` compare a module by reference.
+/// - Off for a build, for the reason `Pipeline.cacheLoadedModules` is: a pass
+///   may make names with `Gensym`, and a build's output must not depend on
+///   what an earlier compilation in the process made.
+let keepPassOutput = Compilation.Per((fun () -> false), true)
+
+/// `pass decl`, kept in `table` by the declaration object while
+/// `keepPassOutput` is on.
+///
+/// - `pass` must return the same declaration for the same one in every
+///   compilation: a function of the declaration and of nothing that changes
+///   between compilations.
+/// - A `DModule` is made again for each compilation, so a pass that recurses
+///   into one should keep its output per inner declaration too.
+let keptPass
+    (table: System.Runtime.CompilerServices.ConditionalWeakTable<Decl, Decl>)
+    (pass: Decl -> Decl)
+    (decl: Decl)
+    : Decl =
+    if keepPassOutput.Value then table.GetValue(decl, (fun d -> pass d)) else pass decl
