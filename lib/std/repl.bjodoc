@@ -171,6 +171,35 @@
   (returns "Whether a definition entry defined it.")
   (see repl-eval))
 
+(:doc ReplCompletion
+  (summary "What @code{repl-complete} offers at the end of a text.")
+  (field prefix "The end of the text that a candidate replaces: the symbol before the end, or \"\".")
+  (field names "The candidates, sorted.")
+  (field descriptions "One for each candidate: its signature, the summary of its doc, and where it is from."))
+
+(:doc repl-complete
+  (summary "What could be written at the end of a text, as the REPL's Tab offers it.")
+  (arg session "The session.")
+  (arg text "The entry up to the cursor.")
+  (returns "The candidates, or @code{None} while an entry is being evaluated.")
+  (see repl-knows ReplCompletion)
+  (reference """
+    It does not wait for an entry, so a line editor can call it on a key.
+    The names an entry can see are found by compiling a probe entry: the
+    first call after an entry takes longer.
+    """))
+
+(:doc repl-knows
+  (summary "Whether the next entry could write a name.")
+  (arg session "The session.")
+  (arg name "The name.")
+  (returns "@code{(Some #t)} for a name the entry sees, from an import, an entry or the builtins, or a special form; @code{(Some #f)} for another name; @code{None} while an entry is being evaluated.")
+  (see repl-complete repl-bound?)
+  (reference """
+    It does not wait for an entry, so a highlighter can call it on a key.
+    @code{repl-bound?} is narrower: only the names that entries define.
+    """))
+
 (:doc repl-close
   (summary "Ends a session, and removes the files of its entries.")
   (arg session "The session.")

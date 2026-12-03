@@ -2097,6 +2097,20 @@ let private messageOfOutput (expression: bool) (output: string) : Bjolang.Runtim
 type private HostedSession(directory: string, keep: bool) =
     let mutable state = initialState directory true
     let mutable closed = false
+    /// The names of `Knows`, for the entry number `state.Next` they were
+    /// found at.
+    let mutable known: (int * Collections.Generic.HashSet<string>) option = None
+
+    /// `f ()` under the session's lock, or `busy` when an entry holds it:
+    /// for calls from a keystroke, which must not wait for an entry.
+    let withoutWaiting (busy: 'a) (f: unit -> 'a) : 'a =
+        if Threading.Monitor.TryEnter hostedLock then
+            try
+                if closed then busy else f ()
+            finally
+                Threading.Monitor.Exit hostedLock
+        else
+            busy
 
     interface Bjolang.Runtime.IReplSession with
         member _.Evaluate(text: string) : Bjolang.Runtime.ReplOutcome =
@@ -2137,6 +2151,34 @@ type private HostedSession(directory: string, keep: bool) =
 
         member _.IsBound(name: string) =
             lock hostedLock (fun () -> state.Entries |> List.exists (fun e -> Set.contains name e.Provides))
+
+        member _.Complete(text: string) : Bjolang.Runtime.ReplCompletion =
+            withoutWaiting Bjolang.Runtime.ReplCompletion.WhileBusy (fun () ->
+                let (start, _), chosen = completions state text text.Length
+
+                Bjolang.Runtime.ReplCompletion(
+                    text.Substring(start),
+                    chosen |> List.map (fun c -> c.Name) |> List.toArray,
+                    chosen |> List.map describe |> List.toArray,
+                    false
+                ))
+
+        member _.Knows(name: string) : int =
+            withoutWaiting -1 (fun () ->
+                let names =
+                    match known with
+                    | Some(next, names) when next = state.Next -> names
+                    | _ ->
+                        let names =
+                            Collections.Generic.HashSet<string>(
+                                (cachedVisibleNames state |> List.map (fun v -> v.Name)) @ specialForms,
+                                StringComparer.Ordinal
+                            )
+
+                        known <- Some(state.Next, names)
+                        names
+
+                if names.Contains name then 1 else 0)
 
     interface IDisposable with
         member _.Dispose() =

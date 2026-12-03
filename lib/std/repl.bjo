@@ -28,8 +28,8 @@
 (export
   ReplSession ReplPending ReplValue ReplMessage ReplResult ReplError
   repl-open repl-open/background repl-wait repl-first repl-ready?
-  repl-eval repl-value repl-bound? repl-close
-  repl-error-message)
+  repl-eval repl-value repl-bound? repl-complete repl-knows repl-close
+  ReplCompletion repl-error-message)
 
 (import/class
   (ReplSession (: Bjolang.Runtime.IReplSession))
@@ -37,6 +37,7 @@
   (ReplValue (: System.Object))
   (Outcome (: Bjolang.Runtime.ReplOutcome))
   (RawMessage (: Bjolang.Runtime.ReplMessage))
+  (RawCompletion (: Bjolang.Runtime.ReplCompletion))
   (ReplHostException (: Bjolang.Runtime.ReplHostException)))
 
 (import/extern
@@ -44,6 +45,8 @@
                    #:raises (Bjolang.Runtime.ReplHostException)))
   (evaluate-raw (: Bjolang.Runtime.ReplHost.Evaluate (-> ReplSession string Outcome) #:blocking))
   (bound-raw    (: Bjolang.Runtime.ReplHost.IsBound (-> ReplSession string bool)))
+  (complete-raw (: Bjolang.Runtime.ReplHost.Complete (-> ReplSession string RawCompletion)))
+  (knows-raw    (: Bjolang.Runtime.ReplHost.Knows (-> ReplSession string int)))
   (open-background-raw (: Bjolang.Runtime.ReplHost.OpenInBackground (-> string string string ReplPending)))
   (wait-raw     (: Bjolang.Runtime.ReplHost.Wait (-> ReplPending ReplSession) #:blocking
                    #:raises (Bjolang.Runtime.ReplHostException)))
@@ -70,6 +73,12 @@
                            (: ReplFailed (Vec ReplMessage))
                            (: ReplRaised Exception)
                            ReplNothing)))
+
+;; What `repl-complete` offers: the end of the text that a candidate
+;; replaces, and the candidates, sorted, each with its description.
+(type (: ReplCompletion (Record (: prefix string)
+                                (: names (Vec string))
+                                (: descriptions (Vec string)))))
 
 ;; Why `repl-open` or `repl-value` failed.
 (type (: ReplError (Union (: ReplNoCompiler string)
@@ -157,6 +166,22 @@
 (: (-> ReplSession string bool))
 (defun (repl-bound? session name)
   (bound-raw session name))
+
+(: (-> ReplSession string (Option ReplCompletion)))
+(defun (repl-complete session text)
+  (def c (complete-raw session text))
+  (if (.-Busy c)
+      None
+      (Some (ReplCompletion (prefix (.-Prefix c))
+                            (names (array->vec (.-Names c)))
+                            (descriptions (array->vec (.-Descriptions c)))))))
+
+(: (-> ReplSession string (Option bool)))
+(defun (repl-knows session name)
+  (match (knows-raw session name)
+    (1 (Some #t))
+    (0 (Some #f))
+    (_ None)))
 
 (: (-> ReplSession Unit))
 (defun (repl-close session)

@@ -99,6 +99,49 @@ public interface IReplSession : IDisposable {
     ReplOutcome Evaluate(string text);
     /// <summary>Whether an entry of the session defines <paramref name="name"/>.</summary>
     bool IsBound(string name);
+    /// <summary>
+    /// What could be written at the end of <paramref name="text"/>, as the
+    /// REPL's Tab offers it. While an entry is being evaluated, it has no
+    /// candidates and <see cref="ReplCompletion.Busy"/> is true: the caller is
+    /// a keystroke, and does not wait.
+    /// </summary>
+    ReplCompletion Complete(string text);
+    /// <summary>
+    /// Whether the next entry could write <paramref name="name"/>: a binding
+    /// it sees (an import, an entry, a builtin) or a special form. 1 for yes,
+    /// 0 for no, and -1 while an entry is being evaluated.
+    /// </summary>
+    int Knows(string name);
+}
+
+/// <summary>The candidates of <see cref="IReplSession.Complete"/>.</summary>
+/// <remarks>
+/// <list type="bullet">
+///   <item><see cref="Prefix"/> is the end of the text that a candidate
+///   replaces: the symbol before the end.</item>
+///   <item><see cref="Names"/> are sorted. <see cref="Descriptions"/> has one
+///   for each: the signature, the summary of the doc, and where the name is
+///   from.</item>
+///   <item><see cref="Busy"/>: an entry was being evaluated, so nothing was
+///   looked up.</item>
+/// </list>
+/// </remarks>
+[NonUserCode]
+public sealed class ReplCompletion {
+    public string Prefix { get; }
+    public string[] Names { get; }
+    public string[] Descriptions { get; }
+    public bool Busy { get; }
+
+    public ReplCompletion(string prefix, string[] names, string[] descriptions, bool busy) {
+        Prefix = prefix;
+        Names = names;
+        Descriptions = descriptions;
+        Busy = busy;
+    }
+
+    /// <summary>The completion of a session that was busy.</summary>
+    public static readonly ReplCompletion WhileBusy = new("", [], [], true);
 }
 
 /// <summary>A session that <see cref="ReplHost.OpenInBackground"/> is opening.</summary>
@@ -229,6 +272,12 @@ public static class ReplHost {
 
     /// <summary><see cref="IReplSession.IsBound"/>, for a caller that imports static methods.</summary>
     public static bool IsBound(IReplSession session, string name) => session.IsBound(name);
+
+    /// <summary><see cref="IReplSession.Complete"/>, for a caller that imports static methods.</summary>
+    public static ReplCompletion Complete(IReplSession session, string text) => session.Complete(text);
+
+    /// <summary><see cref="IReplSession.Knows"/>, for a caller that imports static methods.</summary>
+    public static int Knows(IReplSession session, string name) => session.Knows(name);
 
     /// <summary>Ends a session and removes its entries' files. Its loaded code stays loaded.</summary>
     public static void Close(IReplSession session) => session.Dispose();

@@ -73,6 +73,25 @@
   (expect-true "repl-bound? of a def" (repl-bound? s "answer"))
   (expect-true "repl-bound? of nothing" (not (repl-bound? s "nope")))
 
+  ;; Completion and names, as a line editor asks for them.
+  (expect "repl-knows of a definition" (repl-knows s "double") (Some #t))
+  (expect "repl-knows of the prelude" (repl-knows s "println") (Some #t))
+  (expect "repl-knows of a special form" (repl-knows s "defun") (Some #t))
+  (expect "repl-knows of nothing" (repl-knows s "nope") (Some #f))
+  (match (repl-complete s "(doub")
+    ((Some c)
+     (expect "repl-complete: the prefix" (record-ref c prefix) "doub")
+     (expect "repl-complete: the names, sorted" (record-ref c names) ["double" "double->string"])
+     (expect "repl-complete: a description each" (vec-length (record-ref c descriptions)) 2)
+     (expect-true "repl-complete: an entry's function is from its entry"
+                  (string-starts-with? (vec-ref (record-ref c descriptions) 0) "from entry "))
+     (expect-true "repl-complete: a prelude function has its signature"
+                  (string-contains? (vec-ref (record-ref c descriptions) 1) "double")))
+    (None (fail "repl-complete was busy")))
+  (expect "repl-complete in a string offers nothing"
+          (match (repl-complete s "(str \"doub") ((Some c) (vec-length (record-ref c names))) (None -1))
+          0)
+
   ;; A begin, and a macro call, whose forms are definitions: as in a file.
   (expect "a begin of definitions" (kind (repl-eval s "(begin (type (: Cell (Record (: v int)))))")) "defined Cell")
   (expect "its type is there" (kind (repl-eval s "(record-ref (Cell (v 7)) v)")) "shown 7")
