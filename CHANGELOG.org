@@ -3,6 +3,21 @@
 
 What each change guarantees, and what it leaves open.
 
+* Removed: (std repl), a REPL session that a program holds
+
+- *Breaking:* ~(std repl)~ and ~Bjolang.Runtime.ReplHost~ are gone, with
+  ~repl-open~, ~repl-open/background~, ~repl-eval~, ~repl-value~,
+  ~repl-complete~ and ~repl-knows~. bjosh was their one user, and no
+  longer runs the compiler in the shell.
+- Gone with them: the program's assemblies in a session's load context,
+  the pause of the compiler's assembly resolver, the reuse of a NuGet glue
+  assembly the process has loaded, and the search for the standard library
+  from the compiler's own directory.
+- *The terminal REPL is unchanged.* What came with the hosted session and
+  is kept: definitions through ~begin~ and macros, a definition that
+  shadows a session import, an entry that code generation rejects fails
+  with its message, and the speedups of entries.
+
 * (std repl): a module that only the session imports is loaded again when it is rebuilt
 
 - *A session that a program holds* loads a module again when it is rebuilt,

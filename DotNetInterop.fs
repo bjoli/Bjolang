@@ -101,24 +101,9 @@ let private tryLoad (name: string) : Assembly option =
 /// Nothing in the language wires this up yet — every type the tests need is in
 /// the framework — but the resolver consults it, so referencing a user DLL is a
 /// matter of calling this rather than of changing the search.
-///
-/// - An assembly of the same full name that the process has loaded already
-///   is used instead of the file. A program that holds a REPL session
-///   (`Repl.openHosted`) can have loaded a package's NuGet glue from its own
-///   directory, and a session of another package has a copy of it in that
-///   package's: the runtime refuses a second copy of a name.
 let registerAssemblyFile (path: string) : unit =
-    let loaded () =
-        let wanted = AssemblyName.GetAssemblyName(path).FullName
-
-        AppDomain.CurrentDomain.GetAssemblies()
-        |> Array.tryFind (fun a -> not a.IsDynamic && a.GetName().FullName = wanted)
-
     try
-        let asm =
-            match (try loaded () with _ -> None) with
-            | Some already -> already
-            | None -> Assembly.LoadFrom path
+        let asm = Assembly.LoadFrom path
 
         if not (extraAssemblies.Contains asm) then
             extraAssemblies.Add asm

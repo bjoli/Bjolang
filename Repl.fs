@@ -69,29 +69,8 @@ type private Entry =
 /// through the default context, as they would in a program, so every
 /// generation shares one copy of them, and with it the session scope and the
 /// ports the runtime holds.
-///
-/// `share` is set in a session that a program hosts (`openHosted`). An
-/// assembly the program can load then comes from the program, so an entry and
-/// the program share the program's modules and their types. Such a module is
-/// not loaded again when it is rebuilt.
-type private Generation(directory: string, share: bool) =
+type private Generation(directory: string) =
     inherit AssemblyLoadContext("Bjolang REPL session", true)
-
-    member _.Share = share
-
-    /// The program's own copy of an assembly, or null when it has none.
-    ///
-    /// The program's: what its default context has or resolves itself. The
-    /// compiler's resolver is off meanwhile, or it would load a module that
-    /// only the session imports into the default context, which no
-    /// generation can load again once it is rebuilt.
-    static member private FromProgram(name: Reflection.AssemblyName) : Reflection.Assembly =
-        Pipeline.withoutModuleResolver (fun () ->
-            try
-                AssemblyLoadContext.Default.LoadFromAssemblyName name
-            with
-            | :? FileNotFoundException -> null
-            | :? FileLoadException -> null)
 
     /// Can this assembly be rebuilt while the session runs? Everything outside
     /// the standard library can.
@@ -114,17 +93,14 @@ type private Generation(directory: string, share: bool) =
             if File.Exists entry then
                 this.LoadFromAssemblyPath entry
             else
-                match (if share then Generation.FromProgram name else null) with
-                | null ->
-                    // From its bytes rather than its path. The runtime keeps the
-                    // image it mapped for a path, and a module rebuilt at the same
-                    // path is then refused as a corrupt copy of the old one.
-                    match Pipeline.assemblyPathOf simple with
-                    | Some path when Generation.Reloadable path ->
-                        use bytes = new MemoryStream(File.ReadAllBytes path)
-                        this.LoadFromStream bytes
-                    | _ -> null
-                | fromProgram -> fromProgram
+                // From its bytes rather than its path. The runtime keeps the
+                // image it mapped for a path, and a module rebuilt at the same
+                // path is then refused as a corrupt copy of the old one.
+                match Pipeline.assemblyPathOf simple with
+                | Some path when Generation.Reloadable path ->
+                    use bytes = new MemoryStream(File.ReadAllBytes path)
+                    this.LoadFromStream bytes
+                | _ -> null
 
 type private State =
     { Next: int
@@ -681,8 +657,7 @@ let private force (context: Generation) (dllPath: string) (moduleName: string) :
 // One entry
 // ---------------------------------------------------------------------------
 
-/// What an entry did. The terminal loop has printed it already; a hosted
-/// session returns it to the program (`openHosted`).
+/// What an entry did. The loop has printed it already.
 type private EntryOutcome =
     /// An expression's value, and the text `written` gave for it.
     | EntryValue of value: obj * shown: string
@@ -887,7 +862,7 @@ let rec private evaluate (replaying: bool) (state: State) (text: string) : State
                 Pending = []
                 Unnamed = None
                 Entries = []
-                Generation = new Generation(state.Directory, state.Generation.Share)
+                Generation = new Generation(state.Directory)
                 Compiled = Map.empty }
 
         let replayed = definitions |> List.fold (fun s e -> fst (evaluate true s e.Text)) fresh
@@ -1868,7 +1843,7 @@ let private help () =
 let mutable private prepared = false
 
 /// Sets up this process for REPL entries, once: the compiler's caches and
-/// the assemblies an entry can reference. Shared by `run` and `openHosted`.
+/// the assemblies an entry can reference.
 let private prepare () =
   if not prepared then
     prepared <- true
@@ -1926,14 +1901,14 @@ let private sessionDirectory () : string * bool =
     directory, keep
 
 /// A session before its first entry.
-let private initialState (directory: string) (share: bool) : State =
+let private initialState (directory: string) : State =
     { Next = 1
       Imports = []
       Pending = []
       Unnamed = None
       Entries = []
       Directory = directory
-      Generation = new Generation(directory, share)
+      Generation = new Generation(directory)
       Compiled = Map.empty }
 
 let run () : int =
@@ -2009,7 +1984,7 @@ let run () : int =
                 let next = Timing.phase "repl entry" (fun () -> evaluate false state entry |> fst)
                 loop next
 
-    loop (initialState directory false) |> ignore
+    loop (initialState directory) |> ignore
 
     editor |> Option.iter (fun (prompt, _) -> prompt.DisposeAsync().AsTask().Wait())
 
@@ -2023,229 +1998,3 @@ let run () : int =
         try Directory.Delete(directory, true) with _ -> ()
 
     0
-
-// ---------------------------------------------------------------------------
-// A session that a program holds
-// ---------------------------------------------------------------------------
-
-/// Hosted entries run one at a time: the compiler's state is the process's.
-let private hostedLock = obj ()
-
-/// The width of what an expression entry's first line has in front of the
-/// text: see `entrySource`.
-let private expressionWrapper = $"(def %s{valueName} ".Length
-
-/// A location written in a message: file, line and column.
-let private writtenLocation = Text.RegularExpressions.Regex(@"\bat (\S+):(\d+):(\d+)")
-
-/// A position in an entry's own file, as a message writes it.
-let private entryPosition =
-    Text.RegularExpressions.Regex(
-        @"\b" + Text.RegularExpressions.Regex.Escape Naming.replEntryModulePrefix + @"\d+\.bjo:(\d+):(\d+)"
-    )
-
-/// A column of an entry's file as a column of the text the program gave: on
-/// an expression's first line, the wrapper is taken off.
-let private unwrapped (expression: bool) (line: int) (column: int) =
-    if expression && line = 1 then max 1 (column - expressionWrapper) else column
-
-/// `text` with each position in the entry's own file written
-/// `<repl>:LINE:COLUMN`, as the reader writes its own, in the text the
-/// program gave.
-let private relocated (expression: bool) (text: string) =
-    entryPosition.Replace(
-        text,
-        fun m ->
-            let l = int m.Groups[1].Value
-            $"<repl>:%d{l}:%d{unwrapped expression l (int m.Groups[2].Value)}"
-    )
-
-/// A diagnostic as the program sees it.
-/// - A position in the entry's own file is a line and a column of the text
-///   the program gave, in the fields and in the text (see `relocated`).
-/// - A position elsewhere, in a module the entry imports, is only in the
-///   text.
-let private messageOf (expression: bool) (d: Diagnostics.Diagnostic) : Bjolang.Runtime.ReplMessage =
-    let inEntry (file: string) =
-        Path.GetFileName(file).StartsWith(Naming.replEntryModulePrefix)
-
-    let line, column =
-        match Diagnostics.rangeOf d with
-        | Some r when inEntry r.File -> r.Start.Line, r.Start.Column + 1
-        | _ -> 0, 0
-
-    Bjolang.Runtime.ReplMessage(
-        relocated expression (Diagnostics.humanize d.Message),
-        line,
-        unwrapped expression line column,
-        d.Severity = Diagnostics.Error
-    )
-
-/// The message of an entry that failed without a diagnostic of the
-/// collector: one the reader or code generation raised, or one the REPL
-/// wrote itself. Its location is the one written in it (see `relocated`).
-let private messageOfOutput (expression: bool) (output: string) : Bjolang.Runtime.ReplMessage =
-    let text = relocated expression (output.Trim())
-    let m = writtenLocation.Match text
-
-    if m.Success && m.Groups[1].Value = "<repl>" then
-        Bjolang.Runtime.ReplMessage(text, int m.Groups[2].Value, int m.Groups[3].Value, true)
-    else
-        Bjolang.Runtime.ReplMessage(text, 0, 0, true)
-
-/// A session that a program holds: see `openHosted`.
-type private HostedSession(directory: string, keep: bool) =
-    let mutable state = initialState directory true
-    let mutable closed = false
-    /// The names of `Knows`, for the entry number `state.Next` they were
-    /// found at.
-    let mutable known: (int * Collections.Generic.HashSet<string>) option = None
-
-    /// `f ()` under the session's lock, or `busy` when an entry holds it:
-    /// for calls from a keystroke, which must not wait for an entry.
-    let withoutWaiting (busy: 'a) (f: unit -> 'a) : 'a =
-        if Threading.Monitor.TryEnter hostedLock then
-            try
-                if closed then busy else f ()
-            finally
-                Threading.Monitor.Exit hostedLock
-        else
-            busy
-
-    interface Bjolang.Runtime.IReplSession with
-        member _.Evaluate(text: string) : Bjolang.Runtime.ReplOutcome =
-            lock hostedLock (fun () ->
-                if closed then
-                    raise (ObjectDisposedException "the REPL session is closed")
-
-                // `panic!` in an entry raises, as at the prompt, and only
-                // while the entry runs: in the program's own code it ends the
-                // program.
-                let saved =
-                    BjolangRuntime.parametersubpush_BANG (BjolangRuntime.currentlysubinsubrepl, true)
-
-                let (next, outcome), output =
-                    try
-                        Diagnostics.captured (fun () -> evaluate false state text)
-                    finally
-                        BjolangRuntime.dynsubrestore_BANG saved |> ignore
-
-                state <- next
-
-                let make kind (result: obj) shown names messages (raised: exn) =
-                    Bjolang.Runtime.ReplOutcome(kind, result, shown, names, messages, raised, output)
-
-                match outcome with
-                | EntryValue(value, shown) -> make Bjolang.Runtime.ReplOutcome.Value value shown [||] [||] null
-                | EntryDone -> make Bjolang.Runtime.ReplOutcome.Done null "" [||] [||] null
-                | EntryDefined names -> make Bjolang.Runtime.ReplOutcome.Defined null "" (List.toArray names) [||] null
-                | EntryFailed expression ->
-                    let messages =
-                        match Diagnostics.snapshot () with
-                        | [] -> [| messageOfOutput expression output |]
-                        | diagnostics -> diagnostics |> List.map (messageOf expression) |> List.toArray
-
-                    make Bjolang.Runtime.ReplOutcome.Failed null "" [||] messages null
-                | EntryRaised ex -> make Bjolang.Runtime.ReplOutcome.Raised null "" [||] [||] ex
-                | EntryNothing -> make Bjolang.Runtime.ReplOutcome.Nothing null "" [||] [||] null)
-
-        member _.IsBound(name: string) =
-            lock hostedLock (fun () -> state.Entries |> List.exists (fun e -> Set.contains name e.Provides))
-
-        member _.Complete(text: string) : Bjolang.Runtime.ReplCompletion =
-            withoutWaiting Bjolang.Runtime.ReplCompletion.WhileBusy (fun () ->
-                let (start, _), chosen = completions state text text.Length
-
-                Bjolang.Runtime.ReplCompletion(
-                    text.Substring(start),
-                    chosen |> List.map (fun c -> c.Name) |> List.toArray,
-                    chosen |> List.map describe |> List.toArray,
-                    false
-                ))
-
-        member _.Knows(name: string) : int =
-            withoutWaiting -1 (fun () ->
-                let names =
-                    match known with
-                    | Some(next, names) when next = state.Next -> names
-                    | _ ->
-                        let names =
-                            Collections.Generic.HashSet<string>(
-                                (cachedVisibleNames state |> List.map (fun v -> v.Name)) @ specialForms,
-                                StringComparer.Ordinal
-                            )
-
-                        known <- Some(state.Next, names)
-                        names
-
-                if names.Contains name then 1 else 0)
-
-    interface IDisposable with
-        member _.Dispose() =
-            lock hostedLock (fun () ->
-                if not closed then
-                    closed <- true
-
-                    if not keep then
-                        try
-                            Directory.Delete(directory, true)
-                        with _ ->
-                            ())
-
-/// Raises `ReplHostException` when the program runs another build of the
-/// runtime than the one entries are compiled against. An entry would then
-/// fail at a call that changed, with `MissingMethodException`.
-let private checkSameBuild () =
-    let loaded = typeof<BjolangRuntime>.Assembly
-
-    match Paths.runtimeAssemblies |> List.tryFind (fun p -> Path.GetFileName p = "BjolangRuntime.dll") with
-    | Some file when File.Exists file ->
-        if Bjolang.Runtime.BjoInterfaceFile.MvidOf file <> loaded.ManifestModule.ModuleVersionId then
-            raise (
-                Bjolang.Runtime.ReplHostException(
-                    Bjolang.Runtime.ReplHostException.OtherBuild,
-                    $"the program runs the Bjolang runtime at %s{loaded.Location}, and the compiler compiles entries against %s{file}, which is of another build. Build the program with this compiler."
-                )
-            )
-    | _ -> ()
-
-/// Opens a session for a program that hosts the compiler.
-///
-/// - `Bjolang.Runtime.ReplHost.Open` calls this by reflection, after it has
-///   loaded the compiler into a load context of its own.
-/// - `rootsFile`: the program's package roots (`.bjo/roots`), for entries
-///   that import its modules, or "".
-/// - The package's frameworks file and restored NuGet packages are read from
-///   beside the roots file, where `bjo` writes them (`.bjo/frameworks`,
-///   `.bjo/nuget/root`), when they are there. A module of the package is then
-///   compiled as `bjo build` compiled it, and its build record matches: without
-///   them, the session took every module `bjo build` had built for stale, and
-///   built it again under the program that had loaded it.
-/// - The session's generation takes the program's assemblies, so entries and
-///   the program share their types.
-/// - Raises `ReplHostException`: a runtime of another build, or a roots file
-///   that cannot be read.
-[<CompiledName("OpenHosted")>]
-let openHosted (rootsFile: string) : Bjolang.Runtime.IReplSession =
-    lock hostedLock (fun () ->
-        checkSameBuild ()
-        Build.installDependencyBackend ()
-
-        let beside (relative: string) (exists: string -> bool) =
-            if rootsFile = "" then
-                None
-            else
-                let path = Path.Combine(Path.GetDirectoryName(Path.GetFullPath rootsFile), relative)
-                if exists path then Some path else None
-
-        let frameworks = beside "frameworks" File.Exists
-        let nuget = beside (Path.Combine("nuget", "root")) Directory.Exists
-
-        match ProjectInputs.install (if rootsFile = "" then None else Some rootsFile) frameworks [] nuget with
-        | Ok() -> ()
-        | Error message ->
-            raise (Bjolang.Runtime.ReplHostException(Bjolang.Runtime.ReplHostException.BadCompiler, message))
-
-        prepare ()
-        let directory, keep = sessionDirectory ()
-        new HostedSession(directory, keep) :> Bjolang.Runtime.IReplSession)

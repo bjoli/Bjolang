@@ -483,50 +483,6 @@ What follows from compiling the definitions again:
 The standard library is not reloaded: it lives in the default context, which
 every generation shares.
 
-* A session that a program holds
-
-A program can hold a session of its own and give it entries while it runs:
-~(std repl)~ in Bjolang, ~Bjolang.Runtime.ReplHost~ in C#. bjosh uses it
-for Bjolang at its prompt.
-
-- *Loading.* ~ReplHost.Open~ loads ~Bjolang.dll~ into a load context of its
-  own, once per process, and calls ~Repl.openHosted~ by reflection. An
-  assembly the program can load comes from the program; FSharp.Core, Roslyn
-  and the compiler's other dependencies come from the compiler's directory.
-- *The compiler.* The path given, else ~$BJOLANG_COMPILER~, else the
-  ~Bjolang.dll~ beside the program's runtime assembly. The compiler finds
-  the standard library from its own directory, as the CLI does.
-- *One build.* Entries are compiled against the compiler's runtime and run
-  against the program's. ~openHosted~ compares the two MVIDs and raises
-  ~ReplHostException~ (~OtherBuild~) when they differ.
-- *Shared types.* The session's generation asks the program's default
-  context first for each assembly an entry needs. An entry that imports one
-  of the program's modules uses the program's copy, so a value of its types
-  goes from the entry to the program. Such a module is not reloaded when it
-  is rebuilt. Give ~repl-open~ the package's roots file to import its
-  modules by module path.
-- *Modules of the session only.* A module that the program does not have is
-  loaded in the session's generation, and is reloaded when it is rebuilt, as
-  at the prompt. While the generation asks the program for an assembly, the
-  compiler's own assembly resolver is off (~Pipeline.withoutModuleResolver~):
-  it would load the module into the program's default context.
-- *The same entries.* An entry goes through ~evaluate~, as at the prompt.
-  The session runs it inside ~Diagnostics.captured~, so what the prompt
-  would print is collected, in order, as the outcome's ~Output~. The
-  outcome also has the value, the names defined, the diagnostics with their
-  positions in the entry's text, or the exception it raised.
-- *Positions.* An expression entry is compiled as ~(def __bjo_value TEXT~,
-  so a column on its first line is moved back by the wrapper's width.
-- *What the program keeps.* The session binds ~currently-in-repl~ only while
-  an entry runs, so ~panic!~ in an entry raises, and in the program's own
-  code it ends the program. It opens no session scope and installs no ports:
-  an entry uses the program's.
-- *One at a time.* The compiler's state is the process's, so entries run
-  under one lock for the process.
-- *Cost.* Measured with ~TestFiles/624_repl_host.bjo~: about 20 entries,
-  with the start, in 1.1 s, and 185 MB of memory at most, most of it the
-  compiler and Roslyn.
-
 * Compilation state between entries
 
 ~Session.replEntry~ resets everything a compilation owns — the macro table and
