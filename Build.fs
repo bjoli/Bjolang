@@ -2268,13 +2268,19 @@ let batch (options: Options) (ifStale: bool) (files: string list) : BatchResult 
 
     // Each file imports the prelude, and its metadata is read and its
     // declarations are checked once for the whole batch: see
-    // `Pipeline.cacheLoadedModules` and `Inference.checkModulesKept`.
+    // `Pipeline.cacheLoadedModules` and `Inference.checkModulesKept`. The
+    // staleness walk visits each standard-library module once too.
     // - Each file still compiles to what it compiles to alone.
     // - `BJOLANG_BATCH_NO_CACHE=1` turns both caches off. If that fixes a file
     //   that fails only in a batch, the fault is in what the caches keep.
     let cache = System.Environment.GetEnvironmentVariable "BJOLANG_BATCH_NO_CACHE" <> "1"
     Pipeline.cacheLoadedModules.Value <- cache
     Inference.cacheCheckedModules.Value <- cache
+
+    // See `Pipeline.memoStandardLibrary`.
+    Pipeline.memoStandardLibrary.Value <-
+        cache
+        && (ifStale || not (files |> List.exists (Path.GetFullPath >> Pipeline.isStandardLibrary)))
 
     files
     |> List.map (fun file ->

@@ -1900,7 +1900,8 @@ let mutable compileLibrary: string -> string =
 let private walking = Compilation.PerSet<string>()
 
 /// Whether a standard-library module that a staleness walk found current stays
-/// current for the rest of this process. Off for a build, on for a REPL.
+/// current for the rest of this process. Off for a build, on for a REPL and
+/// for a batch that does not compile a standard-library source itself.
 ///
 /// - A REPL entry resolves `(std prelude)`, and the walk then visits the
 ///   prelude and every module it imports. That was about 5 ms of each entry.
@@ -1909,6 +1910,11 @@ let private walking = Compilation.PerSet<string>()
 ///   session is therefore not loaded again, whether or not this is on.
 /// - Modules outside the standard library are walked as before, because the
 ///   REPL reloads the session when one of them is rebuilt.
+/// - A batch walks the prelude for each file, which was about a third of
+///   loading its imports. A standard-library module found current stays
+///   current for the batch unless something rebuilds one it imports, and
+///   only a batch file that is a standard-library source can: a batch
+///   compiles each of its files, current or not, except with `--if-stale`.
 let memoStandardLibrary = Compilation.Per((fun () -> false), true)
 
 /// The standard-library sources found current, while `memoStandardLibrary` is
@@ -1936,7 +1942,7 @@ let private isPreludePath (path: ImportPath) =
 /// Asked of the package the file belongs to rather than of its path, so that
 /// "the standard library is a `lib` with a `std` in it" is written in `Paths`
 /// and nowhere else.
-let private isStandardLibrary (absPath: string) =
+let isStandardLibrary (absPath: string) =
     match Paths.identityOf absPath with
     | Some identity -> identity.Root.IsStandardLibrary
     | None -> false
