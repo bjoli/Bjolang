@@ -1,0 +1,7 @@
+;; A group of modules names at least one.
+;;
+;; EXPECT-ERROR: Empty group of modules
+
+(import (std ()))
+
+(defun (main) 0)

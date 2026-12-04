@@ -3,6 +3,17 @@
 
 What each change guarantees, and what it leaves open.
 
+* Groups of modules in an import
+
+- ~(import (std (hashset fmt run)))~ imports ~(std hashset)~, ~(std fmt)~
+  and ~(std run)~. A list as the last element of a module path is a group,
+  and each of its items is a name or a path that is added to the names
+  before it: ~(std (run (unicode grapheme)))~ imports ~(std run)~ and
+  ~(std unicode grapheme)~. See "Groups of modules" in ~Docs/MODULES.org~.
+- A group that is not last, an empty group, a group with no name before it
+  and a modifier around a group are rejected, each with its own message.
+- The language server goes to a definition in a module of a group.
+
 * Stale imports are built in parallel
 
 - *A compile that finds more than one stale import builds them in

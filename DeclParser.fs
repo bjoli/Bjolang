@@ -279,15 +279,54 @@ let private checkAffix (form: string) (affix: string) (r: Lexer.Range) : string 
             $"Invalid prefix \"%s{affix}\" in (%s{form} ...) at %s{Lexer.formatPos r}: it contains %s{described}. A prefix has to lex as part of the name it builds — '/' is the usual separator."
     | None -> affix
 
-/// One import, which is a path wrapped in zero or more modifiers.
+/// The module paths a path form names.
+/// - `(std hashset)` is one path.
+/// - A list as the last element is a group: each of its items is a name or a
+///   path, and is added to the names before it. `(std (hashset fmt))` is
+///   `(std hashset)` and `(std fmt)`, and `(std (run (unicode grapheme)))` is
+///   `(std run)` and `(std unicode grapheme)`.
+/// - Groups nest, as the last element of a path inside a group.
+/// - Raises on a list that is not last, an empty group, or a group with no
+///   name before it.
+let rec private modulePaths (nodes: SExpr list) (r: Lexer.Range) : string list list =
+    let name (node: SExpr) =
+        match node with
+        | SAtom { Token = Symbol n } -> n
+        | SList(_, lr) ->
+            failwithf
+                $"Invalid module path at %s{Lexer.formatPos lr}: a list in a module path is a group of modules, and comes last, as in (std (hashset fmt))."
+        | bad -> failwithf $"Expected a name at %s{Lexer.formatPos (getRange bad)}"
+
+    match List.rev nodes with
+    | SList(items, gr) :: reversedPrefix ->
+        if reversedPrefix.IsEmpty then
+            failwithf
+                $"Invalid module path at %s{Lexer.formatPos r}: a group of modules comes after the names they share, as in (std (hashset fmt))."
+
+        if items.IsEmpty then
+            failwithf $"Empty group of modules at %s{Lexer.formatPos gr}. Name at least one, as in (std (hashset fmt))."
+
+        let prefix = reversedPrefix |> List.rev |> List.map name
+
+        items
+        |> List.collect (fun item ->
+            match item with
+            | SList(sub, sr) when not sub.IsEmpty -> modulePaths sub sr |> List.map (fun p -> prefix @ p)
+            | other -> [ prefix @ [ name other ] ])
+    | _ -> [ nodes |> List.map name ]
+
+/// The imports one import form names: a path wrapped in zero or more
+/// modifiers. A path that ends in a group names several (see `modulePaths`).
 ///
 /// Modifiers nest rather than sit in a list, so that they compose in a stated
 /// order: the innermost applies first. They are collected outermost-first here
 /// and reversed, so `Modifiers` reads in application order.
-let rec private parseImportForm (s: SExpr) : ImportSpec =
+/// - A modifier around a group raises: `(only (std (a b)) x)` would apply one
+///   list of names to several modules.
+let rec private parseImportForm (s: SExpr) : ImportSpec list =
     let r = getRange s
 
-    let rec go (s: SExpr) (acc: ImportModifier list) : ImportSpec =
+    let rec go (s: SExpr) (acc: ImportModifier list) : ImportSpec list =
         let names (nodes: SExpr list) =
             nodes
             |> List.map (function
@@ -295,7 +334,7 @@ let rec private parseImportForm (s: SExpr) : ImportSpec =
                 | bad -> failwithf $"Expected a name at %s{Lexer.formatPos (getRange bad)}")
 
         match s with
-        | SAtom { Token = StringLit p } -> { Path = RelativePath p; Modifiers = acc }
+        | SAtom { Token = StringLit p } -> [ { Path = RelativePath p; Modifiers = acc } ]
 
         | SList(SAtom { Token = Symbol head } :: inner :: rest, mr) when
             List.contains
@@ -329,13 +368,17 @@ let rec private parseImportForm (s: SExpr) : ImportSpec =
                     failwithf
                         $"Invalid (%s{affixForm} ...) at %s{Lexer.formatPos mr}. Expected: (%s{affixForm} import \"affix\")"
 
-            go inner (modifier :: acc)
+            match go inner (modifier :: acc) with
+            | [ one ] -> [ one ]
+            | _ ->
+                failwithf
+                    $"Invalid (%s{head} ...) at %s{Lexer.formatPos mr}: it is written around a group of modules. Import the modules it applies to on their own, as in (%s{head} (std hashset) ...)."
 
         // A bare list of symbols is a module path, and so the innermost thing
         // an import can be. Checked after the modifier heads, which are lists
         // of the same shape.
-        | SList(pathNodes, _) when not pathNodes.IsEmpty ->
-            { Path = ModulePath(names pathNodes); Modifiers = acc }
+        | SList(pathNodes, pr) when not pathNodes.IsEmpty ->
+            modulePaths pathNodes pr |> List.map (fun p -> { Path = ModulePath p; Modifiers = acc })
 
         | _ -> failwithf $"Invalid import syntax at %s{Lexer.formatPos r}"
 
@@ -573,7 +616,7 @@ let rec tryParseDecl (s: SExpr) : Decl option =
         Some(DSignature(name, parseType tType, parseWhereConstraints $"the signature of '%s{name}'" constraintExprs r, r))
 
     | SList(SAtom { Token = Symbol "import" } :: imports, _) ->
-        Some(DImport(List.map parseImportForm imports, r))
+        Some(DImport(List.collect parseImportForm imports, r))
 
     // (:alias new-name existing-name)
     //

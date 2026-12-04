@@ -1,0 +1,7 @@
+;; A modifier is not written around a group of modules.
+;;
+;; EXPECT-ERROR: it is written around a group of modules
+
+(import (only (std (hashset fmt)) hashset-length))
+
+(defun (main) 0)

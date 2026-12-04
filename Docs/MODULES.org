@@ -37,6 +37,30 @@ whether there is a boundary at all:
 Use ~include~ to split one module across files. Use ~import~ when the other file
 is a module in its own right.
 
+** Groups of modules
+
+A list as the last element of a module path is a group. Each item of the group
+is a name or a path, and is added to the names before the group:
+
+#+BEGIN_SRC scheme
+(import (std (hashset fmt run)))
+;; is
+(import (std hashset) (std fmt) (std run))
+
+(import (std (run (unicode grapheme))))
+;; is
+(import (std run) (std unicode grapheme))
+#+END_SRC
+
+- An item that is a list is a path, not a group. A path inside a group can end
+  in a group of its own: ~(std (fmt (unicode (grapheme chars))))~ imports
+  ~(std fmt)~, ~(std unicode grapheme)~ and ~(std unicode chars)~.
+- A group comes last in a path, has at least one item, and has at least one
+  name before it. ~(std (a b) c)~, ~(std ())~ and ~((a b))~ are rejected.
+- A modifier is not written around a group. ~(only (std (hashset fmt))
+  hashset-length)~ is rejected: write the modifier around each module it
+  applies to.
+
 ** Import modifiers
 
 An import may be wrapped in modifiers that decide what the names it brings in

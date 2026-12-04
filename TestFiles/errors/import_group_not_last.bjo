@@ -1,0 +1,7 @@
+;; A group of modules is the last element of a module path.
+;;
+;; EXPECT-ERROR: a list in a module path is a group of modules, and comes last
+
+(import (std (hashset fmt) run))
+
+(defun (main) 0)
