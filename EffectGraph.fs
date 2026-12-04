@@ -723,19 +723,30 @@ let rec private selectIn (registry: TraitRegistry) (allowed: bool) (expr: TypedE
                 // siblings whether or not their own bodies await; and where the
                 // group has cross-member jumps it is emitted as a single merged
                 // method, which can only have one colour anyway.
+                //
+                // A group that a value use pinned ordinary (see
+                // `pinnedOrdinary`) has its bodies selected as ordinary: its
+                // calls take the ordinary copies and park, as a pinned
+                // body-local `defun`'s do (see `localFun`).
+                let names = members |> List.map (fun m -> m.LoopName) |> Set.ofList
+
+                let pinned =
+                    (body :: (members |> List.map (fun m -> m.Body)))
+                    |> List.exists (pinnedOrdinary names)
+
                 let selected =
-                    members |> List.map (fun m -> { m with Body = selectIn registry allowed m.Body })
+                    members
+                    |> List.map (fun m -> { m with Body = selectIn registry (allowed && not pinned) m.Body })
 
                 let body = descend body
 
-                let names = selected |> List.map (fun m -> m.LoopName) |> Set.ofList
                 let everywhere = body :: (selected |> List.map (fun m -> m.Body))
 
                 let colour =
                     if
                         allowed
+                        && not pinned
                         && selected |> List.exists (fun m -> TypeVisitor.reachesAwait m.Body)
-                        && not (everywhere |> List.exists (pinnedOrdinary names))
                     then
                         EAsync
                     else
@@ -759,14 +770,17 @@ let rec private selectIn (registry: TraitRegistry) (allowed: bool) (expr: TypedE
                 { expr with Node = TLoop(selected |> List.map (fun m -> { m with Effect = colour }), Some body) }
 
     | TLet(n, isFun, lf, value, body) ->
-        let value = if isFun then localFun registry allowed value else descend value
+        // The scope includes the value, where a recursive function can pass
+        // itself.
+        let value = if isFun then localFun registry allowed n [ value; body ] value else descend value
         { expr with Node = TLet(n, isFun, lf, value, descend body) }
 
     | TLetRec(bindings, body) ->
         let bindings =
             bindings
             |> List.map (fun (n, isFun, lf, value) ->
-                n, isFun, lf, (if isFun then localFun registry allowed value else descend value))
+                let scope = body :: (bindings |> List.map (fun (_, _, _, v) -> v))
+                n, isFun, lf, (if isFun then localFun registry allowed n scope value else descend value))
 
         { expr with Node = TLetRec(bindings, descend body) }
 
@@ -861,9 +875,23 @@ let rec private selectIn (registry: TraitRegistry) (allowed: bool) (expr: TypedE
 /// a local function to be async *for* there: its caller could not await it. The
 /// yield point inside is then a real error, and `ColourCheck` reports it
 /// against the local function by name.
-and private localFun (registry: TraitRegistry) (allowed: bool) (value: TypedExpr) : TypedExpr =
+///
+/// Sealed as well when a use in `scope` pinned it ordinary: the name was
+/// passed as a value to a parameter declared `->`. Then its arrow was unified
+/// with that parameter's, and the function is a `Func<A,B>` at that call site.
+/// Made async, it would be a `Fiber<T>`-returning local function handed to a
+/// `Func<A,B>`, which is a Roslyn error. Calls to it from this member then
+/// park instead of suspend. This is the rule a loop group follows; see
+/// `pinnedOrdinary`.
+and private localFun
+    (registry: TraitRegistry)
+    (allowed: bool)
+    (name: string)
+    (scope: TypedExpr list)
+    (value: TypedExpr)
+    : TypedExpr =
     match value.Node with
-    | TLambda(ps, body) when allowed ->
+    | TLambda(ps, body) when allowed && not (scope |> List.exists (pinnedOrdinary (Set.singleton name))) ->
         // The body directly, rather than through `selectIn`'s `TLambda` case:
         // that case reads the colour off the arrow to decide how to walk the
         // body, and the arrow is precisely what is not decided yet.

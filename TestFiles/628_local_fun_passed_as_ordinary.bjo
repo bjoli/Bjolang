@@ -1,0 +1,69 @@
+;; A body-local function passed by name to a parameter declared `->`, in a
+;; definition that has a suspending copy.
+;;
+;; `copy-lines` calls `read-line/opt`, which has a suspending form, so it has
+;; a suspending copy too. In that copy, `write-line` reaches the suspending
+;; form of `write-string`, and was made an async local function. But it is
+;; passed to `each-line`, whose parameter is `(-> string void)`: the use pins
+;; it ordinary, and the C# was a `Func<string, Fiber<Unit>>` handed to a
+;; `Func<string, Unit>`. The local function is now emitted ordinary where a
+;; use pins it, and its calls park. A recursive local function is a loop
+;; group, which follows the same rule.
+
+(import (std prelude))
+(import (std simpletest))
+
+;; Calls `each` with each line of `port`.
+(: (-> InputPort (-> string void) void))
+(defun (each-line port each)
+  (match (read-line/opt port)
+    (None unit)
+    ((Some line) (each line) (each-line port each))))
+
+;; Writes the lines of `in` to `out`, each with ">" before it.
+(: (-> InputPort OutputPort void))
+(defun (copy-lines in out)
+  (defun (write-line line)
+    (write-string out (str ">" line "\n")))
+  (each-line in write-line))
+
+;; The same, recursive: the local function passes itself.
+(: (-> InputPort OutputPort void))
+(defun (copy-lines/self in out)
+  (defun (write-line line)
+    (write-string out (str ">" line "\n"))
+    (match (read-line/opt in)
+      (None unit)
+      ((Some next) (each-line (open-input-string next) write-line))))
+  (each-line in write-line))
+
+;; Bjoroutines that call the definitions, so their suspending copies run.
+(: (-> string string))
+(defbjo (through text)
+  (def out (open-output-string))
+  (copy-lines (open-input-string text) out)
+  (get-output-string out))
+
+(: (-> string string))
+(defbjo (through/self text)
+  (def out (open-output-string))
+  (copy-lines/self (open-input-string text) out)
+  (get-output-string out))
+
+;; Runs a bjoroutine from an ordinary function and returns its result.
+(: (-> (Promise string) string))
+(defun (run-bjo p)
+  (match (sync/blocking (promise-join p))
+    ((Ok s) s)
+    ((Err e) (.-Message e))))
+
+(defun (main)
+  (expect "an ordinary call" (let ((out (open-output-string)))
+                               (copy-lines (open-input-string "a\nb\n") out)
+                               (get-output-string out))
+          ">a\n>b\n")
+  (expect "from a bjoroutine" (run-bjo (bjo (through "a\nb\n"))) ">a\n>b\n")
+  (expect "a local function that passes itself"
+          (run-bjo (bjo (through/self "a\nb\nc\n")))
+          ">a\n>b\n>c\n")
+  0)

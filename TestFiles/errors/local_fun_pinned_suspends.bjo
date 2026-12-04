@@ -1,0 +1,30 @@
+;; A body-local function passed by name to a parameter declared `->`, whose
+;; body calls a `defbjo`.
+;;
+;; The use pins the local function ordinary, so it is emitted as an ordinary
+;; function. A `defbjo` has no ordinary form, so the call in it is a yield
+;; point where none is allowed, and the error names the local function.
+
+;; EXPECT-ERROR: calling 'fetch' is a yield point
+;; EXPECT-ERROR: yield point is not allowed here
+;; EXPECT-ERROR: a body-local function that is also used as a value
+
+(import (std prelude))
+
+(: (-> int int))
+(defbjo (fetch x) (* x 2))
+
+;; Calls `each` with 1 and 2.
+(: (-> (-> int void) void))
+(defun (each-number each)
+  (each 1)
+  (each 2))
+
+(: (-> int))
+(defbjo (outer)
+  (defun (show n)
+    (ignore (fetch n)))
+  (each-number show)
+  0)
+
+(defun (main args) 0)

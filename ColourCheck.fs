@@ -140,6 +140,10 @@ type private Site =
     /// A function-shaped `let` binding, which is emitted as a C# local
     /// function.
     | InLocalFun of string
+    /// A function-shaped `let` binding in a bjoroutine, made ordinary because
+    /// it is passed as a value to a parameter declared `->` (see
+    /// `EffectGraph.localFun`).
+    | InPinnedLocalFun of string
     /// A loop that stayed a local function instead of becoming a `while`, and
     /// the group names whose use kept it one. The second is what makes the
     /// message true of a mutually recursive pair, where a member escapes
@@ -200,6 +204,11 @@ let private explain (site: Site) : string =
         lines
             [ $"It is inside '%s{name}', a body-local function, and the definition around it is not a bjoroutine. A local function may suspend — it is emitted async and its callers await it — but its callers are here, and an ordinary member cannot await."
               $"Make the enclosing definition a (defbjo ...). '%s{name}' needs no annotation of its own: a body-local function takes its colour from what its body reaches." ]
+
+    | InPinnedLocalFun name ->
+        lines
+            [ $"It is inside '%s{name}', a body-local function that is also used as a value: it is passed to a parameter that wants an ordinary function. That use fixes its type as one that does not suspend, and it is emitted to match."
+              $"Call '%s{name}' instead of passing it: a local function that is only called takes the colour of the bjoroutine around it, and may then suspend. If it has to be a value, the parameter receiving it decides: an ordinary one means an ordinary function." ]
 
     | InEscapingLoop(name, escaped) ->
         // One reason left, now that a loop emitted as local functions may be
@@ -354,12 +363,12 @@ let rec private checkExpr (site: Site) (expr: TypedExpr) : unit =
     // A function-shaped binding is a C# local function; a value binding is just
     // a local, and its initializer runs where it is written.
     | TLet(name, isFun, _, value, body) ->
-        (if isFun then descendBinding name value else descend value)
+        (if isFun then descendBinding site name value else descend value)
         descend body
 
     | TLetRec(bindings, body) ->
         for (name, isFun, _, value) in bindings do
-            if isFun then descendBinding name value else descend value
+            if isFun then descendBinding site name value else descend value
 
         descend body
 
@@ -463,10 +472,15 @@ and private descendArg (site: Site) (pin: Pin) (arg: TypedExpr) : unit =
 /// message can say which. Letting the ordinary `TLambda` case have it instead
 /// would be true but useless: it would report an anonymous `(fun ...)` for
 /// something the reader gave a name to and can see on the page.
-and private descendBinding (name: string) (value: TypedExpr) : unit =
+///
+/// In a bjoroutine, a local function that does not suspend was pinned
+/// ordinary by a use as a value, and that use is the reason to report.
+and private descendBinding (site: Site) (name: string) (value: TypedExpr) : unit =
+    let inner = if isAllowed site then InPinnedLocalFun name else InLocalFun name
+
     match value.Node with
-    | TLambda(_, body) when not (suspends value.Type) -> checkExpr (InLocalFun name) body
-    | _ -> checkExpr (InLocalFun name) value
+    | TLambda(_, body) when not (suspends value.Type) -> checkExpr inner body
+    | _ -> checkExpr inner value
 
 /// A `TDefun`'s own effect is the only source of `Allowed`, and every
 /// expression it holds — its body and its keyword defaults, which are emitted
@@ -495,9 +509,15 @@ let private checkDecl (registry: TraitRegistry) (decl: TDecl) : unit =
                 checkExpr site e
             with ex ->
                 // The generated name is stripped when this prints, so it reads
-                // as the written one.
-                failwithf
-                    $"%s{ex.Message}\n  This is the suspending copy of '%s{name}', which exists because its signature declares a -?-> parameter. As written the definition is fine — it is the second colour that has nowhere to put the yield point.\n  Either that parameter does not need to take both colours, in which case declare it -> and there is only one copy; or the construct in the way has to go, since both copies are made from this one body."
+                // as the written one. A copy is made for one of two reasons,
+                // and the advice differs: a `-?->` parameter was declared, or
+                // the definition reaches a function with a suspending form.
+                if Set.contains name registry.InferredCopies then
+                    failwithf
+                        $"%s{ex.Message}\n  This is the suspending copy of '%s{name}'. The compiler makes it because '%s{name}' calls a function that has a suspending form, so that a bjoroutine that calls '%s{name}' can suspend there instead of blocking its thread. As written the definition is fine: the yield point exists only in the copy.\n  Change the construct in the way, since both copies are made from this one body."
+                else
+                    failwithf
+                        $"%s{ex.Message}\n  This is the suspending copy of '%s{name}', which exists because its signature declares a -?-> parameter. As written the definition is fine: the yield point exists only in the copy.\n  If that parameter does not need to take both colours, declare it -> and there is only one copy. Otherwise change the construct in the way, since both copies are made from this one body."
         | _ -> checkExpr site e
 
         e)
