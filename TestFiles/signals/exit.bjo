@@ -77,5 +77,11 @@
                 ((Err s) "stopped by the signal")))
      (say-on-stderr "ready")
      (sync/blocking (timeout (seconds 100))))
+    ;; Writes lines without end. When the reader of standard output closes
+    ;; the pipe, SIGPIPE ends the program.
+    ((= mode "endless")
+     (let go ()
+       (println "line")
+       (go)))
     (else (say-on-stderr (str "no mode " mode))))
   0)

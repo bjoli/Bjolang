@@ -1856,12 +1856,14 @@ public static partial class BjolangRuntime {
 
     private static Bjolang.Runtime.BjoOutputPort? StandardError;
 
-    /// Standard output or standard error. On Android, logcat.
+    /// Standard output or standard error. On Android, logcat. On Unix, a
+    /// stream that ends the process with SIGPIPE when the reader of a pipe
+    /// has exited (see `StandardOutputStream`).
     private static System.IO.Stream OpenStandardStream(bool error) {
         if (OperatingSystem.IsAndroid())
             return new Bjolang.Runtime.AndroidLogStream(
                 error ? Bjolang.Runtime.AndroidLogStream.Error : Bjolang.Runtime.AndroidLogStream.Info);
-        return error ? Console.OpenStandardError() : Console.OpenStandardOutput();
+        return Bjolang.Runtime.StandardOutputStream.Open(error);
     }
 
     private static Bjolang.Runtime.BjoOutputPort MakeStandardPorts() {

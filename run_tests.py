@@ -1803,6 +1803,21 @@ def run_signal_tests():
                out == "before\nstopped by the signal\n", repr(out))
     check_that("and the one after it ends the program", code in (130, -sig.SIGINT), code)
 
+    # The reader of standard output closes the pipe. .NET ignores SIGPIPE and
+    # its console stream ignores EPIPE, so without the runtime's own stream
+    # the program would write for ever. See `StandardOutputStream.cs`.
+    proc = subprocess.Popen(["dotnet", str(SOURCE.with_suffix(".exe")), "endless"],
+                            stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, env=env)
+    proc.stdout.readline()
+    proc.stdout.close()
+    try:
+        code = proc.wait(timeout=30)
+    except subprocess.TimeoutExpired:
+        proc.kill()
+        code = None
+    check_that("a write to a pipe whose reader has gone ends the program with SIGPIPE",
+               code == -sig.SIGPIPE, code)
+
     remove_artifacts(SOURCE)
     return "signals", s_total, s_failed, s_failures
 
