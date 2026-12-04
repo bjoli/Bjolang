@@ -2288,7 +2288,7 @@
                (:when (keep? elem))
                (:acc acc (vecing/small elem)))))
 
-(: (-> (-?-> %a %b %b) %b (Vec %a) %b) #:inline)
+(: (-> (-?-> %a %b %b) %b (Vec %a) %b))
 (defbjouble (vec-fold f init v)
 
   (#:sync (clr-vec-fold f init v))

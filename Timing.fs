@@ -112,3 +112,4 @@ let report () =
             eprintfn "%-*s %8.1f ms%s" width name ms times
 
         eprintfn "%-*s %8.1f ms" width "wall clock" processStart.Elapsed.TotalMilliseconds
+        eprintfn "%-*s %8.1f ms  (gen0 %d, gen1 %d, gen2 %d; %.0f MB allocated)" width "gc pauses" (GC.GetTotalPauseDuration().TotalMilliseconds) (GC.CollectionCount 0) (GC.CollectionCount 1) (GC.CollectionCount 2) (float (GC.GetTotalAllocatedBytes false) / 1048576.0)
