@@ -1901,6 +1901,48 @@ let private linkedCache =
 let mutable compileLibrary: string -> string =
     fun path -> failwithf $"No backend is installed to compile '%s{path}'."
 
+/// Builds what a file imports in `--worker` processes, several at a time, and
+/// returns whether it ran a build. See `BuildGraph.buildImports`.
+/// - A hook because `BuildGraph.fs` is compiled after this file. Set once, by
+///   `Program.main`, and not in a worker.
+/// - The default builds nothing, and each stale import is then built by
+///   `compileLibrary`, one at a time.
+let mutable buildImportsInParallel: string -> bool = fun _ -> false
+
+/// How many `compileLibrary` calls are running in this process, one inside
+/// another. Not reset by `Session`, so a nested compilation sees the count of
+/// the one that started it.
+let private dependencyBuilds = Compilation.Per<int>(fun () -> 0)
+
+/// The file of the compilation that no dependency build started, while its
+/// imports have not been handed to `buildImportsInParallel`. See
+/// `buildImportsFirst`.
+let private parallelRoot = Compilation.Per<string option>(fun () -> None)
+
+/// Hands the imports of the outermost compilation to `buildImportsInParallel`,
+/// once per compilation, and returns whether it ran a build.
+/// - Called when a stale import is found and no dependency build is running.
+///   After a compiler is rebuilt, every module is stale, and `compileLibrary`
+///   would build them one after another.
+/// - Only before any dependency build has started, so that no worker writes a
+///   `.dll` that this process is building or has loaded.
+let private buildImportsFirst () : bool =
+    match parallelRoot.Value with
+    | Some root when dependencyBuilds.Value = 0 ->
+        parallelRoot.Value <- None
+        buildImportsInParallel root
+    | _ -> false
+
+/// `compileLibrary`, counted in `dependencyBuilds`.
+let private buildDependency (bjoPath: string) : string =
+    parallelRoot.Value <- None
+    dependencyBuilds.Value <- dependencyBuilds.Value + 1
+
+    try
+        compileLibrary bjoPath
+    finally
+        dependencyBuilds.Value <- dependencyBuilds.Value - 1
+
 /// The modules the staleness walk in flight has already decided about.
 ///
 /// Emptied by the walk that started it rather than kept, so that nothing is
@@ -1919,7 +1961,7 @@ let private walking = Compilation.PerSet<string>()
 ///   session is therefore not loaded again, whether or not this is on.
 /// - Modules outside the standard library are walked as before, because the
 ///   REPL reloads the session when one of them is rebuilt.
-/// - A batch walks the prelude for each file, which was about a third of
+/// - A batch traversed the prelude for each file, which was about a third of
 ///   loading its imports. A standard-library module found current stays
 ///   current for the batch unless something rebuilds one it imports, and
 ///   only a batch file that is a standard-library source can: a batch
@@ -2359,8 +2401,12 @@ let rec ensureLibrary (bjoPath: string) : string =
         let built =
             if upToDateAgainst (resolveDependency bjoPath) bjoPath then
                 dllPath
+            // The imports of this module were checked before it, so asking
+            // again only compares the `.dll`s on disk.
+            elif buildImportsFirst () && upToDateAgainst (resolveDependency bjoPath) bjoPath then
+                dllPath
             else
-                compileLibrary bjoPath
+                buildDependency bjoPath
 
         if memoStandardLibrary.Value && isStandardLibrary bjoPath then
             currentStandardLibrary.Add bjoPath |> ignore
@@ -2642,6 +2688,11 @@ let loadModuleGraph
       * Map<string, TypedAST.InlineTemplate>
       * (string * string * string) list
       * Docs.Entry list =
+    // A stale import found before any dependency build starts builds every
+    // import of this file in parallel. See `buildImportsFirst`.
+    if dependencyBuilds.Value = 0 then
+        parallelRoot.Value <- Some(Path.GetFullPath mainFilePath)
+
     // Unconditionally, not only when something publishes a macro: the expander
     // is also what reports a macro used in the module that defines it.
     Macro.install ()

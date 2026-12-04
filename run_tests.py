@@ -1696,6 +1696,60 @@ def run_staleness():
                 "changed: reloading the session" in after and "202\n" in after and "7\n" in after
                 or after)
 
+    # Several stale imports are built in worker processes, at the same time
+    # (see `Pipeline.buildImportsFirst`); a single one is built in the
+    # compiler's own process. The timing report names the in-process builds.
+    for name, value in (("pa", 1), ("pb", 2), ("pc", 3)):
+        (STALE_DIR / f"{name}.bjo").write_text(
+            f"(export {name})\n(import (std prelude))\n(: {name} (-> int))\n(defun ({name}) {value})\n")
+    (STALE_DIR / "psum.bjo").write_text(
+        "(export psum)\n(import (std prelude))\n(import \"pa.bjo\")\n(import \"pb.bjo\")\n(import \"pc.bjo\")\n"
+        "(: psum (-> int))\n(defun (psum) (+ (pa) (+ (pb) (pc))))\n")
+    (STALE_DIR / "papp.bjo").write_text(
+        "(import (std prelude))\n(import \"psum.bjo\")\n(defun (main args) (println (->str (psum))) 0)\n")
+
+    def build_papp(extra_env=None):
+        env = dict(os.environ, BJOLANG_TIMING="1", **(extra_env or {}))
+        built = subprocess.run(["dotnet", COMPILER_DLL, str(STALE_DIR / "papp.bjo")],
+                               capture_output=True, text=True, env=env)
+        ran = ""
+        if built.returncode == 0:
+            ran = subprocess.run(["dotnet", str(STALE_DIR / "papp.exe")], capture_output=True, text=True).stdout
+        return built, ran
+
+    def set_values(values):
+        for name, value in values.items():
+            f = STALE_DIR / f"{name}.bjo"
+            f.write_text(re.sub(r"\(defun \((\w+)\) -?\d+\)", rf"(defun (\1) {value})", f.read_text()))
+
+    built, ran = build_papp()
+    stale_check("a module of four stale imports builds", "6\n", ran or built.stdout)
+
+    set_values({"pa": 10, "pb": 20, "pc": 30})
+    built, ran = build_papp()
+    stale_check("several stale imports are built in worker processes", ("60\n", 3, False),
+                (ran or built.stdout, built.stdout.count("Building imported module"),
+                 "dependency build (in process)" in built.stderr))
+
+    set_values({"pa": 100})
+    built, ran = build_papp()
+    stale_check("a single stale import is built in the compiler's process", ("150\n", True),
+                (ran or built.stdout, "dependency build (in process)" in built.stderr))
+
+    set_values({"pb": 200, "pc": 300})
+    built, ran = build_papp({"BJOLANG_SERIAL_DEPS": "1"})
+    stale_check("BJOLANG_SERIAL_DEPS builds the stale imports in the compiler's process", ("600\n", True),
+                (ran or built.stdout, "dependency build (in process)" in built.stderr))
+
+    # One of several stale imports does not compile. The workers say nothing
+    # about it, and the compiler's own build of it reports the error.
+    set_values({"pa": 1000})
+    pc = STALE_DIR / "pc.bjo"
+    pc.write_text(pc.read_text().replace("(defun (pc) 300)", "(defun (pc) \"three\")"))
+    built, _ = build_papp()
+    stale_check("an error in one of several stale imports names its file", (True, True),
+                (built.returncode != 0, "pc.bjo:" in built.stdout or built.stdout))
+
     return "staleness", s_total, s_failed, s_failures
 
 def run_check_tests():

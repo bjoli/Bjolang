@@ -185,6 +185,24 @@ let private readGraph (sources: string list) : Result<Graph, string> =
               ImportedBy = importedBy
               Unreadable = unreadable }
 
+/// `graph` without the modules of `given`: what they import is built, so that
+/// a program's entry can then be compiled as a program, by a compile that
+/// finds everything below it current.
+let private withoutSources (given: string list) (graph: Graph) : Graph =
+    let dropped = Set.ofList given
+    let keep (ms: string list) = ms |> List.filter (fun m -> not (dropped.Contains m))
+    let imports = Dictionary<string, string list>()
+    let importedBy = Dictionary<string, string list>()
+
+    for m in keep graph.Order do
+        imports[m] <- keep graph.Imports[m]
+        importedBy[m] <- keep graph.ImportedBy[m]
+
+    { graph with
+        Order = keep graph.Order
+        Imports = imports
+        ImportedBy = importedBy }
+
 /// Which modules may have to be built: the ones that are out of date, and the
 /// ones that import something that may be rebuilt. The first set is the second
 /// one's subset.
@@ -311,86 +329,14 @@ type private Worker(forwarded: string list) =
 // The build
 // ---------------------------------------------------------------------------
 
-/// Builds the modules under `paths`, and everything they import, `jobs` at a
-/// time. Answers a process exit code: 0 when every module is current at the
-/// end.
-///
-/// Prints one line per module: first `Up to date:` for the modules that need
-/// nothing, then `Built library:`, `Failed to build` or `Skipped:` as each
-/// finishes, followed by anything the compiler said — or `Up to date:` for one
-/// whose imports were rebuilt with the interfaces it was built against. A summary goes to stderr.
-/// Results are printed in the order they finish, so the order varies between
-/// runs, but each module's text is printed in one piece.
-///
-/// With `dryRun`, it prints what would be built, what might be (depending on
-/// whether what it imports changes its interface) and what each module
-/// imports, and builds nothing.
-///
-/// With `depsOnly`, the given sources themselves are left out: what they import
-/// is built, so that a program's entry can then be compiled as a program, by a
-/// compile that finds everything below it current. With `quiet`, nothing is said
-/// about modules that need nothing, and the summary only when something failed.
-let run (paths: string list) (jobs: int) (dryRun: bool) (depsOnly: bool) (quiet: bool) : int =
-    let sources =
-        try
-            paths |> List.collect sourcesUnder |> List.distinct |> Ok
-        with ex ->
-            Error ex.Message
-
-    let leaveOut (given: string list) (graph: Graph) =
-        if not depsOnly then
-            graph
-        else
-            let dropped = Set.ofList given
-            let keep (ms: string list) = ms |> List.filter (fun m -> not (dropped.Contains m))
-            let imports = Dictionary<string, string list>()
-            let importedBy = Dictionary<string, string list>()
-
-            for m in keep graph.Order do
-                imports[m] <- keep graph.Imports[m]
-                importedBy[m] <- keep graph.ImportedBy[m]
-
-            { graph with
-                Order = keep graph.Order
-                Imports = imports
-                ImportedBy = importedBy }
-
-    match sources |> Result.bind (fun given -> readGraph given |> Result.map (leaveOut given)) with
-    | Error message ->
-        printfn $"%s{message}"
-        1
-    | Ok graph ->
-
-    let behind, stale = affectedModules graph
-    let dllOf (m: string) = shown (Path.ChangeExtension(m, ".dll"))
-
-    if dryRun then
-        for m in graph.Order do
-            let verdict =
-                if behind.Contains m then "Would build:"
-                elif stale.Contains m then "Might build:"
-                else "Up to date:"
-
-            printfn $"%s{verdict} %s{dllOf m}"
-
-            match graph.Imports[m] with
-            | [] -> ()
-            | ds -> printfn "    imports %s" (ds |> List.map shown |> List.sort |> String.concat ", ")
-
-        eprintfn
-            "Graph: %d modules, %d to build, %d more if what they import changes its interface."
-            graph.Order.Length
-            behind.Count
-            (stale.Count - behind.Count)
-
-        0
-    else
-
-    if not quiet then
-        for m in graph.Order do
-            if not (stale.Contains m) then
-                printfn $"Up to date: %s{dllOf m}"
-
+/// Builds the modules of `stale` in `graph`, `jobs` at a time, each as soon as
+/// everything it imports is built, and returns each module's outcome.
+/// - A module whose imports were rebuilt with the interfaces it was built
+///   against is current and is not built (early cutoff).
+/// - A module above one that failed is skipped.
+/// - `report` is called on this thread as each outcome is decided. It is not
+///   called for the modules that are not in `stale`.
+let private execute (graph: Graph) (stale: HashSet<string>) (jobs: int) (report: string -> Outcome -> unit) =
     let outcomes = Dictionary<string, Outcome>()
 
     for m in graph.Order do
@@ -447,9 +393,7 @@ let run (paths: string list) (jobs: int) (dryRun: bool) (depsOnly: bool) (quiet:
 
                 if current then
                     outcomes[m] <- UpToDate
-
-                    if not quiet then
-                        printfn $"Up to date: %s{dllOf m}"
+                    report m UpToDate
 
                     for user in graph.ImportedBy[m] do
                         if stale.Contains user then
@@ -470,7 +414,7 @@ let run (paths: string list) (jobs: int) (dryRun: bool) (depsOnly: bool) (quiet:
             for user in graph.ImportedBy[failed] do
                 if stale.Contains user && not (outcomes.ContainsKey user) then
                     outcomes[user] <- Skipped cause
-                    printfn $"Skipped: %s{dllOf user} (it imports %s{shown cause}, which failed)"
+                    report user (Skipped cause)
                     skipAbove user cause
 
         while outcomes.Count < graph.Order.Length do
@@ -478,10 +422,7 @@ let run (paths: string list) (jobs: int) (dryRun: bool) (depsOnly: bool) (quiet:
 
             if answer.Status = 0 && File.Exists(Path.ChangeExtension(m, ".dll")) then
                 outcomes[m] <- Built answer.Output
-                printfn $"Built library: %s{dllOf m}"
-
-                if not (String.IsNullOrWhiteSpace answer.Output) then
-                    printfn "%s" (answer.Output.TrimEnd())
+                report m outcomes[m]
 
                 let ready = ResizeArray<string>()
 
@@ -495,10 +436,7 @@ let run (paths: string list) (jobs: int) (dryRun: bool) (depsOnly: bool) (quiet:
                 release ready
             else
                 outcomes[m] <- Failed answer.Output
-                printfn $"Failed to build %s{shown m}:"
-
-                if not (String.IsNullOrWhiteSpace answer.Output) then
-                    printfn "%s" (answer.Output.TrimEnd())
+                report m outcomes[m]
 
                 skipAbove m m
 
@@ -506,6 +444,89 @@ let run (paths: string list) (jobs: int) (dryRun: bool) (depsOnly: bool) (quiet:
 
         for t in workers do
             t.Join()
+
+    outcomes
+
+/// Builds the modules under `paths`, and everything they import, `jobs` at a
+/// time. Answers a process exit code: 0 when every module is current at the
+/// end.
+///
+/// Prints one line per module: first `Up to date:` for the modules that need
+/// nothing, then `Built library:`, `Failed to build` or `Skipped:` as each
+/// finishes, followed by anything the compiler said — or `Up to date:` for one
+/// whose imports were rebuilt with the interfaces it was built against. A summary goes to stderr.
+/// Results are printed in the order they finish, so the order varies between
+/// runs, but each module's text is printed in one piece.
+///
+/// With `dryRun`, it prints what would be built, what might be (depending on
+/// whether what it imports changes its interface) and what each module
+/// imports, and builds nothing.
+///
+/// With `depsOnly`, the given sources themselves are left out: what they import
+/// is built, so that a program's entry can then be compiled as a program, by a
+/// compile that finds everything below it current. With `quiet`, nothing is said
+/// about modules that need nothing, and the summary only when something failed.
+let run (paths: string list) (jobs: int) (dryRun: bool) (depsOnly: bool) (quiet: bool) : int =
+    let sources =
+        try
+            paths |> List.collect sourcesUnder |> List.distinct |> Ok
+        with ex ->
+            Error ex.Message
+
+    match sources |> Result.bind (fun given -> readGraph given |> Result.map (fun g -> if depsOnly then withoutSources given g else g)) with
+    | Error message ->
+        printfn $"%s{message}"
+        1
+    | Ok graph ->
+
+    let behind, stale = affectedModules graph
+    let dllOf (m: string) = shown (Path.ChangeExtension(m, ".dll"))
+
+    if dryRun then
+        for m in graph.Order do
+            let verdict =
+                if behind.Contains m then "Would build:"
+                elif stale.Contains m then "Might build:"
+                else "Up to date:"
+
+            printfn $"%s{verdict} %s{dllOf m}"
+
+            match graph.Imports[m] with
+            | [] -> ()
+            | ds -> printfn "    imports %s" (ds |> List.map shown |> List.sort |> String.concat ", ")
+
+        eprintfn
+            "Graph: %d modules, %d to build, %d more if what they import changes its interface."
+            graph.Order.Length
+            behind.Count
+            (stale.Count - behind.Count)
+
+        0
+    else
+
+    let say (m: string) (outcome: Outcome) =
+        match outcome with
+        | UpToDate ->
+            if not quiet then
+                printfn $"Up to date: %s{dllOf m}"
+        | Built output ->
+            printfn $"Built library: %s{dllOf m}"
+
+            if not (String.IsNullOrWhiteSpace output) then
+                printfn "%s" (output.TrimEnd())
+        | Failed output ->
+            printfn $"Failed to build %s{shown m}:"
+
+            if not (String.IsNullOrWhiteSpace output) then
+                printfn "%s" (output.TrimEnd())
+        | Skipped cause -> printfn $"Skipped: %s{dllOf m} (it imports %s{shown cause}, which failed)"
+
+    if not quiet then
+        for m in graph.Order do
+            if not (stale.Contains m) then
+                printfn $"Up to date: %s{dllOf m}"
+
+    let outcomes = execute graph stale jobs say
 
     let count f =
         outcomes.Values |> Seq.filter f |> Seq.length
@@ -521,3 +542,32 @@ let run (paths: string list) (jobs: int) (dryRun: bool) (depsOnly: bool) (quiet:
             graph.Order.Length built current failed skipped
 
     if failed = 0 && skipped = 0 then 0 else 1
+
+/// Builds what `file` imports, `jobs` at a time, when more than one module of
+/// it is out of date. Returns whether it ran a build.
+/// - For a compile that found a stale import before it built anything: see
+///   `Pipeline.buildImportsInParallel`.
+/// - Prints `Building imported module` for each module built, as a build in
+///   the compile's own process does.
+/// - Says nothing about a module that failed. It is still stale, and the
+///   compile builds it in its own process and reports the error there.
+/// - Returns false and builds nothing when the imports form a cycle, or when
+///   at most one module is out of date. A worker is a process of its own, and
+///   the compile builds a single module sooner, and what imports it after it.
+let buildImports (jobs: int) (file: string) : bool =
+    match readGraph [ file ] with
+    | Error _ -> false
+    | Ok graph ->
+        let graph = withoutSources [ file ] graph
+        let behind, stale = affectedModules graph
+
+        if behind.Count < 2 then
+            false
+        else
+            let say (m: string) (outcome: Outcome) =
+                match outcome with
+                | Built _ -> printfn $"Building imported module %s{Path.GetFileName m}"
+                | _ -> ()
+
+            execute graph stale jobs say |> ignore
+            true

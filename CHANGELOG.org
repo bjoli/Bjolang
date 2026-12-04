@@ -3,6 +3,17 @@
 
 What each change guarantees, and what it leaves open.
 
+* Stale imports are built in parallel
+
+- *A compile that finds more than one stale import builds them in
+  ~--worker~ processes*, several at a time, as ~--build-graph~ does, and
+  then compiles as before. After the compiler is rebuilt, ~bjo~ rebuilds
+  its 54 modules in 21 s instead of 31 s.
+- A single stale import is built in the compiler's own process, as before.
+- A module that fails in a worker is built again in the compiler's own
+  process, which reports the error as before.
+- ~BJOLANG_SERIAL_DEPS=1~ builds stale imports one at a time.
+
 * Removed: (std repl), a REPL session that a program holds
 
 - *Breaking:* ~(std repl)~ and ~Bjolang.Runtime.ReplHost~ are gone, with

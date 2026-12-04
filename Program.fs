@@ -466,6 +466,12 @@ let private run (argv: string array) =
 
     let options = parseArgs (Array.toList argv) defaultOptions
 
+    // Stale imports are built in parallel, except in a worker: a worker is
+    // only given a module whose imports are built. `BJOLANG_SERIAL_DEPS=1`
+    // builds them one at a time, in this process.
+    if not options.Worker && System.Environment.GetEnvironmentVariable "BJOLANG_SERIAL_DEPS" <> "1" then
+        Pipeline.buildImportsInParallel <- BuildGraph.buildImports options.Jobs
+
     // Before anything is resolved, and before the REPL, a batch or a check:
     // see `ProjectInputs.install`. A framework that is not installed is said
     // once, here, rather than as a type error on the first name that could not
