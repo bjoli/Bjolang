@@ -355,15 +355,44 @@ let private startKey (env: Env) : StartKey =
     env.Registry.RunTimeTypeParams,
     env.Registry.ElsewhereParams
 
-/// The modules the last compilation checked, from the first, as far as each
-/// could be kept, and the start it checked them from.
-let private checkedModules = Compilation.PerList<CheckedModule>()
-let private checkedFrom = Compilation.Per<StartKey option>((fun () -> None))
+/// One module of a kept path, and the modules that some compilation checked
+/// after it.
+type private KeptNode =
+    { Kept: CheckedModule
+      Next: ResizeArray<KeptNode> }
+
+/// The modules earlier compilations checked, as far as each could be kept, by
+/// the start they checked them from.
+/// - Each path from a root is the modules of one compilation, from the first.
+///   Compilations that import different modules share the path as far as
+///   their modules agree, and take each module on it.
+/// - A batch of files that import different things would make one path
+///   thrash: each file would throw away the modules after the first one it
+///   does not import, and the next file that imports them would check them
+///   again.
+let private keptPaths =
+    Compilation.Per<System.Collections.Generic.Dictionary<StartKey, ResizeArray<KeptNode>>>(fun () ->
+        System.Collections.Generic.Dictionary<StartKey, ResizeArray<KeptNode>>(HashIdentity.Structural))
+
+let private keptCount = Compilation.Per<int>(fun () -> 0)
+
+/// How many modules are kept at most. When one more would be kept, all are
+/// forgotten.
+/// - A `--check` batch of the 634 numbered tests keeps about 4,300, and its
+///   peak memory goes from about 250 MB to about 630 MB.
+let private keptLimit = 8192
+
+/// How many modules are kept after one module at most. When one more would be
+/// kept, the oldest is forgotten.
+/// - A REPL keeps a module for each entry that checks clean, all after the
+///   same imports, and each entry looks through them.
+/// - In the numbered tests, more than 32 follow some modules.
+let private keptAfterLimit = 64
 
 /// Forgets the checked modules: for a session that loads its modules again.
 let forgetCheckedModules () =
-    checkedModules.Clear()
-    checkedFrom.Value <- None
+    keptPaths.Value.Clear()
+    keptCount.Value <- 0
 
 /// Whether two declarations are equal, comparing by reference first at each
 /// module and each declaration in it.
@@ -427,8 +456,8 @@ let private withCurrentBodies (pairs: System.Collections.Generic.Dictionary<Lazy
 /// after the fold reads a `DModule`, and the fold gives each module the
 /// environment and the signatures the one before it left.
 ///
-/// Module k is taken from the cache when the start is the same, each module
-/// before it was taken, and its declarations are equal to the kept one's:
+/// Module k is taken when the start is the same, each module before it was
+/// taken, and its declarations are equal to those of a module kept after them:
 /// then the environment before it is the one it was checked in, and what
 /// checking it gave is a function of that and of its declarations. After the
 /// first module that is not taken, each is checked.
@@ -448,32 +477,58 @@ let private withCurrentBodies (pairs: System.Collections.Generic.Dictionary<Lazy
 let private checkModulesKept (initialEnv: Env) (program: Decl list) : Env * TDecl list =
     let start = startKey initialEnv
 
-    if checkedFrom.Value <> Some start then
-        checkedModules.Clear()
-        checkedFrom.Value <- Some start
+    let roots =
+        match keptPaths.Value.TryGetValue start with
+        | true, roots -> roots
+        | _ ->
+            let roots = ResizeArray()
+            keptPaths.Value[start] <- roots
+            roots
 
     let pairs =
         System.Collections.Generic.Dictionary<Lazy<Expr>, Lazy<Expr>>(HashIdentity.Reference)
 
-    let rec go (index: int) (taking: bool) (env: Env) (sigs: Sigs) (acc: TDecl list list) (rest: Decl list) =
+    /// Keeps `kept` after the modules that lead to `after`, and answers with
+    /// the modules after it. None when it is not kept: the modules after it
+    /// are not kept either, because a compilation takes a module only after
+    /// the ones before it.
+    let keep (after: ResizeArray<KeptNode>) (kept: CheckedModule) =
+        if keptCount.Value >= keptLimit then
+            forgetCheckedModules ()
+            None
+        else
+            if after.Count >= keptAfterLimit then
+                after.RemoveAt 0
+
+            let node = { Kept = kept; Next = ResizeArray() }
+            after.Add node
+            keptCount.Value <- keptCount.Value + 1
+            Some node.Next
+
+    // `after` is the kept modules after the ones before `rest`, while those
+    // are all kept.
+    let rec go (after: ResizeArray<KeptNode> option) (taking: bool) (env: Env) (sigs: Sigs) (acc: TDecl list list) (rest: Decl list) =
         match rest with
         | [] -> (if taking then withCurrentBodies pairs env else env), List.concat (List.rev acc)
         | m :: rest ->
-            let kept = if taking && index < checkedModules.Count then Some checkedModules[index] else None
+            let kept =
+                match after with
+                | Some after when taking -> after |> Seq.tryFind (fun n -> sameDecl n.Kept.Module m)
+                | _ -> None
 
             match kept with
-            | Some k when sameDecl k.Module m ->
+            | Some n ->
+                let k = n.Kept
+                Timing.note "Kept modules taken" 0.0
                 pairBodies pairs k.Module m
 
                 for name in k.Reserved do
                     Gensym.reserve name
 
-                go (index + 1) true k.Env k.Sigs (k.Typed :: acc) rest
-            | _ ->
-                if index < checkedModules.Count then
-                    checkedModules.RemoveRange(index, checkedModules.Count - index)
-
+                go (Some n.Next) true k.Env k.Sigs (k.Typed :: acc) rest
+            | None ->
                 let env = if taking then withCurrentBodies pairs env else env
+                Timing.note "Kept modules checked" 0.0
                 let metas = snapshotMetaCounter ()
                 let effects = snapshotEffectCounter ()
                 let reported = Diagnostics.collectedCount ()
@@ -493,19 +548,21 @@ let private checkModulesKept (initialEnv: Env) (program: Decl list) : Env * TDec
                     && recordedCount () = recorded
                     && not names.MadeNames
 
-                // Kept only while every module before it is: the next
-                // compilation takes a module only after the ones before it.
-                if clean && index = checkedModules.Count then
-                    checkedModules.Add
-                        { Module = m
-                          Env = env
-                          Sigs = sigs
-                          Typed = typed
-                          Reserved = names.Reserved }
+                let after =
+                    match after with
+                    | Some after when clean ->
+                        keep
+                            after
+                            { Module = m
+                              Env = env
+                              Sigs = sigs
+                              Typed = typed
+                              Reserved = names.Reserved }
+                    | _ -> None
 
-                go (index + 1) false env sigs (typed :: acc) rest
+                go after false env sigs (typed :: acc) rest
 
-    go 0 true initialEnv Map.empty [] program
+    go (Some roots) true initialEnv Map.empty [] program
 
 let checkProgram (initialEnv: Env) (program: Decl list) : Env * TDecl list =
     let finalEnv, typedDecls =
