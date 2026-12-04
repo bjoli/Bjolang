@@ -1873,12 +1873,21 @@ type private ModuleView =
 let private moduleViews =
     System.Collections.Concurrent.ConcurrentDictionary<string, ModuleView>()
 
+/// What `loadModuleGraph` takes from a linked `.dll`. See `linkedCache`.
+type private Linked =
+    { Traits: Decl option
+      Impls: Decl option
+      DepCount: int }
+
 /// The trait and impl declarations of a `.dll` that a compilation links and
 /// does not import, as `loadModuleGraph` wraps them: the trait group, then the
-/// impl group. Keyed and switched like `dllCache`, by `cacheLoadedModules`, and
-/// for the same reason: the parse can invent names.
+/// impl group. With them, how many modules it was built against, which the
+/// linked traits are ordered by. Keyed and switched like `dllCache`, by
+/// `cacheLoadedModules`, and for the same reason: the parse can invent names.
+/// - Every REPL entry links the prelude's dependencies. Reading their metadata
+///   again to order them was about 1.6 ms of each entry.
 let private linkedCache =
-    System.Collections.Generic.Dictionary<string * int64, (Decl option * Decl option) * string list>()
+    System.Collections.Generic.Dictionary<string * int64, Linked * string list>()
 
 // ---------------------------------------------------------------------------
 // Building an imported source module
@@ -3762,31 +3771,46 @@ let loadModuleGraph
             | [] -> None
             | first :: _ -> Some(DModule(moduleKey, decls, declRange first))
 
-        let groupsOf (dll: string) =
+        let linkedOf (dll: string) =
             let read () =
                 let meta = snd (metadataOf dll)
-                groupOf dll meta.TraitDecls, groupOf dll meta.ImplDecls
+
+                { Traits = groupOf dll meta.TraitDecls
+                  Impls = groupOf dll meta.ImplDecls
+                  DepCount = meta.Deps |> List.filter ((<>) "") |> List.length }
 
             if cacheLoadedModules.Value then
                 let key = Path.GetFullPath dll, File.GetLastWriteTimeUtc(dll).Ticks
 
                 match linkedCache.TryGetValue key with
-                | true, (groups, reserved) ->
+                | true, (linked, reserved) ->
                     for name in reserved do
                         Gensym.reserve name
 
-                    groups
+                    linked
                 | _ ->
-                    let groups, recorded = Gensym.recording read
+                    let linked, recorded = Gensym.recording read
 
                     if not recorded.MadeNames then
-                        linkedCache[key] <- (groups, recorded.Reserved)
+                        linkedCache[key] <- (linked, recorded.Reserved)
 
-                    groups
+                    linked
             else
                 read ()
 
-        groupsOf
+        // Once per `.dll` in a compilation: the linked traits are ordered by
+        // it and then read from it, and `linkedImpls` reads it too.
+        let read = System.Collections.Generic.Dictionary<string, Linked>()
+
+        fun (dll: string) ->
+            let dll = Path.GetFullPath dll
+
+            match read.TryGetValue dll with
+            | true, linked -> linked
+            | _ ->
+                let linked = linkedOf dll
+                read[dll] <- linked
+                linked
 
     let linkedImpls =
         let linked =
@@ -3797,7 +3821,7 @@ let loadModuleGraph
 
         let groups = linked |> List.map linkedGroups
 
-        (groups |> List.choose fst) @ (groups |> List.choose snd)
+        (groups |> List.choose _.Traits) @ (groups |> List.choose _.Impls)
 
     // The traits of the linked modules an imported assembly was built
     // against, read before its own declarations. One of its traits may
@@ -3816,8 +3840,8 @@ let loadModuleGraph
                 deps
                 |> List.map Path.GetFullPath
                 |> List.filter (fun dll -> not (Set.contains dll loaded) && placed.Add dll)
-                |> List.sortBy (fun dll -> (snd (metadataOf dll)).Deps |> List.filter ((<>) "") |> List.length)
-                |> List.choose (linkedGroups >> fst)
+                |> List.sortBy (fun dll -> (linkedGroups dll).DepCount)
+                |> List.choose (fun dll -> (linkedGroups dll).Traits)
             | _ -> []
 
     let allDecls =
