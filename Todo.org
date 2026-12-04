@@ -434,6 +434,24 @@ is the same for two compilations that run at the same time:
   same time. More than one check at a time, and a check that is stopped
   when its text is no longer the newest, are not done.
 
+* The REPL's first entry checks every imported module
+
+The first entry of a session checks the 17 modules of the prelude and what
+the session imports, and keeps them (see ~Inference.checkModulesKept~). Each
+later entry takes them and checks only its own module. The first entry
+costs about 350 ms after Enter and the others about 20 ms, even when the
+session has been open in the background for seconds. How much of the 350 ms
+is the checking, and how much is code run for the first time, is not
+measured.
+
+- The background start could check a first entry of its own, such as
+  ~(+ 1 2)~, and throw away what it prints. The modules it keeps would then
+  be taken by the first entry the user types. The entry must check as an
+  entry does, with the same imports, or its start key differs and nothing
+  is taken.
+- Measured with ~BJOLANG_TIMING=1~: "Kept modules checked" is 17 after one
+  entry and 216 after 200.
+
 * Walks to the end of a number type
 
 - *~(down-from n #:to 0u)~ raises, and a count down to zero in an unsigned

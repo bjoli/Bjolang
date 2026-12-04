@@ -488,7 +488,7 @@ let private checkModulesKept (initialEnv: Env) (program: Decl list) : Env * TDec
     let pairs =
         System.Collections.Generic.Dictionary<Lazy<Expr>, Lazy<Expr>>(HashIdentity.Reference)
 
-    /// Keeps `kept` after the modules that lead to `after`, and answers with
+    /// Keeps `kept` after the modules that lead to `after`, and returns
     /// the modules after it. None when it is not kept: the modules after it
     /// are not kept either, because a compilation takes a module only after
     /// the ones before it.
