@@ -509,7 +509,7 @@
 (defun (jt-put buf f)
   (def name (jt-field-name f))
   (def markers (jt-field-markers f))
-  (def write #'(transientmap-set! ,buf ,(jt-key name markers) (->json (record-ref v ,name))))
+  (def write #'(vecbuilder-add! ,buf (Tuple ,(jt-key name markers) (->json (record-ref v ,name)))))
   (if (jt-optional? markers)
       #'(when (some? (record-ref v ,name))
           ,write)
@@ -523,12 +523,13 @@
       ((jt-marker=? (list-head ms) "#:optional") #t)
       (else (go (list-tail ms))))))
 
+;; A record is a JsonFields, its fields in the order they are declared.
 (: (-> (List Syntax) Syntax))
 (defun (jt-encode fields)
   (def buf (jt-sym "__jt-buf"))
-  #'(let ((,buf (transientmap-empty)))
+  #'(let ((,buf (vecbuilder-empty)))
       ,@(list-map (fun (f) (jt-put buf f)) fields)
-      (JsonObj (transientmap->map ,buf))))
+      (JsonFields (vec->iarray (vecbuilder->vec ,buf)))))
 
 ;; --- decode ----------------------------------------------------------------
 

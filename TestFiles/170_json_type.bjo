@@ -153,20 +153,24 @@
       ((Err e) JsonNull)
       ((Ok p) (Point->json p))))
   (expect "an optional None is not written at all"
-          (match encoded
-            ((JsonObj m) (if (map-contains? m "note") "present" "absent"))
-            (_ "not an object"))
+          (match (json-object-ref encoded "note")
+            ((Some _) "present")
+            (None "absent"))
           "absent")
   (expect "a nullable None is written as null"
-          (match encoded
-            ((JsonObj m) (if (map-contains? m "nick") "present" "absent"))
-            (_ "not an object"))
+          (match (json-object-ref encoded "nick")
+            ((Some _) "present")
+            (None "absent"))
           "present")
   (expect "the renamed key is written under its json name"
-          (match encoded
-            ((JsonObj m) (if (map-contains? m "the-label") "present" "absent"))
-            (_ "not an object"))
+          (match (json-object-ref encoded "the-label")
+            ((Some _) "present")
+            (None "absent"))
           "present")
+
+  (expect "the fields are written in the order the record declares them"
+          (json->string encoded)
+          "{\"x\":8,\"the-label\":\"g\",\"nick\":null,\"tags\":[]}")
 
   ;; --- round trip -----------------------------------------------------------
   (expect

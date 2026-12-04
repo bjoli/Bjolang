@@ -56,7 +56,9 @@
     element starts at 0.
 
     @strong{Writing.} @code{->json} gives a tree, and @code{json->string}
-    or @code{write-json} from @code{(text json)} writes it out as text.
+    or @code{write-json} from @code{(text json)} writes it out as text. A
+    record's fields are written in the order they are declared; a
+    @code{Map}'s keys in sorted order.
     """))
 
 ;; ---------------------------------------------------------------------------
@@ -74,6 +76,10 @@
     A trait. Its instances are those listed in the module's doc, and the
     ones @code{def/json-type} writes for a record. An @code{int} is written
     as a @code{JsonInt}, a @code{double} as a @code{JsonFloat}.
+
+    A record is a @code{JsonFields}, its fields in the order the record
+    declares them, so its text keeps that order. A @code{(Map string %a)} is
+    a @code{JsonObj}, its keys in sorted order.
     """))
 
 (:doc json->
