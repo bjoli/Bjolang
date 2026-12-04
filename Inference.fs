@@ -320,11 +320,12 @@ let observe = Compilation.Per<(Env -> TDecl list -> unit) option>((fun () -> Non
 /// Whether `checkProgram` keeps what it found for each module, for the next
 /// compilation in this process to take instead of checking the module again.
 ///
-/// On for a REPL only, as `Pipeline.cacheLoadedModules` is, which it builds
-/// on. Every entry imports the prelude and what the session imported, and
-/// checking their declarations again (each `import/extern` resolved against
-/// .NET, each signature, trait and impl) was about half of what an entry
-/// cost, and more the more it imports.
+/// On for a REPL and for `--batch`, as `Pipeline.cacheLoadedModules` is,
+/// which it builds on. Every entry imports the prelude and what the session
+/// imported, and checking their declarations again (each `import/extern`
+/// resolved against .NET, each signature, trait and impl) was about half of
+/// what an entry cost, and more the more it imports. A batch file pays the
+/// same.
 let cacheCheckedModules = Compilation.Per((fun () -> false), true)
 
 /// One module as `checkProgram` checked it: its declarations, and the
@@ -333,19 +334,26 @@ type private CheckedModule =
     { Module: Decl
       Env: Env
       Sigs: Sigs
-      Typed: TDecl list }
+      Typed: TDecl list
+      /// The names checking it reserved, reserved again when it is taken. See
+      /// `Gensym.startRecording`.
+      Reserved: string list }
 
 /// What the start environment has of the compilation's imports. The rest of
 /// it is the prelude's, which is the same in each compilation.
+/// - Each registry field that `Pipeline.runFrontend` sets in the start
+///   environment must be here. A field left out is taken from the
+///   compilation that checked the kept modules.
 type private StartKey =
-    Map<string, string> * Set<string> * Set<string> * Map<string, string list> * Map<string * string, (int * string) list>
+    Map<string, string> * Set<string> * Set<string> * Map<string, string list> * Map<string * string, (int * string) list> * Map<string * string, int list>
 
 let private startKey (env: Env) : StartKey =
     env.Registry.DoubleDefs,
     env.Registry.BlockingNames,
     env.Registry.WaitingNames,
     env.Registry.RaisingNames,
-    env.Registry.RunTimeTypeParams
+    env.Registry.RunTimeTypeParams,
+    env.Registry.ElsewhereParams
 
 /// The modules the last compilation checked, from the first, as far as each
 /// could be kept, and the start it checked them from.
@@ -363,10 +371,16 @@ let forgetCheckedModules () =
 /// - Structural `=` on the prelude's module costs about 1 ms. Its `DModule`
 ///   is made again in each compilation, but with `Ast.keepPassOutput` on, the
 ///   declarations in it are the objects the kept module holds.
+/// - An inline template is compared by everything but its body. Checking does
+///   not read the body, and a batch makes it again for each compilation (see
+///   `Pipeline.reuseParsedBodies`), so it is never the same object. A module
+///   that is taken gets the current bodies: see `withCurrentBodies`.
 let rec private sameDecl (a: Decl) (b: Decl) : bool =
     LanguagePrimitives.PhysicalEquality a b
     || match a, b with
        | DModule(n1, ds1, r1), DModule(n2, ds2, r2) -> n1 = n2 && r1 = r2 && sameDecls ds1 ds2
+       | DInlineImpl(t1, m1, k1, o1, p1, _, q1, r1), DInlineImpl(t2, m2, k2, o2, p2, _, q2, r2) ->
+           t1 = t2 && m1 = m2 && k1 = k2 && o1 = o2 && p1 = p2 && q1 = q2 && r1 = r2
        | _ -> a = b
 
 and private sameDecls (xs: Decl list) (ys: Decl list) : bool =
@@ -374,6 +388,39 @@ and private sameDecls (xs: Decl list) (ys: Decl list) : bool =
     || match xs, ys with
        | x :: xs, y :: ys -> sameDecl x y && sameDecls xs ys
        | _ -> false
+
+/// Adds to `pairs` the body of each inline template in `kept`, with the body
+/// of the same template in `current`. The two are equal by `sameDecl`.
+let rec private pairBodies (pairs: System.Collections.Generic.Dictionary<Lazy<Expr>, Lazy<Expr>>) (kept: Decl) (current: Decl) =
+    if not (LanguagePrimitives.PhysicalEquality kept current) then
+        match kept, current with
+        | DModule(_, ks, _), DModule(_, cs, _) -> List.iter2 (pairBodies pairs) ks cs
+        | DInlineImpl(_, _, _, _, _, k, _, _), DInlineImpl(_, _, _, _, _, c, _, _) when
+            not (LanguagePrimitives.PhysicalEquality k c)
+            ->
+            pairs[k] <- c
+        | _ -> ()
+
+/// `env` with each inline template whose body is a key of `pairs` given the
+/// body it is paired with.
+///
+/// - A kept environment holds the bodies of the compilation that checked the
+///   module. One of those may have been parsed since, and a parse makes fresh
+///   names: a compilation that spliced it would not make them, and its output
+///   would differ from that of a compilation of the same file alone.
+let private withCurrentBodies (pairs: System.Collections.Generic.Dictionary<Lazy<Expr>, Lazy<Expr>>) (env: Env) : Env =
+    if pairs.Count = 0 then
+        env
+    else
+        let swap (t: InlineTemplate) =
+            match pairs.TryGetValue t.Body with
+            | true, body -> { t with Body = body }
+            | _ -> t
+
+        { env with
+            Registry =
+                { env.Registry with
+                    InlineMethods = env.Registry.InlineMethods |> Map.map (fun _ t -> swap t) } }
 
 /// The top-level modules, checked one at a time, in order, as
 /// `checkDeclGroup` checks a group of modules: none of its passes before or
@@ -391,6 +438,13 @@ and private sameDecls (xs: Decl list) (ys: Decl list) : bool =
 /// variables start from 0 in each REPL entry, so a kept one could be taken
 /// for a new one; a module that reported something has to report it again;
 /// and what it queued would not be asked again of a module that is taken.
+///
+/// For a batch, where each file must compile as it does alone:
+/// - A module is kept only when checking it made no fresh name, and left the
+///   literal, case and pin tables and the recorded bindings as they were.
+/// - The names checking it reserved are reserved again when it is taken.
+/// - A module that is taken gets the current inline template bodies (see
+///   `withCurrentBodies`).
 let private checkModulesKept (initialEnv: Env) (program: Decl list) : Env * TDecl list =
     let start = startKey initialEnv
 
@@ -398,30 +452,46 @@ let private checkModulesKept (initialEnv: Env) (program: Decl list) : Env * TDec
         checkedModules.Clear()
         checkedFrom.Value <- Some start
 
+    let pairs =
+        System.Collections.Generic.Dictionary<Lazy<Expr>, Lazy<Expr>>(HashIdentity.Reference)
+
     let rec go (index: int) (taking: bool) (env: Env) (sigs: Sigs) (acc: TDecl list list) (rest: Decl list) =
         match rest with
-        | [] -> env, List.concat (List.rev acc)
+        | [] -> (if taking then withCurrentBodies pairs env else env), List.concat (List.rev acc)
         | m :: rest ->
             let kept = if taking && index < checkedModules.Count then Some checkedModules[index] else None
 
             match kept with
             | Some k when sameDecl k.Module m ->
+                pairBodies pairs k.Module m
+
+                for name in k.Reserved do
+                    Gensym.reserve name
+
                 go (index + 1) true k.Env k.Sigs (k.Typed :: acc) rest
             | _ ->
                 if index < checkedModules.Count then
                     checkedModules.RemoveRange(index, checkedModules.Count - index)
 
+                let env = if taking then withCurrentBodies pairs env else env
                 let metas = snapshotMetaCounter ()
                 let effects = snapshotEffectCounter ()
                 let reported = Diagnostics.collectedCount ()
-                let queued = Traits.queuedCount ()
-                let env, sigs, typed = checkDeclGroup env sigs [ m ]
+                let pending = Traits.pendingCount ()
+                let literals = TypeEnv.literalStateCount ()
+                let recorded = recordedCount ()
+
+                let (env, sigs, typed), names =
+                    Gensym.recording (fun () -> checkDeclGroup env sigs [ m ])
 
                 let clean =
                     snapshotMetaCounter () = metas
                     && snapshotEffectCounter () = effects
                     && Diagnostics.collectedCount () = reported
-                    && Traits.queuedCount () = queued
+                    && Traits.pendingCount () = pending
+                    && TypeEnv.literalStateCount () = literals
+                    && recordedCount () = recorded
+                    && not names.MadeNames
 
                 // Kept only while every module before it is: the next
                 // compilation takes a module only after the ones before it.
@@ -430,7 +500,8 @@ let private checkModulesKept (initialEnv: Env) (program: Decl list) : Env * TDec
                         { Module = m
                           Env = env
                           Sigs = sigs
-                          Typed = typed }
+                          Typed = typed
+                          Reserved = names.Reserved }
 
                 go (index + 1) false env sigs (typed :: acc) rest
 

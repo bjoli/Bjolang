@@ -405,6 +405,20 @@ let clearNumericLiterals () : unit =
     literalNotes.Clear()
     openCases.Clear()
 
+/// The size of the literal and case tables, and of `unsignedFunctions`. A
+/// module whose check changes it left something in them: see
+/// `Inference.checkModulesKept`.
+let literalStateCount () : int =
+    openLiterals.Count
+    + openNumbers.Count
+    + quantityDefaults.Count
+    + fractionNotes.Count
+    + literalNotes.Count
+    + openCases.Count
+    + settledCases.Count
+    + chosenCases.Count
+    + unsignedFunctions.Count
+
 /// Refuses a literal the type it has ended up at cannot hold.
 let internal checkLiteralFits (t: HMType) (text: string) (r: Range) : HMType =
     if NumericLiteral.isReal text && not (NumericLiteral.holdsFraction t) then

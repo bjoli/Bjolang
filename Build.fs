@@ -2266,6 +2266,16 @@ let batch (options: Options) (ifStale: bool) (files: string list) : BatchResult 
     // call is idempotent and only the first one costs anything.
     loadReferencedAssemblies ()
 
+    // Each file imports the prelude, and its metadata is read and its
+    // declarations are checked once for the whole batch: see
+    // `Pipeline.cacheLoadedModules` and `Inference.checkModulesKept`.
+    // - Each file still compiles to what it compiles to alone.
+    // - `BJOLANG_BATCH_NO_CACHE=1` turns both caches off. If that fixes a file
+    //   that fails only in a batch, the fault is in what the caches keep.
+    let cache = System.Environment.GetEnvironmentVariable "BJOLANG_BATCH_NO_CACHE" <> "1"
+    Pipeline.cacheLoadedModules.Value <- cache
+    Inference.cacheCheckedModules.Value <- cache
+
     files
     |> List.map (fun file ->
         let fullPath = Path.GetFullPath file

@@ -22,6 +22,7 @@ import glob
 import re
 import hashlib
 import itertools
+import random
 import argparse
 import threading
 from concurrent.futures import ThreadPoolExecutor, as_completed
@@ -1474,6 +1475,87 @@ def run_reproducibility():
         
     return "repro", 0, rp_failed, rp_failures
 
+def run_batch_matches_alone():
+    # A batch keeps what it read and checked of the imports for the next file
+    # (Pipeline.cacheLoadedModules, Inference.checkModulesKept). Each file must
+    # still compile to exactly what it compiles to alone. A file that differs
+    # has taken something from a file before it in the batch: run it with
+    # BJOLANG_BATCH_NO_CACHE=1 to see whether the caches are the cause.
+    # - A sample of the numbered tests that import no file of their own, so
+    #   that each compiles from a copy. In a fixed shuffled order, so that a
+    #   failure reproduces.
+    # - Copies, because the numbered tests build and delete the originals at
+    #   the same time.
+    work = LOG_DIR / "batch-alone"
+    shutil.rmtree(work, ignore_errors=True)
+    work.mkdir()
+
+    def standalone(path):
+        text = Path(path).read_text()
+        return '(import "' not in text and '(include "' not in text and '"../' not in text
+
+    eligible = [f for f in bjo_files if standalone(f)]
+    step = max(1, len(eligible) // 36)
+    sample = eligible[::step]
+    random.Random(7).shuffle(sample)
+    copies = []
+    for f in sample:
+        shutil.copy(f, work / Path(f).name)
+        copies.append(work / Path(f).name)
+
+    def emitted(path):
+        cs = path.with_suffix(".out.cs")
+        return cs.read_text() if cs.exists() else None
+
+    def clean(path):
+        for ext in (".out.cs", ".exe", ".dll", ".bjoi", ".pdb", ".runtimeconfig.json", ".deps.json", ".bjobuild"):
+            path.with_suffix(ext).unlink(missing_ok=True)
+
+    # The batch first: with ten files or more it emits with Roslyn in
+    # process, as the test suite's own batches do.
+    report = work / "batch.report"
+    COMPILER_SLOTS.acquire(1)
+    try:
+        subprocess.run(["dotnet", str(COMPILER_DLL), "--batch", "--emit-cs-beside", "--report", str(report)]
+                       + [str(c) for c in copies], capture_output=True, text=True)
+    finally:
+        COMPILER_SLOTS.release()
+
+    batch_status = {}
+    if report.exists():
+        for line in report.read_text().splitlines():
+            if line.strip():
+                entry = json.loads(line)
+                batch_status[Path(entry["file"]).name] = entry["status"]
+    in_batch = {c.name: emitted(c) for c in copies}
+    for c in copies:
+        clean(c)
+
+    def alone(path):
+        COMPILER_SLOTS.acquire(1)
+        try:
+            res = subprocess.run(["dotnet", str(COMPILER_DLL), "--emit-cs-beside", str(path)],
+                                 capture_output=True, text=True)
+        finally:
+            COMPILER_SLOTS.release()
+        return path.name, res.returncode, emitted(path)
+
+    with ThreadPoolExecutor(max_workers=8) as pool:
+        alone_results = list(pool.map(alone, copies))
+
+    b_total, b_failed = 0, 0
+    b_failures = []
+    for name, status, cs in alone_results:
+        b_total += 1
+        if batch_status.get(name) != status:
+            b_failed += 1
+            b_failures.append(f"{name}: exit {batch_status.get(name)} in the batch, {status} alone")
+        elif in_batch[name] != cs:
+            b_failed += 1
+            b_failures.append(f"{name}: the batch's C# differs from the C# it compiles to alone")
+
+    return "batchsame", b_total, b_failed, b_failures
+
 def run_staleness():
     STALE_DIR = LOG_DIR / "staleness"
     s_total, s_failed = 0, 0
@@ -1984,6 +2066,7 @@ if not PROGRAMS_ONLY:
     if list(Path("TestFiles/units").glob("*.units")) if Path("TestFiles/units").exists() else []:
         start_phase("Running unit solver scripts...", run_unit_solver_tests)
     start_phase("Checking that a build reproduces...", run_reproducibility)
+    start_phase("Checking that a batch compiles each file as it compiles alone...", run_batch_matches_alone)
     start_phase("Checking that a changed dependency is rebuilt...", run_staleness)
     start_phase("Checking --check...", run_check_tests)
     start_phase("Checking debug symbols...", run_pdb_tests)
@@ -2100,6 +2183,8 @@ repl_total = repl_failed = 0
 units_total = units_failed = 0
 units_failures = []
 repro_total = repro_failed = 0
+batchsame_total = batchsame_failed = 0
+batchsame_failures = []
 stale_total = stale_failed = 0
 check_total = check_failed = 0
 pdb_total = pdb_failed = 0
@@ -2151,6 +2236,13 @@ for future in as_completed(phases):
             print(f"  [{GREEN}PASS{NC}] reproducibility checks")
         else:
             for f in repro_failures:
+                print(f"  [{RED}FAIL{NC}] {f}")
+    elif name == "batchsame":
+        batchsame_total, batchsame_failed, batchsame_failures = total, failed, failures
+        if failed == 0:
+            print(f"  [{GREEN}PASS{NC}] each file of a batch compiles as it does alone")
+        else:
+            for f in batchsame_failures:
                 print(f"  [{RED}FAIL{NC}] {f}")
     elif name == "staleness":
         stale_total, stale_failed, stale_failures = total, failed, failures
@@ -2228,6 +2320,8 @@ if repl_total > 0:
     print(f"REPL sessions:      {repl_total - repl_failed}/{repl_total} match their transcript")
 if units_total > 0:
     print(f"Unit solver:        {units_total - units_failed}/{units_total} match their transcript")
+if batchsame_total > 0:
+    print(f"Batch = alone:      {batchsame_total - batchsame_failed}/{batchsame_total} files compile as they do alone")
 if stale_total > 0:
     print(f"Staleness:          {stale_total - stale_failed}/{stale_total} rebuilt as expected")
 if check_total > 0:
@@ -2258,6 +2352,7 @@ print_failures("Raises Test Failures", raises_failures)
 print_failures("REPL Session Failures", repl_failures)
 print_failures("Unit Solver Failures", units_failures)
 print_failures("Reproducibility Failures", repro_failures)
+print_failures("Batch Versus Alone Failures", batchsame_failures)
 print_failures("Staleness Failures", stale_failures)
 print_failures("Codegen Test Failures", codegen_failures)
 print_failures("--check Failures", check_failures)
@@ -2267,7 +2362,7 @@ print_failures("(std read) Failures", read_failures)
 print_failures("Package Failures", package_failures)
 print_failures("Graph Build Failures", graph_failures)
 
-if (error_failed or codegen_failed or repl_failed or units_failed or repro_failed or stale_failed or warning_failed or raises_failed or check_failed or pdb_failed or signal_failed or read_failed or package_failed or graph_failed) and not compiled_failed and not run_failed:
+if (error_failed or codegen_failed or repl_failed or units_failed or repro_failed or batchsame_failed or stale_failed or warning_failed or raises_failed or check_failed or pdb_failed or signal_failed or read_failed or package_failed or graph_failed) and not compiled_failed and not run_failed:
     sys.exit(1)
     
 if compiled_failed or run_failed:

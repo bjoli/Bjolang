@@ -43,12 +43,72 @@ let private isFreshShaped (name: string) : bool =
 /// writes, and `x__23` is the `x` somebody did (see `PdbNames`).
 let private sourceNames = Compilation.PerSet<string>()
 
+/// The list `reserve` adds each name to while `recording` runs, or null.
+/// Part of `State`, so a compilation that `Session.isolated` runs inside a
+/// recording does not add its names to it.
+let private recorder = Compilation.Per<ResizeArray<string>>(fun () -> null)
+
 /// Reserves a name source has written, so that `fresh` never makes it.
 let reserve (name: string) : unit =
     sourceNames.Add name |> ignore
 
     if isFreshShaped name then
         written.Add name |> ignore
+
+    match recorder.Value with
+    | null -> ()
+    | names -> names.Add name
+
+/// The names one piece of work reserved, and whether it made a fresh name.
+/// See `recording`.
+type Recording =
+    { Reserved: string list
+      MadeNames: bool }
+
+/// Starts to record the names `reserve` is given. Pass the result to
+/// `stopRecording`.
+///
+/// - For a cache of work that reads text: the work reserves the names it
+///   reads, and a compilation that takes the cached result instead has to
+///   reserve them too. Otherwise `fresh` can make a name that a cached body
+///   already holds.
+/// - Work that made a fresh name must not be cached: its names depend on the
+///   counter of the compilation that did it.
+/// - Recordings nest. A name recorded by an inner one is recorded by the outer
+///   one too.
+/// - Use `recording` where the work is one function. If the work raises before
+///   `stopRecording`, the recording stays on until `Session` restores the
+///   state of the compilation, and only collects names nobody reads.
+let startRecording () : ResizeArray<string> * ResizeArray<string> * int =
+    let outer = recorder.Value
+    let names = ResizeArray<string>()
+    recorder.Value <- names
+    outer, names, counter.Value
+
+/// Stops the recording `startRecording` returned, and returns what it saw.
+let stopRecording ((outer, names, counterBefore): ResizeArray<string> * ResizeArray<string> * int) : Recording =
+    recorder.Value <- outer
+
+    match outer with
+    | null -> ()
+    | o -> o.AddRange names
+
+    { Reserved = List.ofSeq names
+      MadeNames = counter.Value <> counterBefore }
+
+/// Runs `f`, and returns its result with what it reserved and made. See
+/// `startRecording`.
+let recording (f: unit -> 'a) : 'a * Recording =
+    let started = startRecording ()
+
+    let result =
+        try
+            f ()
+        with _ ->
+            stopRecording started |> ignore
+            reraise ()
+
+    result, stopRecording started
 
 /// Identifiers read from real source files, as (file, name) pairs. Unlike
 /// `sourceNames`, this excludes text the compiler lexes for its own purposes,
@@ -113,20 +173,24 @@ let fresh (prefix: string) : string =
 type State =
     { Counter: int
       Written: Set<string>
-      SourceNames: Set<string> }
+      SourceNames: Set<string>
+      Recorder: ResizeArray<string> }
 
 let emptyState: State =
     { Counter = 0
       Written = Set.empty
-      SourceNames = Set.empty }
+      SourceNames = Set.empty
+      Recorder = null }
 
 let snapshot () : State =
     { Counter = counter.Value
       Written = Set.ofSeq written
-      SourceNames = Set.ofSeq sourceNames }
+      SourceNames = Set.ofSeq sourceNames
+      Recorder = recorder.Value }
 
 let restore (state: State) : unit =
     counter.Value <- state.Counter
+    recorder.Value <- state.Recorder
     written.Clear()
     written.UnionWith state.Written
     sourceNames.Clear()

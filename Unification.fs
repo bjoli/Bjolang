@@ -632,6 +632,10 @@ let private recordingBindings = Compilation.Per((fun () -> false))
 /// The recorded bindings, by metavariable id.
 let private recordedBindings = Compilation.PerDictionary<int, BindingRecord>()
 
+/// The loops without an exit and the bindings recorded so far. A module whose
+/// check changes it left something in them: see `Inference.checkModulesKept`.
+let recordedCount () : int = loopsWithoutExit.Count + recordedBindings.Count
+
 /// Starts or stops recording where metavariables are bound, and drops what
 /// was recorded.
 ///

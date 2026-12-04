@@ -776,6 +776,10 @@ let private defaultNumericLiterals (env: Env) : unit =
 /// Drops whatever pin equations are still queued; see `clearWanteds`.
 let clearPinEquations () : unit = pinEquations.Clear()
 
+/// `queuedCount`, and the pin equations waiting. A module whose check changes
+/// it left work for later: see `Inference.checkModulesKept`.
+let pendingCount () : int = queuedCount () + pinEquations.Count
+
 /// Queues the pins of a function's instantiated constraints, each an equation
 /// between the projection at this use and the pinned type, as
 /// `traitCallType` does for a member's.

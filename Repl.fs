@@ -1863,6 +1863,9 @@ let private prepare () =
     // lose by the caveat that keeps this off for builds — see
     // `Pipeline.cacheLoadedModules`.
     Pipeline.cacheLoadedModules.Value <- true
+    // An entry's output does not have to match anything, so a body parsed by
+    // one entry is shared with the next: see `Pipeline.reuseParsedBodies`.
+    Pipeline.reuseParsedBodies.Value <- true
     // The standard library cannot be loaded again in a session, so a module of
     // it found current stays current: see `Pipeline.memoStandardLibrary`.
     Pipeline.memoStandardLibrary.Value <- true

@@ -1721,21 +1721,33 @@ type LoadedModule = {
     Assembly: System.Reflection.Assembly option
 }
 
-/// What reading one `.dll` produced, kept for the next compilation in this
-/// process.
+/// Whether what reading one `.dll` produced is kept for the next compilation
+/// in this process.
 ///
-/// Off for a build, on for a REPL, and the difference is what the cache is
-/// allowed to be wrong about. Reading a `.dll` parses its metadata back into
-/// declarations, and that parse can invent names through `Gensym` — so decls
-/// produced under one compilation's counter and reused under another's would
-/// make a module's output depend on what was compiled before it. That is
-/// exactly the determinism a build must not lose, and exactly what a REPL entry
-/// has no use for: an entry's assembly is thrown away when the next one is
-/// typed.
-///
-/// What it buys is the whole reason: a REPL entry imports the prelude, and
-/// re-reading the prelude's metadata was about a third of what an entry cost.
+/// - On for a REPL and for `--batch`, off for a single build.
+/// - A REPL entry imports the prelude, and reading the prelude's metadata again
+///   was about a third of what an entry cost. A batch file pays the same.
+/// - Reading a `.dll` must give the same result in each compilation, or a
+///   module's output would depend on what the process compiled before it:
+///   - The read reserves the names in the metadata (`Gensym.reserve`). A cache
+///     entry keeps them, and each compilation that takes the entry reserves
+///     them again.
+///   - A read that makes a fresh name is not kept, because the name depends on
+///     the counter of the compilation that read it. No read makes one today.
 let cacheLoadedModules = Compilation.Per((fun () -> false), true)
+
+/// Whether a cache entry's lazily parsed bodies are shared between
+/// compilations. On for a REPL only.
+///
+/// - The inline templates and constrained bodies of a `.dll` are parsed when
+///   first spliced, and the parse makes fresh names. A body forced by one
+///   compilation and shared with the next makes no names in the next, so its
+///   counter and its output would differ from a compilation of it alone.
+/// - Off, a cache hit makes these declarations again, not yet parsed, and
+///   module views are not reused, as they hold renamed copies of them.
+/// - A REPL entry does not have to match anything, and sharing lets the passes
+///   after the parse keep their output per declaration object.
+let reuseParsedBodies = Compilation.Per((fun () -> false), true)
 
 /// What a `.dll`'s metadata says about its bindings and traits that is not a
 /// declaration, collected for the whole compilation rather than checked.
@@ -1782,7 +1794,16 @@ type private CachedDll =
       /// The shared frameworks its metadata declared. Replayed with `Linked`
       /// and for the same reason: both are per compilation, and the parse the
       /// cache holds is not.
-      Frameworks: string list }
+      Frameworks: string list
+      /// The names reading it reserved, reserved again by each compilation that
+      /// takes the entry. See `Gensym.startRecording`.
+      Reserved: string list
+      /// `Decls` without the inline templates, which are its last
+      /// declarations. Also what an edge view of the module is matched on.
+      Eager: Decl list
+      /// Makes the inline templates and the constrained bodies again, not yet
+      /// parsed. See `reuseParsedBodies`.
+      Rebuild: unit -> Decl list * (string * TypedAST.InlineTemplate) list }
 
 let private dllCache = System.Collections.Generic.Dictionary<string * int64, CachedDll>()
 
@@ -1857,7 +1878,7 @@ let private moduleViews =
 /// impl group. Keyed and switched like `dllCache`, by `cacheLoadedModules`, and
 /// for the same reason: the parse can invent names.
 let private linkedCache =
-    System.Collections.Generic.Dictionary<string * int64, Decl option * Decl option>()
+    System.Collections.Generic.Dictionary<string * int64, (Decl option * Decl option) * string list>()
 
 // ---------------------------------------------------------------------------
 // Building an imported source module
@@ -2713,6 +2734,17 @@ let loadModuleGraph
     /// offer. See the sort below.
     let linkedOf = System.Collections.Generic.Dictionary<string, string list>()
 
+    /// The declarations an edge view of each module taken from `dllCache` is
+    /// matched on: the cache entry's `Eager`, which stays the same object
+    /// while the declarations made from it do not. See `reuseParsedBodies`.
+    let viewKeys = System.Collections.Generic.Dictionary<string, Decl list>()
+
+    /// What an edge view of `m` is matched on.
+    let viewKeyOf (m: LoadedModule) : Decl list =
+        match viewKeys.TryGetValue m.FilePath with
+        | true, key -> key
+        | _ -> m.ParsedDecls
+
     let rec load (filePath: string) : unit =
         let absPath = Path.GetFullPath(filePath)
         if currentPath.Contains(absPath) then
@@ -2733,6 +2765,17 @@ let loadModuleGraph
             let parsedDecls, carriedDecls, deps, macros, patternMacros, hashMacros, clauseMacros, accMacros, assembly =
                 match cached with
                 | Some hit ->
+                    // A body parsed in one compilation is not shared with the
+                    // next: see `reuseParsedBodies`.
+                    let decls, facts =
+                        if reuseParsedBodies.Value then
+                            hit.Decls, hit.Facts
+                        else
+                            let templates, bodies = hit.Rebuild ()
+                            hit.Eager @ templates, { hit.Facts with Bodies = bodies }
+
+                    viewKeys[absPath] <- hit.Eager
+
                     // The link set is per compilation and the parse is not, so
                     // what was linked is replayed rather than remembered.
                     for path in hit.Linked do
@@ -2742,15 +2785,23 @@ let loadModuleGraph
                     linkedOf[absPath] <- hit.Linked |> List.filter ((<>) absPath)
 
                     Frameworks.noteImported hit.Frameworks
-                    noteFacts hit.Facts
+                    noteFacts facts
+
+                    for name in hit.Reserved do
+                        Gensym.reserve name
 
                     InferExpr.runGrammarCheck <- runGrammarCheck
                     assembliesByModule[Naming.moduleKeyOfPath absPath] <- hit.Assembly
-                    hit.Decls, hit.Carried, [], hit.Macros, hit.PatternMacros, hit.HashMacros, hit.ClauseMacros, hit.AccMacros, Some hit.Assembly
+                    decls, hit.Carried, [], hit.Macros, hit.PatternMacros, hit.HashMacros, hit.ClauseMacros, hit.AccMacros, Some hit.Assembly
                 | None ->
 
                 if absPath.EndsWith(".dll") then
                     dllDeps.Add(absPath) |> ignore
+
+                    // What reading the `.dll` reserves goes into the cache
+                    // entry. See `CachedDll.Reserved`.
+                    let recording =
+                        if cacheLoadedModules.Value then Some(Gensym.startRecording ()) else None
                     // Before the assembly is loaded: a transformer this one
                     // publishes may call into any of these, and the resolver is
                     // what makes that possible.
@@ -3137,7 +3188,8 @@ let loadModuleGraph
                     // until the trait and impl it belongs to exist.
                     let decls = parsedDecls @ inlineImplDecls
 
-                    if cacheLoadedModules.Value then
+                    match recording |> Option.map Gensym.stopRecording with
+                    | Some recorded when not recorded.MadeNames ->
                         dllCache[cacheKey] <-
                             { Decls = decls
                               Facts = facts
@@ -3153,7 +3205,17 @@ let loadModuleGraph
                               // name again would be the same answer at more
                               // cost.
                               Linked = absPath :: linkedDeps
-                              Frameworks = meta.Frameworks }
+                              Frameworks = meta.Frameworks
+                              Reserved = recorded.Reserved
+                              Eager = parsedDecls
+                              Rebuild =
+                                fun () ->
+                                    meta.InlineTemplates |> List.map (inlineImplDecl macrosHere absPath),
+                                    meta.ConstrainedBodies
+                                    |> List.map (fun entry -> entry.Name, constrainedBodyTemplate macrosHere absPath entry) }
+
+                        viewKeys[absPath] <- parsedDecls
+                    | _ -> ()
 
                     decls, carriedDecls, [], meta.Macros, meta.PatternMacros, meta.HashMacros, meta.ClauseMacros, meta.AccMacros, Some asm
                 else
@@ -3268,7 +3330,7 @@ let loadModuleGraph
                                 surfaceOf m.ModuleName m.ParsedDecls m.Carried m.Macros m.PatternMacros m.HashMacros m.ClauseMacros m.AccMacros
                             let renaming = defRenaming r (Path.GetFileName dep) surface spec.Modifiers
 
-                            { Decls = m.ParsedDecls
+                            { Decls = viewKeyOf m
                               Macros = m.Macros
                               Surface = surface
                               Renaming = renaming
@@ -3299,11 +3361,16 @@ let loadModuleGraph
                         let view =
                             if cacheLoadedModules.Value && m.Assembly.IsSome then
                                 match edgeViews.TryGetValue((dep, spec)) with
-                                | true, kept when obj.ReferenceEquals(kept.Decls, m.ParsedDecls)
+                                | true, kept when obj.ReferenceEquals(kept.Decls, viewKeyOf m)
                                                   && obj.ReferenceEquals(kept.Macros, m.Macros) -> kept
                                 | _ ->
-                                    let made = makeView ()
-                                    edgeViews[(dep, spec)] <- made
+                                    // Kept only if making it changed no
+                                    // names: a view has nothing to replay.
+                                    let made, recorded = Gensym.recording makeView
+
+                                    if recorded.Reserved.IsEmpty && not recorded.MadeNames then
+                                        edgeViews[(dep, spec)] <- made
+
                                     made
                             else
                                 makeView ()
@@ -3622,7 +3689,9 @@ let loadModuleGraph
                 obj.ReferenceEquals(a1, a2) && obj.ReferenceEquals(b1, b2) && obj.ReferenceEquals(c1, c2)
 
             let view =
-                if cacheLoadedModules.Value && m.Assembly.IsSome then
+                // Not in a batch: the view holds renamed copies of the bodies. See
+                // `reuseParsedBodies`.
+                if cacheLoadedModules.Value && reuseParsedBodies.Value && m.Assembly.IsSome then
                     match moduleViews.TryGetValue m.FilePath with
                     | true, kept when
                         obj.ReferenceEquals(kept.Decls, m.ParsedDecls)
@@ -3631,8 +3700,13 @@ let loadModuleGraph
                         ->
                         kept
                     | _ ->
-                        let made = makeView m edgeList
-                        moduleViews[m.FilePath] <- made
+                        // Kept only if making it changed no names, as an
+                        // edge view is.
+                        let made, recorded = Gensym.recording (fun () -> makeView m edgeList)
+
+                        if recorded.Reserved.IsEmpty && not recorded.MadeNames then
+                            moduleViews[m.FilePath] <- made
+
                         made
                 else
                     makeView m edgeList
@@ -3691,10 +3765,17 @@ let loadModuleGraph
                 let key = Path.GetFullPath dll, File.GetLastWriteTimeUtc(dll).Ticks
 
                 match linkedCache.TryGetValue key with
-                | true, hit -> hit
+                | true, (groups, reserved) ->
+                    for name in reserved do
+                        Gensym.reserve name
+
+                    groups
                 | _ ->
-                    let groups = read ()
-                    linkedCache[key] <- groups
+                    let groups, recorded = Gensym.recording read
+
+                    if not recorded.MadeNames then
+                        linkedCache[key] <- (groups, recorded.Reserved)
+
                     groups
             else
                 read ()
@@ -3977,6 +4058,7 @@ let runFrontend (codegen: bool) (mainFilePath: string) =
         // takes over with definitions of its own, as it drops their
         // `DoubleDefs` entries: a claim about an import's body is not one about
         // this module's.
+        // Each registry field set here is part of `Inference.startKey`.
         let startEnv =
             { Prelude.prelude with
                 Registry =
