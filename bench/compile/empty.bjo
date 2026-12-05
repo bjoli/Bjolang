@@ -1,0 +1,3 @@
+;; The fixed cost of a compile: a module that imports the prelude and
+;; defines nothing.
+(import (std prelude))
