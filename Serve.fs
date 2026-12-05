@@ -35,6 +35,7 @@
 ///   into the process and cannot be unloaded, and two projects can use two
 ///   versions of one package. The socket name is a hash of all three, and the
 ///   server rejects a request whose identity differs from its own.
+/// - The server runs with server GC: see `startServer`.
 /// - The server exits when it has been idle for `BJOLANG_SERVE_IDLE` seconds
 ///   (600 by default), when the compiler binary changes, or when its working
 ///   set grows past 2 GB. Assemblies cannot be unloaded, so a server that
@@ -224,6 +225,17 @@ let private startServer (socketPath: string) (nuget: string option) : unit =
             psi.ArgumentList.Add arg
 
         psi.UseShellExecute <- false
+
+        // Server GC, unless the user chose a collector. A server is
+        // long-lived, so creating a heap per core is paid once, and the
+        // collections run in parallel: a check of lib/std pauses for 120 ms
+        // instead of 860 ms, and takes 2.0 s instead of 2.7 s. The server
+        // uses about 175 MB more. The first request replaces the server's
+        // environment with the client's, so the processes the server starts
+        // do not inherit the setting.
+        if isNull (Environment.GetEnvironmentVariable "DOTNET_gcServer") then
+            psi.Environment["DOTNET_gcServer"] <- "1"
+
         psi.RedirectStandardInput <- true
         psi.RedirectStandardOutput <- true
         psi.RedirectStandardError <- true

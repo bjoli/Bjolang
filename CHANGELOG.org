@@ -3,6 +3,17 @@
 
 What each change guarantees, and what it leaves open.
 
+* The compile server runs with server GC
+
+- *The client starts the server with ~DOTNET_gcServer=1~*, unless the
+  variable is set. The server is long-lived, so creating a heap per core is
+  paid once, and collections run in parallel.
+- A check of ~lib/std~ in the server pauses for 120 ms instead of 860 ms,
+  and takes 2.0 s instead of 2.7 s. ~bjo/format.bjo~ checks in 216 ms
+  instead of 309 ms, end to end. The server uses about 175 MB more.
+- The processes the server starts do not inherit the setting: the first
+  compile replaces the server's environment with the client's.
+
 * A compile server keeps the compiler loaded between compiles
 
 - *A compile goes to a resident server when one is running.* The client
