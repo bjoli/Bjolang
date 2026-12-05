@@ -771,6 +771,332 @@ let private spliceTypes (env: Env) (r: Lexer.Range) (types: CallTypes) (parts: A
 
     Map.ofList (given @ own)
 
+// ---------------------------------------------------------------------------
+// The copies a splice checks
+// ---------------------------------------------------------------------------
+
+/// A template's body and defaults as they are spliced at one call: freshened,
+/// checked at the call's types, and qualified.
+type private Copy =
+    { /// The mandatory parameters, as the body names them.
+      Params: string list
+      /// Each keyword parameter -> the name the body and the defaults give it.
+      Keywords: Map<string, string>
+      Body: TypedExpr
+      /// The body as checked, before its names were qualified. `DoubleDefs`
+      /// knows a name as written. Read only, so never renamed.
+      Checked: TypedExpr
+      /// The keyword parameters the call leaves out, by the body's name, each
+      /// with its default.
+      Defaults: (string * TypedExpr) list
+      /// Every parameter the call binds: the mandatory ones, then the keyword
+      /// ones the call gives, then the ones it leaves out.
+      Roots: string list }
+
+/// `t` with every solved metavariable replaced by its solution, or `None`
+/// when it holds an open metavariable, an open effect, a unit or an
+/// associated type: two calls with such a type cannot share a copy.
+let rec private groundOf (t: HMType) : HMType option =
+    let all (ts: HMType list) =
+        let gs = ts |> List.map groundOf
+        if gs |> List.forall Option.isSome then Some(gs |> List.map Option.get) else None
+
+    match t with
+    | TMeta { Value = Some inner } -> groundOf inner
+    | TCon(n, ts) -> all ts |> Option.map (fun ts -> TCon(n, ts))
+    | TTuple ts -> all ts |> Option.map TTuple
+    | TFun(ps, r, eff) ->
+        match pruneEffect eff, all (r :: ps) with
+        | (ESync | EAsync) as eff, Some(r :: ps) -> Some(TFun(ps, r, eff))
+        | _ -> None
+    // A type variable is rigid: no unification binds it, so copies can share
+    // it.
+    | TVar _ -> Some t
+    | _ -> None
+
+/// Whether every type in a checked copy is ground: the type of each node, the
+/// type arguments of each name, and the types of each trait call. A copy that
+/// holds an open metavariable is not kept, because a later unification in one
+/// splice would then bind it in the other.
+let private groundCopy (expr: TypedExpr) : bool =
+    TypeVisitor.foldExpr
+        (fun ok (e: TypedExpr) ->
+            ok
+            && (groundOf e.Type).IsSome
+            && (match e.Node with
+                | TIdent(_, tArgs) -> tArgs |> List.forall (groundOf >> Option.isSome)
+                | TTraitCall(tref, _, _) ->
+                    (groundOf tref.MethodType).IsSome
+                    && tref.Holes |> List.forall (groundOf >> Option.isSome)
+                | _ -> true))
+        true
+        expr
+
+/// What a kept copy is kept by: the template, the colour of the call, and
+/// every type the check of the copy starts from, each ground.
+[<Struct; CustomEquality; NoComparison>]
+type private CopyKey =
+    { Key: string
+      Template: InlineTemplate
+      Env: Env
+      Suspending: bool
+      Types: HMType list
+      Keywords: string list }
+
+    override k.Equals(other: obj) =
+        match other with
+        | :? CopyKey as o ->
+            k.Key = o.Key
+            && obj.ReferenceEquals(k.Template, o.Template)
+            && obj.ReferenceEquals(k.Env, o.Env)
+            && k.Suspending = o.Suspending
+            && k.Keywords = o.Keywords
+            && k.Types = o.Types
+        | _ -> false
+
+    override k.GetHashCode() =
+        System.HashCode.Combine(k.Key, LanguagePrimitives.PhysicalHash k.Env, k.Suspending, hash k.Types)
+
+/// The copies checked so far in this compilation. A template is spliced at the
+/// same types many times, and checking it again is most of what a splice costs.
+let private keptCopies = Compilation.PerDictionary<CopyKey, Copy>()
+
+/// The copy of `tpl` that a call splices: freshened, checked at the call's
+/// types, and qualified.
+///
+/// - The body is checked again at each call, at the arguments' types and not
+///   at fresh metavariables: what a body becomes depends on what it is
+///   applied to, such as which implementation a trait call in it means.
+/// - A copy checked at ground types is kept. A later call at the same types,
+///   from the same template and environment, takes the kept copy with every
+///   binder and parameter renamed, which is the copy the check would make.
+let private checkCopy
+    (env: Env)
+    (tpl: InlineTemplate)
+    (args: TypedExpr list)
+    (kwArgs: (string * TypedExpr) list)
+    (expr: TypedExpr)
+    (types: CallTypes)
+    (suspending: bool)
+    : Copy =
+    // 1. Freshen at the splice. Mandatory, and *not* something the global
+    //    uniquifying pass can do afterwards: renaming preserves meaning, it
+    //    cannot recover a meaning the splice already destroyed.
+    //    A `(by-colour ...)` takes the body of the colour of the call: its
+    //    `#:sync` one, unless the call is a bjoroutine's.
+    let isBound (n: string) = Map.containsKey n env.Bindings
+
+    let body =
+        AlphaRename.reachHidden isBound tpl.Qualification (ColourTwins.resolveIn suspending tpl.Body.Value)
+
+    // The types the body and its defaults write, at this call (see
+    // `spliceTypes`). The source names the types it was checked at, and
+    // re-inference resolves each name again.
+    let defaults = if tpl.Keywords.IsEmpty then [] else tpl.Defaults.Value
+    let typeSubst = spliceTypes env expr.Range types (body :: defaults)
+
+    let atCall (e: Ast.Expr) =
+        if typeSubst.IsEmpty then e else AlphaRename.substBodyTypes typeSubst e
+
+    // A keyword parameter is a parameter of the body as a mandatory one
+    // is, and is freshened with them.
+    let freshBody, subst = AlphaRename.freshen (tpl.Params @ tpl.Keywords) (atCall body)
+    let freshOf (p: string) = Map.tryFind p subst |> Option.defaultValue p
+    let freshParams = tpl.Params |> List.map freshOf
+
+    // The type of each keyword parameter at this call. The callee's arrow
+    // lists the mandatory parameters, then the keyword ones in the order
+    // they were declared.
+    let keywordType (i: int) : HMType =
+        match expr.Node with
+        | TApply({ Type = calleeType }, _, _) ->
+            match solvedType calleeType with
+            | TFun(ps, _, _) when ps.Length > tpl.Params.Length + i ->
+                eraseUnits (prune env.Registry ps[tpl.Params.Length + i])
+            | _ -> failwith "the callee's type has no keyword parameters"
+        | _ -> failwith "the splice is not of a call"
+
+    // The keyword parameters the call leaves out, in the order they were
+    // declared, each with its default. The default's own binders are
+    // freshened, and the parameters it reads are the body's.
+    let supplied (k: string) = kwArgs |> List.exists (fun (n, _) -> n = k)
+
+    let missing =
+        if tpl.Keywords.IsEmpty then
+            []
+        else
+            List.zip tpl.Keywords tpl.Defaults.Value
+            |> List.indexed
+            |> List.filter (fun (_, (k, _)) -> not (supplied k))
+            |> List.map (fun (i, (k, d)) ->
+                let d = AlphaRename.reachHidden isBound tpl.Qualification (atCall d)
+                let d, _ = AlphaRename.freshen [] d
+                i, freshOf k, AlphaRename.renameFree subst d)
+
+    // 2. Each parameter is bound at the argument's *concrete* type. Not a
+    //    fresh metavariable: the whole point of re-inference is that the
+    //    body gets to see what it is actually being applied to.
+    //    Checked under the module the *body* came from, not the one it is
+    //    landing in: a template may name something its own module is
+    //    allowed to name and this one is not.
+    //    A keyword parameter the call gives is bound at its argument's
+    //    type too, and one it leaves out at the parameter's type here.
+    let parameterTypes =
+        (List.zip freshParams args |> List.map (fun (n, (a: TypedExpr)) -> n, a.Type))
+        @ (kwArgs |> List.map (fun (k, (a: TypedExpr)) -> freshOf k, a.Type))
+        @ (missing |> List.map (fun (i, n, _) -> n, keywordType i))
+
+    let spliceEnv =
+        parameterTypes
+        |> List.fold
+            (fun acc (name, t) ->
+                addLocalBinding
+                    name
+                    // Units are erased by now (`EraseUnits`), and a
+                    // record's field types in the registry still have
+                    // them.
+                    { Scheme = Scheme([], [], eraseUnits (prune env.Registry t))
+                      IsMutable = false }
+                    acc)
+            { env with CurrentModule = tpl.OriginModule }
+
+    // A body of another module may call a method of a trait that this
+    // module does not import.
+    let spliceEnv =
+        if tpl.OriginModule <> env.CurrentModule then
+            let parameters = parameterTypes |> List.map fst
+
+            (freshBody :: (missing |> List.map (fun (_, _, d) -> d)))
+            |> List.fold
+                (fun acc part -> fst (TypeEnv.reachTraitMethods tpl.Qualification parameters part acc))
+                spliceEnv
+        else
+            spliceEnv
+
+    // The caller's type variables, which the arguments and the call's type
+    // arguments name, are one type for the whole copy, as a signature's
+    // variables are for its body (see `Unification.scopedTypeVars`). A
+    // local function of the copy is not generalized over them.
+    let callerVars =
+        (types.Given |> List.map snd) @ (parameterTypes |> List.map snd)
+        |> List.collect (freeTVars env.Registry)
+        |> Set.ofList
+
+    let outerScoped = Unification.scopedTypeVars.Value
+    Unification.scopedTypeVars.Value <- Set.union outerScoped callerVars
+
+    let typedBody, typedDefaults =
+        try
+            // 3. Re-infer the body expression directly. Never re-wrapped as a
+            //    lambda first: `infer`'s `EFun` case binds each parameter to a fresh
+            //    metavariable in a scope of its own, which would throw away the
+            //    concrete argument types just supplied.
+            let bodyType, typedBody = InferExpr.infer spliceEnv freshBody
+            unify env.Registry (eraseUnits (prune env.Registry bodyType)) (eraseUnits (prune env.Registry expr.Type))
+
+            //    Each default the call needs is checked against its parameter's
+            //    type, as `CheckDecl` checks it at home: `#:by 1` of a walk in
+            //    doubles is a double.
+            let typedDefaults =
+                missing
+                |> List.map (fun (i, name, d) ->
+                    let expected = keywordType i
+                    let t, typed = InferExpr.inferChecked expected spliceEnv d
+                    unify env.Registry (eraseUnits (prune env.Registry t)) expected
+                    name, typed)
+
+            // Obligations raised by the body — a `bind` calling `bind` — are
+            // discharged here, before anything looks at the result.
+            Traits.solvePending spliceEnv
+            typedBody, typedDefaults
+        finally
+            Unification.scopedTypeVars.Value <- outerScoped
+
+    let typedBody = TypeEnv.resolveOpenCaseNames typedBody
+
+    // 4. Free names now say which module they came from.
+    let qualified = AlphaRename.applyQualification tpl.Qualification typedBody
+
+    let qualifiedDefaults =
+        typedDefaults
+        |> List.map (fun (n, d) ->
+            n, AlphaRename.applyQualification tpl.Qualification (TypeEnv.resolveOpenCaseNames d))
+
+    let suppliedNames = kwArgs |> List.map (fun (k, _) -> freshOf k)
+
+    { Params = freshParams
+      Keywords = tpl.Keywords |> List.map (fun k -> k, freshOf k) |> Map.ofList
+      Body = qualified
+      Checked = typedBody
+      Defaults = qualifiedDefaults
+      Roots = freshParams @ suppliedNames @ (missing |> List.map (fun (_, n, _) -> n)) }
+
+/// `copy` with a fresh name for every binder and every parameter.
+let private renamed (copy: Copy) : Copy =
+    let names =
+        copy.Roots @ (copy.Keywords |> Map.toList |> List.map snd)
+        |> List.distinct
+        |> List.map (fun n -> n, Gensym.fresh (Gensym.baseName n))
+        |> Map.ofList
+
+    let rename (n: string) = Map.tryFind n names |> Option.defaultValue n
+
+    { Params = copy.Params |> List.map rename
+      Keywords = copy.Keywords |> Map.map (fun _ n -> rename n)
+      Body = AlphaRename.freshenTypedWith names copy.Body
+      Checked = copy.Checked
+      Defaults = copy.Defaults |> List.map (fun (n, d) -> rename n, AlphaRename.freshenTypedWith names d)
+      Roots = copy.Roots |> List.map rename }
+
+/// The copy of `tpl` for this call: one kept from a call at the same types,
+/// renamed, or a new one (see `checkCopy`).
+let private copyAt
+    (env: Env)
+    (key: string)
+    (tpl: InlineTemplate)
+    (args: TypedExpr list)
+    (kwArgs: (string * TypedExpr) list)
+    (expr: TypedExpr)
+    (types: CallTypes)
+    (suspending: bool)
+    : Copy =
+    let typeOf (t: HMType) = groundOf (eraseUnits (prune env.Registry t))
+
+    let callee =
+        match expr.Node with
+        | TApply(callee, _, _) -> Some callee.Type
+        | _ -> None
+
+    // The callee's type gives the types of the keyword parameters the call
+    // leaves out.
+    let given =
+        (expr.Type :: (args |> List.map (fun a -> a.Type)))
+        @ (kwArgs |> List.map (fun (_, a) -> a.Type))
+        @ (types.Given |> List.map snd)
+        @ Option.toList callee
+        |> List.map typeOf
+
+    if given |> List.forall Option.isSome then
+        let copyKey =
+            { Key = key
+              Template = tpl
+              Env = env
+              Suspending = suspending
+              Types = given |> List.map Option.get
+              Keywords = (kwArgs |> List.map fst) @ (types.Given |> List.map fst) }
+
+        match keptCopies.TryGetValue copyKey with
+        | true, kept -> renamed kept
+        | _ ->
+            let copy = checkCopy env tpl args kwArgs expr types suspending
+
+            if groundCopy copy.Body && copy.Defaults |> List.forall (snd >> groundCopy) then
+                keptCopies[copyKey] <- copy
+
+            copy
+    else
+        checkCopy env tpl args kwArgs expr types suspending
+
 let rec private inlineExpr (ctx: Ctx) (expr: TypedExpr) : TypedExpr =
     match expr.Node with
     | TTraitCall(tref, args, kwArgs) ->
@@ -1163,148 +1489,14 @@ and private spliceTemplate
         | _ -> false
 
     try
-        // 1. Freshen at the splice. Mandatory, and *not* something the global
-        //    uniquifying pass can do afterwards: renaming preserves meaning, it
-        //    cannot recover a meaning the splice already destroyed.
-        //    A `(by-colour ...)` takes the body of the colour of the call: its
-        //    `#:sync` one, unless the call is a bjoroutine's.
-        let isBound (n: string) = Map.containsKey n ctx.Env.Bindings
-
-        let body =
-            AlphaRename.reachHidden isBound tpl.Qualification (ColourTwins.resolveIn suspending tpl.Body.Value)
-
-        // The types the body and its defaults write, at this call (see
-        // `spliceTypes`). The source names the types it was checked at, and
-        // re-inference resolves each name again.
-        let defaults = if tpl.Keywords.IsEmpty then [] else tpl.Defaults.Value
-        let typeSubst = spliceTypes ctx.Env expr.Range types (body :: defaults)
-
-        let atCall (e: Ast.Expr) =
-            if typeSubst.IsEmpty then e else AlphaRename.substBodyTypes typeSubst e
-
-        // A keyword parameter is a parameter of the body as a mandatory one
-        // is, and is freshened with them.
-        let freshBody, subst = AlphaRename.freshen (tpl.Params @ tpl.Keywords) (atCall body)
-        let freshOf (p: string) = Map.tryFind p subst |> Option.defaultValue p
-        let freshParams = tpl.Params |> List.map freshOf
-
-        // The type of each keyword parameter at this call. The callee's arrow
-        // lists the mandatory parameters, then the keyword ones in the order
-        // they were declared.
-        let keywordType (i: int) : HMType =
-            match expr.Node with
-            | TApply({ Type = calleeType }, _, _) ->
-                match solvedType calleeType with
-                | TFun(ps, _, _) when ps.Length > tpl.Params.Length + i ->
-                    eraseUnits (prune ctx.Env.Registry ps[tpl.Params.Length + i])
-                | _ -> failwith "the callee's type has no keyword parameters"
-            | _ -> failwith "the splice is not of a call"
-
-        // The keyword parameters the call leaves out, in the order they were
-        // declared, each with its default. The default's own binders are
-        // freshened, and the parameters it reads are the body's.
-        let supplied (k: string) = kwArgs |> List.exists (fun (n, _) -> n = k)
-
-        let missing =
-            if tpl.Keywords.IsEmpty then
-                []
-            else
-                List.zip tpl.Keywords tpl.Defaults.Value
-                |> List.indexed
-                |> List.filter (fun (_, (k, _)) -> not (supplied k))
-                |> List.map (fun (i, (k, d)) ->
-                    let d = AlphaRename.reachHidden isBound tpl.Qualification (atCall d)
-                    let d, _ = AlphaRename.freshen [] d
-                    i, freshOf k, AlphaRename.renameFree subst d)
-
-        // 2. Each parameter is bound at the argument's *concrete* type. Not a
-        //    fresh metavariable: the whole point of re-inference is that the
-        //    body gets to see what it is actually being applied to.
-        //    Checked under the module the *body* came from, not the one it is
-        //    landing in: a template may name something its own module is
-        //    allowed to name and this one is not.
-        //    A keyword parameter the call gives is bound at its argument's
-        //    type too, and one it leaves out at the parameter's type here.
-        let parameterTypes =
-            (List.zip freshParams args |> List.map (fun (n, (a: TypedExpr)) -> n, a.Type))
-            @ (kwArgs |> List.map (fun (k, (a: TypedExpr)) -> freshOf k, a.Type))
-            @ (missing |> List.map (fun (i, n, _) -> n, keywordType i))
-
-        let spliceEnv =
-            parameterTypes
-            |> List.fold
-                (fun acc (name, t) ->
-                    addLocalBinding
-                        name
-                        // Units are erased by now (`EraseUnits`), and a
-                        // record's field types in the registry still have
-                        // them.
-                        { Scheme = Scheme([], [], eraseUnits (prune ctx.Env.Registry t))
-                          IsMutable = false }
-                        acc)
-                { ctx.Env with CurrentModule = tpl.OriginModule }
-
-        // A body of another module may call a method of a trait that this
-        // module does not import.
-        let spliceEnv =
-            if tpl.OriginModule <> ctx.Env.CurrentModule then
-                let parameters = parameterTypes |> List.map fst
-
-                (freshBody :: (missing |> List.map (fun (_, _, d) -> d)))
-                |> List.fold
-                    (fun acc part -> fst (TypeEnv.reachTraitMethods tpl.Qualification parameters part acc))
-                    spliceEnv
-            else
-                spliceEnv
-
-        // The caller's type variables, which the arguments and the call's type
-        // arguments name, are one type for the whole copy, as a signature's
-        // variables are for its body (see `Unification.scopedTypeVars`). A
-        // local function of the copy is not generalized over them.
-        let callerVars =
-            (types.Given |> List.map snd) @ (parameterTypes |> List.map snd)
-            |> List.collect (freeTVars ctx.Env.Registry)
-            |> Set.ofList
-
-        let outerScoped = Unification.scopedTypeVars.Value
-        Unification.scopedTypeVars.Value <- Set.union outerScoped callerVars
-
-        let typedBody, typedDefaults =
-            try
-                // 3. Re-infer the body expression directly. Never re-wrapped as a
-                //    lambda first: `infer`'s `EFun` case binds each parameter to a fresh
-                //    metavariable in a scope of its own, which would throw away the
-                //    concrete argument types just supplied.
-                let bodyType, typedBody = InferExpr.infer spliceEnv freshBody
-                unify ctx.Env.Registry (eraseUnits (prune ctx.Env.Registry bodyType)) (eraseUnits (prune ctx.Env.Registry expr.Type))
-
-                //    Each default the call needs is checked against its parameter's
-                //    type, as `CheckDecl` checks it at home: `#:by 1` of a walk in
-                //    doubles is a double.
-                let typedDefaults =
-                    missing
-                    |> List.map (fun (i, name, d) ->
-                        let expected = keywordType i
-                        let t, typed = InferExpr.inferChecked expected spliceEnv d
-                        unify ctx.Env.Registry (eraseUnits (prune ctx.Env.Registry t)) expected
-                        name, typed)
-
-                // Obligations raised by the body — a `bind` calling `bind` — are
-                // discharged here, before anything looks at the result.
-                Traits.solvePending spliceEnv
-                typedBody, typedDefaults
-            finally
-                Unification.scopedTypeVars.Value <- outerScoped
-
-        let typedBody = TypeEnv.resolveOpenCaseNames typedBody
-
-        // 4. Free names now say which module they came from.
-        let qualified = AlphaRename.applyQualification tpl.Qualification typedBody
-
-        let qualifiedDefaults =
-            typedDefaults
-            |> List.map (fun (n, d) ->
-                n, AlphaRename.applyQualification tpl.Qualification (TypeEnv.resolveOpenCaseNames d))
+        // 1.-4. The body and the defaults the call leaves out, freshened,
+        // checked again at the call's types, and qualified (see `copyAt`).
+        let copy = copyAt ctx.Env key tpl args kwArgs expr types suspending
+        let freshParams = copy.Params
+        let freshOf (k: string) = Map.find k copy.Keywords
+        let qualified = copy.Body
+        let qualifiedDefaults = copy.Defaults
+        let typedBody = copy.Checked
 
         // The body's own mutable locals are new names. A call in it can give
         // one of them as an argument.
@@ -1400,7 +1592,7 @@ and private spliceTemplate
                 // parameters were declared, as the callee evaluates it. One
                 // that is trivial and reads no parameter is substituted with
                 // the arguments; any other is bound around the body.
-                let roots = parameterTypes |> List.map fst
+                let roots = copy.Roots
 
                 let substituted (d: TypedExpr) =
                     isTrivial writable d && roots |> List.forall (fun r -> occurrences r d = 0)

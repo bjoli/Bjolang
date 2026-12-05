@@ -193,3 +193,25 @@ Notes:
 | `seq fusion` | 16.0 → **2.5 ms** (**-84.4%**) | 51.3 → **13.7 ms** (**-73.3%**) | 66.4 → **31.8 ms** (**-52.1%**) |
 | `simplify` | 57.7 → **11.4 ms** (**-80.2%**) | 264.5 → **56.1 ms** (**-78.8%**) | 363.7 → **119.2 ms** (**-67.2%**) |
 | `trait inline` | 373.0 → **127.5 ms** (**-65.8%**) | 1,189.3 → **487.5 ms** (**-59.0%**) | 1,340.6 → **801.4 ms** (**-40.2%**) |
+
+### Step 6: Keep checked splice copies; cache constructed interfaces
+- Status: **Done**.
+- Benchmark: `bench/compile/run.py` (median of 5 runs; `--save`/`--against` to compare).
+- Where the time goes (thread-time profile of `lib/std/*.bjo`, 5.4 s):
+  - Threads stopped for GC: ~20%. Allocation is 75–110 KB per line.
+  - `Map` lookups and string comparison: ~7% self time between them.
+  - Reflection: ~12%, of which `checkClrConstraint` → `tryConstructInterface` was ~5%.
+  - Trait inlining: ~16%, of which re-inference of spliced bodies was ~57%.
+  - Server GC cuts GC pauses from 1,000 to 160–300 ms on `lib/std`, but makes a single file 12% slower and uses 3x the memory. Not used.
+- Changes:
+  - `TraitInline.fs`: `copyAt` keeps the checked copy of a template per (template, environment, colour, ground types). A splice at the same types renames the kept copy (`AlphaRename.freshenTypedWith`) instead of inferring it again. A copy with an open metavariable is not kept. Of 10,800 splices in `lib/std`, 7,700 hit.
+  - `DotNetInterop.fs`: `tryConstructInterface` and each assembly's framework are memoised.
+- Results (A/B, alternating runs):
+
+| Metric | `bjo/format.bjo` | `lib/std/*.bjo` |
+|---|---:|---:|
+| Wall clock | 833 → **811 ms** (-2.6%) | 5,481 → **5,391 ms** (-1.6%) |
+| `trait inline` | 129 → **109 ms** (-16%) | 844 → **628 ms** (-26%) |
+
+- Verification: `./run_tests.py` passes (604/604, 852/852 error tests, 39/39 batch = alone).
+- Remaining distance to OCaml-like speed: fixed cost ~270 ms (prelude environment built per compile: `parse + module graph` 142 ms, `type check` 67 ms for an empty module); ~150 µs per line, dominated by type checking and GC.

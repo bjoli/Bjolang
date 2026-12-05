@@ -211,10 +211,18 @@ let private locationOf (asm: Assembly) : string =
                 ""
     )
 
+/// The shared framework each assembly belongs to, if any. A type is resolved
+/// many times, and its assembly's framework does not change.
+let private assemblyFrameworks = ConcurrentDictionary<Assembly, string option>()
+
+/// The shared framework `asm` was loaded from, or `None`.
+let private frameworkOfAssembly (asm: Assembly) : string option =
+    assemblyFrameworks.GetOrAdd(asm, fun asm -> Frameworks.frameworkOfAssemblyFile (locationOf asm))
+
 /// Records that this module resolved a type out of a shared framework, which is
 /// what makes the framework part of what the module needs at run time.
 let private noteFramework (t: Type) : unit =
-    match Frameworks.frameworkOfAssemblyFile (locationOf t.Assembly) with
+    match frameworkOfAssembly t.Assembly with
     | Some framework -> Frameworks.noteUsed framework
     | None -> ()
 
@@ -285,7 +293,6 @@ let private clrTypeMapCache = ConcurrentDictionary<Type, HMType>()
 let private hasMemberCache = ConcurrentDictionary<struct (Type * string), bool>()
 
 /// Cached `Frameworks.frameworkOfAssemblyFile` results, keyed by `Assembly`.
-let private assemblyFrameworkCache = ConcurrentDictionary<Assembly, string option>()
 
 /// Cached forbidden-type checks for `checkNameable`, keyed by `System.Type`.
 let private forbiddenTypeCache = ConcurrentDictionary<Type, string option>()
@@ -319,13 +326,7 @@ let checkNameable (r: Lexer.Range) (fullName: string) (t: Type) : unit =
     if not (String.IsNullOrEmpty r.File) then
         let asm = t.Assembly
 
-        let frameworkOpt =
-            match assemblyFrameworkCache.TryGetValue asm with
-            | true, cached -> cached
-            | false, _ ->
-                let v = Frameworks.frameworkOfAssemblyFile (locationOf asm)
-                assemblyFrameworkCache[asm] <- v
-                v
+        let frameworkOpt = frameworkOfAssembly asm
 
         match frameworkOpt with
         | None -> ()
@@ -433,6 +434,10 @@ let tryResolveGenericInterface (fullName: string) (arity: int) : Type option =
     | Some t when t.IsInterface -> Some t
     | _ -> None
 
+/// The answers of `tryConstructInterface`, by definition and arguments.
+let private constructedInterfaces =
+    ConcurrentDictionary<struct (Type * Type list), Type option>(HashIdentity.Structural)
+
 /// The interface definition applied to the arguments a `def/trait` wrote.
 ///
 /// `None` rather than an exception when the arguments do not fit, and that is
@@ -441,16 +446,28 @@ let tryResolveGenericInterface (fullName: string) (arity: int) : Type option =
 /// so `MakeGenericType` *throws* for `INumber<string>`. A type that cannot even
 /// be substituted does not implement the interface, which is the same answer,
 /// so the failure is the verdict.
+///
+/// Each answer is kept: a constraint is checked at the same types many times,
+/// and a `MakeGenericType` that fails throws, which is slow.
 let tryConstructInterface (definition: Type) (args: Type list) : Type option =
-    if not definition.IsGenericTypeDefinition then
-        if List.isEmpty args then Some definition else None
-    elif definition.GetGenericArguments().Length <> args.Length then
-        None
-    else
-        try
-            Some(definition.MakeGenericType(Array.ofList args))
-        with _ ->
-            None
+    let key = struct (definition, args)
+
+    match constructedInterfaces.TryGetValue key with
+    | true, cached -> cached
+    | false, _ ->
+        let v =
+            if not definition.IsGenericTypeDefinition then
+                if List.isEmpty args then Some definition else None
+            elif definition.GetGenericArguments().Length <> args.Length then
+                None
+            else
+                try
+                    Some(definition.MakeGenericType(Array.ofList args))
+                with _ ->
+                    None
+
+        constructedInterfaces[key] <- v
+        v
 
 /// Answers of `isClrNumber`, by type name. Reflection is asked once per type.
 let private clrNumbers = System.Collections.Concurrent.ConcurrentDictionary<string, bool>()

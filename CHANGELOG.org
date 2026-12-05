@@ -3,6 +3,25 @@
 
 What each change guarantees, and what it leaves open.
 
+* A spliced body is checked once for each set of types
+
+- *Trait inlining keeps the copy it checks.* A body spliced again at the
+  same types, from the same template, takes the kept copy with every
+  binder and parameter renamed, and is not checked again. Of the 10,800
+  splices in ~lib/std~, 7,700 take a kept copy. Trait inlining of
+  ~lib/std~ takes 630 ms instead of 845 ms.
+- A copy is kept only when every type in it is ground or a type variable.
+  One with an open metavariable is checked at each splice, as before.
+- *The constructed .NET interfaces of a constraint are kept*, so a
+  constraint checked again at the same types does not call
+  ~MakeGenericType~ again, which throws when the types do not fit. So is the
+  framework of each assembly a type is resolved from.
+- ~bjo/format.bjo~ checks in 811 ms instead of 833 ms. The generated code
+  differs only in the names of the binders of spliced bodies.
+- ~bench/compile/run.py~ measures ~--check~: the fixed cost of a compile,
+  and the cost and allocation per line, for an empty module,
+  ~bjo/format.bjo~, ~bjo/*.bjo~ and ~lib/std/*.bjo~.
+
 * Several modules under one path: (under (std) hashset fmt run)
 
 - *Breaking, against the previous commit only:* ~(import (std (hashset

@@ -742,6 +742,13 @@ let freshenTyped (roots: string list) (expr: TypedExpr) : TypedExpr * Map<string
 
     renameCore (fun _ n -> Some(Gensym.fresh (Gensym.baseName n))) Set.empty rootSubst expr, rootSubst
 
+/// Freshens every binder in a typed expression, and renames its free names by
+/// `rootSubst`. For parts that share their free names, such as a body and the
+/// defaults of its keyword parameters: each part gets its own fresh binders,
+/// and all of them get the same new names for the roots.
+let freshenTypedWith (rootSubst: Map<string, string>) (expr: TypedExpr) : TypedExpr =
+    renameCore (fun _ n -> Some(Gensym.fresh (Gensym.baseName n))) Set.empty rootSubst expr
+
 // ---------------------------------------------------------------------------
 // The global CS0136 pass
 // ---------------------------------------------------------------------------
