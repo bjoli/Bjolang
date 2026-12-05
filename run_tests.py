@@ -1629,6 +1629,40 @@ def run_server_matches_alone():
             s_failed += 1
             s_failures.append(f"{c.name}: the server's {', '.join(what)} differ from a compile alone")
 
+    # A library whose recorded dependency is removed between two compiles in
+    # one server. The server keeps what it read of the library, and must
+    # still resolve the dependency again and report it as missing.
+    gone = work / "gone"
+
+    def gone_case(env):
+        shutil.rmtree(gone, ignore_errors=True)
+        (gone / "src").mkdir(parents=True)
+        (gone / "src" / "leaf.bjo").write_text('(import (std prelude))\n(export leaf)\n(: leaf (-> int))\n(defun (leaf) 7)\n')
+        (gone / "src" / "mid.bjo").write_text('(import (std prelude))\n(import (gone leaf))\n(export mid)\n(: mid (-> int))\n(defun (mid) (leaf))\n')
+        (gone / "app.bjo").write_text('(import (std prelude))\n(import (gone mid))\n(defun (main) (println (int->string (mid))) 0)\n')
+        (gone / "roots.bjo").write_text('(roots (root (gone) "src"))\n')
+        cmd = ["dotnet", str(COMPILER_DLL), "--roots", str(gone / "roots.bjo"), str(gone / "app.bjo")]
+        COMPILER_SLOTS.acquire(1)
+        try:
+            first = subprocess.run(cmd, env=env, capture_output=True, text=True)
+            for leftover in ("src/leaf.bjo", "src/leaf.dll", "src/mid.bjo", "app.exe", "app.bjobuild"):
+                (gone / leftover).unlink(missing_ok=True)
+            second = subprocess.run(cmd, env=env, capture_output=True, text=True)
+        finally:
+            COMPILER_SLOTS.release()
+        return first.returncode, second.returncode, second.stdout, second.stderr
+
+    alone_gone = gone_case(dict(os.environ, BJOLANG_SERVE="0"))
+    served_gone = gone_case(dict(os.environ, BJOLANG_SERVE="wait", BJOLANG_SERVE_IDLE="5",
+                                 BJOLANG_TEST_SERVER=str(os.getpid())))
+    s_total += 1
+    if alone_gone != served_gone or "(gone leaf)" not in served_gone[2]:
+        s_failed += 1
+        s_failures.append("a dependency removed between two compiles: the server said "
+                          f"{(served_gone[2] + served_gone[3])[-300:]!r}, a compile alone said "
+                          f"{(alone_gone[2] + alone_gone[3])[-300:]!r}")
+    shutil.rmtree(gone, ignore_errors=True)
+
     return "serversame", s_total, s_failed, s_failures
 
 def run_staleness():

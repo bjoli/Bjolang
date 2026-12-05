@@ -239,18 +239,40 @@ type AssocResolution =
     | Undecided
     | NoImplementation
 
+/// `t` with each solved metavariable replaced by its solution, and each
+/// associated type whose implementor is known resolved.
+///
+/// - Returns `t` itself, and each part of it, where nothing in it changed. A
+///   type is pruned many times, and copying the unchanged ones was 12% of
+///   what a compile allocated.
+/// - Shortens each chain of solved metavariables to its end (path
+///   compression), and writes a metavariable only when its solution changes.
 let rec prune (registry: TraitRegistry) (t: HMType) : HMType =
     match t with
     | TMeta m ->
         match m.Value with
         | Some innerT ->
             let pruned = prune registry innerT
-            m.Value <- Some pruned
+
+            if not (obj.ReferenceEquals(pruned, innerT)) then
+                m.Value <- Some pruned
+
             pruned
         | None -> t
-    | TCon(name, args) -> TCon(name, List.map (prune registry) args)
-    | TFun(args, ret, eff) -> TFun(List.map (prune registry) args, prune registry ret, eff)
-    | TTuple args -> TTuple(List.map (prune registry) args)
+    | TCon(name, args) ->
+        let args' = pruneList registry args
+        if obj.ReferenceEquals(args', args) then t else TCon(name, args')
+    | TFun(args, ret, eff) ->
+        let args' = pruneList registry args
+        let ret' = prune registry ret
+
+        if obj.ReferenceEquals(args', args) && obj.ReferenceEquals(ret', ret) then
+            t
+        else
+            TFun(args', ret', eff)
+    | TTuple args ->
+        let args' = pruneList registry args
+        if obj.ReferenceEquals(args', args) then t else TTuple args'
     | TAssoc(traitName, assocName, implementor) ->
         let prunedImpl = prune registry implementor
 
@@ -311,6 +333,20 @@ let rec prune (registry: TraitRegistry) (t: HMType) : HMType =
 /// since nothing decides it yet, except that one `literalTakes` refuses: a
 /// number literal matches only a number type, `(List string)` never being the
 /// type of `(list 1 2)`, and a real literal only a type that has fractions.
+/// `List.map (prune registry)`, returning `types` itself when no element
+/// changed. Not tail recursive: a type's arguments are few.
+and private pruneList (registry: TraitRegistry) (types: HMType list) : HMType list =
+    match types with
+    | [] -> types
+    | head :: tail ->
+        let head' = prune registry head
+        let tail' = pruneList registry tail
+
+        if obj.ReferenceEquals(head', head) && obj.ReferenceEquals(tail', tail) then
+            types
+        else
+            head' :: tail'
+
 and implsMatching
     (registry: TraitRegistry)
     (traitName: string)

@@ -140,11 +140,25 @@ module Compilation =
             else
                 make ()
 
+        /// `first` as a function value, made once. Passing `first` itself
+        /// allocates a closure at each access, which was 1.8% of what a
+        /// compile allocated.
+        let firstValue: Context -> 'T = first
+
         new(make: unit -> 'T) = Per(make, false)
 
-        member _.Value
-            with get () : 'T = (holderIn (current ()) index first).Value
-            and set (v: 'T) = (holderIn (current ()) index first).Value <- v
+        member private _.Holder: Holder<'T> =
+            let context = current ()
+            let slots = context.Slots
+
+            if index < slots.Length && not (isNull slots[index]) then
+                Unsafe.As<Holder<'T>> slots[index]
+            else
+                holderIn context index firstValue
+
+        member this.Value
+            with get () : 'T = this.Holder.Value
+            and set (v: 'T) = this.Holder.Value <- v
 
     /// A per-compilation `Dictionary`. Forwards the `Dictionary` members the
     /// compiler uses to the current context's instance, so existing call sites

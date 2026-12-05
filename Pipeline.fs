@@ -1788,10 +1788,13 @@ type private CachedDll =
       ClauseMacros: ModuleMetadata.MacroEntry list
       AccMacros: ModuleMetadata.MacroEntry list
       Assembly: System.Reflection.Assembly
-      /// Everything reading it added to the link set — itself, and the
-      /// transitive dependencies its metadata named.
-      Linked: string list
-      /// The shared frameworks its metadata declared. Replayed with `Linked`
+      /// The transitive dependencies its metadata named, as entries: a module
+      /// name or a path. Resolved again by each compilation that takes the
+      /// entry (`resolveLinked`): in a server, a dependency can be removed or
+      /// fall behind between two compilations, and resolving is what reports
+      /// the one and builds the other.
+      LinkedEntries: string list
+      /// The shared frameworks its metadata declared. Replayed with the links
       /// and for the same reason: both are per compilation, and the parse the
       /// cache holds is not.
       Frameworks: string list
@@ -2571,6 +2574,44 @@ let private moduleEntryParts (entry: string) : string list =
     |> Array.filter (fun s -> s <> "")
     |> List.ofArray
 
+/// The transitive dependencies a library's metadata names, without the empty
+/// entries.
+let private linkedEntriesOf (meta: ModuleMetadata.Metadata<'c>) : string list =
+    meta.Deps |> List.filter (fun entry -> entry <> "")
+
+/// The path of each dependency `dllPath` links, as this build resolves it.
+///
+/// - Raises when a module cannot be resolved, or when the file is not there.
+/// - Resolving can build a module that is behind.
+let private resolveLinked (absPath: string) (entries: string list) : string list =
+    entries
+    |> List.map (fun entry ->
+        // A module name is resolved exactly as an import of it written inside
+        // this library would be: the same function, so a dependency that is
+        // behind is built here too. There is no second rule for what a module
+        // name means.
+        let depPath =
+            if isModuleEntry entry then
+                let spec = plainImport (ModulePath(moduleEntryParts entry))
+
+                match resolveDependency absPath spec with
+                | Ok path -> Path.GetFullPath path
+                | Error why ->
+                    failwithf
+                        $"'%s{absPath}' links the module %s{entry}, which this build cannot resolve: %s{why}"
+            else
+                entry
+
+        // Skipping a missing one is what this used to do, and it produced a
+        // link that was quietly short a module: the names it re-exported were
+        // reported as unbound in the importer, naming neither the library that
+        // recorded the dependency nor the file that had gone.
+        if not (File.Exists depPath) then
+            failwithf
+                $"'%s{absPath}' links '%s{depPath}', which is not there. Rebuild the library, or restore the assembly it was built against."
+
+        depPath)
+
 /// The one parameter an entry point has: the arguments, a `(Vec string)`.
 ///
 /// `main` is called by the generated entry point rather than by anything in the
@@ -2849,11 +2890,13 @@ let loadModuleGraph
 
                     // The link set is per compilation and the parse is not, so
                     // what was linked is replayed rather than remembered.
-                    for path in hit.Linked do
+                    let linkedDeps = resolveLinked absPath hit.LinkedEntries
+
+                    for path in absPath :: linkedDeps do
                         dllDeps.Add path |> ignore
                         noteAssemblyPath path
 
-                    linkedOf[absPath] <- hit.Linked |> List.filter ((<>) absPath)
+                    linkedOf[absPath] <- linkedDeps |> List.filter ((<>) absPath)
 
                     Frameworks.noteImported hit.Frameworks
                     noteFacts facts
@@ -2885,38 +2928,7 @@ let loadModuleGraph
                     // lives. However, we intentionally hide its internal
                     // dependencies from the current module's scope. This ensures
                     // that you can only see the things the DLL explicitly chose to export.
-                    let linkedDeps =
-                        meta.Deps
-                        |> List.filter (fun entry -> entry <> "")
-                        |> List.map (fun entry ->
-                            // A module name is resolved exactly as an import of
-                            // it written inside this library would be — same
-                            // function, so a dependency that is behind is built
-                            // here too. There is no second rule for what a
-                            // module name means.
-                            let depPath =
-                                if isModuleEntry entry then
-                                    let spec = plainImport (ModulePath(moduleEntryParts entry))
-
-                                    match resolveDependency absPath spec with
-                                    | Ok path -> Path.GetFullPath path
-                                    | Error why ->
-                                        failwithf
-                                            $"'%s{absPath}' links the module %s{entry}, which this build cannot resolve: %s{why}"
-                                else
-                                    entry
-
-                            // Skipping a missing one is what this used to do,
-                            // and it produced a link that was quietly short a
-                            // module: the names it re-exported were reported as
-                            // unbound in the importer, naming neither the
-                            // library that recorded the dependency nor the file
-                            // that had gone.
-                            if not (File.Exists depPath) then
-                                failwithf
-                                    $"'%s{absPath}' links '%s{depPath}', which is not there. Rebuild the library, or restore the assembly it was built against."
-
-                            depPath)
+                    let linkedDeps = resolveLinked absPath (linkedEntriesOf meta)
 
                     for depPath in linkedDeps do
                         dllDeps.Add(depPath) |> ignore
@@ -3271,11 +3283,7 @@ let loadModuleGraph
                               ClauseMacros = meta.ClauseMacros
                               AccMacros = meta.AccMacros
                               Assembly = asm
-                              // The resolved paths rather than the entries: a
-                              // replay adds assemblies, and resolving a module
-                              // name again would be the same answer at more
-                              // cost.
-                              Linked = absPath :: linkedDeps
+                              LinkedEntries = linkedEntriesOf meta
                               Frameworks = meta.Frameworks
                               Reserved = recorded.Reserved
                               Eager = parsedDecls
