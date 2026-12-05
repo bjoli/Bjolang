@@ -597,7 +597,7 @@ let rec private pinnedOrdinary (names: Set<string>) (expr: TypedExpr) : bool =
             | _ -> false
         | _ -> false
 
-    here || (TypeVisitor.children expr |> List.exists (pinnedOrdinary names))
+    here || TypeVisitor.existsChild (pinnedOrdinary names) expr
 
 /// The cell an arrow's colour is stored in, at the end of whatever chain of
 /// solved cells leads to it.
@@ -633,7 +633,7 @@ let rec private bindCallsTo (names: Set<string>) (colour: Effect) (expr: TypedEx
      | TIdent(n, _) when Set.contains n names -> setColour colour expr.Type
      | _ -> ())
 
-    TypeVisitor.children expr |> List.iter (bindCallsTo names colour)
+    TypeVisitor.iterChildren (bindCallsTo names colour) expr
 
 /// The names of the loops that become a `while` in the member that `expr` is
 /// written in. A lambda, a `seq` body and a hoisted body are members of their
@@ -976,7 +976,7 @@ let pruneIdleCopies (registry: TraitRegistry) (decls: TDecl list) : TDecl list *
             args |> List.iter scan
             kwArgs |> List.iter (snd >> scan)
         | TIdent(name, _) -> valueUses.Add(Naming.writtenName name) |> ignore
-        | _ -> TypeVisitor.children expr |> List.iter scan
+        | _ -> TypeVisitor.iterChildren scan expr
 
     if not copies.IsEmpty then
         for d in decls do
@@ -1148,7 +1148,7 @@ let private scanHandoff (own: Set<string>) (ownFuns: Set<string>) (expr: TypedEx
                 calls.Add name
                 args |> List.iter (walk false)
                 kwArgs |> List.iter (snd >> walk false)
-            | _ -> TypeVisitor.children e |> List.iter (walk inClosure)
+            | _ -> TypeVisitor.iterChildren (walk inClosure) e
 
     walk false expr
     found, List.ofSeq calls

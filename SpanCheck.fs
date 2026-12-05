@@ -410,7 +410,7 @@ let rec private check (registry: TraitRegistry) (ctx: Ctx) (exempt: bool) (expr:
         checkOperands args
         TypeVisitor.iterChildren walk expr
 
-    | _ -> TypeVisitor.children expr |> List.iter walk
+    | _ -> TypeVisitor.iterChildren walk expr
 
 /// The fields and cases of the types `defs` declares.
 let private checkTypes (registry: TraitRegistry) (defs: Ast.TypeDef list) (r: Range) =

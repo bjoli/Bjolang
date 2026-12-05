@@ -1017,7 +1017,7 @@ let assertLoopsPromoted (decls: TDecl list) : unit =
 
             TypeVisitor.iterChildren checkExpr e
 
-        | _ -> TypeVisitor.children e |> List.iter checkExpr
+        | _ -> TypeVisitor.iterChildren checkExpr e
 
     decls
     |> List.iter (fun d ->
@@ -1061,7 +1061,7 @@ let checkEscapesFromFunctions (decls: TDecl list) : unit =
                 refuseIn m Set.empty m.Body
 
             TypeVisitor.iterChildren walk e
-        | _ -> TypeVisitor.children e |> List.iter walk
+        | _ -> TypeVisitor.iterChildren walk e
 
     decls
     |> List.iter (fun d ->

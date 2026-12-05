@@ -2048,7 +2048,7 @@ and operandsHoist (expr: TypedExpr) : bool =
        | TSeq _
        // A hoisted form's body is a method of its own too. See `hoistForm`.
        | THoist _ -> false
-       | _ -> TypeVisitor.children expr |> List.exists containsHoist
+       | _ -> TypeVisitor.existsChild containsHoist expr
 
 /// How the ambient cancellation token reaches a .NET call.
 ///
@@ -5292,7 +5292,7 @@ and private hasFreeRecur (nestedLoops: int) (expr: TypedExpr) : bool =
     | TLambda _
     | TSeq _
     | TBjo _ -> false
-    | _ -> TypeVisitor.children expr |> List.exists (hasFreeRecur nestedLoops)
+    | _ -> TypeVisitor.existsChild (hasFreeRecur nestedLoops) expr
 
 /// Checks whether `name` is referenced anywhere inside `expr`, including
 /// mutations and local function keyword defaults.
@@ -5309,7 +5309,7 @@ and private mentionsName (name: string) (expr: TypedExpr) : bool =
     | TLetRec(bindings, b) ->
         (bindings |> List.exists (fun (_, _, fn, v) -> inKw fn || mentionsName name v))
         || mentionsName name b
-    | _ -> TypeVisitor.children expr |> List.exists (mentionsName name)
+    | _ -> TypeVisitor.existsChild (mentionsName name) expr
 
 /// Checks whether `expr` is side-effect-free and can be omitted when its
 /// binding is unused.

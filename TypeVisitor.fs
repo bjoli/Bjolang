@@ -170,22 +170,28 @@ let private mapLocalFun (f: TypedExpr -> TypedExpr) (fn: LocalFun) : LocalFun =
         let kw' = mapTripleThdIfChanged f fn.KeywordArgs
         if obj.ReferenceEquals(kw', fn.KeywordArgs) then fn else { fn with KeywordArgs = kw' }
 
+/// Applies `f` to the expressions in `p` (view steps, literals) at any depth.
+let private mapPatWith (f: TypedExpr -> TypedExpr) (p: TypedPattern) : TypedPattern =
+    let rec go p = mapPatternChildrenWith f go p
+    go p
+
+/// Applies `f` to a clause's pattern expressions, guard and body, and returns
+/// `c` itself when none changed.
+let private mapClauseWith (f: TypedExpr -> TypedExpr) (c: TMatchClause) : TMatchClause =
+    let pat' = mapPatWith f c.Pattern
+    let guard' = mapOptionIfChanged f c.Guard
+    let body' = f c.Body
+    if obj.ReferenceEquals(pat', c.Pattern) && obj.ReferenceEquals(guard', c.Guard) && obj.ReferenceEquals(body', c.Body) then
+        c
+    else
+        { Pattern = pat'; Guard = guard'; Body = body' }
+
 /// Applies `f` to each *immediate* sub-expression of `expr` and rebuilds the node
 /// only when at least one child changed. `f` is responsible for any further recursion.
+///
+/// The pattern and clause helpers are module-level functions, so a node that
+/// has no pattern allocates no closure for them.
 let mapChildren (f: TypedExpr -> TypedExpr) (expr: TypedExpr) : TypedExpr =
-    let mapPat (p: TypedPattern) =
-        let rec go p = mapPatternChildrenWith f go p
-        go p
-
-    let mapClause (c: TMatchClause) =
-        let pat' = mapPat c.Pattern
-        let guard' = mapOptionIfChanged f c.Guard
-        let body' = f c.Body
-        if obj.ReferenceEquals(pat', c.Pattern) && obj.ReferenceEquals(guard', c.Guard) && obj.ReferenceEquals(body', c.Body) then
-            c
-        else
-            { Pattern = pat'; Guard = guard'; Body = body' }
-
     match expr.Node with
     // Leaves: return `expr` directly with zero allocations.
     | TInt _
@@ -295,7 +301,7 @@ let mapChildren (f: TypedExpr -> TypedExpr) (expr: TypedExpr) : TypedExpr =
         if obj.ReferenceEquals(source', source) then expr else { expr with Node = TYieldFrom source' }
     | TMatch(target, clauses) ->
         let target' = f target
-        let clauses' = mapListIfChanged mapClause clauses
+        let clauses' = mapListIfChanged (mapClauseWith f) clauses
         if obj.ReferenceEquals(target', target) && obj.ReferenceEquals(clauses', clauses) then expr
         else { expr with Node = TMatch(target', clauses') }
     | TWithReturn(label, body) ->
@@ -305,13 +311,13 @@ let mapChildren (f: TypedExpr -> TypedExpr) (expr: TypedExpr) : TypedExpr =
         let value' = mapOptionIfChanged f value
         if obj.ReferenceEquals(value', value) then expr else { expr with Node = TReturn(label, value') }
     | TDefMatch(binder, scrutinee, sequel, arms) ->
-        let binder' = mapPat binder
+        let binder' = mapPatWith f binder
         let scrutinee' = f scrutinee
         let sequel' = f sequel
         let arms' =
             mapListIfChanged
                 (fun (a: TDefMatchArm) ->
-                    let pat' = mapPat a.Pattern
+                    let pat' = mapPatWith f a.Pattern
                     let body' = f a.Body
                     if obj.ReferenceEquals(pat', a.Pattern) && obj.ReferenceEquals(body', a.Body) then a
                     else { Pattern = pat'; Body = body' })
@@ -663,6 +669,9 @@ let forallChildren (p: TypedExpr -> bool) (expr: TypedExpr) : bool =
     not (existsChild (fun e -> not (p e)) expr)
 
 /// Collects every *immediate* sub-expression of `expr`.
+///
+/// Where the list is only iterated or tested, `iterChildren`, `existsChild`
+/// and `forallChildren` visit the same children and allocate no list.
 let children (expr: TypedExpr) : TypedExpr list =
     let mutable acc = []
     iterChildren (fun e -> acc <- e :: acc) expr

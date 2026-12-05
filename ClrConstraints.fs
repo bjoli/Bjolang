@@ -28,6 +28,7 @@ module Bjolang.ClrConstraints
 open System
 open System.Reflection
 open System.Collections.Concurrent
+open System.Collections.Generic
 open Bjolang.Lexer
 open Bjolang.TypedAST
 
@@ -529,24 +530,30 @@ type private Known =
     { Inferred: Map<string, (string * Bound) list>
       Params: Map<string, string list> }
 
-let rec private check (registry: TraitRegistry) (known: Known) (seen: ConcurrentDictionary<string, unit>) (expr: TypedExpr) : unit =
-    let t = Unification.prune registry expr.Type
+/// Checks the constraints of every node in `expr`.
+///
+/// `seen` holds the types already checked in this declaration: the same type
+/// is on many nodes. The key is a string, so it is made only for a type
+/// `checkType` can fail on.
+let private check (registry: TraitRegistry) (known: Known) (seen: HashSet<string>) (expr: TypedExpr) : unit =
+    let rec go (expr: TypedExpr) =
+        let t = Unification.prune registry expr.Type
 
-    // A type is checked once: the same one is on many nodes. The key is a
-    // string, so it is made only for a type `checkType` can fail on.
-    if hasConstrained t && seen.TryAdd(DotNetInterop.showType t, ()) then
-        checkType t |> Option.iter (refuse expr.Range)
+        if hasConstrained t && seen.Add(DotNetInterop.showType t) then
+            checkType t |> Option.iter (refuse expr.Range)
 
-    match expr.Node with
-    | TForeignStaticCall(clrType, name, _, Some meta) when not meta.TypeArguments.IsEmpty ->
-        checkCall registry clrType name meta.TypeArguments |> Option.iter (refuse expr.Range)
-    | TDotMethodCall(_, name, _, Some meta) when not meta.TypeArguments.IsEmpty ->
-        checkCall registry meta.DeclaringType name meta.TypeArguments |> Option.iter (refuse expr.Range)
-    | TIdent(name, tArgs) when not tArgs.IsEmpty ->
-        checkGenericCall registry known.Inferred known.Params name tArgs |> Option.iter (refuse expr.Range)
-    | _ -> ()
+        match expr.Node with
+        | TForeignStaticCall(clrType, name, _, Some meta) when not meta.TypeArguments.IsEmpty ->
+            checkCall registry clrType name meta.TypeArguments |> Option.iter (refuse expr.Range)
+        | TDotMethodCall(_, name, _, Some meta) when not meta.TypeArguments.IsEmpty ->
+            checkCall registry meta.DeclaringType name meta.TypeArguments |> Option.iter (refuse expr.Range)
+        | TIdent(name, tArgs) when not tArgs.IsEmpty ->
+            checkGenericCall registry known.Inferred known.Params name tArgs |> Option.iter (refuse expr.Range)
+        | _ -> ()
 
-    TypeVisitor.iterChildren (check registry known seen) expr
+        TypeVisitor.iterChildren go expr
+
+    go expr
 
 /// The types a declaration states rather than an expression has: a function's
 /// parameters and result, and a module-level value's type.
@@ -561,11 +568,12 @@ let rec private declaredTypes (decl: TDecl) : (HMType * Range) list =
     | TDefMutable(_, _, t, r) -> [ t, r ]
     | _ -> []
 
-let rec private runIn (registry: TraitRegistry) (known: Known) (decls: TDecl list) : unit =
+/// Checks each declaration in `decls`. `seen` is emptied for each one.
+let rec private runIn (registry: TraitRegistry) (known: Known) (seen: HashSet<string>) (decls: TDecl list) : unit =
     for d in decls do
         match d with
-        | TModule(_, inner, _) -> runIn registry known inner
-        | TImpl(_, _, _, _, _, _, methods, _) -> runIn registry known methods
+        | TModule(_, inner, _) -> runIn registry known seen inner
+        | TImpl(_, _, _, _, _, _, methods, _) -> runIn registry known seen methods
         | _ ->
             Diagnostics.recover "constraint" (Some(tdeclRange d)) () (fun () ->
                 match d with
@@ -581,8 +589,8 @@ let rec private runIn (registry: TraitRegistry) (known: Known) (decls: TDecl lis
                 for (t, r) in declaredTypes d do
                     checkType (Unification.prune registry t) |> Option.iter (refuse r)
 
-                let seen = ConcurrentDictionary<string, unit>()
-                TypeVisitor.mapDecl (fun e -> check registry known seen e; e) d |> ignore)
+                seen.Clear()
+                TypeVisitor.iterDecl (check registry known seen) d)
 
 /// Reports the first broken constraint of each declaration.
 let run (registry: TraitRegistry) (decls: TDecl list) : unit =
@@ -590,7 +598,7 @@ let run (registry: TraitRegistry) (decls: TDecl list) : unit =
         { Inferred = infer registry decls
           Params = generics decls |> Map.map (fun _ g -> g.Params) }
 
-    runIn registry known decls
+    runIn registry known (HashSet<string>()) decls
 
 // ---------------------------------------------------------------------------
 // Type variables used at run time

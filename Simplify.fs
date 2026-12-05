@@ -58,9 +58,6 @@ let private kwDefaults (expr: TypedExpr) : TypedExpr list =
     | TLetRec(bindings, _) -> bindings |> List.collect (fun (_, _, fn, _) -> ofFun fn)
     | _ -> []
 
-let private allChildren (expr: TypedExpr) : TypedExpr list =
-    TypeVisitor.children expr @ kwDefaults expr
-
 /// Whether `fn` binds `name` as a parameter.
 let private funBinds (name: string) (fn: LocalFun) : bool =
     List.contains name fn.Params
@@ -437,7 +434,9 @@ let rec private onlyCalled (ctx: Ctx) (name: string) (arity: int) (expr: TypedEx
     | TSet(n, _)
     | TRecordUpdate(n, _)
     | TRecordSet(n, _) when n = name -> false
-    | _ -> allChildren expr |> List.forall (onlyCalled ctx name arity)
+    | _ ->
+        TypeVisitor.forallChildren (onlyCalled ctx name arity) expr
+        && kwDefaults expr |> List.forall (onlyCalled ctx name arity)
 
 /// `expr` with each call of `name` replaced by `body`, its parameters `ps`
 /// replaced by the arguments of the call.
@@ -476,7 +475,9 @@ let rec private onlyFieldReads (name: string) (expr: TypedExpr) : bool =
     | TSet(n, _)
     | TRecordUpdate(n, _)
     | TRecordSet(n, _) when n = name -> false
-    | _ -> allChildren expr |> List.forall (onlyFieldReads name)
+    | _ ->
+        TypeVisitor.forallChildren (onlyFieldReads name) expr
+        && kwDefaults expr |> List.forall (onlyFieldReads name)
 
 /// `expr` with each read of a field of `name` replaced by the local of that
 /// field.

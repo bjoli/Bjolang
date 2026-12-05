@@ -58,7 +58,7 @@ let rec private onlyCalled (name: string) (arity: int) (expr: TypedExpr) : bool 
         args.Length = arity
         && kwArgs.IsEmpty
         && args |> List.forall (onlyCalled name arity)
-    | _ -> TypeVisitor.children expr |> List.forall (onlyCalled name arity)
+    | _ -> TypeVisitor.forallChildren (onlyCalled name arity) expr
 
 /// The parameters of a lambda that can be emitted as a local function.
 let private lambdaParams (value: TypedExpr) : string list option =

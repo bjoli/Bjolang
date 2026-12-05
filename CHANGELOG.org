@@ -3,6 +3,19 @@
 
 What each change guarantees, and what it leaves open.
 
+* Tree traversals allocate less per node
+
+- *~TypeVisitor.mapChildren~ allocates no closure for a node without a
+  pattern.* It made its pattern and clause helpers on every call, which was
+  2.3% of what a compile allocated.
+- *Passes that only iterate or test a node's children use ~iterChildren~,
+  ~existsChild~ or ~forallChildren~,* not a list from ~children~.
+- *The .NET constraint check uses one set of seen types per module,* emptied
+  for each declaration, instead of a new ~ConcurrentDictionary~ for each.
+- A compile allocates 5–7% less: ~bjo/format.bjo~ 194 MB instead of 206 MB,
+  ~bjo/*.bjo~ 1039 MB instead of 1107 MB, and ~lib/std~ 2150 MB instead of
+  2294 MB. Wall time is unchanged within noise.
+
 * Free-name tests build no set where they need only an answer
 
 - *A test of whether an expression reads a name stops at the first reference
