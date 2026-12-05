@@ -20,6 +20,12 @@ module Bjolang.Program
 open Bjolang
 open System.IO
 
+/// Ends the process with `code`, or, in a server, ends the compile: see
+/// `Serve.ExitRequested`. Shadows `exit` for the rest of this file, so that a
+/// rejected argument does not end a server.
+let private exit (code: int) : 'a =
+    if Serve.serving then raise (Serve.ExitRequested code) else Operators.exit code
+
 type CompilerOptions =
     { /// The files named on the command line, in the order they appeared.
       ///
@@ -233,6 +239,17 @@ let printUsage () =
     printfn "              program's entry needs before it is compiled as a program."
     printfn "  --quiet     Say nothing about modules that were current, and give the"
     printfn "              summary only when something failed."
+    printfn ""
+    printfn "Compile server:"
+    printfn "  A compile is sent to a compile server when one is running: a process that"
+    printfn "  keeps the compiler and the checked imports loaded, which saves about 250 ms"
+    printfn "  per compile. The first compile starts one and compiles in its own process."
+    printfn "  A server runs one compile at a time; a compile that finds it busy runs in"
+    printfn "  its own process. It exits after 10 minutes idle, or when the compiler is"
+    printfn "  rebuilt. Not on Windows, and not for --repl."
+    printfn "  BJOLANG_SERVE=0       Compile in this process, and start no server."
+    printfn "  BJOLANG_SERVE=wait    Always compile in a server, and wait for one to start."
+    printfn "  BJOLANG_SERVE_IDLE=n  Seconds a server stays without a compile."
     printfn ""
     printfn "Without -d the output is optimized; a debug build runs several times slower."
 
@@ -468,9 +485,13 @@ let private run (argv: string array) =
 
     // Stale imports are built in parallel, except in a worker: a worker is
     // only given a module whose imports are built. `BJOLANG_SERIAL_DEPS=1`
-    // builds them one at a time, in this process.
-    if not options.Worker && System.Environment.GetEnvironmentVariable "BJOLANG_SERIAL_DEPS" <> "1" then
-        Pipeline.buildImportsInParallel <- BuildGraph.buildImports options.Jobs
+    // builds them one at a time, in this process. Set either way: a server
+    // runs this for each compile, and the last compile's choice is still there.
+    Pipeline.buildImportsInParallel <-
+        if not options.Worker && System.Environment.GetEnvironmentVariable "BJOLANG_SERIAL_DEPS" <> "1" then
+            BuildGraph.buildImports options.Jobs
+        else
+            fun _ -> false
 
     // Before anything is resolved, and before the REPL, a batch or a check:
     // see `ProjectInputs.install`. A framework that is not installed is said
@@ -531,6 +552,12 @@ let private run (argv: string array) =
         printfn "Error: --emit-cs and --dump-ast name one file, and a batch compiles many. Use --emit-cs-beside for each input's C# beside it."
         exit 1
 
+    // A server keeps the standard-library sources it found current for one
+    // compile, and only for a compile that rebuilds none of them: see
+    // `Pipeline.memoStandardLibrary`. A batch decides this for itself.
+    if Serve.serving && inputFiles |> List.exists (Path.GetFullPath >> Pipeline.isStandardLibrary) then
+        Pipeline.memoStandardLibrary.Value <- false
+
     if options.Raises then
         for path in inputFiles do
             RaiseGraph.reportFor.Add(System.IO.Path.GetFullPath path) |> ignore
@@ -560,9 +587,71 @@ let private run (argv: string array) =
             printfn "Error: Multiple input files specified. Use --batch to compile them together."
             exit 1
 
+/// Runs one compile of a server, as `main` would run it in a process of its
+/// own.
+///
+/// - The compile runs in a compilation context of its own, so that each
+///   per-compilation value and setting starts as in a new process. What is
+///   kept between compiles is what `--batch` keeps between files: the read
+///   and checked imports (see `Pipeline.cacheLoadedModules` and
+///   `Inference.checkModulesKept`).
+/// - The process-wide state that a compile changes is reset here.
+/// - An exception that would have ended the process is printed as .NET prints
+///   it, with .NET's exit code for it.
+let private serveOne (args: string[]) : int =
+    Compilation.inNew (fun () ->
+        Diagnostics.reset ()
+        RaiseGraph.reportFor.Clear()
+        Pipeline.forgetCurrentStandardLibrary ()
+        Timing.restart ()
+        let backend = CSharpEmit.inProcessPreferred ()
+
+        try
+            try
+                run args
+            with
+            | Serve.ExitRequested code -> code
+            | ex ->
+                eprintfn $"Unhandled exception. %O{ex}"
+                134
+        finally
+            Timing.report ()
+            System.Console.Out.Flush()
+            System.Console.Error.Flush()
+            CSharpEmit.restorePreference backend)
+
+/// Runs a compile server on `socketPath`: see `Serve`.
+///
+/// - The server keeps imports between compiles as a batch does.
+/// - Before its first compile it checks an empty file, which compiles the
+///   frontend and reads and checks the prelude.
+let private runServer (socketPath: string) (nuget: string) : int =
+    Pipeline.cacheLoadedModules.Value <- true
+    Inference.cacheCheckedModules.Value <- true
+    Pipeline.memoStandardLibrary.Value <- true
+
+    let warm () =
+        let dir = Directory.CreateTempSubdirectory "bjolang-serve-warm"
+
+        try
+            let file = Path.Combine(dir.FullName, "warm.bjo")
+            File.WriteAllText(file, "")
+            serveOne [| "--check"; file |] |> ignore
+        finally
+            dir.Delete true
+
+    let request (r: Serve.Request) = serveOne r.Args
+    Serve.serve socketPath nuget warm request
+
 [<EntryPoint>]
 let main argv =
-    try
-        run argv
-    finally
-        Timing.report ()
+    match Serve.tryForward argv with
+    | Some code -> code
+    | None ->
+        match argv with
+        | [| "--serve"; socketPath; nuget |] -> Operators.exit (runServer socketPath nuget)
+        | _ ->
+            try
+                run argv
+            finally
+                Timing.report ()

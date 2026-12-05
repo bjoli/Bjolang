@@ -1556,6 +1556,81 @@ def run_batch_matches_alone():
 
     return "batchsame", b_total, b_failed, b_failures
 
+def run_server_matches_alone():
+    # A compile server (Serve.fs) runs many compiles in one process and keeps
+    # the checked imports between them, as a batch does. Each compile must
+    # still give what it gives in a process of its own: the same exit code,
+    # the same stdout and stderr, the same C# and the same assembly.
+    # - The files compile one after another in one server, so that what one
+    #   leaves behind reaches the next. A library and the program that
+    #   imports it are among them, and so are error tests.
+    # - BJOLANG_SERVE=wait makes every compile go to the server.
+    #   BJOLANG_TEST_SERVER gives the test a server of its own, and
+    #   BJOLANG_SERVE_IDLE ends it soon after.
+    work = LOG_DIR / "server-alone"
+    shutil.rmtree(work, ignore_errors=True)
+    work.mkdir()
+
+    def standalone(path):
+        text = Path(path).read_text()
+        return '(import "' not in text and '(include "' not in text and '"../' not in text
+
+    eligible = [f for f in bjo_files if standalone(f)]
+    step = max(1, len(eligible) // 12)
+    sample = eligible[::step][:12] + [f for f in all_error_files if standalone(f)][::97][:6]
+    random.Random(11).shuffle(sample)
+    for name in ("006_lib.bjo", "006_modules_and_input.bjo"):
+        if Path("TestFiles", name).exists():
+            sample.append(Path("TestFiles", name))
+    copies = []
+    for f in sample:
+        shutil.copy(f, work / Path(f).name)
+        copies.append(work / Path(f).name)
+
+    outputs = (".out.cs", ".exe", ".dll", ".bjoi", ".pdb", ".runtimeconfig.json", ".deps.json", ".bjobuild")
+
+    def clean():
+        for c in copies:
+            for ext in outputs:
+                c.with_suffix(ext).unlink(missing_ok=True)
+
+    def compile_all(env):
+        results = {}
+        for c in copies:
+            COMPILER_SLOTS.acquire(1)
+            try:
+                res = subprocess.run(["dotnet", str(COMPILER_DLL), "--emit-cs-beside", str(c)],
+                                     env=env, capture_output=True, text=True)
+            finally:
+                COMPILER_SLOTS.release()
+            built = {}
+            for ext in (".out.cs", ".exe", ".dll"):
+                f = c.with_suffix(ext)
+                if f.exists():
+                    built[ext] = hashlib.md5(f.read_bytes()).hexdigest()
+            results[c.name] = (res.returncode, res.stdout, res.stderr, built)
+        return results
+
+    clean()
+    alone = compile_all(dict(os.environ, BJOLANG_SERVE="0"))
+    clean()
+    served = compile_all(dict(os.environ, BJOLANG_SERVE="wait", BJOLANG_SERVE_IDLE="5",
+                              BJOLANG_TEST_SERVER=str(os.getpid())))
+    clean()
+
+    s_total, s_failed = 0, 0
+    s_failures = []
+    for c in copies:
+        s_total += 1
+        a, b = alone[c.name], served[c.name]
+        what = [label for label, x, y in (("exit code", a[0], b[0]), ("stdout", a[1], b[1]),
+                                          ("stderr", a[2], b[2]), ("output files", a[3], b[3])) if x != y]
+        if what:
+            s_failed += 1
+            s_failures.append(f"{c.name}: the server's {', '.join(what)} differ from a compile alone")
+
+    return "serversame", s_total, s_failed, s_failures
+
 def run_staleness():
     STALE_DIR = LOG_DIR / "staleness"
     s_total, s_failed = 0, 0
@@ -2121,6 +2196,8 @@ if not PROGRAMS_ONLY:
         start_phase("Running unit solver scripts...", run_unit_solver_tests)
     start_phase("Checking that a build reproduces...", run_reproducibility)
     start_phase("Checking that a batch compiles each file as it compiles alone...", run_batch_matches_alone)
+    if os.name != "nt":
+        start_phase("Checking that a compile server compiles each file as it compiles alone...", run_server_matches_alone)
     start_phase("Checking that a changed dependency is rebuilt...", run_staleness)
     start_phase("Checking --check...", run_check_tests)
     start_phase("Checking debug symbols...", run_pdb_tests)
@@ -2239,6 +2316,8 @@ units_failures = []
 repro_total = repro_failed = 0
 batchsame_total = batchsame_failed = 0
 batchsame_failures = []
+serversame_total = serversame_failed = 0
+serversame_failures = []
 stale_total = stale_failed = 0
 check_total = check_failed = 0
 pdb_total = pdb_failed = 0
@@ -2297,6 +2376,13 @@ for future in as_completed(phases):
             print(f"  [{GREEN}PASS{NC}] each file of a batch compiles as it does alone")
         else:
             for f in batchsame_failures:
+                print(f"  [{RED}FAIL{NC}] {f}")
+    elif name == "serversame":
+        serversame_total, serversame_failed, serversame_failures = total, failed, failures
+        if failed == 0:
+            print(f"  [{GREEN}PASS{NC}] a compile server compiles each file as it does alone")
+        else:
+            for f in serversame_failures:
                 print(f"  [{RED}FAIL{NC}] {f}")
     elif name == "staleness":
         stale_total, stale_failed, stale_failures = total, failed, failures
@@ -2376,6 +2462,8 @@ if units_total > 0:
     print(f"Unit solver:        {units_total - units_failed}/{units_total} match their transcript")
 if batchsame_total > 0:
     print(f"Batch = alone:      {batchsame_total - batchsame_failed}/{batchsame_total} files compile as they do alone")
+if serversame_total > 0:
+    print(f"Server = alone:     {serversame_total - serversame_failed}/{serversame_total} files compile as they do alone")
 if stale_total > 0:
     print(f"Staleness:          {stale_total - stale_failed}/{stale_total} rebuilt as expected")
 if check_total > 0:
@@ -2407,6 +2495,7 @@ print_failures("REPL Session Failures", repl_failures)
 print_failures("Unit Solver Failures", units_failures)
 print_failures("Reproducibility Failures", repro_failures)
 print_failures("Batch Versus Alone Failures", batchsame_failures)
+print_failures("Server Versus Alone Failures", serversame_failures)
 print_failures("Staleness Failures", stale_failures)
 print_failures("Codegen Test Failures", codegen_failures)
 print_failures("--check Failures", check_failures)
@@ -2416,7 +2505,7 @@ print_failures("(std read) Failures", read_failures)
 print_failures("Package Failures", package_failures)
 print_failures("Graph Build Failures", graph_failures)
 
-if (error_failed or codegen_failed or repl_failed or units_failed or repro_failed or batchsame_failed or stale_failed or warning_failed or raises_failed or check_failed or pdb_failed or signal_failed or read_failed or package_failed or graph_failed) and not compiled_failed and not run_failed:
+if (error_failed or codegen_failed or repl_failed or units_failed or repro_failed or batchsame_failed or serversame_failed or stale_failed or warning_failed or raises_failed or check_failed or pdb_failed or signal_failed or read_failed or package_failed or graph_failed) and not compiled_failed and not run_failed:
     sys.exit(1)
     
 if compiled_failed or run_failed:

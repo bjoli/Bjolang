@@ -215,3 +215,25 @@ Notes:
 
 - Verification: `./run_tests.py` passes (604/604, 852/852 error tests, 39/39 batch = alone).
 - Remaining distance to OCaml-like speed: fixed cost ~270 ms (prelude environment built per compile: `parse + module graph` 142 ms, `type check` 67 ms for an empty module); ~150 µs per line, dominated by type checking and GC.
+
+## Step 7: a compile server (`--serve`)
+
+A cold compile pays about 250 ms before it compiles anything: runtime start,
+JIT of the frontend, and reading and checking the prelude. `Serve.fs` keeps a
+compiler process resident and forwards each compile to it over a Unix socket.
+The client is `main` itself, before any other module is touched, so it starts
+in about 20 ms.
+
+End to end, median of 7, from a shell:
+
+| compile                        | in-process | served |
+|--------------------------------|-----------:|-------:|
+| empty `--check`                |     290 ms |  47 ms |
+| `bjo/format.bjo --check`       |     826 ms | 309 ms |
+| hello world, built             |     462 ms | 142 ms |
+| glasnost `bjo build`, main.bjo touched | 1,210 ms | 405 ms |
+
+`bench/compile/run.py` reads the compiler's own `wall clock` line. With the
+server it reports the request alone (empty: 22 ms, format: 291 ms) and leaves
+out the client's start.
+

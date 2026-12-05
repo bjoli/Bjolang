@@ -36,8 +36,13 @@ let enabled =
 
 /// Elapsed since this process started, which is what every measurement is
 /// relative to. Read at module init, so it excludes only the runtime's own
-/// bootstrap.
-let private processStart = Stopwatch.StartNew()
+/// bootstrap. A server restarts it for each compile: see `restart`.
+let mutable private processStart = Stopwatch.StartNew()
+
+/// The garbage collector's totals when `restart` last ran: pause time, the
+/// collection count of each generation, and the bytes allocated. The report
+/// gives what was added since.
+let mutable private gcStart = TimeSpan.Zero, 0, 0, 0, 0L
 
 /// Total milliseconds and call count, by phase name.
 ///
@@ -111,5 +116,15 @@ let report () =
             let times = if count = 1 then "" else $"  (x%d{count})"
             eprintfn "%-*s %8.1f ms%s" width name ms times
 
+        let pauses, gen0, gen1, gen2, allocated = gcStart
         eprintfn "%-*s %8.1f ms" width "wall clock" processStart.Elapsed.TotalMilliseconds
-        eprintfn "%-*s %8.1f ms  (gen0 %d, gen1 %d, gen2 %d; %.0f MB allocated)" width "gc pauses" (GC.GetTotalPauseDuration().TotalMilliseconds) (GC.CollectionCount 0) (GC.CollectionCount 1) (GC.CollectionCount 2) (float (GC.GetTotalAllocatedBytes false) / 1048576.0)
+        eprintfn "%-*s %8.1f ms  (gen0 %d, gen1 %d, gen2 %d; %.0f MB allocated)" width "gc pauses" ((GC.GetTotalPauseDuration() - pauses).TotalMilliseconds) (GC.CollectionCount 0 - gen0) (GC.CollectionCount 1 - gen1) (GC.CollectionCount 2 - gen2) (float (GC.GetTotalAllocatedBytes false - allocated) / 1048576.0)
+
+/// Forgets the phases recorded so far and restarts the clock and the garbage
+/// collector's totals. A server calls this before each compile, so that the
+/// report is about that compile alone.
+let restart () =
+    totals.Clear()
+    order.Clear()
+    processStart <- Stopwatch.StartNew()
+    gcStart <- GC.GetTotalPauseDuration(), GC.CollectionCount 0, GC.CollectionCount 1, GC.CollectionCount 2, GC.GetTotalAllocatedBytes false

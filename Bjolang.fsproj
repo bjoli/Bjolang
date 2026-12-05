@@ -176,6 +176,7 @@
              publishes its bindings exactly as a library does. -->
         <Compile Include="Repl.fs"/>
         <Compile Include="ProjectInputs.fs"/>
+        <Compile Include="Serve.fs" />
         <Compile Include="Program.fs" />
     </ItemGroup>
 

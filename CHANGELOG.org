@@ -3,6 +3,44 @@
 
 What each change guarantees, and what it leaves open.
 
+* A compile server keeps the compiler loaded between compiles
+
+- *A compile goes to a resident server when one is running.* The client
+  sends the command line, the working directory and the environment over
+  a Unix socket, and prints the server's stdout and stderr and exits with
+  its exit code. It starts in about 20 ms. The server keeps the read and
+  checked imports between compiles, as ~--batch~ does.
+- An empty ~--check~ takes 47 ms instead of 290 ms, end to end.
+  ~bjo/format.bjo~ checks in 309 ms instead of 826 ms, and a hello-world
+  program builds in 142 ms instead of 462 ms. ~bjo build~ of glasnost
+  after a change to ~main.bjo~ takes 405 ms instead of 1,210 ms.
+- When no server is listening, the client starts one in the background and
+  compiles in its own process. The server checks an empty module before it
+  takes compiles, and rejects them as busy meanwhile.
+- *One compile at a time.* A client that finds the server busy compiles in
+  its own process, so parallel compiles are not queued.
+- *A server is for one compiler, one environment and one ~--nuget~
+  directory.* Its socket is named by a hash of the compiler binary and its
+  timestamp, the ~BJOLANG_*~ variables read once per process, and the
+  ~--nuget~ directory with the timestamps of its lists. Two projects that
+  use two versions of a package get two servers.
+- Each compile runs in a compilation context of its own (~Compilation.inNew~).
+  ~Inference~'s kept modules are now settings, so the context of each compile
+  shares the table of the server's root context.
+- The server exits after ~BJOLANG_SERVE_IDLE~ seconds without a compile
+  (600 by default), when the compiler binary changes, or when its working
+  set passes 2 GB. A client that disconnects before its compile ends (Ctrl-C)
+  ends the server, since a compile cannot be stopped halfway.
+- ~BJOLANG_SERVE=0~ turns forwarding off. ~BJOLANG_SERVE=wait~ always
+  compiles in a server and waits for one to start.
+- Not forwarded: ~--repl~, ~--worker~, ~--help~ and the undocumented modes.
+  Not on Windows.
+- ~run_tests.py~ checks that a server compiles 20 files, a library and its
+  program among them, to the same exit code, output, C# and assemblies as a
+  process of its own.
+- Fixed: ~Pipeline.buildImportsInParallel~ stayed set from an earlier
+  compile in the same process when ~BJOLANG_SERIAL_DEPS=1~.
+
 * A spliced body is checked once for each set of types
 
 - *Trait inlining keeps the copy it checks.* A body spliced again at the

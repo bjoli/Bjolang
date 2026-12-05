@@ -1972,6 +1972,11 @@ let memoStandardLibrary = Compilation.Per((fun () -> false), true)
 /// on. Per process, as `dllCache` is.
 let private currentStandardLibrary = System.Collections.Generic.HashSet<string>()
 
+/// Forgets which standard-library sources were found current. A server calls
+/// this before each compile: a source can change between two compiles, and
+/// the memo holds only while nothing rebuilds it.
+let forgetCurrentStandardLibrary () = currentStandardLibrary.Clear()
+
 /// `(std prelude)`, which every program gets whether it asks or not.
 let private preludePath = ModulePath [ "std"; "prelude" ]
 

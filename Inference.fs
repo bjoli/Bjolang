@@ -377,11 +377,20 @@ type private KeptNode =
 ///   thrash: each file would throw away the modules after the first one it
 ///   does not import, and the next file that imports them would check them
 ///   again.
+/// - A setting, so that a compilation in a context of its own reads the
+///   table of the context it was started from. Each compile of a server
+///   (`Serve`) runs in such a context and takes the modules the compiles
+///   before it kept. Only `cacheCheckedModules` turns the table on, and no
+///   two compilations that run at the same time do.
 let private keptPaths =
-    Compilation.Per<System.Collections.Generic.Dictionary<StartKey, ResizeArray<KeptNode>>>(fun () ->
-        System.Collections.Generic.Dictionary<StartKey, ResizeArray<KeptNode>>(HashIdentity.Structural))
+    Compilation.Per<System.Collections.Generic.Dictionary<StartKey, ResizeArray<KeptNode>>>(
+        (fun () -> System.Collections.Generic.Dictionary<StartKey, ResizeArray<KeptNode>>(HashIdentity.Structural)),
+        true
+    )
 
-let private keptCount = Compilation.Per<int>(fun () -> 0)
+/// How many modules `keptPaths` holds. A cell, and a setting, for the same
+/// reason as `keptPaths`.
+let private keptCount = Compilation.Per<int ref>((fun () -> ref 0), true)
 
 /// How many modules are kept at most. When one more would be kept, all are
 /// forgotten.
@@ -399,7 +408,7 @@ let private keptAfterLimit = 64
 /// Forgets the checked modules: for a session that loads its modules again.
 let forgetCheckedModules () =
     keptPaths.Value.Clear()
-    keptCount.Value <- 0
+    keptCount.Value.Value <- 0
 
 /// Whether two declarations are equal, comparing by reference first at each
 /// module and each declaration in it.
@@ -500,7 +509,7 @@ let private checkModulesKept (initialEnv: Env) (program: Decl list) : Env * TDec
     /// are not kept either, because a compilation takes a module only after
     /// the ones before it.
     let keep (after: ResizeArray<KeptNode>) (kept: CheckedModule) =
-        if keptCount.Value >= keptLimit then
+        if keptCount.Value.Value >= keptLimit then
             forgetCheckedModules ()
             None
         else
@@ -509,7 +518,7 @@ let private checkModulesKept (initialEnv: Env) (program: Decl list) : Env * TDec
 
             let node = { Kept = kept; Next = ResizeArray() }
             after.Add node
-            keptCount.Value <- keptCount.Value + 1
+            keptCount.Value.Value <- keptCount.Value.Value + 1
             Some node.Next
 
     // `after` is the kept modules after the ones before `rest`, while those

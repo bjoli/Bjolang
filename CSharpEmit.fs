@@ -221,6 +221,11 @@ let preferInProcess () : unit =
 
 let inProcessPreferred () : bool = preferred
 
+/// Sets the choice `preferInProcess` made back to `value`. A server keeps the
+/// choice of each compile to that compile: a batch it ran must not change the
+/// backend of the next single build. See `preferred`.
+let restorePreference (value: bool) : unit = preferred <- value
+
 /// Emits completed, the pre-warm included. Reported, not dispatched on.
 let emitsDone () : int = emitCount.Value
 
