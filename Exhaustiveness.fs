@@ -1280,7 +1280,7 @@ let rec private checkExpr (registry: TraitRegistry) (expr: TypedExpr) : unit =
         checkDefMatch (seenFrom registry expr.Range) expr.Range scrutinee.Type binder arms parameter
     | _ -> ()
 
-    TypeVisitor.children expr |> List.iter (checkExpr registry)
+    TypeVisitor.iterChildren (checkExpr registry) expr
 
 let private checkDecl (registry: TraitRegistry) (decl: TDecl) : unit =
     // A top-level destructuring is the one pattern that is not inside an

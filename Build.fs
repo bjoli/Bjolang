@@ -2280,7 +2280,7 @@ let batch (options: Options) (ifStale: bool) (files: string list) : BatchResult 
     // See `Pipeline.memoStandardLibrary`.
     Pipeline.memoStandardLibrary.Value <-
         cache
-        && (ifStale || not (files |> List.exists (Path.GetFullPath >> Pipeline.isStandardLibrary)))
+        && (options.Check || ifStale || not (files |> List.exists (Path.GetFullPath >> Pipeline.isStandardLibrary)))
 
     files
     |> List.map (fun file ->

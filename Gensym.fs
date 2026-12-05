@@ -28,13 +28,19 @@ let private counter = Compilation.Per(fun () -> 0)
 /// reserves every such name it reads, and `fresh` passes over them.
 let private written = Compilation.PerSet<string>()
 
-/// Is `name` of the shape `fresh` makes: a name, `__`, and digits?
+/// Returns true if `name` has the shape produced by `fresh`: a prefix, `__`, and digits.
 let private isFreshShaped (name: string) : bool =
-    match name.LastIndexOf "__" with
+    match name.LastIndexOf("__", System.StringComparison.Ordinal) with
     | -1 -> false
     | i ->
-        let suffix = name.Substring(i + 2)
-        suffix.Length > 0 && suffix |> Seq.forall System.Char.IsDigit
+        let start = i + 2
+        if start >= name.Length then
+            false
+        else
+            let mutable j = start
+            while j < name.Length && System.Char.IsDigit name[j] do
+                j <- j + 1
+            j = name.Length
 
 /// Every name the source of this compilation has written, of any shape.
 ///
@@ -198,11 +204,14 @@ let restore (state: State) : unit =
 
 /// The base name a `fresh` name was derived from, for diagnostics.
 let baseName (name: string) : string =
-    match name.LastIndexOf "__" with
+    match name.LastIndexOf("__", System.StringComparison.Ordinal) with
     | -1 -> name
     | i ->
-        let suffix = name.Substring(i + 2)
-        if suffix.Length > 0 && suffix |> Seq.forall System.Char.IsDigit then
-            name.Substring(0, i)
-        else
+        let start = i + 2
+        if start >= name.Length then
             name
+        else
+            let mutable j = start
+            while j < name.Length && System.Char.IsDigit name[j] do
+                j <- j + 1
+            if j = name.Length then name.Substring(0, i) else name

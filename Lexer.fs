@@ -22,6 +22,7 @@ module Lexer =
     /// - `Column` counts code points from 0: a character above U+FFFF is one
     ///   column, and so is `\r`. `utf16Index` converts it to an index into
     ///   the line's .NET string.
+    [<Struct>]
     type Position = { Line: int; Column: int }
 
     /// The UTF-16 index in `line` of the code point at column `col`. A column
@@ -420,8 +421,9 @@ module Lexer =
     /// same answer the tokenizer would give: a prefix that does not lex as part
     /// of a symbol produces a name nothing can write.
     let isSymbolChar c =
-        not (Char.IsWhiteSpace c)
-        && not (List.contains c [ '('; ')'; '['; ']'; '{'; '}'; ','; ':'; '"'; ';'; '\'' ])
+        match c with
+        | '(' | ')' | '[' | ']' | '{' | '}' | ',' | ':' | '"' | ';' | '\'' -> false
+        | _ -> not (Char.IsWhiteSpace c)
 
     /// The number at the start of a quantity literal: `9.81`, `-2`, `1e-3`,
     /// `1|3`, `.5`. `quantity-number` in lib/std/read.bjo is the same pattern.
@@ -490,17 +492,19 @@ module Lexer =
             else
                 p
 
-        // The line and column after `text`, which starts at `startLine` and
-        // `startCol`. A low surrogate adds no column.
-        let advance (text: string) startLine startCol =
+        // Computes the line and column after `len` characters starting at `startPos` in `input`.
+        let advanceSlice (startPos: int) (len: int) startLine startCol =
             let mutable l = startLine
             let mutable c = startCol
+            let stop = startPos + len - 1
 
-            for i = 0 to text.Length - 1 do
-                if text[i] = '\n' then
+            for i = startPos to stop do
+                let ch = input[i]
+
+                if ch = '\n' then
                     l <- l + 1
                     c <- 0
-                elif not (Char.IsLowSurrogate text[i]) then
+                elif not (Char.IsLowSurrogate ch) then
                     c <- c + 1
 
             l, c
@@ -520,8 +524,7 @@ module Lexer =
 
                 // Helper to emit a token and automatically calculate its range
                 let emit t len =
-                    let text = input.Substring(pos, len)
-                    let endLine, endCol = advance text line col
+                    let endLine, endCol = advanceSlice pos len line col
 
                     let range =
                         { Start = { Line = line; Column = col }
@@ -548,9 +551,7 @@ module Lexer =
                             skipLine (p + 1)
 
                     let nextPos = skipLine pos
-                    let len = nextPos - pos
-                    let text = input.Substring(pos, len)
-                    let endLine, endCol = advance text line col
+                    let endLine, endCol = advanceSlice pos (nextPos - pos) line col
                     loop nextPos endLine endCol tokens
 
 
@@ -575,8 +576,7 @@ module Lexer =
                     let number = (quantityNumber.Match body).Value
                     let unitText = body.Substring(number.Length).Trim()
                     let len = close + 1 - pos
-                    let text = input.Substring(pos, len)
-                    let endLine, endCol = advance text line col
+                    let endLine, endCol = advanceSlice pos len line col
 
                     let range =
                         { Start = { Line = line; Column = col }
@@ -658,13 +658,12 @@ module Lexer =
                     let rawStr = input.Substring(pos + 1, len - 2)
 
                     let escapeAt (k: int) =
-                        let l, c = advance (input.Substring(pos, k + 1)) line col
+                        let l, c = advanceSlice pos (k + 1) line col
                         formatAt file l c
 
                     let unescaped = unescapeString rawStr (col + 1) escapeAt
 
-                    let text = input.Substring(pos, len)
-                    let endLine, endCol = advance text line col
+                    let endLine, endCol = advanceSlice pos len line col
 
                     let range =
                         { Start = { Line = line; Column = col }

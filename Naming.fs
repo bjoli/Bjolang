@@ -159,7 +159,7 @@ let suspendingCopy (name: string) = name + "__bjo"
 
 /// Whether this name is one of those, which is how a pass tells a generated
 /// definition from a written one.
-let isSuspendingCopy (name: string) = name.EndsWith "__bjo"
+let isSuspendingCopy (name: string) = name.EndsWith("__bjo", StringComparison.Ordinal)
 
 /// The copy of a constrained function that `Monomorphise` made for one
 /// instantiation, `key` being a spelling of the type arguments it was made at.
@@ -180,12 +180,12 @@ let specializedCopy (name: string) (key: string) = name + "__at_" + key
 /// We specifically check for the `_Module` suffix to distinguish module qualifiers 
 /// from trait landing pads (e.g. `Foldable_List::fold`).
 let splitModuleQualified (name: string) : (string * string) option =
-    match name.LastIndexOf "::" with
+    match name.LastIndexOf("::", StringComparison.Ordinal) with
     | -1 -> None
     | i ->
         let qualifier = name.Substring(0, i)
 
-        if qualifier.EndsWith "_Module" then
+        if qualifier.EndsWith("_Module", StringComparison.Ordinal) then
             Some(qualifier, name.Substring(i + 2))
         else
             None
@@ -465,7 +465,7 @@ let typeKey (moduleKey: string) (typeName: string) : string =
         typeName
     else
         let prefix = typePrefix moduleKey
-        if typeName.StartsWith prefix then typeName else prefix + typeName
+        if typeName.StartsWith(prefix, StringComparison.Ordinal) then typeName else prefix + typeName
 
 /// The key of the case `caseName` of the union with key `unionKey`, declared
 /// in `moduleKey`: the union's key, a `.`, and the case's name with the
@@ -476,7 +476,7 @@ let typeKey (moduleKey: string) (typeName: string) : string =
 /// and so the name of the case's C# class, which is nested in the union's.
 /// A name that is a key already is left as it is.
 let caseKey (moduleKey: string) (unionKey: string) (caseName: string) : string =
-    if moduleKey = "" || caseName.StartsWith(typePrefix moduleKey) then
+    if moduleKey = "" || caseName.StartsWith(typePrefix moduleKey, StringComparison.Ordinal) then
         caseName
     else
         unionKey + "." + flatPrefix moduleKey + caseName
@@ -488,13 +488,13 @@ let caseKey (moduleKey: string) (unionKey: string) (caseName: string) : string =
 /// which does not.
 let unionOfCaseKey (key: string) : string option =
     match key.LastIndexOf '.' with
-    | i when i > 0 && key.StartsWith(moduleNamespaceRoot + ".") ->
+    | i when i > 0 && key.StartsWith(moduleNamespaceRoot + ".", StringComparison.Ordinal) ->
         let union = key.Substring(0, i)
         let last = key.Substring(i + 1)
         let unionLast = union.Substring(union.LastIndexOf '.' + 1)
 
-        match last.IndexOf "__" with
-        | j when j > 0 && unionLast.Length > j + 2 && unionLast.StartsWith(last.Substring(0, j + 2)) -> Some union
+        match last.IndexOf("__", StringComparison.Ordinal) with
+        | j when j > 0 && unionLast.Length > j + 2 && unionLast.StartsWith(last.Substring(0, j + 2), StringComparison.Ordinal) -> Some union
         | _ -> None
     | _ -> None
 
@@ -511,13 +511,13 @@ let bareTypeName (moduleName: string) (key: string) : string =
     else
         let prefix = typePrefix moduleName
 
-        if key.StartsWith prefix then
+        if key.StartsWith(prefix, StringComparison.Ordinal) then
             let rest = key.Substring(prefix.Length)
             let flat = flatPrefix moduleName
 
             // A case key: the union's name, `.`, and the case's prefixed name.
             match rest.LastIndexOf '.' with
-            | i when i > 0 && rest.Substring(i + 1).StartsWith flat -> rest.Substring(i + 1 + flat.Length)
+            | i when i > 0 && rest.Substring(i + 1).StartsWith(flat, StringComparison.Ordinal) -> rest.Substring(i + 1 + flat.Length)
             | _ -> rest
         else
             key
@@ -533,7 +533,7 @@ let typeKeyParts (name: string) : (string * string) option =
     // Remove the namespace hash so that error messages show a clean name like `module/Type` instead of `module_1234abcd/Type`.
     let bare = emittedTypeName name
 
-    match bare.IndexOf "__" with
+    match bare.IndexOf("__", StringComparison.Ordinal) with
     | i when i > 0 && i + 2 < bare.Length -> Some(bare.Substring(0, i), bare.Substring(i + 2))
     | _ -> None
 
@@ -556,10 +556,10 @@ let showTypeName (name: string) : string =
 /// of the module part. A suspending copy's `__bjo` is after the name, and is
 /// not looked at.
 let private traitKeyPrefixLength (key: string) : int =
-    let stem = if key.EndsWith "__bjo" then key.Substring(0, key.Length - 5) else key
+    let stem = if key.EndsWith("__bjo", StringComparison.Ordinal) then key.Substring(0, key.Length - 5) else key
 
-    match stem.IndexOf "__" with
-    | i when i > 0 && i + 2 < stem.Length && not (stem.StartsWith "dyn ") -> i + 2
+    match stem.IndexOf("__", StringComparison.Ordinal) with
+    | i when i > 0 && i + 2 < stem.Length && not (stem.StartsWith("dyn ", StringComparison.Ordinal)) -> i + 2
     | _ -> 0
 
 /// What the module of each REPL entry is called before its number:

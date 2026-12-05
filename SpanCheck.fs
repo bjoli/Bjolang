@@ -126,7 +126,7 @@ let rec private reachesYield (e: TypedExpr) : bool =
     | TLambda _
     | TSeq _
     | THoist _ -> false
-    | _ -> TypeVisitor.children e |> List.exists reachesYield
+    | _ -> TypeVisitor.existsChild reachesYield e
 
 /// Where an expression is emitted.
 type private Ctx =
@@ -403,12 +403,12 @@ let rec private check (registry: TraitRegistry) (ctx: Ctx) (exempt: bool) (expr:
 
     | TDotMethodCall(receiver, _, args, _) ->
         checkOperands (receiver :: args)
-        TypeVisitor.children expr |> List.iter walk
+        TypeVisitor.iterChildren walk expr
 
     | TForeignStaticCall(_, _, args, _)
     | TNewObject(_, args, _) ->
         checkOperands args
-        TypeVisitor.children expr |> List.iter walk
+        TypeVisitor.iterChildren walk expr
 
     | _ -> TypeVisitor.children expr |> List.iter walk
 

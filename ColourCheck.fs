@@ -448,7 +448,7 @@ let rec private checkExpr (site: Site) (expr: TypedExpr) : unit =
         // there is nothing here to name it by.
         kwArgs |> List.iter (snd >> descendArg site Unpinned)
 
-    | _ -> TypeVisitor.children expr |> List.iter descend
+    | _ -> TypeVisitor.iterChildren descend expr
 
 /// A lambda's body, checked in the colour the lambda itself is, with `pin`
 /// describing what made it that if the caller could tell.

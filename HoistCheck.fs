@@ -123,7 +123,7 @@ let rec private walk (visit: Set<string> -> TypedExpr -> unit) (scope: Set<strin
             go inner m.Body
         Option.iter (go scope) bodyOpt
 
-    | _ -> TypeVisitor.children expr |> List.iter (go scope)
+    | _ -> TypeVisitor.iterChildren (go scope) expr
 
 /// The rigid type variables in `t`: the ones the function around the form
 /// introduced, which the form's method cannot name.
@@ -241,7 +241,7 @@ let private reasons
             add
                 $"ret:%s{label}"
                 "it cannot use the escape of a (with-return ...) around it: the form runs in a method of its own, and that block is not part of it."
-        | _ -> TypeVisitor.children e |> List.iter (jumps labels)
+        | _ -> TypeVisitor.iterChildren (jumps labels) e
 
     jumps Set.empty body
 

@@ -2193,6 +2193,9 @@ type TraitRegistry =
 
 type Env =
     { Bindings: Map<string, Binding>
+      /// Local-scope overlay on top of `Bindings` inside expression bodies (`Some b`
+      /// shadows with `b`; `None` hides a binding). Always empty at module level.
+      LocalBindings: Map<string, Binding option>
       /// `Bindings` as they stood at module level, which is what an `EResolved`
       /// resolves against.
       ///

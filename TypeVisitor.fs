@@ -26,152 +26,647 @@ open Bjolang.TypedAST
 // Shallow (one level) mapping
 // ---------------------------------------------------------------------------
 
-/// Rebuilds `pat` applying `f` to every expression held *directly* inside it and
-/// `fp` to every directly nested sub-pattern.
-let mapPatternChildrenWith (f: TypedExpr -> TypedExpr) (fp: TypedPattern -> TypedPattern) (pat: TypedPattern) : TypedPattern =
-    let node =
-        match pat.Node with
-        | TPWildcard
-        | TPInt _
-        | TPString _
-        | TPChar _
-        | TPBool _
-        | TPKeyword _
-        | TPSymbol _
-        | TPIdent _ as leaf -> leaf
-        | TPList(items, tailOpt) -> TPList(List.map fp items, Option.map fp tailOpt)
-        | TPVec(items, tailOpt) -> TPVec(List.map fp items, Option.map fp tailOpt)
-        | TPArray(items, tailOpt) -> TPArray(List.map fp items, Option.map fp tailOpt)
-        | TPTuple items -> TPTuple(List.map fp items)
-        | TPConstruct(name, args) -> TPConstruct(name, List.map fp args)
-        | TPRecord(name, fields) -> TPRecord(name, fields |> List.map (fun (f, p) -> f, fp p))
-        | TPTypeTest _ as leaf -> leaf
-        // The bounds are literals, not subpatterns of the value.
-        | TPCompare _ as leaf -> leaf
-        | TPApp(expr, inner) -> TPApp(f expr, fp inner)
-        | TPAs(inner, name) -> TPAs(fp inner, name)
-        | TPOr alts -> TPOr(List.map fp alts)
-        | TPAnd alts -> TPAnd(List.map fp alts)
+/// Maps `f` over `xs`, returning the original list with zero allocations when every element is unchanged.
+let private mapListIfChanged (f: 'a -> 'a) (xs: 'a list) : 'a list =
+    let rec findChange (idx: int) (rest: 'a list) =
+        match rest with
+        | [] -> xs
+        | h :: t ->
+            let h' = f h
 
-    { pat with Node = node }
+            if obj.ReferenceEquals(h', h) then
+                findChange (idx + 1) t
+            else
+                let tail' = List.map f t
+
+                let rec copyPrefix (n: int) (src: 'a list) =
+                    if n = 0 then
+                        h' :: tail'
+                    else
+                        match src with
+                        | x :: rem -> x :: copyPrefix (n - 1) rem
+                        | [] -> h' :: tail'
+
+                copyPrefix idx xs
+
+    findChange 0 xs
+
+/// Maps `f` over `opt`, returning the original option when the inner value is unchanged.
+let private mapOptionIfChanged (f: 'a -> 'a) (opt: 'a option) : 'a option =
+    match opt with
+    | None -> opt
+    | Some x ->
+        let x' = f x
+        if obj.ReferenceEquals(x', x) then opt else Some x'
+
+/// Maps `f` over the second element of each pair, returning the original list when unchanged.
+let private mapPairSndIfChanged (f: 'b -> 'b) (xs: ('a * 'b) list) : ('a * 'b) list =
+    let rec findChange (idx: int) (rest: ('a * 'b) list) =
+        match rest with
+        | [] -> xs
+        | (k, v) :: t ->
+            let v' = f v
+
+            if obj.ReferenceEquals(v', v) then
+                findChange (idx + 1) t
+            else
+                let tail' = t |> List.map (fun (k2, v2) -> k2, f v2)
+
+                let rec copyPrefix (n: int) (src: ('a * 'b) list) =
+                    if n = 0 then
+                        (k, v') :: tail'
+                    else
+                        match src with
+                        | x :: rem -> x :: copyPrefix (n - 1) rem
+                        | [] -> (k, v') :: tail'
+
+                copyPrefix idx xs
+
+    findChange 0 xs
+
+/// Maps `f` over the third element of each triple, returning the original list when unchanged.
+let private mapTripleThdIfChanged (f: 'c -> 'c) (xs: ('a * 'b * 'c) list) : ('a * 'b * 'c) list =
+    let rec findChange (idx: int) (rest: ('a * 'b * 'c) list) =
+        match rest with
+        | [] -> xs
+        | (a, b, c) :: t ->
+            let c' = f c
+
+            if obj.ReferenceEquals(c', c) then
+                findChange (idx + 1) t
+            else
+                let tail' = t |> List.map (fun (a2, b2, c2) -> a2, b2, f c2)
+
+                let rec copyPrefix (n: int) (src: ('a * 'b * 'c) list) =
+                    if n = 0 then
+                        (a, b, c') :: tail'
+                    else
+                        match src with
+                        | x :: rem -> x :: copyPrefix (n - 1) rem
+                        | [] -> (a, b, c') :: tail'
+
+                copyPrefix idx xs
+
+    findChange 0 xs
+
+/// Rebuilds `pat` applying `f` to every expression held *directly* inside it and
+/// `fp` to every directly nested sub-pattern. Returns `pat` unchanged when nothing changed.
+let mapPatternChildrenWith (f: TypedExpr -> TypedExpr) (fp: TypedPattern -> TypedPattern) (pat: TypedPattern) : TypedPattern =
+    match pat.Node with
+    | TPWildcard
+    | TPInt _
+    | TPString _
+    | TPChar _
+    | TPBool _
+    | TPKeyword _
+    | TPSymbol _
+    | TPIdent _
+    | TPTypeTest _
+    | TPCompare _ -> pat
+    | TPList(items, tailOpt) ->
+        let items' = mapListIfChanged fp items
+        let tailOpt' = mapOptionIfChanged fp tailOpt
+        if obj.ReferenceEquals(items', items) && obj.ReferenceEquals(tailOpt', tailOpt) then pat
+        else { pat with Node = TPList(items', tailOpt') }
+    | TPVec(items, tailOpt) ->
+        let items' = mapListIfChanged fp items
+        let tailOpt' = mapOptionIfChanged fp tailOpt
+        if obj.ReferenceEquals(items', items) && obj.ReferenceEquals(tailOpt', tailOpt) then pat
+        else { pat with Node = TPVec(items', tailOpt') }
+    | TPArray(items, tailOpt) ->
+        let items' = mapListIfChanged fp items
+        let tailOpt' = mapOptionIfChanged fp tailOpt
+        if obj.ReferenceEquals(items', items) && obj.ReferenceEquals(tailOpt', tailOpt) then pat
+        else { pat with Node = TPArray(items', tailOpt') }
+    | TPTuple items ->
+        let items' = mapListIfChanged fp items
+        if obj.ReferenceEquals(items', items) then pat else { pat with Node = TPTuple items' }
+    | TPConstruct(name, args) ->
+        let args' = mapListIfChanged fp args
+        if obj.ReferenceEquals(args', args) then pat else { pat with Node = TPConstruct(name, args') }
+    | TPRecord(name, fields) ->
+        let fields' = mapPairSndIfChanged fp fields
+        if obj.ReferenceEquals(fields', fields) then pat else { pat with Node = TPRecord(name, fields') }
+    | TPApp(expr, inner) ->
+        let expr' = f expr
+        let inner' = fp inner
+        if obj.ReferenceEquals(expr', expr) && obj.ReferenceEquals(inner', inner) then pat
+        else { pat with Node = TPApp(expr', inner') }
+    | TPAs(inner, name) ->
+        let inner' = fp inner
+        if obj.ReferenceEquals(inner', inner) then pat else { pat with Node = TPAs(inner', name) }
+    | TPOr alts ->
+        let alts' = mapListIfChanged fp alts
+        if obj.ReferenceEquals(alts', alts) then pat else { pat with Node = TPOr alts' }
+    | TPAnd alts ->
+        let alts' = mapListIfChanged fp alts
+        if obj.ReferenceEquals(alts', alts) then pat else { pat with Node = TPAnd alts' }
 
 /// A local function's keyword defaults, each mapped by `f`.
 let private mapLocalFun (f: TypedExpr -> TypedExpr) (fn: LocalFun) : LocalFun =
     if fn.KeywordArgs.IsEmpty then
         fn
     else
-        { fn with KeywordArgs = fn.KeywordArgs |> List.map (fun (n, t, d) -> n, t, f d) }
+        let kw' = mapTripleThdIfChanged f fn.KeywordArgs
+        if obj.ReferenceEquals(kw', fn.KeywordArgs) then fn else { fn with KeywordArgs = kw' }
 
-/// Applies `f` to each *immediate* sub-expression of `expr` and rebuilds the node.
-/// `f` is responsible for any further recursion.
+/// Applies `f` to each *immediate* sub-expression of `expr` and rebuilds the node
+/// only when at least one child changed. `f` is responsible for any further recursion.
 let mapChildren (f: TypedExpr -> TypedExpr) (expr: TypedExpr) : TypedExpr =
     let mapPat (p: TypedPattern) =
-        // Patterns only ever contain expressions via TPApp; recurse structurally.
         let rec go p = mapPatternChildrenWith f go p
         go p
 
     let mapClause (c: TMatchClause) =
-        { Pattern = mapPat c.Pattern
-          Guard = Option.map f c.Guard
-          Body = f c.Body }
+        let pat' = mapPat c.Pattern
+        let guard' = mapOptionIfChanged f c.Guard
+        let body' = f c.Body
+        if obj.ReferenceEquals(pat', c.Pattern) && obj.ReferenceEquals(guard', c.Guard) && obj.ReferenceEquals(body', c.Body) then
+            c
+        else
+            { Pattern = pat'; Guard = guard'; Body = body' }
 
-    let node =
-        match expr.Node with
-        // Leaves
-        | TInt _
-        | TString _
-        | TChar _
-        | TBool _
-        | TIdent _
-        | TKeyword _
-        | TSymbol _ as leaf -> leaf
+    match expr.Node with
+    // Leaves: return `expr` directly with zero allocations.
+    | TInt _
+    | TString _
+    | TChar _
+    | TBool _
+    | TIdent _
+    | TKeyword _
+    | TSymbol _
+    | TForeignStaticGet _ -> expr
 
-        // A local function's keyword defaults are expressions of the program
-        // like any other, and every pass built on this has to reach them.
-        | TLet(name, isFun, fn, value, body) -> TLet(name, isFun, mapLocalFun f fn, f value, f body)
-        | TLetRec(bindings, body) ->
-            TLetRec(bindings |> List.map (fun (n, isFun, fn, e) -> n, isFun, mapLocalFun f fn, f e), f body)
-        | TLetTuple(names, value, body) -> TLetTuple(names, f value, f body)
-        | TLambda(args, body) -> TLambda(args, f body)
-        | TApply(target, args, kwArgs) ->
-            TApply(f target, List.map f args, kwArgs |> List.map (fun (n, e) -> n, f e))
-        | TTupleMake items -> TTupleMake(List.map f items)
-        | TListMake items -> TListMake(List.map f items)
-        | TVecMake items -> TVecMake(List.map f items)
-        | TRecordMake fields -> TRecordMake(fields |> List.map (fun (k, v) -> k, f v))
-        | TRecordUpdate(name, fields) -> TRecordUpdate(name, fields |> List.map (fun (k, v) -> k, f v))
-        | TRecordSet(name, fields) -> TRecordSet(name, fields |> List.map (fun (k, v) -> k, f v))
-        | TLetMutable(name, value, body) -> TLetMutable(name, f value, f body)
-        | TSet(name, value) -> TSet(name, f value)
-        | TIf(c, t, e) -> TIf(f c, f t, f e)
-        | TWhen(c, body, negated) -> TWhen(f c, f body, negated)
-        | TTryFinally(body, cleanup) -> TTryFinally(f body, f cleanup)
-        | TTryCatch(body, exceptions) -> TTryCatch(f body, exceptions)
-        | TSeq body -> TSeq(f body)
-        | THoist body -> THoist(f body)
-        | TBjo(body, kind) -> TBjo(f body, kind)
-        | TTaskEvent(receiver, clrType, name, args, payload, isVoid) ->
-            TTaskEvent(Option.map f receiver, clrType, name, List.map f args, payload, isVoid)
-        | TYield value -> TYield(f value)
-        | TYieldFrom source -> TYieldFrom(f source)
-        | TMatch(target, clauses) -> TMatch(f target, List.map mapClause clauses)
-        | TWithReturn(label, body) -> TWithReturn(label, f body)
-        | TReturn(label, value) -> TReturn(label, Option.map f value)
-        | TDefMatch(binder, scrutinee, sequel, arms) ->
-            TDefMatch(
-                mapPat binder,
-                f scrutinee,
-                f sequel,
+    | TLet(name, isFun, fn, value, body) ->
+        let fn' = mapLocalFun f fn
+        let value' = f value
+        let body' = f body
+        if obj.ReferenceEquals(fn', fn) && obj.ReferenceEquals(value', value) && obj.ReferenceEquals(body', body) then expr
+        else { expr with Node = TLet(name, isFun, fn', value', body') }
+    | TLetRec(bindings, body) ->
+        let bindings' =
+            mapListIfChanged
+                (fun ((n, isFun, fn, e) as b) ->
+                    let fn' = mapLocalFun f fn
+                    let e' = f e
+                    if obj.ReferenceEquals(fn', fn) && obj.ReferenceEquals(e', e) then b else (n, isFun, fn', e'))
+                bindings
+        let body' = f body
+        if obj.ReferenceEquals(bindings', bindings) && obj.ReferenceEquals(body', body) then expr
+        else { expr with Node = TLetRec(bindings', body') }
+    | TLetTuple(names, value, body) ->
+        let value' = f value
+        let body' = f body
+        if obj.ReferenceEquals(value', value) && obj.ReferenceEquals(body', body) then expr
+        else { expr with Node = TLetTuple(names, value', body') }
+    | TLambda(args, body) ->
+        let body' = f body
+        if obj.ReferenceEquals(body', body) then expr else { expr with Node = TLambda(args, body') }
+    | TApply(target, args, kwArgs) ->
+        let target' = f target
+        let args' = mapListIfChanged f args
+        let kwArgs' = mapPairSndIfChanged f kwArgs
+        if obj.ReferenceEquals(target', target) && obj.ReferenceEquals(args', args) && obj.ReferenceEquals(kwArgs', kwArgs) then expr
+        else { expr with Node = TApply(target', args', kwArgs') }
+    | TTupleMake items ->
+        let items' = mapListIfChanged f items
+        if obj.ReferenceEquals(items', items) then expr else { expr with Node = TTupleMake items' }
+    | TListMake items ->
+        let items' = mapListIfChanged f items
+        if obj.ReferenceEquals(items', items) then expr else { expr with Node = TListMake items' }
+    | TVecMake items ->
+        let items' = mapListIfChanged f items
+        if obj.ReferenceEquals(items', items) then expr else { expr with Node = TVecMake items' }
+    | TRecordMake fields ->
+        let fields' = mapPairSndIfChanged f fields
+        if obj.ReferenceEquals(fields', fields) then expr else { expr with Node = TRecordMake fields' }
+    | TRecordUpdate(name, fields) ->
+        let fields' = mapPairSndIfChanged f fields
+        if obj.ReferenceEquals(fields', fields) then expr else { expr with Node = TRecordUpdate(name, fields') }
+    | TRecordSet(name, fields) ->
+        let fields' = mapPairSndIfChanged f fields
+        if obj.ReferenceEquals(fields', fields) then expr else { expr with Node = TRecordSet(name, fields') }
+    | TLetMutable(name, value, body) ->
+        let value' = f value
+        let body' = f body
+        if obj.ReferenceEquals(value', value) && obj.ReferenceEquals(body', body) then expr
+        else { expr with Node = TLetMutable(name, value', body') }
+    | TSet(name, value) ->
+        let value' = f value
+        if obj.ReferenceEquals(value', value) then expr else { expr with Node = TSet(name, value') }
+    | TIf(c, t, e) ->
+        let c' = f c
+        let t' = f t
+        let e' = f e
+        if obj.ReferenceEquals(c', c) && obj.ReferenceEquals(t', t) && obj.ReferenceEquals(e', e) then expr
+        else { expr with Node = TIf(c', t', e') }
+    | TWhen(c, body, negated) ->
+        let c' = f c
+        let body' = f body
+        if obj.ReferenceEquals(c', c) && obj.ReferenceEquals(body', body) then expr
+        else { expr with Node = TWhen(c', body', negated) }
+    | TTryFinally(body, cleanup) ->
+        let body' = f body
+        let cleanup' = f cleanup
+        if obj.ReferenceEquals(body', body) && obj.ReferenceEquals(cleanup', cleanup) then expr
+        else { expr with Node = TTryFinally(body', cleanup') }
+    | TTryCatch(body, exceptions) ->
+        let body' = f body
+        if obj.ReferenceEquals(body', body) then expr else { expr with Node = TTryCatch(body', exceptions) }
+    | TSeq body ->
+        let body' = f body
+        if obj.ReferenceEquals(body', body) then expr else { expr with Node = TSeq body' }
+    | THoist body ->
+        let body' = f body
+        if obj.ReferenceEquals(body', body) then expr else { expr with Node = THoist body' }
+    | TBjo(body, kind) ->
+        let body' = f body
+        if obj.ReferenceEquals(body', body) then expr else { expr with Node = TBjo(body', kind) }
+    | TTaskEvent(receiver, clrType, name, args, payload, isVoid) ->
+        let receiver' = mapOptionIfChanged f receiver
+        let args' = mapListIfChanged f args
+        if obj.ReferenceEquals(receiver', receiver) && obj.ReferenceEquals(args', args) then expr
+        else { expr with Node = TTaskEvent(receiver', clrType, name, args', payload, isVoid) }
+    | TYield value ->
+        let value' = f value
+        if obj.ReferenceEquals(value', value) then expr else { expr with Node = TYield value' }
+    | TYieldFrom source ->
+        let source' = f source
+        if obj.ReferenceEquals(source', source) then expr else { expr with Node = TYieldFrom source' }
+    | TMatch(target, clauses) ->
+        let target' = f target
+        let clauses' = mapListIfChanged mapClause clauses
+        if obj.ReferenceEquals(target', target) && obj.ReferenceEquals(clauses', clauses) then expr
+        else { expr with Node = TMatch(target', clauses') }
+    | TWithReturn(label, body) ->
+        let body' = f body
+        if obj.ReferenceEquals(body', body) then expr else { expr with Node = TWithReturn(label, body') }
+    | TReturn(label, value) ->
+        let value' = mapOptionIfChanged f value
+        if obj.ReferenceEquals(value', value) then expr else { expr with Node = TReturn(label, value') }
+    | TDefMatch(binder, scrutinee, sequel, arms) ->
+        let binder' = mapPat binder
+        let scrutinee' = f scrutinee
+        let sequel' = f sequel
+        let arms' =
+            mapListIfChanged
+                (fun (a: TDefMatchArm) ->
+                    let pat' = mapPat a.Pattern
+                    let body' = f a.Body
+                    if obj.ReferenceEquals(pat', a.Pattern) && obj.ReferenceEquals(body', a.Body) then a
+                    else { Pattern = pat'; Body = body' })
                 arms
-                |> List.map (fun (a: TDefMatchArm) ->
-                    { Pattern = mapPat a.Pattern
-                      Body = f a.Body })
-            )
-        | TInterfaceCall(iType, mName, mType, dict, args) -> TInterfaceCall(iType, mName, mType, f dict, List.map f args)
-        | TTraitCall(tref, args, kwArgs) ->
-            TTraitCall(tref, List.map f args, kwArgs |> List.map (fun (n, e) -> n, f e))
-        | TDynPack(traitName, hole, value) -> TDynPack(traitName, hole, f value)
-        | TThrow e -> TThrow(f e)
-        | TIsInst(tgt, t) -> TIsInst(f tgt, t)
-        | TIsInstCase(tgt, t, caseName) -> TIsInstCase(f tgt, t, caseName)
-        | TCast(tgt, t) -> TCast(f tgt, t)
-        | TCaseCast(tgt, t, caseName) -> TCaseCast(f tgt, t, caseName)
-        | TGetField(tgt, name) -> TGetField(f tgt, name)
-        | TTypeEq(a, b) -> TTypeEq(f a, f b)
-        | TArrayMake items -> TArrayMake(List.map f items)
-        | TLoop(members, bodyOpt) ->
-            TLoop(members |> List.map (fun m -> { m with Body = f m.Body }), Option.map f bodyOpt)
-        | TRecur(depth, index, args) -> TRecur(depth, index, List.map f args)
+        if
+            obj.ReferenceEquals(binder', binder)
+            && obj.ReferenceEquals(scrutinee', scrutinee)
+            && obj.ReferenceEquals(sequel', sequel)
+            && obj.ReferenceEquals(arms', arms)
+        then expr
+        else { expr with Node = TDefMatch(binder', scrutinee', sequel', arms') }
+    | TInterfaceCall(iType, mName, mType, dict, args) ->
+        let dict' = f dict
+        let args' = mapListIfChanged f args
+        if obj.ReferenceEquals(dict', dict) && obj.ReferenceEquals(args', args) then expr
+        else { expr with Node = TInterfaceCall(iType, mName, mType, dict', args') }
+    | TTraitCall(tref, args, kwArgs) ->
+        let args' = mapListIfChanged f args
+        let kwArgs' = mapPairSndIfChanged f kwArgs
+        if obj.ReferenceEquals(args', args) && obj.ReferenceEquals(kwArgs', kwArgs) then expr
+        else { expr with Node = TTraitCall(tref, args', kwArgs') }
+    | TDynPack(traitName, hole, value) ->
+        let value' = f value
+        if obj.ReferenceEquals(value', value) then expr else { expr with Node = TDynPack(traitName, hole, value') }
+    | TThrow e ->
+        let e' = f e
+        if obj.ReferenceEquals(e', e) then expr else { expr with Node = TThrow e' }
+    | TIsInst(tgt, t) ->
+        let tgt' = f tgt
+        if obj.ReferenceEquals(tgt', tgt) then expr else { expr with Node = TIsInst(tgt', t) }
+    | TIsInstCase(tgt, t, caseName) ->
+        let tgt' = f tgt
+        if obj.ReferenceEquals(tgt', tgt) then expr else { expr with Node = TIsInstCase(tgt', t, caseName) }
+    | TCast(tgt, t) ->
+        let tgt' = f tgt
+        if obj.ReferenceEquals(tgt', tgt) then expr else { expr with Node = TCast(tgt', t) }
+    | TCaseCast(tgt, t, caseName) ->
+        let tgt' = f tgt
+        if obj.ReferenceEquals(tgt', tgt) then expr else { expr with Node = TCaseCast(tgt', t, caseName) }
+    | TGetField(tgt, name) ->
+        let tgt' = f tgt
+        if obj.ReferenceEquals(tgt', tgt) then expr else { expr with Node = TGetField(tgt', name) }
+    | TTypeEq(a, b) ->
+        let a' = f a
+        let b' = f b
+        if obj.ReferenceEquals(a', a) && obj.ReferenceEquals(b', b) then expr else { expr with Node = TTypeEq(a', b') }
+    | TArrayMake items ->
+        let items' = mapListIfChanged f items
+        if obj.ReferenceEquals(items', items) then expr else { expr with Node = TArrayMake items' }
+    | TLoop(members, bodyOpt) ->
+        let members' =
+            mapListIfChanged
+                (fun (m: TLoopMember) ->
+                    let body' = f m.Body
+                    if obj.ReferenceEquals(body', m.Body) then m else { m with Body = body' })
+                members
+        let bodyOpt' = mapOptionIfChanged f bodyOpt
+        if obj.ReferenceEquals(members', members) && obj.ReferenceEquals(bodyOpt', bodyOpt) then expr
+        else { expr with Node = TLoop(members', bodyOpt') }
+    | TRecur(depth, index, args) ->
+        let args' = mapListIfChanged f args
+        if obj.ReferenceEquals(args', args) then expr else { expr with Node = TRecur(depth, index, args') }
+    | TDotMethodCall(target, name, args, meta) ->
+        let target' = f target
+        let args' = mapListIfChanged f args
+        if obj.ReferenceEquals(target', target) && obj.ReferenceEquals(args', args) then expr
+        else { expr with Node = TDotMethodCall(target', name, args', meta) }
+    | TDotPropertyGet(target, name, t) ->
+        let target' = f target
+        if obj.ReferenceEquals(target', target) then expr else { expr with Node = TDotPropertyGet(target', name, t) }
+    | TDotPropertySet(target, name, value) ->
+        let target' = f target
+        let value' = f value
+        if obj.ReferenceEquals(target', target) && obj.ReferenceEquals(value', value) then expr
+        else { expr with Node = TDotPropertySet(target', name, value') }
+    | TNewObject(clrName, args, meta) ->
+        let args' = mapListIfChanged f args
+        if obj.ReferenceEquals(args', args) then expr else { expr with Node = TNewObject(clrName, args', meta) }
+    | TForeignStaticCall(clrType, name, args, meta) ->
+        let args' = mapListIfChanged f args
+        if obj.ReferenceEquals(args', args) then expr else { expr with Node = TForeignStaticCall(clrType, name, args', meta) }
+    | TClrMemberCall(traitName, method, implType, args) ->
+        let args' = mapListIfChanged f args
+        if obj.ReferenceEquals(args', args) then expr else { expr with Node = TClrMemberCall(traitName, method, implType, args') }
+    | TForeignStaticSet(clrType, name, value) ->
+        let value' = f value
+        if obj.ReferenceEquals(value', value) then expr else { expr with Node = TForeignStaticSet(clrType, name, value') }
+    | TEventHandler(receiver, clrType, name, delegateType, arity, handler, add) ->
+        let receiver' = mapOptionIfChanged f receiver
+        let handler' = f handler
+        if obj.ReferenceEquals(receiver', receiver) && obj.ReferenceEquals(handler', handler) then expr
+        else { expr with Node = TEventHandler(receiver', clrType, name, delegateType, arity, handler', add) }
 
-        // Foreign .NET interop. The metadata is not an expression and is
-        // carried through untouched: it records what the type checker resolved
-        // against .NET metadata, and no later pass may second-guess it.
-        | TDotMethodCall(target, name, args, meta) -> TDotMethodCall(f target, name, List.map f args, meta)
-        | TDotPropertyGet(target, name, t) -> TDotPropertyGet(f target, name, t)
-        | TDotPropertySet(target, name, value) -> TDotPropertySet(f target, name, f value)
-        | TNewObject(clrName, args, meta) -> TNewObject(clrName, List.map f args, meta)
-        | TForeignStaticCall(clrType, name, args, meta) -> TForeignStaticCall(clrType, name, List.map f args, meta)
-        | TClrMemberCall(traitName, method, implType, args) ->
-            TClrMemberCall(traitName, method, implType, List.map f args)
-        | TForeignStaticSet(clrType, name, value) -> TForeignStaticSet(clrType, name, f value)
-        | TEventHandler(receiver, clrType, name, delegateType, arity, handler, add) ->
-            TEventHandler(Option.map f receiver, clrType, name, delegateType, arity, f handler, add)
-        | TForeignStaticGet _ as leaf -> leaf
+/// Calls `f` on every expression held directly inside `pat`.
+let rec private iterPatternExprs (f: TypedExpr -> unit) (pat: TypedPattern) : unit =
+    match pat.Node with
+    | TPWildcard
+    | TPInt _
+    | TPString _
+    | TPChar _
+    | TPBool _
+    | TPKeyword _
+    | TPSymbol _
+    | TPIdent _
+    | TPTypeTest _
+    | TPCompare _ -> ()
+    | TPList(items, tailOpt)
+    | TPVec(items, tailOpt)
+    | TPArray(items, tailOpt) ->
+        for item in items do iterPatternExprs f item
+        match tailOpt with Some t -> iterPatternExprs f t | None -> ()
+    | TPTuple items
+    | TPConstruct(_, items)
+    | TPOr items
+    | TPAnd items ->
+        for item in items do iterPatternExprs f item
+    | TPRecord(_, fields) ->
+        for _, p in fields do iterPatternExprs f p
+    | TPApp(expr, inner) ->
+        f expr
+        iterPatternExprs f inner
+    | TPAs(inner, _) ->
+        iterPatternExprs f inner
 
-    { expr with Node = node }
+/// Returns true if `p` holds for any expression held directly inside `pat`.
+let rec private existsPatternExpr (p: TypedExpr -> bool) (pat: TypedPattern) : bool =
+    match pat.Node with
+    | TPWildcard
+    | TPInt _
+    | TPString _
+    | TPChar _
+    | TPBool _
+    | TPKeyword _
+    | TPSymbol _
+    | TPIdent _
+    | TPTypeTest _
+    | TPCompare _ -> false
+    | TPList(items, tailOpt)
+    | TPVec(items, tailOpt)
+    | TPArray(items, tailOpt) ->
+        List.exists (existsPatternExpr p) items
+        || (match tailOpt with Some t -> existsPatternExpr p t | None -> false)
+    | TPTuple items
+    | TPConstruct(_, items)
+    | TPOr items
+    | TPAnd items ->
+        List.exists (existsPatternExpr p) items
+    | TPRecord(_, fields) ->
+        List.exists (fun (_, pat) -> existsPatternExpr p pat) fields
+    | TPApp(expr, inner) ->
+        p expr || existsPatternExpr p inner
+    | TPAs(inner, _) ->
+        existsPatternExpr p inner
+
+/// Calls `f` on every immediate sub-expression of `expr` in structural order.
+let iterChildren (f: TypedExpr -> unit) (expr: TypedExpr) : unit =
+    let iterLocalFun (fn: LocalFun) =
+        for _, _, d in fn.KeywordArgs do f d
+
+    match expr.Node with
+    | TInt _
+    | TString _
+    | TChar _
+    | TBool _
+    | TIdent _
+    | TKeyword _
+    | TSymbol _
+    | TForeignStaticGet _ -> ()
+    | TLet(_, _, fn, value, body) ->
+        iterLocalFun fn
+        f value
+        f body
+    | TLetRec(bindings, body) ->
+        for _, _, fn, e in bindings do
+            iterLocalFun fn
+            f e
+        f body
+    | TLetTuple(_, value, body)
+    | TLetMutable(_, value, body)
+    | TTryFinally(value, body)
+    | TWhen(value, body, _)
+    | TTypeEq(value, body)
+    | TDotPropertySet(value, _, body) ->
+        f value
+        f body
+    | TLambda(_, body)
+    | TSet(_, body)
+    | TTryCatch(body, _)
+    | TSeq body
+    | THoist body
+    | TBjo(body, _)
+    | TYield body
+    | TYieldFrom body
+    | TWithReturn(_, body)
+    | TDynPack(_, _, body)
+    | TThrow body
+    | TIsInst(body, _)
+    | TIsInstCase(body, _, _)
+    | TCast(body, _)
+    | TCaseCast(body, _, _)
+    | TGetField(body, _)
+    | TDotPropertyGet(body, _, _)
+    | TForeignStaticSet(_, _, body) ->
+        f body
+    | TApply(target, args, kwArgs) ->
+        f target
+        for a in args do f a
+        for _, e in kwArgs do f e
+    | TTupleMake items
+    | TListMake items
+    | TVecMake items
+    | TArrayMake items
+    | TRecur(_, _, items)
+    | TNewObject(_, items, _)
+    | TForeignStaticCall(_, _, items, _)
+    | TClrMemberCall(_, _, _, items) ->
+        for item in items do f item
+    | TRecordMake fields
+    | TRecordUpdate(_, fields)
+    | TRecordSet(_, fields) ->
+        for _, v in fields do f v
+    | TIf(c, t, e) ->
+        f c
+        f t
+        f e
+    | TTaskEvent(receiver, _, _, args, _, _) ->
+        match receiver with Some r -> f r | None -> ()
+        for a in args do f a
+    | TMatch(target, clauses) ->
+        f target
+        for c in clauses do
+            iterPatternExprs f c.Pattern
+            match c.Guard with Some g -> f g | None -> ()
+            f c.Body
+    | TReturn(_, value) ->
+        match value with Some v -> f v | None -> ()
+    | TDefMatch(binder, scrutinee, sequel, arms) ->
+        iterPatternExprs f binder
+        f scrutinee
+        f sequel
+        for a in arms do
+            iterPatternExprs f a.Pattern
+            f a.Body
+    | TInterfaceCall(_, _, _, target, args)
+    | TDotMethodCall(target, _, args, _) ->
+        f target
+        for a in args do f a
+    | TTraitCall(_, args, kwArgs) ->
+        for a in args do f a
+        for _, e in kwArgs do f e
+    | TLoop(members, bodyOpt) ->
+        for m in members do f m.Body
+        match bodyOpt with Some b -> f b | None -> ()
+    | TEventHandler(receiver, _, _, _, _, handler, _) ->
+        match receiver with Some r -> f r | None -> ()
+        f handler
+
+/// Returns true if `p` holds for any immediate sub-expression of `expr`.
+let existsChild (p: TypedExpr -> bool) (expr: TypedExpr) : bool =
+    let existsLocalFun (fn: LocalFun) =
+        not fn.KeywordArgs.IsEmpty && List.exists (fun (_, _, d) -> p d) fn.KeywordArgs
+
+    match expr.Node with
+    | TInt _
+    | TString _
+    | TChar _
+    | TBool _
+    | TIdent _
+    | TKeyword _
+    | TSymbol _
+    | TForeignStaticGet _ -> false
+    | TLet(_, _, fn, value, body) ->
+        existsLocalFun fn || p value || p body
+    | TLetRec(bindings, body) ->
+        List.exists (fun (_, _, fn, e) -> existsLocalFun fn || p e) bindings || p body
+    | TLetTuple(_, value, body)
+    | TLetMutable(_, value, body)
+    | TTryFinally(value, body)
+    | TWhen(value, body, _)
+    | TTypeEq(value, body)
+    | TDotPropertySet(value, _, body) ->
+        p value || p body
+    | TLambda(_, body)
+    | TSet(_, body)
+    | TTryCatch(body, _)
+    | TSeq body
+    | THoist body
+    | TBjo(body, _)
+    | TYield body
+    | TYieldFrom body
+    | TWithReturn(_, body)
+    | TDynPack(_, _, body)
+    | TThrow body
+    | TIsInst(body, _)
+    | TIsInstCase(body, _, _)
+    | TCast(body, _)
+    | TCaseCast(body, _, _)
+    | TGetField(body, _)
+    | TDotPropertyGet(body, _, _)
+    | TForeignStaticSet(_, _, body) ->
+        p body
+    | TApply(target, args, kwArgs) ->
+        p target || List.exists p args || List.exists (fun (_, e) -> p e) kwArgs
+    | TTupleMake items
+    | TListMake items
+    | TVecMake items
+    | TArrayMake items
+    | TRecur(_, _, items)
+    | TNewObject(_, items, _)
+    | TForeignStaticCall(_, _, items, _)
+    | TClrMemberCall(_, _, _, items) ->
+        List.exists p items
+    | TRecordMake fields
+    | TRecordUpdate(_, fields)
+    | TRecordSet(_, fields) ->
+        List.exists (fun (_, v) -> p v) fields
+    | TIf(c, t, e) ->
+        p c || p t || p e
+    | TTaskEvent(receiver, _, _, args, _, _) ->
+        (match receiver with Some r -> p r | None -> false) || List.exists p args
+    | TMatch(target, clauses) ->
+        p target
+        || List.exists
+            (fun (c: TMatchClause) ->
+                existsPatternExpr p c.Pattern
+                || (match c.Guard with Some g -> p g | None -> false)
+                || p c.Body)
+            clauses
+    | TReturn(_, value) ->
+        match value with Some v -> p v | None -> false
+    | TDefMatch(binder, scrutinee, sequel, arms) ->
+        existsPatternExpr p binder
+        || p scrutinee
+        || p sequel
+        || List.exists (fun (a: TDefMatchArm) -> existsPatternExpr p a.Pattern || p a.Body) arms
+    | TInterfaceCall(_, _, _, target, args)
+    | TDotMethodCall(target, _, args, _) ->
+        p target || List.exists p args
+    | TTraitCall(_, args, kwArgs) ->
+        List.exists p args || List.exists (fun (_, e) -> p e) kwArgs
+    | TLoop(members, bodyOpt) ->
+        List.exists (fun (m: TLoopMember) -> p m.Body) members
+        || (match bodyOpt with Some b -> p b | None -> false)
+    | TEventHandler(receiver, _, _, _, _, handler, _) ->
+        (match receiver with Some r -> p r | None -> false) || p handler
+
+/// Returns true if `p` holds for every immediate sub-expression of `expr`.
+let forallChildren (p: TypedExpr -> bool) (expr: TypedExpr) : bool =
+    not (existsChild (fun e -> not (p e)) expr)
 
 /// Collects every *immediate* sub-expression of `expr`.
 let children (expr: TypedExpr) : TypedExpr list =
-    let acc = ResizeArray<TypedExpr>()
-
-    mapChildren
-        (fun e ->
-            acc.Add e
-            e)
-        expr
-    |> ignore
-
-    List.ofSeq acc
+    let mutable acc = []
+    iterChildren (fun e -> acc <- e :: acc) expr
+    List.rev acc
 
 // ---------------------------------------------------------------------------
 // Deep traversals
@@ -182,8 +677,15 @@ let rec mapExpr (f: TypedExpr -> TypedExpr) (expr: TypedExpr) : TypedExpr =
     expr |> mapChildren (mapExpr f) |> f
 
 /// Deep pre-order fold over `expr` and all of its sub-expressions.
-let rec foldExpr (f: 'S -> TypedExpr -> 'S) (state: 'S) (expr: TypedExpr) : 'S =
-    children expr |> List.fold (foldExpr f) (f state expr)
+let foldExpr (f: 'S -> TypedExpr -> 'S) (state: 'S) (expr: TypedExpr) : 'S =
+    let mutable acc = state
+
+    let rec walk (e: TypedExpr) =
+        acc <- f acc e
+        iterChildren walk e
+
+    walk expr
+    acc
 
 // ---------------------------------------------------------------------------
 // Declarations
@@ -217,30 +719,33 @@ let guardFreeSize (expr: TypedExpr) : int =
 
 let rec mapDecl (f: TypedExpr -> TypedExpr) (decl: TDecl) : TDecl =
     match decl with
-    | TDef(name, value, t, r) -> TDef(name, f value, t, r)
-    | TDefTuple(names, value, t, r) -> TDefTuple(names, f value, t, r)
+    | TDef(name, value, t, r) ->
+        let value' = f value
+        if obj.ReferenceEquals(value', value) then decl else TDef(name, value', t, r)
+    | TDefTuple(names, value, t, r) ->
+        let value' = f value
+        if obj.ReferenceEquals(value', value) then decl else TDefTuple(names, value', t, r)
     | TDefPattern(pattern, value, binders, r) ->
-        // A pattern holds an expression in one place, a `(:view step p)`, and
-        // it is mapped for the reason a match clause's is: the step is code,
-        // and a pass rewriting code has to reach it.
         let rec mapPat p = mapPatternChildrenWith f mapPat p
-        TDefPattern(mapPat pattern, f value, binders, r)
-    | TDefMutable(name, value, t, r) -> TDefMutable(name, f value, t, r)
+        let pattern' = mapPat pattern
+        let value' = f value
+        if obj.ReferenceEquals(pattern', pattern) && obj.ReferenceEquals(value', value) then decl
+        else TDefPattern(pattern', value', binders, r)
+    | TDefMutable(name, value, t, r) ->
+        let value' = f value
+        if obj.ReferenceEquals(value', value) then decl else TDefMutable(name, value', t, r)
     | TDefun(name, tyArgs, args, kwArgs, restArg, retType, effect, body, r) ->
-        TDefun(
-            name,
-            tyArgs,
-            args,
-            kwArgs |> List.map (fun (n, t, e) -> n, t, f e),
-            restArg,
-            retType,
-            effect,
-            f body,
-            r
-        )
-    | TModule(name, decls, r) -> TModule(name, decls |> List.map (mapDecl f), r)
+        let kwArgs' = mapTripleThdIfChanged f kwArgs
+        let body' = f body
+        if obj.ReferenceEquals(kwArgs', kwArgs) && obj.ReferenceEquals(body', body) then decl
+        else TDefun(name, tyArgs, args, kwArgs', restArg, retType, effect, body', r)
+    | TModule(name, decls, r) ->
+        let decls' = mapListIfChanged (mapDecl f) decls
+        if obj.ReferenceEquals(decls', decls) then decl else TModule(name, decls', r)
     | TImpl(traitName, kind, holeArity, targetType, assoc, dicts, methods, r) ->
-        TImpl(traitName, kind, holeArity, targetType, assoc, dicts, methods |> List.map (mapDecl f), r)
+        let methods' = mapListIfChanged (mapDecl f) methods
+        if obj.ReferenceEquals(methods', methods) then decl
+        else TImpl(traitName, kind, holeArity, targetType, assoc, dicts, methods', r)
     | TImport _
     | TAlias _
     | TExport _
@@ -260,9 +765,13 @@ let rec mapDecl (f: TypedExpr -> TypedExpr) (decl: TDecl) : TDecl =
 /// in the body says so.
 let rec mapDeclWithContext (f: TDecl -> TypedExpr -> TypedExpr) (decl: TDecl) : TDecl =
     match decl with
-    | TModule(name, decls, r) -> TModule(name, decls |> List.map (mapDeclWithContext f), r)
+    | TModule(name, decls, r) ->
+        let decls' = mapListIfChanged (mapDeclWithContext f) decls
+        if obj.ReferenceEquals(decls', decls) then decl else TModule(name, decls', r)
     | TImpl(traitName, kind, holeArity, targetType, assoc, dicts, methods, r) ->
-        TImpl(traitName, kind, holeArity, targetType, assoc, dicts, methods |> List.map (mapDeclWithContext f), r)
+        let methods' = mapListIfChanged (mapDeclWithContext f) methods
+        if obj.ReferenceEquals(methods', methods) then decl
+        else TImpl(traitName, kind, holeArity, targetType, assoc, dicts, methods', r)
     | _ -> mapDecl (f decl) decl
 
 /// Does a value of type `supplied` need lifting to sit in a `wanted` slot?
@@ -349,17 +858,37 @@ and reachesAwaitExcept (idle: string -> bool) (expr: TypedExpr) : bool =
     // A dispatched trait method whose trait declared `-bjo->`. The colour is on
     // the node rather than on an arrow, so the case above cannot see it.
     | TInterfaceCall(_, _, methodType, _, _) when callSuspends methodType -> true
-    | _ -> children expr |> List.exists reachesAwait
+    | _ -> existsChild reachesAwait expr
+
+/// Calls `f` on every expression directly held by `decl`, recursing into nested declarations.
+let rec iterDecl (f: TypedExpr -> unit) (decl: TDecl) : unit =
+    match decl with
+    | TDef(_, value, _, _)
+    | TDefTuple(_, value, _, _)
+    | TDefMutable(_, value, _, _) -> f value
+    | TDefPattern(pattern, value, _, _) ->
+        iterPatternExprs f pattern
+        f value
+    | TDefun(_, _, _, kwArgs, _, _, _, body, _) ->
+        for _, _, e in kwArgs do f e
+        f body
+    | TModule(_, decls, _) ->
+        for d in decls do iterDecl f d
+    | TImpl(_, _, _, _, _, _, methods, _) ->
+        for m in methods do iterDecl f m
+    | TImport _
+    | TAlias _
+    | TExport _
+    | TReExport _
+    | TType _
+    | TTypeRec _
+    | TTrait _
+    | TExtern _
+    | TImportExtern _
+    | TImportClass _ -> ()
 
 /// Deep pre-order fold over every expression contained in `decl`.
 let foldDecl (f: 'S -> TypedExpr -> 'S) (state: 'S) (decl: TDecl) : 'S =
-    let acc = ref state
-
-    mapDecl
-        (fun e ->
-            acc.Value <- foldExpr f acc.Value e
-            e)
-        decl
-    |> ignore
-
-    acc.Value
+    let mutable acc = state
+    iterDecl (fun e -> acc <- foldExpr f acc e) decl
+    acc

@@ -378,7 +378,7 @@ let private splitTupleSlots (members: TLoopMember list) (entry: TypedExpr) : TLo
          | TLetTuple(ns, _, _) -> List.contains name ns
          | TLambda(ns, _) -> List.contains name ns
          | _ -> false)
-        || TypeVisitor.children e |> List.exists (bindsOrSets name)
+        || TypeVisitor.existsChild (bindsOrSets name) e
 
     // The parts of each slot that is split, by member and slot index.
     let split: Map<int * int, (string * HMType) list> =
@@ -979,7 +979,7 @@ let assertLoopsPromoted (decls: TDecl list) : unit =
     let rec mentions (name: string) (e: TypedExpr) =
         match e.Node with
         | TIdent(n, _) when n = name -> true
-        | _ -> TypeVisitor.children e |> List.exists (mentions name)
+        | _ -> TypeVisitor.existsChild (mentions name) e
 
     let rec checkExpr (e: TypedExpr) =
         match e.Node with
@@ -989,7 +989,7 @@ let assertLoopsPromoted (decls: TDecl list) : unit =
                     failwithf
                         $"Internal error at %s{Lexer.formatPos e.Range}: a (loop ...) was left as a recursive binding rather than becoming a loop. Correct, but it allocates a closure per level entry and cannot iterate deeply. This is a bug in the loop desugaring, not in this program."
 
-            TypeVisitor.children e |> List.iter checkExpr
+            TypeVisitor.iterChildren checkExpr e
 
         | TLoop(members, _) ->
             for m in members do
@@ -997,7 +997,7 @@ let assertLoopsPromoted (decls: TDecl list) : unit =
                     failwithf
                         $"Internal error at %s{Lexer.formatPos e.Range}: a (loop ...) still calls itself by name instead of jumping, so its recursive edge was not in tail position. This is a bug in the loop desugaring, not in this program."
 
-            TypeVisitor.children e |> List.iter checkExpr
+            TypeVisitor.iterChildren checkExpr e
 
         | _ -> TypeVisitor.children e |> List.iter checkExpr
 
@@ -1034,7 +1034,7 @@ let checkEscapesFromFunctions (decls: TDecl list) : unit =
         | TReturn(label, _) when not (labels.Contains label) ->
             failwithf
                 $"Syntax error at %s{Lexer.formatPos e.Range}: this escape cannot leave `%s{m.LoopName}`. `%s{m.LoopName}` calls itself other than in tail position, or is used as a value, so it is a function of its own and not a loop, and the escape would return from one call of it rather than from its `with-return`. Make every call to `%s{m.LoopName}` a tail call, or have it return a Result."
-        | _ -> TypeVisitor.children e |> List.iter (refuseIn m labels)
+        | _ -> TypeVisitor.iterChildren (refuseIn m labels) e
 
     let rec walk (e: TypedExpr) =
         match e.Node with
@@ -1042,7 +1042,7 @@ let checkEscapesFromFunctions (decls: TDecl list) : unit =
             for m in members do
                 refuseIn m Set.empty m.Body
 
-            TypeVisitor.children e |> List.iter walk
+            TypeVisitor.iterChildren walk e
         | _ -> TypeVisitor.children e |> List.iter walk
 
     decls

@@ -279,7 +279,7 @@ let private scanBody (registry: TraitRegistry) (body: TypedExpr) : Scan =
             walk' dict
             args |> List.iter walk'
 
-        | _ -> TypeVisitor.children expr |> List.iter walk'
+        | _ -> TypeVisitor.iterChildren walk' expr
 
     walk false body
 
@@ -417,7 +417,7 @@ let private scanWaits (registry: TraitRegistry) (expr: TypedExpr) : Scan =
 
             args |> List.iter walk
             kwArgs |> List.iter (snd >> walk)
-        | _ -> TypeVisitor.children e |> List.iter walk
+        | _ -> TypeVisitor.iterChildren walk e
 
     walk expr
 

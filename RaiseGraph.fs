@@ -429,7 +429,7 @@ let private scanBody (registry: TraitRegistry) (tasks: bool) (body: TypedExpr) :
 
         | TBjo(_, Ast.SpawnScoped) when not tasks -> ()
 
-        | _ -> TypeVisitor.children expr |> List.iter walk'
+        | _ -> TypeVisitor.iterChildren walk' expr
 
     walk
         { Guard = noGuard

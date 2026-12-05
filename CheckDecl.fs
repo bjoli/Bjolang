@@ -254,15 +254,34 @@ let registerTypeDefs (isRec: bool) (typeDefs: TypeDef list) (env: Env) : Env * T
         |> Option.orElse (if Map.containsKey (key name) finalRegistry.Records then Some "record" else None)
         |> Option.orElse (if Map.containsKey (key name) finalRegistry.Newtypes then Some "newtype" else None)
 
-    let unionWithCaseNamed (name: string) =
-        finalRegistry.Unions
-        |> Map.tryPick (fun unionKey (_, cases) ->
-            let ownUnion = key (Naming.bareTypeName env.CurrentModule unionKey) = unionKey
+    // Precompute bare case name -> union key for unions declared in this module
+    // only when a record or newtype needs to check for collisions.
+    let ownUnionCases =
+        lazy
+            let tbl = System.Collections.Generic.Dictionary<string, string>()
+            let modPrefix = Naming.typeKey env.CurrentModule ""
 
-            if ownUnion && cases |> List.exists (fun (c, _) -> Naming.bareTypeName env.CurrentModule c = name) then
-                Some unionKey
-            else
-                None)
+            for kv in finalRegistry.Unions do
+                let unionKey = kv.Key
+
+                if
+                    env.CurrentModule = ""
+                    || unionKey.StartsWith(modPrefix, System.StringComparison.Ordinal)
+                then
+                    if key (Naming.bareTypeName env.CurrentModule unionKey) = unionKey then
+                        let _, cases = kv.Value
+
+                        for c, _ in cases do
+                            let bare = Naming.bareTypeName env.CurrentModule c
+                            if not (tbl.ContainsKey bare) then
+                                tbl[bare] <- unionKey
+
+            tbl
+
+    let unionWithCaseNamed (name: string) =
+        match ownUnionCases.Value.TryGetValue name with
+        | true, unionKey -> Some unionKey
+        | false, _ -> None
 
     let refuseCaseNamedLikeType (caseName: string) (unionName: string) (kind: string) (r: Range) =
         failwithf
@@ -985,6 +1004,7 @@ and private checkDeclNode (env: Env) (sigs: Sigs) (decl: Decl) : Env * Sigs * TD
     // which has to mean what it meant where it was written.
     let env =
         { env with
+            LocalBindings = Map.empty
             Resolved = env.Bindings
             ResolvedFunMetas = env.FunMetas
             Unshadowed = Set.empty }
@@ -1649,7 +1669,7 @@ and private checkDefun (env: Env) (sigs: Sigs) (decl: Decl) (name: string) (defu
         mandatoryTypes
         |> List.fold
             (fun acc (n, t) ->
-                addBinding n { Scheme = Scheme([], [], bodyParamType t); IsMutable = false } acc)
+                addLocalBinding n { Scheme = Scheme([], [], bodyParamType t); IsMutable = false } acc)
             recEnv
 
     // Bind keyword args
@@ -1657,14 +1677,14 @@ and private checkDefun (env: Env) (sigs: Sigs) (decl: Decl) (name: string) (defu
         keywordTypes
         |> List.fold
             (fun acc (n, t) ->
-                addBinding n { Scheme = Scheme([], [], bodyParamType t); IsMutable = false } acc)
+                addLocalBinding n { Scheme = Scheme([], [], bodyParamType t); IsMutable = false } acc)
             envWithMandatory
 
     // Bind rest arg as Array type
     let bodyEnv =
         match restArgName, restArgType with
         | Some rn, Some rt ->
-            addBinding rn { Scheme = Scheme([], [], TCon("Array", [ bodyParamType rt ])); IsMutable = false } bodyEnv
+            addLocalBinding rn { Scheme = Scheme([], [], TCon("Array", [ bodyParamType rt ])); IsMutable = false } bodyEnv
         | _ -> bodyEnv
 
     // The signature's variables are the body's: see `scopedTypeVars`.
@@ -2806,8 +2826,9 @@ and private checkImportExtern (env: Env) (sigs: Sigs) (specs: ExternImportSpec l
                     Registry =
                         { acc.Registry with
                             ImportAliases =
-                                acc.Registry.ImportAliases
-                                |> Map.filter (fun name alias -> not (alias.Kind = AliasDef && name = info.Alias))
+                                match Map.tryFind info.Alias acc.Registry.ImportAliases with
+                                | Some alias when alias.Kind = AliasDef -> Map.remove info.Alias acc.Registry.ImportAliases
+                                | _ -> acc.Registry.ImportAliases
                             DoubleDefs = Map.remove info.Alias acc.Registry.DoubleDefs
                             BlockingNames = Set.remove info.Alias acc.Registry.BlockingNames
                             WaitingNames = Set.remove info.Alias acc.Registry.WaitingNames
@@ -3789,7 +3810,9 @@ and private checkImpl (naming: TraitNaming) (env: Env) (sigs: Sigs) (traitName: 
                     // has no call to carry. Such a method simply is not
                     // inlineable; the landing pad still is.
                     let inlineable =
-                        defunArgs |> List.forall (function MandatoryArg _ -> true | _ -> false)
+                        traitName <> "Written"
+                        && traitName <> "Displayed"
+                        && (defunArgs |> List.forall (function MandatoryArg _ -> true | _ -> false))
 
                     if inlineable then
                         addInlineTemplate

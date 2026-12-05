@@ -158,7 +158,7 @@ let rec private checkExpr (registry: TraitRegistry) (expr: TypedExpr) : unit =
         checkDiscard registry "A #:finally clause runs for its effect, so its value is dropped." cleanup
         descend cleanup
 
-    | _ -> TypeVisitor.children expr |> List.iter descend
+    | _ -> TypeVisitor.iterChildren descend expr
 
 let private checkDecl (registry: TraitRegistry) (decl: TDecl) : unit =
     decl

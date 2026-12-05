@@ -130,9 +130,27 @@ let restoreLevel (n: int) : unit = currentLevel.Value <- n
 /// A record is constructed by its type name, which is no binding, so an
 /// `#:opaque` record's key used as a value arrives here like any typo. Saying
 /// which type it is makes the difference between "this name does not exist"
+/// Looks up `name` in `env`, checking local bindings before module-level bindings.
+let tryFindBinding (name: string) (env: Env) : Binding option =
+    if not env.LocalBindings.IsEmpty then
+        match Map.tryFind name env.LocalBindings with
+        | Some bOpt -> bOpt
+        | None -> Map.tryFind name env.Bindings
+    else
+        Map.tryFind name env.Bindings
+
+/// Returns true if `name` is bound in `env` (locally or at module level).
+let containsBinding (name: string) (env: Env) : bool =
+    if not env.LocalBindings.IsEmpty then
+        match Map.tryFind name env.LocalBindings with
+        | Some bOpt -> bOpt.IsSome
+        | None -> Map.containsKey name env.Bindings
+    else
+        Map.containsKey name env.Bindings
+
 /// and "this name is not yours to write".
 let lookup (env: Env) (name: string) : Binding =
-    match Map.tryFind name env.Bindings with
+    match tryFindBinding name env with
     | Some scheme -> scheme
     | None ->
         // The name as it was written. A key carries its namespace, and that is nothing
@@ -167,17 +185,36 @@ let lookup (env: Env) (name: string) : Binding =
 let addBinding (name: string) (binding: Binding) (env: Env) : Env =
     { env with
         Bindings = Map.add name binding env.Bindings
-        FunMetas = Map.remove name env.FunMetas
+        FunMetas = if env.FunMetas.IsEmpty then env.FunMetas else Map.remove name env.FunMetas
         // Whatever this name meant, it now means this. A trait method is bound
         // like anything else, so binding over one is what shadowing it *is*,
         // and the call site has to stop dispatching on the trait.
-        TraitMethodNames = Set.remove name env.TraitMethodNames
-        DeprecatedNames = Map.remove name env.DeprecatedNames
+        TraitMethodNames = if env.TraitMethodNames.IsEmpty then env.TraitMethodNames else Set.remove name env.TraitMethodNames
+        DeprecatedNames = if env.DeprecatedNames.IsEmpty then env.DeprecatedNames else Map.remove name env.DeprecatedNames
         // And the same for a `with-return` escape, for the same reason. This is
         // the whole of what makes `ret` "bound in the ordinary value namespace"
         // true rather than merely claimed: shadowing it needs no rule of its
         // own, because binding a name already means this.
-        Escapes = Map.remove name env.Escapes }
+        Escapes = if env.Escapes.IsEmpty then env.Escapes else Map.remove name env.Escapes }
+
+/// Introduces a local binding in `env.LocalBindings`, leaving the large module-level
+/// `env.Bindings` map untouched.
+let addLocalBinding (name: string) (binding: Binding) (env: Env) : Env =
+    { env with
+        LocalBindings = Map.add name (Some binding) env.LocalBindings
+        FunMetas = if env.FunMetas.IsEmpty then env.FunMetas else Map.remove name env.FunMetas
+        TraitMethodNames = if env.TraitMethodNames.IsEmpty then env.TraitMethodNames else Set.remove name env.TraitMethodNames
+        DeprecatedNames = if env.DeprecatedNames.IsEmpty then env.DeprecatedNames else Map.remove name env.DeprecatedNames
+        Escapes = if env.Escapes.IsEmpty then env.Escapes else Map.remove name env.Escapes }
+
+/// Hides `name` in local scope without modifying `env.Bindings`.
+let removeLocalBinding (name: string) (env: Env) : Env =
+    if Map.containsKey name env.Bindings then
+        { env with LocalBindings = Map.add name None env.LocalBindings }
+    elif Map.containsKey name env.LocalBindings then
+        { env with LocalBindings = Map.remove name env.LocalBindings }
+    else
+        env
 
 /// What to add to "no implementation of trait" for a trait spelled with a `!`,
 /// the in-place twin of a persistent one (`Addable!` of `Addable`, `Settable!`

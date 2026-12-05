@@ -410,7 +410,7 @@ let private direct (registry: TraitRegistry) (all: Map<string, Generic>) (g: Gen
                 calls.Add(name, tArgs |> List.map (Unification.prune registry))
             | _ -> ()
 
-            TypeVisitor.children e |> List.iter walk
+            TypeVisitor.iterChildren walk e
 
         walk body
     | _ -> ()
@@ -546,7 +546,7 @@ let rec private check (registry: TraitRegistry) (known: Known) (seen: Concurrent
         checkGenericCall registry known.Inferred known.Params name tArgs |> Option.iter (refuse expr.Range)
     | _ -> ()
 
-    TypeVisitor.children expr |> List.iter (check registry known seen)
+    TypeVisitor.iterChildren (check registry known seen) expr
 
 /// The types a declaration states rather than an expression has: a function's
 /// parameters and result, and a module-level value's type.
@@ -673,7 +673,7 @@ let runTimeParams (registry: TraitRegistry) (decls: TDecl list) : Map<string, Se
                             | None -> ()
                 | _ -> ()
 
-                TypeVisitor.children e |> List.iter walk
+                TypeVisitor.iterChildren walk e
 
             walk body
         | _ -> ()
@@ -753,7 +753,7 @@ let checkUndecided (registry: TraitRegistry) (decls: TDecl list) : unit =
             refuse e.Range $"A type argument of this call of '%s{name}'"
         | _ -> ()
 
-        TypeVisitor.children e |> List.iter walk
+        TypeVisitor.iterChildren walk e
 
     let rec inDecls (ds: TDecl list) =
         for d in ds do

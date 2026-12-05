@@ -115,7 +115,7 @@ let collectTraitConstraints (env: Env) (body: TypedExpr) : TraitConstraint list 
             // `tArgs` is positionally aligned with the callee's scheme
             // variables, so it says what each of them was instantiated to
             // at this call site.
-            match Map.tryFind calleeName env.Bindings with
+            match tryFindBinding calleeName env with
             | Some binding ->
                 let (Scheme(_, constraints, _)) = binding.Scheme
                 let schemeVars = schemeTypeVars binding.Scheme
@@ -273,9 +273,20 @@ let isOpenCaseName (name: string) = name.StartsWith openCasePrefix
 /// Compared by reference. A local of the module-level binding's type is a
 /// `Binding` equal to it by value, and it is still a local.
 let internal shadowsModuleLevel (env: Env) (name: string) : bool =
-    match Map.tryFind name env.Bindings, Map.tryFind name env.Resolved with
-    | Some here, Some atModule -> not (obj.ReferenceEquals(here, atModule))
-    | here, atModule -> here.IsSome <> atModule.IsSome
+    if env.LocalBindings.IsEmpty && obj.ReferenceEquals(env.Bindings, env.Resolved) then
+        false
+    elif obj.ReferenceEquals(env.Bindings, env.Resolved) then
+        match Map.tryFind name env.LocalBindings with
+        | None -> false
+        | Some(Some here) ->
+            match Map.tryFind name env.Resolved with
+            | Some atModule -> not (obj.ReferenceEquals(here, atModule))
+            | None -> true
+        | Some None -> Map.containsKey name env.Resolved
+    else
+        match tryFindBinding name env, Map.tryFind name env.Resolved with
+        | Some here, Some atModule -> not (obj.ReferenceEquals(here, atModule))
+        | here, atModule -> here.IsSome <> atModule.IsSome
 
 /// The keys of the union cases a name written at module level may mean, when
 /// there are two or more; otherwise empty. A binding of the name in scope is
@@ -286,7 +297,7 @@ let internal caseCandidates (env: Env) (name: string) : string list =
     else
         match Map.tryFind name env.Registry.CaseSpellings with
         | Some keys ->
-            match keys |> List.filter (fun k -> Map.containsKey k env.Bindings) with
+            match keys |> List.filter (fun k -> containsBinding k env) with
             | _ :: _ :: _ as several -> several
             | _ -> []
         | None -> []
@@ -583,11 +594,11 @@ let private seqElementSlot = " seq-element"
 
 let internal withSeqElement (elemType: HMType) (env: Env) : Env =
     { env with
-        Bindings =
+        LocalBindings =
             Map.add
                 seqElementSlot
-                { Scheme = Scheme([], [], elemType); IsMutable = false }
-                env.Bindings }
+                (Some { Scheme = Scheme([], [], elemType); IsMutable = false })
+                env.LocalBindings }
 
 /// The scheme a method of an interface trait is bound under.
 ///
@@ -661,8 +672,8 @@ let reachTraitMethods
             (fun (acc: Env) n ->
                 let acc =
                     match bindingOf n with
-                    | Some binding -> addBinding n binding acc
-                    | None -> { acc with Bindings = Map.remove n acc.Bindings }
+                    | Some binding -> addLocalBinding n binding acc
+                    | None -> removeLocalBinding n acc
 
                 { acc with TraitMethodNames = Set.add n acc.TraitMethodNames })
             env
@@ -672,10 +683,10 @@ let reachTraitMethods
         |> List.fold
             (fun (acc: Env) n ->
                 { acc with
-                    Bindings =
-                        match Map.tryFind n env.Bindings with
-                        | Some b -> Map.add n b acc.Bindings
-                        | None -> Map.remove n acc.Bindings
+                    LocalBindings =
+                        match Map.tryFind n env.LocalBindings with
+                        | Some bOpt -> Map.add n bOpt acc.LocalBindings
+                        | None -> Map.remove n acc.LocalBindings
                     FunMetas =
                         match Map.tryFind n env.FunMetas with
                         | Some m -> Map.add n m acc.FunMetas
@@ -734,7 +745,7 @@ let internal unshadow (name: string) (env: Env) : Env =
 
     match Map.tryFind name env.Resolved with
     | Some binding when shadowsModuleLevel env name ->
-        { env with Bindings = Map.add name binding env.Bindings }
+        { env with LocalBindings = Map.add name (Some binding) env.LocalBindings }
 
     // Nothing at module level had this name, and yet something in scope does.
     // The name is a *spelling* then — a union case's, filed against the key that
@@ -745,11 +756,9 @@ let internal unshadow (name: string) (env: Env) : Env =
         shadowsModuleLevel env name
         && originalName env.Registry name <> name
         ->
-        { env with
-            Bindings =
-                match Map.tryFind name env.Resolved with
-                | Some binding -> Map.add name binding env.Bindings
-                | None -> Map.remove name env.Bindings }
+        match Map.tryFind name env.Resolved with
+        | Some binding -> { env with LocalBindings = Map.add name (Some binding) env.LocalBindings }
+        | None -> removeLocalBinding name env
 
     | _ -> env
 
@@ -793,10 +802,10 @@ let internal requalifyResolved (name: string) (env: Env) (te: TypedExpr) : Typed
         | _ -> te
 
 let internal withoutSeqElement (env: Env) : Env =
-    { env with Bindings = Map.remove seqElementSlot env.Bindings }
+    removeLocalBinding seqElementSlot env
 
 let internal currentSeqElement (env: Env) (formName: string) (r: Range) : HMType =
-    match Map.tryFind seqElementSlot env.Bindings with
+    match tryFindBinding seqElementSlot env with
     | Some binding ->
         let (Scheme(_, _, t)) = binding.Scheme
         t
@@ -1248,7 +1257,7 @@ and private checkPatternNode
         | _ -> ()
 
         let binding = 
-            match Map.tryFind name env.Bindings with
+            match tryFindBinding name env with
             | Some b -> b
             | None ->
                 failwithf

@@ -84,7 +84,7 @@ let private bindersHere (expr: TypedExpr) : string list =
     | _ -> []
 
 let rec private rebinds (name: string) (expr: TypedExpr) : bool =
-    List.contains name (bindersHere expr) || allChildren expr |> List.exists (rebinds name)
+    List.contains name (bindersHere expr) || TypeVisitor.existsChild (rebinds name) expr
 
 let rec private mentions (name: string) (expr: TypedExpr) : bool =
     match expr.Node with
@@ -92,7 +92,7 @@ let rec private mentions (name: string) (expr: TypedExpr) : bool =
     | TSet(n, _)
     | TRecordUpdate(n, _)
     | TRecordSet(n, _) when n = name -> true
-    | _ -> allChildren expr |> List.exists (mentions name)
+    | _ -> TypeVisitor.existsChild (mentions name) expr
 
 // ---------------------------------------------------------------------------
 // Values

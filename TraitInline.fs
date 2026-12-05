@@ -48,7 +48,9 @@ let rec private occurrences (name: string) (expr: TypedExpr) : int =
         | TRecordSet(n, _) when n = name -> 1
         | _ -> 0
 
-    TypeVisitor.children expr |> List.sumBy (occurrences name) |> (+) here
+    let mutable total = here
+    TypeVisitor.iterChildren (fun c -> total <- total + occurrences name c) expr
+    total
 
 /// Replaces every reference to `name` with `replacement`.
 ///
@@ -91,7 +93,7 @@ let rec private canSubstitute (name: string) (arg: TypedExpr) (body: TypedExpr) 
             | _ -> false
         | _ -> true
 
-    here && (TypeVisitor.children body |> List.forall (canSubstitute name arg))
+    here && TypeVisitor.forallChildren (canSubstitute name arg) body
 
 /// What the program can write after it has read it: the names of variables and
 /// of record fields. A substituted argument is read where the body uses the
@@ -139,7 +141,7 @@ let rec private hasYieldPoint (expr: TypedExpr) : bool =
 
     match expr.Node with
     | TLambda _ -> false
-    | _ -> here || TypeVisitor.children expr |> List.exists hasYieldPoint
+    | _ -> here || TypeVisitor.existsChild hasYieldPoint expr
 
 /// Whether `body` evaluates `name` before anything else that can have an
 /// effect. Then the argument can be written in place of `name`, and it is
@@ -317,7 +319,7 @@ let rec private passesFunction (expr: TypedExpr) : bool =
          | _ -> passesFunction target)
         || args |> List.exists passesFunction
         || kwArgs |> List.exists (snd >> passesFunction)
-    | _ -> TypeVisitor.children expr |> List.exists passesFunction
+    | _ -> TypeVisitor.existsChild passesFunction expr
 
 /// Does `expr` call a `defbjouble` whose copy the colour around the call
 /// chooses? Such a call in a lambda or in a function's body takes the parking
@@ -326,7 +328,7 @@ let rec private passesFunction (expr: TypedExpr) : bool =
 let rec private callsColourChosenDouble (env: Env) (expr: TypedExpr) : bool =
     match expr.Node with
     | TApply({ Node = TIdent(name, _) }, _, _) when Map.containsKey name env.Registry.DoubleDefs -> true
-    | _ -> TypeVisitor.children expr |> List.exists (callsColourChosenDouble env)
+    | _ -> TypeVisitor.existsChild (callsColourChosenDouble env) expr
 
 /// Whether every constraint of the binding `name` is over a .NET interface,
 /// such as `(where (Num %n))`. A function constrained only by these takes no
@@ -638,11 +640,14 @@ let private localBinders (expr: TypedExpr) : Set<string> =
         | TWithReturn(n, _) -> [ n ]
         | _ -> []
 
-    let rec go (acc: Set<string>) (e: TypedExpr) =
-        let acc = here e |> List.fold (fun s n -> Set.add n s) acc
-        TypeVisitor.children e |> List.fold go acc
+    let mutable acc = Set.empty
 
-    go Set.empty expr
+    let rec go (e: TypedExpr) =
+        for n in here e do acc <- Set.add n acc
+        TypeVisitor.iterChildren go e
+
+    go expr
+    acc
 
 /// The call that stands in for an inlined body: the impl's own method, named
 /// directly. Emitted whenever inlining would recur, whenever the occurrence
@@ -795,7 +800,15 @@ let rec private inlineExpr (ctx: Ctx) (expr: TypedExpr) : TypedExpr =
 
         | Some(implKey, tyArgs) ->
             let key = inlineKey tref.Trait tref.Method implKey
-            let template = Map.tryFind (tref.Trait, tref.Method, implKey) ctx.Env.Registry.InlineMethods
+            // Formatting traits (`Written`, `Displayed`) already have direct static
+            // landing pads and gain nothing from AST-level splicing; splicing derived
+            // `write-into` bodies recursively across nested records and unions explodes
+            // AST size and compile time.
+            let template =
+                if tref.Trait = "Written" || tref.Trait = "Displayed" then
+                    None
+                else
+                    Map.tryFind (tref.Trait, tref.Method, implKey) ctx.Env.Registry.InlineMethods
 
             // A suspending method is never spliced, and the reason is not the
             // splice itself — it is that splicing dissolves the *call*, and the
@@ -1221,7 +1234,7 @@ and private spliceTemplate
             parameterTypes
             |> List.fold
                 (fun acc (name, t) ->
-                    addBinding
+                    addLocalBinding
                         name
                         // Units are erased by now (`EraseUnits`), and a
                         // record's field types in the registry still have

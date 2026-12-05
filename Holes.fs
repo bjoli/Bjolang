@@ -55,7 +55,7 @@ let isHoleName (env: Env) (name: string) : bool =
         && name[0] = '_'
         && name[1] <> '_'
         && name.IndexOfAny([| '.'; '/'; ':' |]) < 0
-        && not (Map.containsKey name env.Bindings)
+        && not (containsBinding name env)
         && not (Map.containsKey name env.Registry.ImportAliases)
         && not (Map.containsKey name env.Registry.ClrExterns)
         && not (Map.containsKey name env.Escapes))
@@ -260,7 +260,7 @@ let private fitsFor
     let writtenAs (key: string) : string option =
         match Map.tryFind key spellings with
         // If another binding in scope shadows this name, it refers to that binding instead.
-        | Some visible when Map.containsKey visible env.Bindings -> None
+        | Some visible when containsBinding visible env -> None
         | Some visible -> Some visible
         | None when key.Contains "." || key.Contains "::" || key.Contains "__" || key.StartsWith "#" -> None
         | None -> Some key
@@ -316,7 +316,19 @@ let private fitsFor
             // surrounding constraints just must not be violated.
             allOf asked = Some true && allOf around <> Some false
 
-    env.Bindings
+    let allBindings =
+        if env.LocalBindings.IsEmpty then
+            env.Bindings
+        else
+            env.LocalBindings
+            |> Map.fold
+                (fun acc k v ->
+                    match v with
+                    | Some b -> Map.add k b acc
+                    | None -> Map.remove k acc)
+                env.Bindings
+
+    allBindings
     |> Map.toList
     |> List.choose (fun (key, binding) ->
         match writtenAs key with

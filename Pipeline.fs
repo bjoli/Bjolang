@@ -4242,7 +4242,7 @@ let runFrontend (codegen: bool) (mainFilePath: string) =
                 if docEntries.IsEmpty then Map.empty else RaiseGraph.bySourceName env.Registry typedAst
 
             Docs.check env moduleKey mainDecls docEntries raised
-            Docs.published.Value <- Docs.publish mainDecls docEntries raised
+            Docs.published.Value <- if codegen then Docs.publish mainDecls docEntries raised else ""
         | _ -> Docs.published.Value <- ""
 
         // A function that returns a kind of failure in its `Err` and raises the

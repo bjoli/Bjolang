@@ -109,15 +109,22 @@ let private warnAboutShadowedMethods (registry: TraitRegistry) (decls: TDecl lis
         scan decls
         names
 
-    // A method is bound under its key, so a definition binds over it when the
-    // method's bare name is the definition's name.
+    // Map each scoped trait method's bare name to its display trait name once
+    // rather than filtering `registry.TraitMethods` for every definition.
+    let scopedMethodTrait = System.Collections.Generic.Dictionary<string, string>()
+
+    for kv in registry.TraitMethods do
+        if isScopedTraitMethod registry kv.Key then
+            match traitMethodOf registry kv.Key with
+            | Some(traitName, m) ->
+                if not (scopedMethodTrait.ContainsKey m) then
+                    scopedMethodTrait[m] <- Naming.showTraitName traitName
+            | None -> ()
+
     let methodNamed (name: string) =
-        registry.TraitMethods
-        |> Map.filter (fun key _ -> isScopedTraitMethod registry key)
-        |> Map.tryPick (fun key _ ->
-            match traitMethodOf registry key with
-            | Some(traitName, m) when m = name -> Some(Naming.showTraitName traitName)
-            | _ -> None)
+        match scopedMethodTrait.TryGetValue name with
+        | true, traitName -> Some traitName
+        | false, _ -> None
 
     let check (form: string) (name: string) (r: Range) =
         match methodNamed name with

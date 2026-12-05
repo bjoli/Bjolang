@@ -95,7 +95,7 @@ let private formTextAt (r: Range) : string option =
 let private unsignedCallee (env: Env) (target: Expr) : (string * UnsignedFunction) option =
     match target with
     | EIdent(name, _) ->
-        match unsignedFunctions.TryGetValue name, Map.tryFind name env.Bindings with
+        match unsignedFunctions.TryGetValue name, tryFindBinding name env with
         | (true, f), Some b when obj.ReferenceEquals(b.Scheme, f.Scheme) -> Some(name, f)
         | _ -> None
     | _ -> None
@@ -691,8 +691,8 @@ let private localFunShape (env: Env) (args: DefunArg list) (retAnn: FType option
 /// the user wrote. The local goes in under a spelling no source can write, and
 /// the answer puts the name back in the typed tree.
 let private shieldLocal (name: string) (env: Env) (args: Expr list) : Env * Expr list * (TypedExpr -> TypedExpr) =
-    let local = Map.tryFind name env.Bindings
-    let escape = Map.tryFind name env.Escapes
+    let local = tryFindBinding name env
+    let escape = if env.Escapes.IsEmpty then None else Map.tryFind name env.Escapes
     let shadowed = escape.IsSome || (local.IsSome && shadowsModuleLevel env name)
 
     let mentioned () =
@@ -705,7 +705,10 @@ let private shieldLocal (name: string) (env: Env) (args: Expr list) : Env * Expr
         let carry (m: Map<string, 'v>) = match Map.tryFind name m with Some v -> Map.add hidden v m | None -> m
 
         { env with
-            Bindings = carry env.Bindings
+            LocalBindings =
+                match local with
+                | Some b -> Map.add hidden (Some b) env.LocalBindings
+                | None -> env.LocalBindings
             FunMetas = carry env.FunMetas
             Escapes = carry env.Escapes },
         args |> List.map (AlphaRename.renameFree (Map.ofList [ name, hidden ])),
@@ -829,10 +832,20 @@ and private resolveAliasedHead (env: Env) (expr: Expr) : Expr =
     // a binding equal to the import's, and it is still a local.
     let checkAmbiguous (name: string) (r: Range) =
         let isLocal =
-            match Map.tryFind name env.Bindings, Map.tryFind name env.Resolved with
-            | Some here, Some atModule -> not (obj.ReferenceEquals(here, atModule))
-            | Some _, None -> true
-            | None, _ -> false
+            if env.LocalBindings.IsEmpty && obj.ReferenceEquals(env.Bindings, env.Resolved) then
+                false
+            elif obj.ReferenceEquals(env.Bindings, env.Resolved) then
+                match Map.tryFind name env.LocalBindings with
+                | Some(Some here) ->
+                    match Map.tryFind name env.Resolved with
+                    | Some atModule -> not (obj.ReferenceEquals(here, atModule))
+                    | None -> true
+                | _ -> false
+            else
+                match tryFindBinding name env, Map.tryFind name env.Resolved with
+                | Some here, Some atModule -> not (obj.ReferenceEquals(here, atModule))
+                | Some _, None -> true
+                | None, _ -> false
 
         if not isLocal then
             Diagnostics.refuseAmbiguous Diagnostics.ValueName r name
@@ -862,13 +875,13 @@ and private inferNode (env: Env) (expr: Expr) : HMType * TypedExpr =
             $"Type Error at %s{Lexer.formatPos r}: (by-colour ...) chooses a body by the colour of the definition it is in, and this one is not in a definition, or is in a body spliced from another module. Write it in a defun, a defbjo or a defbjouble."
     // `<9.81 m/s^2>`, which the reader gives as `(quantity "9.81" "m/s^2")`.
     | EApp(EIdent("quantity", _), [ EString(number, _); EString(unitText, _) ], r) when
-        not (Map.containsKey "quantity" env.Bindings)
+        not (containsBinding "quantity" env)
         ->
         inferQuantity env number unitText r
 
     // `(number-in x km/h)`: the number x is in km/h.
     | EApp(EIdent("number-in", _), x :: (_ :: _ as unitWords), r) when
-        not (Map.containsKey "number-in" env.Bindings)
+        not (containsBinding "number-in" env)
         && unitWords |> List.forall (function EIdent _ | EString _ | EInt _ -> true | _ -> false)
         ->
         // `1/s` is read as the number 1 and the symbol `/s`.
@@ -978,7 +991,7 @@ and private inferNode (env: Env) (expr: Expr) : HMType * TypedExpr =
     // inline-only.
     | EIdent(name, r) when
         isScopedTraitMethod env.Registry name
-        && not (Map.containsKey name env.Bindings)
+        && not (containsBinding name env)
         ->
         let traitName = env.Registry.TraitMethods[name]
 
@@ -986,7 +999,7 @@ and private inferNode (env: Env) (expr: Expr) : HMType * TypedExpr =
             $"Type Error at %s{Lexer.formatPos r}: '%s{Naming.showTraitName name}' is a method of the inline-only trait '%s{Naming.showTraitName traitName}' and has no value form. Apply it directly, or wrap it in a lambda at a known type."
 
     | EIdent(name, r) when
-        not (Map.containsKey name env.Bindings)
+        not (containsBinding name env)
         && not (name.EndsWith ".")
         && name.Contains "."
         && Map.containsKey (name.Substring(0, name.LastIndexOf ".")) env.Registry.ClrClasses
@@ -994,7 +1007,7 @@ and private inferNode (env: Env) (expr: Expr) : HMType * TypedExpr =
         inferStaticMember env name r
 
 
-    | EIdent(name, r) when Map.containsKey name env.Registry.ClrExterns && not (Map.containsKey name env.Bindings) ->
+    | EIdent(name, r) when Map.containsKey name env.Registry.ClrExterns && not (containsBinding name env) ->
         inferExternValue env name r
 
 
@@ -1005,7 +1018,7 @@ and private inferNode (env: Env) (expr: Expr) : HMType * TypedExpr =
     // it is applied to, and a bare `apply` has no `f` to read them from. Said
     // here rather than left to `lookup`, which would report it as unbound and
     // send the reader looking for a missing import.
-    | EIdent("apply", r) when not (Map.containsKey "apply" env.Bindings) ->
+    | EIdent("apply", r) when not (containsBinding "apply" env) ->
         failwithf
             $"Type Error at %s{Lexer.formatPos r}: 'apply' is a form, not a value, so it has no value form. Write the call out — (apply f xs) — or wrap it in a lambda over a function you name there."
 
@@ -1159,12 +1172,12 @@ and private inferNode (env: Env) (expr: Expr) : HMType * TypedExpr =
 
 
     | EApp(EIdent(name, _), args, r) when
-        Map.containsKey name env.Registry.ClrExterns && not (Map.containsKey name env.Bindings)
+        Map.containsKey name env.Registry.ClrExterns && not (containsBinding name env)
         ->
         inferExternCall env name args r
 
 
-    | EApp(EIdent("apply", _), args, r) when not (Map.containsKey "apply" env.Bindings) ->
+    | EApp(EIdent("apply", _), args, r) when not (containsBinding "apply" env) ->
         inferApply env args r
 
 
@@ -1616,7 +1629,7 @@ and private inferDefMatch
     let withVars vars inner =
         Map.fold
             (fun acc n t ->
-                addBinding
+                addLocalBinding
                     n
                     { Scheme = Scheme([], [], t)
                       IsMutable = false }
@@ -1714,7 +1727,7 @@ and private propagatedArms
     let shown = DotNetInterop.showType settled
 
     let rebuild (caseName: string, arity: int) =
-        if not (Map.containsKey caseName env.Bindings) then
+        if not (containsBinding caseName env) then
             failwithf
                 $"Type Error at %s{Lexer.formatPos r}: `:propagate` rebuilds the cases this pattern leaves out, and %s{Naming.showTypeName caseName} of %s{shown} is not in scope here. Import it, or use :leave-with or :leave."
 
@@ -2334,7 +2347,7 @@ and private dotReadsField (env: Env) (field: string) (targetType: HMType) : bool
 
 // `.x` or `.-x` written as a value, and not bound by anything.
 and private isDotName (env: Env) (name: string) : bool =
-    name.StartsWith "." && name.Length > 1 && not (Map.containsKey name env.Bindings)
+    name.StartsWith "." && name.Length > 1 && not (containsBinding name env)
 
 // A bare `.x` whose `x` is a record field, rewritten to the lambda
 // `(fun (r) (record-ref r x))`. Anything else comes back unchanged.
@@ -2882,7 +2895,7 @@ and private inferExternCall (env: Env) (name: string) (args: Expr list) (r: Rang
 // So a computed callee — a parameter, a lambda, an element of a vec — has
 // nothing that could distinguish the two, and spreading into a parameter
 // that is not variadic is precisely the run-time failure this form exists
-// to rule out. `addBinding` drops a shadowed name's `FunMeta` for the same
+// to rule out. `addLocalBinding` drops a shadowed name's `FunMeta` for the same
 // reason, so a local `f` cannot inherit a global one's shape either.
 and private inferApply (env: Env) (args: Expr list) (r: Range) : HMType * TypedExpr =
     let where = Lexer.formatPos r
@@ -2896,7 +2909,7 @@ and private inferApply (env: Env) (args: Expr list) (r: Range) : HMType * TypedE
 
     let calleeName =
         match calleeExpr with
-        | EIdent(n, _) when Map.containsKey n env.Bindings -> n
+        | EIdent(n, _) when containsBinding n env -> n
         | _ ->
             failwithf
                 $"Type Error at %s{where}: 'apply' needs a named function as its first argument. Whether a parameter is a #:rest one belongs to a function's declaration rather than to its type, so a computed function carries nothing that says how to spread into it."
@@ -3494,7 +3507,7 @@ and private inferLetMono (tail: Env -> Expr -> HMType * TypedExpr) (env: Env) (n
     let valType, typedVal = infer env value
 
     let localEnv =
-        addBinding
+        addLocalBinding
             name
             { Scheme = Scheme([], [], valType)
               IsMutable = false }
@@ -3516,7 +3529,7 @@ and private inferLetTuple (tail: Env -> Expr -> HMType * TypedExpr) (env: Env) (
         List.zip names elementMetas
         |> List.fold
             (fun acc (n, t) ->
-                addBinding
+                addLocalBinding
                     n
                     { Scheme = Scheme([], [], t)
                       IsMutable = false }
@@ -3585,7 +3598,7 @@ and private inferLet (tail: Env -> Expr -> HMType * TypedExpr) (env: Env) (name:
         if isFun then generalizeLocal env valType
         else Scheme([], [], valType)
 
-    let localEnv = addBinding name { Scheme = scheme; IsMutable = false } env
+    let localEnv = addLocalBinding name { Scheme = scheme; IsMutable = false } env
 
     // Keyword and rest metadata travels with the name, or a call that
     // passes a keyword argument — or omits an optional one — has nothing to
@@ -3735,7 +3748,7 @@ and private initType (env: Env) (e: Expr) : HMType option =
     // registry, in the type variables of its signature. A call to one with
     // `#:exceptions` answers a `Result` that the signature does not say.
     let schemeOf name =
-        match Map.tryFind name env.Bindings with
+        match tryFindBinding name env with
         | Some b -> Some b.Scheme
         | None ->
             match Map.tryFind name env.Registry.ClrExterns with
@@ -3888,7 +3901,7 @@ and private inferLetRec (tail: Env -> Expr -> HMType * TypedExpr) (env: Env) (bi
         bindingMetas
         |> List.fold
             (fun acc (n, t) ->
-                addBinding
+                addLocalBinding
                     n
                     { Scheme = Scheme([], [], t)
                       IsMutable = false }
@@ -3950,7 +3963,7 @@ and private inferLetRec (tail: Env -> Expr -> HMType * TypedExpr) (env: Env) (bi
             // anything else becomes a plain local and cannot carry a type
             // parameter.
             (fun acc ((_, isFun, _, _, _), (n, t)) ->
-                addBinding
+                addLocalBinding
                     n
                     { Scheme = (if isFun then generalizeLocal recEnv t else Scheme([], [], t))
                       IsMutable = false }
@@ -3982,7 +3995,7 @@ and private inferLetMutable (tail: Env -> Expr -> HMType * TypedExpr) (env: Env)
     // at another would both check and disagree about what is in there. If it
     // can be assigned, its type has to be settled.
     let localEnv =
-        addBinding
+        addLocalBinding
             name
             { Scheme = Scheme([], [], valType)
               IsMutable = true }
@@ -4064,7 +4077,7 @@ and private inferTaskEvent (env: Env) (call: Expr) (r: Range) : HMType * TypedEx
 
     let info =
         match Map.tryFind name env.Registry.ClrExterns with
-        | Some i when not (Map.containsKey name env.Bindings) -> i
+        | Some i when not (containsBinding name env) -> i
         | _ ->
             failwithf
                 $"Type Error at %s{where}: '%s{name}' is not a method imported by import/extern, so task->event has no task to make an event of. For a bjoroutine, use (promise-join (bjo (%s{name} ...))) instead."
@@ -4170,7 +4183,7 @@ and private inferMatch (tail: Env -> Expr -> HMType * TypedExpr) (env: Env) (tar
             let boundEnv =
                 Map.fold
                     (fun acc n t ->
-                        addBinding
+                        addLocalBinding
                             n
                             { Scheme = Scheme([], [], t)
                               IsMutable = false }
@@ -4389,7 +4402,7 @@ and private inferLocalFunBody
     : TypedExpr * LocalFun =
 
     let bind name t acc =
-        addBinding name { Scheme = Scheme([], [], t); IsMutable = false } acc
+        addLocalBinding name { Scheme = Scheme([], [], t); IsMutable = false } acc
 
     let envWithMandatory = shape.Mandatory |> List.fold (fun acc (n, t) -> bind n t acc) env
 
@@ -4645,7 +4658,7 @@ and private keywordFreeReference (env: Env) (expected: HMType) (name: string) (r
         not meta.KeywordParams.IsEmpty
         && expectedParams.Length = meta.MandatoryCount
         && not (Set.contains name env.TraitMethodNames)
-        && Map.containsKey name env.Bindings
+        && containsBinding name env
         ->
         let effect =
             match prune env.Registry (fst (inferIdent env name r)) with
@@ -4659,7 +4672,7 @@ and private keywordFreeReference (env: Env) (expected: HMType) (name: string) (r
             List.zip names paramTypes
             |> List.fold
                 (fun acc (n, t) ->
-                    addBinding
+                    addLocalBinding
                         n
                         { Scheme = Scheme([], [], t)
                           IsMutable = false }
@@ -4711,7 +4724,7 @@ and private inferLambda
         List.zip args argTypes
         |> List.fold
             (fun acc (n, t) ->
-                addBinding
+                addLocalBinding
                     n
                     { Scheme = Scheme([], [], t)
                       IsMutable = false }

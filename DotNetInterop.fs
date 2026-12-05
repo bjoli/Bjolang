@@ -278,26 +278,58 @@ let resolveType (context: string) (fullName: string) : Type =
 /// It is keyed on the *range's* file rather than on the module being compiled,
 /// which is what makes the re-read declarations of an imported module answer to
 /// their own package: they were written there, under its manifest.
+/// Cached `mapClrType` results, keyed by `System.Type`.
+let private clrTypeMapCache = ConcurrentDictionary<Type, HMType>()
+
+/// Cached `resolveNamedTypeOrGeneric` member existence checks, keyed by `(Type, memberName)`.
+let private hasMemberCache = ConcurrentDictionary<struct (Type * string), bool>()
+
+/// Cached `Frameworks.frameworkOfAssemblyFile` results, keyed by `Assembly`.
+let private assemblyFrameworkCache = ConcurrentDictionary<Assembly, string option>()
+
+/// Cached forbidden-type checks for `checkNameable`, keyed by `System.Type`.
+let private forbiddenTypeCache = ConcurrentDictionary<Type, string option>()
+
 let checkNameable (r: Lexer.Range) (fullName: string) (t: Type) : unit =
     // These types make a writable span, a writable memory or the array of a
     // read-only one, or read and write memory with no checks. A Bjolang
     // string gives its bytes as a read-only span and a read-only memory, and
     // those bytes must not change: every string is valid UTF-8, and cursors,
     // searches and slices depend on it.
-    match t.FullName with
-    | "System.Runtime.InteropServices.MemoryMarshal"
-    | "System.Runtime.InteropServices.SequenceMarshal"
-    | "System.Runtime.CompilerServices.Unsafe" ->
-        failwithf
-            $"Type Error at %s{Lexer.formatPos r}: '%s{t.FullName}' cannot be used from Bjolang. It can make a read-only span or memory writable, or read and write memory with no checks, and the bytes of a Bjolang string must never change. Use the members of the span, the memory or the collection itself, or write a C# function that does the one thing that is needed."
-    | _ -> ()
+    let forbidden =
+        match forbiddenTypeCache.TryGetValue t with
+        | true, cached -> cached
+        | false, _ ->
+            let v =
+                match t.FullName with
+                | "System.Runtime.InteropServices.MemoryMarshal"
+                | "System.Runtime.InteropServices.SequenceMarshal"
+                | "System.Runtime.CompilerServices.Unsafe" as name -> Some name
+                | _ -> None
 
-    match Frameworks.frameworkOfAssemblyFile (locationOf t.Assembly) with
+            forbiddenTypeCache[t] <- v
+            v
+
+    match forbidden with
+    | Some name ->
+        failwithf
+            $"Type Error at %s{Lexer.formatPos r}: '%s{name}' cannot be used from Bjolang. It can make a read-only span or memory writable, or read and write memory with no checks, and the bytes of a Bjolang string must never change. Use the members of the span, the memory or the collection itself, or write a C# function that does the one thing that is needed."
     | None -> ()
-    | Some framework ->
-        if String.IsNullOrEmpty r.File then
-            ()
-        else
+
+    if not (String.IsNullOrEmpty r.File) then
+        let asm = t.Assembly
+
+        let frameworkOpt =
+            match assemblyFrameworkCache.TryGetValue asm with
+            | true, cached -> cached
+            | false, _ ->
+                let v = Frameworks.frameworkOfAssemblyFile (locationOf asm)
+                assemblyFrameworkCache[asm] <- v
+                v
+
+        match frameworkOpt with
+        | None -> ()
+        | Some framework ->
             let declared = Frameworks.declaredFor r.File
 
             if not (Set.contains framework declared) then
@@ -326,13 +358,22 @@ let resolveNamedType (r: Lexer.Range) (fullName: string) : Type =
 /// ``KeyValuePair`2`` is the struct.
 let resolveNamedTypeOrGeneric (r: Lexer.Range) (fullName: string) (memberName: string) : Type =
     let hasMethod (t: Type) =
-        t.GetMember(memberName, BindingFlags.Public ||| BindingFlags.Static ||| BindingFlags.Instance)
-        |> Array.exists (fun m ->
-            match m.MemberType with
-            | MemberTypes.Method
-            | MemberTypes.Property
-            | MemberTypes.Field -> true
-            | _ -> false)
+        let key = struct (t, memberName)
+
+        match hasMemberCache.TryGetValue key with
+        | true, cached -> cached
+        | false, _ ->
+            let v =
+                t.GetMember(memberName, BindingFlags.Public ||| BindingFlags.Static ||| BindingFlags.Instance)
+                |> Array.exists (fun m ->
+                    match m.MemberType with
+                    | MemberTypes.Method
+                    | MemberTypes.Property
+                    | MemberTypes.Field -> true
+                    | _ -> false)
+
+            hasMemberCache[key] <- v
+            v
 
     let generic () =
         [ 1..8 ]
@@ -739,7 +780,7 @@ let rec clrTupleOf (elements: Type list) : Type =
 /// flattened to an opaque name, so `Func<T, bool>` arrives as an arrow, an
 /// `IEnumerable<T>` as a `(Seq %a)`, and the method's own type parameters as
 /// type variables that a declared signature can then solve.
-let rec mapClrType (t: Type) : HMType =
+let rec private mapClrTypeUncached (t: Type) : HMType =
     if t.IsGenericParameter then
         // A method's or a type's own parameter, as a Bjolang type variable. It
         // is quoted because that is how `resolveTypeAnnotation` spells one, and
@@ -802,6 +843,15 @@ let rec mapClrType (t: Type) : HMType =
             match clrToNullary.TryGetValue name with
             | true, bjolang -> TCon(bjolang, [])
             | _ -> TCon(name, [])
+
+/// Maps a CLR `System.Type` to its Bjolang `HMType`, caching the result per `Type`.
+and mapClrType (t: Type) : HMType =
+    match clrTypeMapCache.TryGetValue t with
+    | true, cached -> cached
+    | false, _ ->
+        let mapped = mapClrTypeUncached t
+        clrTypeMapCache[t] <- mapped
+        mapped
 
 /// The Bjolang type of what a member answers. A `ref T` or a `ref readonly T`
 /// answer is a `T`, because C# reads it as a copy of the value it refers to.

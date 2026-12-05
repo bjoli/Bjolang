@@ -1253,6 +1253,7 @@ let prelude : Env =
         // The walk of `count` elements from `from`: what `in-vec` walks with.
         "vec-cursor-slice", {Scheme = Scheme(["a"], [], makeFunType [makeVecType (TVar "a"); intType; intType] (makeVecCursorType (TVar "a"))); IsMutable = false }
       ]
+      LocalBindings = Map.empty
       // Filled in by `checkDecl`, from `Bindings`, once per top-level
       // declaration. Empty here because nothing is being checked yet.
       Resolved = Map.empty
