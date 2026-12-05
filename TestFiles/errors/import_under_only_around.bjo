@@ -1,0 +1,7 @@
+;; only, except and rename are not written around an (under ...) of several modules.
+;;
+;; EXPECT-ERROR: it is written around an (under ...) of several modules
+
+(import (only (under (std) hashset fmt) hashset-length))
+
+(defun (main) 0)

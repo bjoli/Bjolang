@@ -1,0 +1,7 @@
+;; A module path is a list of names; a list inside it is not a group.
+;;
+;; EXPECT-ERROR: a module path is a list of names
+
+(import (std (hashset fmt)))
+
+(defun (main) 0)

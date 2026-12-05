@@ -1,0 +1,14 @@
+;; (under path item ...) imports each item, with its module path after
+;; `path`. An item is a name, a path, a modified import or another under.
+(import (under (std) simpletest (unicode grapheme)))
+(import (under std (only hashset hashset-length vec->hashset)))
+(import (prefix (under (std) orderedset (under (mutable) vec)) "s/"))
+
+(defun (main)
+  (expect "a path as an item imports (std unicode grapheme)"
+          (> (string-length grapheme-unicode-version) 0) #t)
+  (expect "a modifier on an item, with a name for its path"
+          (hashset-length (vec->hashset [1 2 2])) 2)
+  (expect "a prefix around an under applies to a nested under's module"
+          (let ((v (s/mutablevec))) (s/mutablevec-add! v 3) (s/mutablevec-length v)) 1)
+  0)

@@ -1,0 +1,7 @@
+;; An (under ...) starts with the module path its modules share.
+;;
+;; EXPECT-ERROR: it starts with the module path its modules share
+
+(import (under () hashset))
+
+(defun (main) 0)

@@ -3,16 +3,19 @@
 
 What each change guarantees, and what it leaves open.
 
-* Groups of modules in an import
+* Several modules under one path: (under (std) hashset fmt run)
 
-- ~(import (std (hashset fmt run)))~ imports ~(std hashset)~, ~(std fmt)~
-  and ~(std run)~. A list as the last element of a module path is a group,
-  and each of its items is a name or a path that is added to the names
-  before it: ~(std (run (unicode grapheme)))~ imports ~(std run)~ and
-  ~(std unicode grapheme)~. See "Groups of modules" in ~Docs/MODULES.org~.
-- A group that is not last, an empty group, a group with no name before it
-  and a modifier around a group are rejected, each with its own message.
-- The language server goes to a definition in a module of a group.
+- *Breaking, against the previous commit only:* ~(import (std (hashset
+  fmt)))~ is replaced by ~(import (under (std) hashset fmt))~. A list inside
+  a module path is rejected again, with a message that names ~under~.
+- ~(under path item ...)~ imports each item, with its module path after
+  ~path~. An item is a name, a module path, a modified import or another
+  ~under~: ~(under (std) (only hashset hashset-length) (unicode grapheme))~.
+- A prefix or postfix around an ~under~ applies to each of its modules.
+  ~only~, ~except~ and ~rename~ around one of several modules are rejected,
+  since each name they list would have to be exported by every module.
+- See "Several modules under one path" in ~Docs/MODULES.org~.
+- The language server goes to a definition in a module of an ~under~.
 
 * Stale imports are built in parallel
 

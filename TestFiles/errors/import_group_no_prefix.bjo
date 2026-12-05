@@ -1,7 +1,0 @@
-;; A group of modules comes after the names they share.
-;;
-;; EXPECT-ERROR: a group of modules comes after the names they share
-
-(import ((hashset fmt)))
-
-(defun (main) 0)

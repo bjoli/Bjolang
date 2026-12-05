@@ -1,0 +1,7 @@
+;; An (under ...) names at least one module after its path.
+;;
+;; EXPECT-ERROR: it imports nothing
+
+(import (under (std)))
+
+(defun (main) 0)

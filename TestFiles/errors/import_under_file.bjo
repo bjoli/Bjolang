@@ -1,0 +1,7 @@
+;; The items of an (under ...) are modules, not files.
+;;
+;; EXPECT-ERROR: is a file, and the items of an (under ...) are modules
+
+(import (under (std) "helper.bjo"))
+
+(defun (main) 0)

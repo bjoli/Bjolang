@@ -37,29 +37,38 @@ whether there is a boundary at all:
 Use ~include~ to split one module across files. Use ~import~ when the other file
 is a module in its own right.
 
-** Groups of modules
+** Several modules under one path: ~under~
 
-A list as the last element of a module path is a group. Each item of the group
-is a name or a path, and is added to the names before the group:
+~(under path item ...)~ imports each item, with its module path after ~path~:
 
 #+BEGIN_SRC scheme
-(import (std (hashset fmt run)))
+(import (under (std) hashset fmt run))
 ;; is
 (import (std hashset) (std fmt) (std run))
 
-(import (std (run (unicode grapheme))))
+(import (under (std) run (unicode grapheme)))
 ;; is
 (import (std run) (std unicode grapheme))
 #+END_SRC
 
-- An item that is a list is a path, not a group. A path inside a group can end
-  in a group of its own: ~(std (fmt (unicode (grapheme chars))))~ imports
-  ~(std fmt)~, ~(std unicode grapheme)~ and ~(std unicode chars)~.
-- A group comes last in a path, has at least one item, and has at least one
-  name before it. ~(std (a b) c)~, ~(std ())~ and ~((a b))~ are rejected.
-- A modifier is not written around a group. ~(only (std (hashset fmt))
-  hashset-length)~ is rejected: write the modifier around each module it
-  applies to.
+- ~path~ is a module path. A path of one name may be written without its
+  parentheses: ~(under std hashset fmt)~.
+- An item is a name, a module path, a modified import, or another ~under~,
+  whose path continues this one's: ~(under (std) fmt (under (unicode) grapheme
+  chars))~ imports ~(std fmt)~, ~(std unicode grapheme)~ and ~(std unicode
+  chars)~.
+- *A modifier on an item* applies to that module, and a name may stand for
+  its path: ~(under (std) (only hashset hashset-length) (prefix fmt "f/"))~
+  is ~(only (std hashset) hashset-length)~ and ~(prefix (std fmt) "f/")~.
+- *A prefix or postfix around an ~under~* applies to each of its modules:
+  ~(prefix (under (std) hashset orderedset) "s/")~ prefixes the names of both.
+- *~only~, ~except~ and ~rename~ around an ~under~ of several modules are
+  rejected.* Each name they list must be exported by the module, and the
+  modules of an ~under~ export different names. Write them on the item.
+- The items are modules. A file, as in ~(under (std) "helper.bjo")~, is
+  rejected, and so is an ~under~ with no items.
+- ~under~ is a head like ~only~: a module path cannot start with a package
+  named ~under~.
 
 ** Import modifiers
 
