@@ -1358,11 +1358,11 @@ let patternErrorMarker = "%pattern-error"
 ///
 /// The range is the occurrence's own, which is what lets a caller that refuses
 /// a name point at the one it means rather than at the enclosing form.
+///
+/// Each call of `go` is a full application, and lists are iterated in loops:
+/// a closure per node was 3% of what a compile allocated.
 let freeNamesWith (reference: string -> Range -> bool -> unit) (guarded: bool) (bound: Set<string>) (expr: Expr) : unit =
     let rec go (guarded: bool) (bound: Set<string>) (e: Expr) =
-        let sub = go guarded bound
-        let refer n r = if not (Set.contains n bound) then reference n r guarded
-
         match e with
         | EInt _
         | EString _
@@ -1371,26 +1371,29 @@ let freeNamesWith (reference: string -> Range -> bool -> unit) (guarded: bool) (
         | EResolved _
         | EQuotedSymbol _
         | EKeyword _ -> ()
-        | EIdent(n, r) -> refer n r
+        | EIdent(n, r) -> if not (Set.contains n bound) then reference n r guarded
         | ETuple(items, _)
         | EList(items, _)
         | EVec(items, _)
-        | EArray(items, _) -> List.iter sub items
+        | EArray(items, _) ->
+            for item in items do
+                go guarded bound item
         // Unguarded, and in the enclosing scope: `,@xs` reads `xs` right where
         // the literal is built, binding nothing.
-        | ESplice(item, _) -> sub item
+        | ESplice(item, _) -> go guarded bound item
         | EApp(target, args, _) ->
-            sub target
-            List.iter sub args
+            go guarded bound target
+            for arg in args do
+                go guarded bound arg
         | ECast(_, v, _)
-        | EDynPack(_, v, _) -> sub v
+        | EDynPack(_, v, _) -> go guarded bound v
 
         | ELet(n, isFun, args, _, value, body, _) ->
             go (guarded || isFun) (if isFun then Set.union bound (Set.ofList (allArgNames args)) else bound) value
             go guarded (Set.add n bound) body
 
         | ELetMono(n, value, body, _) ->
-            sub value
+            go guarded bound value
             go guarded (Set.add n bound) body
 
         | ELetRec(bindings, body, _) ->
@@ -1402,50 +1405,54 @@ let freeNamesWith (reference: string -> Range -> bool -> unit) (guarded: bool) (
             go guarded inner body
 
         | ELetTuple(names, value, body, _) ->
-            sub value
+            go guarded bound value
             go guarded (Set.union bound (Set.ofList names)) body
 
         | ELetMutable(n, _, value, body, _) ->
-            sub value
+            go guarded bound value
             go guarded (Set.add n bound) body
 
         | ESet(n, value, r) ->
-            refer n r
-            sub value
+            if not (Set.contains n bound) then reference n r guarded
+            go guarded bound value
 
         | EIf(c, t, f, _) ->
-            sub c
-            sub t
-            sub f
+            go guarded bound c
+            go guarded bound t
+            go guarded bound f
         | EWhen(c, b, _, _) ->
-            sub c
-            sub b
+            go guarded bound c
+            go guarded bound b
         | EFun(args, body, _, _) -> go true (Set.union bound (Set.ofList args)) body
         | ERecordUpdate(n, fields, r)
         | ERecordSet(n, fields, r) ->
-            refer n r
-            fields |> List.iter (snd >> sub)
-        | EGetField(target, _, _) -> sub target
+            if not (Set.contains n bound) then reference n r guarded
+            for (_, value) in fields do
+                go guarded bound value
+        | EGetField(target, _, _) -> go guarded bound target
 
         | EMatch(target, clauses, _) ->
-            sub target
+            go guarded bound target
 
             for (pat, guard, body) in clauses do
                 // A view's step is read in the enclosing scope: what the clause
                 // binds is not in scope in the expression that decides whether
                 // the clause matches at all.
                 for step in patternSteps pat do
-                    sub step
+                    go guarded bound step
 
                 let inner = Set.union bound (Set.ofList (patternBinders pat))
-                Option.iter (go guarded inner) guard
+                match guard with
+                | Some g -> go guarded inner g
+                | None -> ()
+
                 go guarded inner body
 
         | ETryFinally(body, cleanup, _) ->
-            sub body
-            sub cleanup
-        | ETryCatch(body, _, _) -> sub body
-        | EHoist(body, _) -> sub body
+            go guarded bound body
+            go guarded bound cleanup
+        | ETryCatch(body, _, _) -> go guarded bound body
+        | EHoist(body, _) -> go guarded bound body
         // A `seq` body is deferred exactly as a lambda body is: nothing in it
         // runs until the sequence is consumed.
         | ESeq(body, _) -> go true bound body
@@ -1454,7 +1461,7 @@ let freeNamesWith (reference: string -> Range -> bool -> unit) (guarded: bool) (
         | EBjo(body, _, _) -> go true bound body
         | ETaskEvent(body, _) -> go true bound body
         | EYield(v, _)
-        | EYieldFrom(v, _) -> sub v
+        | EYieldFrom(v, _) -> go guarded bound v
 
         // `ret` is an ordinary binding over the body, which is what makes
         // shadowing, unbound-name reporting and nested blocks follow the rules
@@ -1494,6 +1501,14 @@ let freeNames (bound: Set<string>) (expr: Expr) : Set<string> =
     let mutable acc = Set.empty
     freeNamesWith (fun n _ _ -> acc <- Set.add n acc) false bound expr
     acc
+
+/// Whether `expr` references `name` without binding it.
+///
+/// Builds no result set: the walker tests each reference against `name`.
+let readsName (name: string) (expr: Expr) : bool =
+    let mutable found = false
+    freeNamesWith (fun n _ _ -> if n = name then found <- true) false Set.empty expr
+    found
 
 /// Every name a group of declarations introduces.
 ///

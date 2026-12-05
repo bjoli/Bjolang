@@ -61,30 +61,39 @@ let private kwDefaults (expr: TypedExpr) : TypedExpr list =
 let private allChildren (expr: TypedExpr) : TypedExpr list =
     TypeVisitor.children expr @ kwDefaults expr
 
-let private funBinders (fn: LocalFun) : string list =
-    fn.Params
-    @ (fn.KeywordArgs |> List.map (fun (n, _, _) -> n))
-    @ (fn.RestArg |> Option.map fst |> Option.toList)
+/// Whether `fn` binds `name` as a parameter.
+let private funBinds (name: string) (fn: LocalFun) : bool =
+    List.contains name fn.Params
+    || fn.KeywordArgs |> List.exists (fun (n, _, _) -> n = name)
+    || fn.RestArg |> Option.exists (fun (n, _) -> n = name)
 
-/// The names `expr` binds at its own node.
-let private bindersHere (expr: TypedExpr) : string list =
+/// Whether `expr` binds `name` at its own node.
+let private bindsHere (name: string) (expr: TypedExpr) : bool =
     match expr.Node with
-    | TLet(n, _, fn, _, _) -> n :: funBinders fn
-    | TLetRec(bindings, _) -> bindings |> List.collect (fun (n, _, fn, _) -> n :: funBinders fn)
-    | TLetTuple(names, _, _) -> names
-    | TLetMutable(n, _, _) -> [ n ]
-    | TLambda(args, _) -> args
-    | TMatch(_, clauses) -> clauses |> List.collect (fun c -> AlphaRename.patternNames c.Pattern)
+    | TLet(n, _, fn, _, _) -> n = name || funBinds name fn
+    | TLetRec(bindings, _) -> bindings |> List.exists (fun (n, _, fn, _) -> n = name || funBinds name fn)
+    | TLetTuple(names, _, _) -> List.contains name names
+    | TLetMutable(n, _, _) -> n = name
+    | TLambda(args, _) -> List.contains name args
+    | TMatch(_, clauses) -> clauses |> List.exists (fun c -> List.contains name (AlphaRename.patternNames c.Pattern))
     | TDefMatch(binder, _, _, arms) ->
-        AlphaRename.patternNames binder
-        @ (arms |> List.collect (fun a -> AlphaRename.patternNames a.Pattern))
+        List.contains name (AlphaRename.patternNames binder)
+        || arms |> List.exists (fun a -> List.contains name (AlphaRename.patternNames a.Pattern))
     | TLoop(members, _) ->
         members
-        |> List.collect (fun m -> m.LoopName :: (m.Slots |> List.map fst) @ m.Locals)
-    | _ -> []
+        |> List.exists (fun m ->
+            m.LoopName = name
+            || m.Slots |> List.exists (fun (n, _) -> n = name)
+            || List.contains name m.Locals)
+    | _ -> false
 
-let rec private rebinds (name: string) (expr: TypedExpr) : bool =
-    List.contains name (bindersHere expr) || TypeVisitor.existsChild (rebinds name) expr
+/// Whether some node in `expr` binds `name`.
+///
+/// Tests each node in place: building each node's binder list was 0.9% of
+/// what a compile allocated.
+let private rebinds (name: string) (expr: TypedExpr) : bool =
+    let rec go (e: TypedExpr) = bindsHere name e || TypeVisitor.existsChild go e
+    go expr
 
 let rec private mentions (name: string) (expr: TypedExpr) : bool =
     match expr.Node with

@@ -248,6 +248,24 @@ let rec referencedNames (expr: TypedExpr) : Set<string> =
     TypeVisitor.children expr
     |> List.fold (fun acc c -> Set.union acc (referencedNames c)) here
 
+/// Whether `expr` mentions as a reference a name for which `test` holds,
+/// with shadowing ignored as in `referencedNames`.
+///
+/// Stops at the first such name and allocates no set. Where only the answer
+/// is needed, `referencedNames` built every name below each loop member, and
+/// `isInlinedLoop`, which several passes ask of each loop, was 3.8% of what a
+/// compile allocated.
+let mentionsName (test: string -> bool) (expr: TypedExpr) : bool =
+    let rec go (e: TypedExpr) : bool =
+        match e.Node with
+        | TIdent(n, _)
+        | TSet(n, _)
+        | TRecordUpdate(n, _)
+        | TRecordSet(n, _) when test n -> true
+        | _ -> TypeVisitor.existsChild go e
+
+    go expr
+
 // ---------------------------------------------------------------------------
 // Will this loop group be emitted inline, or as local functions?
 // ---------------------------------------------------------------------------
@@ -276,7 +294,7 @@ let flatLoopEntry (members: TLoopMember list) (body: TypedExpr) : (TLoopMember *
         ->
         // A member that still names itself is calling rather than jumping, so it
         // needs to be a real function.
-        if not ((referencedNames member_.Body).Contains member_.LoopName) then
+        if not (mentionsName (fun n -> n = member_.LoopName) member_.Body) then
             Some(member_, initArgs)
         else
             None
@@ -296,7 +314,7 @@ let mergedLoopEntry (members: TLoopMember list) (body: TypedExpr) : (int * Typed
             // needs a real function to be a value of.
             let escapes =
                 members
-                |> List.exists (fun m -> referencedNames m.Body |> Set.intersect names |> Set.isEmpty |> not)
+                |> List.exists (fun m -> mentionsName names.Contains m.Body)
 
             if escapes then None else Some(entryIdx, initArgs)
         | _ -> None
@@ -659,8 +677,8 @@ let rec private lowerExpr (targets: LoopTarget list) (inTail: bool) (expr: Typed
     // a dispatch over its members, emitted inline as before.
     | TLet(n, true, fn, ({ Node = TLambda _ } as v), ({ Node = TLetRec(bindings, entry) } as group)) when
         inTail
-        && (referencedNames v |> Set.exists (fun r -> targets |> List.exists (fun t -> List.contains r t.Names)))
-        && not ((referencedNames entry).Contains n)
+        && mentionsName (fun r -> targets |> List.exists (fun t -> List.contains r t.Names)) v
+        && not (mentionsName (fun r -> r = n) entry)
         ->
         lowerExpr targets inTail { group with Node = TLetRec(bindings @ [ n, true, fn, v ], entry) }
 

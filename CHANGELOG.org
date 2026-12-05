@@ -3,6 +3,23 @@
 
 What each change guarantees, and what it leaves open.
 
+* Free-name tests build no set where they need only an answer
+
+- *A test of whether an expression reads a name stops at the first reference
+  and allocates no set.* ~LoopLowering~ built every name under a loop member
+  to ask whether it calls its own loop, which was 4.5% of what a compile
+  allocated. ~Simplify.rebinds~ tests each node in place instead of
+  building its list of binders.
+- *~Ast.freeNamesWith~ makes no closure per node.*
+- *The unused-binding warnings test the one name they ask about.* A module's
+  top-level reads are collected in one set, not one per declaration.
+- ~ColourTwins~ keeps only the names its fixpoint can test, and
+  ~TypeEnv.reachTraitMethods~ keeps only trait methods.
+- A compile allocates 8–9% less. In a process of its own, ~bjo/format.bjo~
+  checks in 731 ms instead of 770 ms, ~bjo/*.bjo~ in 2.49 s instead of
+  2.65 s, and ~lib/std~ in 4.84 s instead of 4.95 s. In the server,
+  ~bjo/format.bjo~ checks in 194 ms instead of 200 ms, end to end.
+
 * Pruning a type allocates only what changed
 
 - *~Unification.prune~ returns a type itself, and each part of it, where no

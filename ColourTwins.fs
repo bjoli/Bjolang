@@ -284,11 +284,6 @@ let expandReachingDefuns (registry: TraitRegistry) (decls: Decl list) : Decl lis
             | _ -> None)
         |> Map.ofList
 
-    /// What each candidate mentions. Computed once — the fixpoint below
-    /// only ever re-tests membership.
-    let mentions =
-        candidates |> Map.map (fun _ (_, body, _) -> Ast.freeNames Set.empty body)
-
     /// A `defbjouble` here, or one imported from a dependency. The imported
     /// half is what makes this worth doing at all: the port surface is in
     /// the prelude, so a graph seeded only locally would stop at every call
@@ -300,6 +295,24 @@ let expandReachingDefuns (registry: TraitRegistry) (decls: Decl list) : Decl lis
             | _ -> None)
         |> Set.ofList
         |> Set.union (registry.DoubleDefs |> Map.toSeq |> Seq.map fst |> Set.ofSeq)
+
+    /// The seeds and candidates each candidate mentions. Computed once: the
+    /// fixpoint below only tests membership, and only these names can be in
+    /// `seeds` or `reaching`.
+    let mentions =
+        candidates
+        |> Map.map (fun _ (_, body, _) ->
+            let mutable found = Set.empty
+
+            Ast.freeNamesWith
+                (fun n _ _ ->
+                    if Set.contains n seeds || Map.containsKey n candidates then
+                        found <- Set.add n found)
+                false
+                Set.empty
+                body
+
+            found)
 
     // Two points, so a round that adds nothing is the fixpoint and no SCC
     // decomposition is needed — the same argument `EffectGraph` makes.

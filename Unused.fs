@@ -53,8 +53,6 @@ type private Local =
 
 /// Every local binding in `e`.
 let rec private locals (e: Expr) : Local list =
-    let readIn (name: string) (scope: Expr) = Set.contains name (freeNames Set.empty scope)
-
     let local name (form: Range) value read =
         { Name = name
           Form = form
@@ -65,7 +63,7 @@ let rec private locals (e: Expr) : Local list =
         match e with
         | ELet(name, _, _, _, value, body, r)
         | ELetMono(name, value, body, r)
-        | ELetMutable(name, _, value, body, r) -> [ local name r value (lazy (readIn name body)) ]
+        | ELetMutable(name, _, value, body, r) -> [ local name r value (lazy (readsName name body)) ]
         | ELetTuple(names, value, body, r) ->
             let read = lazy (freeNames Set.empty body)
             names |> List.map (fun name -> local name r value (lazy (Set.contains name read.Value)))
@@ -73,9 +71,9 @@ let rec private locals (e: Expr) : Local list =
             bindings
             |> List.map (fun (name, _, _, _, value) ->
                 let byOthers () =
-                    bindings |> List.exists (fun (other, _, _, _, v) -> other <> name && readIn name v)
+                    bindings |> List.exists (fun (other, _, _, _, v) -> other <> name && readsName name v)
 
-                local name r value (lazy (readIn name body || byOthers ())))
+                local name r value (lazy (readsName name body || byOthers ())))
         | _ -> []
 
     here @ (exprChildren e |> List.collect locals)
@@ -231,17 +229,23 @@ let rec warn (topLevel: bool) (decls: Decl list) : unit =
             | _ -> [])
         |> Set.ofList
 
-    // What each declaration reads at the top level. A definition's use of
-    // itself, a recursive call, does not keep it.
-    let reads =
-        decls
-        |> List.map (fun d ->
-            let own = defines d |> List.map fst |> Set.ofList
-            let read = exprsOf d |> List.map (freeNames Set.empty) |> Set.unionMany
-            own, read)
+    // Every name some declaration reads at the top level, other than the names
+    // it defines itself: a recursive call does not keep a definition.
+    let readElsewhere = System.Collections.Generic.HashSet<string>()
 
-    let usedElsewhere (name: string) =
-        reads |> List.exists (fun (own, read) -> not (Set.contains name own) && Set.contains name read)
+    for d in decls do
+        let own = defines d |> List.map fst
+
+        for e in exprsOf d do
+            freeNamesWith
+                (fun n _ _ ->
+                    if not (List.contains n own) then
+                        readElsewhere.Add n |> ignore)
+                false
+                Set.empty
+                e
+
+    let usedElsewhere (name: string) = readElsewhere.Contains name
 
     for d in decls do
         for (name, r) in defines d do

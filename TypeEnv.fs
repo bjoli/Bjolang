@@ -642,13 +642,23 @@ let reachTraitMethods
     (body: Expr)
     (env: Env)
     : Env * (Env -> Env) =
-    let names =
-        AlphaRename.freeNames (Set.ofList parameters) body
-        |> Seq.filter (fun n ->
-            not (Map.containsKey n qualification)
-            && not (Set.contains n env.TraitMethodNames)
-            && Map.containsKey n env.Registry.TraitMethods)
-        |> List.ofSeq
+    // Filtered as each reference is found: most of what a body reads is not a
+    // trait method, and the full set of its names is not needed.
+    let mutable found = Set.empty
+
+    Ast.freeNamesWith
+        (fun n _ _ ->
+            if
+                Map.containsKey n env.Registry.TraitMethods
+                && not (Map.containsKey n qualification)
+                && not (Set.contains n env.TraitMethodNames)
+            then
+                found <- Set.add n found)
+        false
+        (Set.ofList parameters)
+        body
+
+    let names = List.ofSeq found
 
     if names.IsEmpty then
         env, id
