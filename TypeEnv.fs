@@ -28,14 +28,14 @@ open Bjolang.Unification
 /// resolved away before any registry is consulted, because `Implementations`,
 /// `InlineMethods`, `Unions`, `Records` and `Aliases` are all keyed on the name
 /// the declaring module wrote.
-let originalName (registry: TraitRegistry) (name: string) : string =
+let originalName (registry: TraitRegistry) (name: Name) : Name =
     match Map.tryFind name registry.ImportAliases with
     | Some alias when alias.Kind <> AliasDef && alias.Kind <> AliasMacro -> alias.OriginalName
     | _ -> name
 
 /// The type a visible spelling stands for. Only `TypeSpellings` is read: a
 /// case of an imported union may have the name of an imported type.
-let originalTypeName (registry: TraitRegistry) (name: string) : string =
+let originalTypeName (registry: TraitRegistry) (name: Name) : Name =
     match Map.tryFind name registry.TypeSpellings with
     | Some alias -> alias.OriginalName
     | None -> name
@@ -43,7 +43,7 @@ let originalTypeName (registry: TraitRegistry) (name: string) : string =
 /// The trait a visible spelling stands for. Only `TraitSpellings` is read: a
 /// case of an imported union may have a trait's name, as `Eq` in a grammar
 /// does, and that does not make it the trait.
-let originalTraitName (registry: TraitRegistry) (name: string) : string =
+let originalTraitName (registry: TraitRegistry) (name: Name) : Name =
     match Map.tryFind name registry.TraitSpellings with
     | Some alias -> alias.OriginalName
     | None -> name
@@ -55,7 +55,7 @@ let originalTraitName (registry: TraitRegistry) (name: string) : string =
 let collectTraitConstraints (env: Env) (body: TypedExpr) : TraitConstraint list =
     let registry = env.Registry
 
-    let step (acc: Set<string * string>) (expr: TypedExpr) =
+    let step (acc: Set<Name * Name>) (expr: TypedExpr) =
         match expr.Node with
         // A numeric literal that settled at one of this function's own type
         // variables. It is emitted as `T_a.CreateChecked(1)`, which is a member
@@ -65,7 +65,7 @@ let collectTraitConstraints (env: Env) (body: TypedExpr) : TraitConstraint list 
         // nothing else.
         | TInt _ ->
             match prune registry expr.Type with
-            | TVar v -> Set.add ("Num", v) acc
+            | TVar v -> Set.add (Name.ofString "Num", v) acc
             | _ -> acc
 
         // A trait call, whether or not the solver pinned it down. The node says
@@ -217,7 +217,7 @@ type UnsignedFunction =
 ///
 /// - A name is the function only where its binding is that scheme. A local
 ///   of the same name is not.
-let unsignedFunctions = Compilation.PerDictionary<string, UnsignedFunction>()
+let unsignedFunctions = Compilation.PerDictionary<Name, UnsignedFunction>()
 
 /// The lines to add when an open literal meets a type no number can have, by
 /// the literal's range, from the type it met. Set for a literal that is an
@@ -234,10 +234,10 @@ let internal literalNotes = Compilation.PerDictionary<Range, HMType -> string>()
 /// records the choice in `settledCases`; `resolveOpenCaseNames` then puts the
 /// case's key where the placeholder is.
 type OpenCase =
-    { Placeholder: string
-      Written: string
+    { Placeholder: Name
+      Written: Name
       /// The keys of the cases the name may mean.
-      Candidates: string list
+      Candidates: Name list
       /// For an expression, the type of the reference; for a pattern, the
       /// constructor type its payloads and the scrutinee make.
       Type: HMType
@@ -252,27 +252,27 @@ let internal openCases = Compilation.PerList<OpenCase>()
 /// constructor was instantiated at. Never cleared: a body spliced after
 /// checking is settled and rewritten through it too, and every placeholder of
 /// the process is a new name (`openCaseCounter`).
-let internal settledCases = Compilation.PerDictionary<string, string * HMType list>()
+let internal settledCases = Compilation.PerDictionary<Name, Name * HMType list>()
 
 /// (where a case name was written, the name) -> the key of the case chosen
 /// for it, however it was chosen. A body published for an importer to splice
 /// names each of these by its key (`AlphaRename.keyChosenCases`), since the
 /// importer's spellings need not choose the same case.
-let internal chosenCases = Compilation.PerDictionary<Range * string, string>()
+let internal chosenCases = Compilation.PerDictionary<Range * Name, Name>()
 
-let internal chooseCase (r: Range) (written: string) (key: string) : unit = chosenCases[(r, written)] <- key
+let internal chooseCase (r: Range) (written: Name) (key: Name) : unit = chosenCases[(r, written)] <- key
 
 let private openCasePrefix = "#case:"
 let private openCaseCounter = Compilation.Per((fun () -> 0))
 
-let isOpenCaseName (name: string) = name.StartsWith openCasePrefix
+let isOpenCaseName (name: Name) = (Name.text name).StartsWith openCasePrefix
 
 /// Whether `name` is bound in scope to something other than its module-level
 /// binding: a local, or nothing where module level has a binding.
 ///
 /// Compared by reference. A local of the module-level binding's type is a
 /// `Binding` equal to it by value, and it is still a local.
-let internal shadowsModuleLevel (env: Env) (name: string) : bool =
+let internal shadowsModuleLevel (env: Env) (name: Name) : bool =
     if env.LocalBindings.IsEmpty && obj.ReferenceEquals(env.Bindings, env.Resolved) then
         false
     elif obj.ReferenceEquals(env.Bindings, env.Resolved) then
@@ -291,7 +291,7 @@ let internal shadowsModuleLevel (env: Env) (name: string) : bool =
 /// The keys of the union cases a name written at module level may mean, when
 /// there are two or more; otherwise empty. A binding of the name in scope is
 /// not a spelling of anything, and wins.
-let internal caseCandidates (env: Env) (name: string) : string list =
+let internal caseCandidates (env: Env) (name: Name) : Name list =
     if shadowsModuleLevel env name then
         []
     else
@@ -304,7 +304,7 @@ let internal caseCandidates (env: Env) (name: string) : string list =
 
 /// The union a type is, or returns: a case is used as a value of its union or
 /// as the function that makes one.
-let internal unionHeadOf (registry: TraitRegistry) (t: HMType) : string option =
+let internal unionHeadOf (registry: TraitRegistry) (t: HMType) : Name option =
     let union (t: HMType) =
         match prune registry t with
         | TCon(name, _) when Map.containsKey name registry.Unions -> Some name
@@ -315,14 +315,14 @@ let internal unionHeadOf (registry: TraitRegistry) (t: HMType) : string option =
     | other -> union other
 
 /// The candidate that is a case of the union `unionKey`.
-let internal candidateOf (candidates: string list) (unionKey: string) : string option =
-    candidates |> List.tryFind (fun k -> Naming.unionOfCaseKey k = Some unionKey)
+let internal candidateOf (candidates: Name list) (unionKey: Name) : Name option =
+    candidates |> List.tryFind (fun k -> Naming.unionOfCaseKey (Name.text k) = Some(Name.text unionKey))
 
 /// The candidates that take `arity` payloads, or all of them when none does,
 /// so that the refusal names them all.
-let internal candidatesTaking (env: Env) (arity: int) (candidates: string list) : string list =
-    let takes (key: string) =
-        match Naming.unionOfCaseKey key |> Option.bind (fun u -> Map.tryFind u env.Registry.Unions) with
+let internal candidatesTaking (env: Env) (arity: int) (candidates: Name list) : Name list =
+    let takes (key: Name) =
+        match Naming.unionOfCaseKey (Name.text key) |> Option.bind (fun u -> Map.tryFind (Name.ofString u) env.Registry.Unions) with
         | Some(_, cases) -> cases |> List.exists (fun (c, payload) -> c = key && payload.Length = arity)
         | None -> false
 
@@ -334,14 +334,14 @@ let internal candidatesTaking (env: Env) (arity: int) (candidates: string list) 
 /// `t` says which union it is, and answers the name its node carries until then.
 let internal openCase
     (env: Env)
-    (written: string)
-    (candidates: string list)
+    (written: Name)
+    (candidates: Name list)
     (t: HMType)
     (r: Range)
     (inPattern: bool)
-    : string =
+    : Name =
     openCaseCounter.Value <- openCaseCounter.Value + 1
-    let placeholder = $"%s{openCasePrefix}%d{openCaseCounter.Value}:%s{written}"
+    let placeholder = Name.ofString $"%s{openCasePrefix}%d{openCaseCounter.Value}:%s{Name.text written}"
 
     openCases.Add
         { Placeholder = placeholder
@@ -590,7 +590,7 @@ let internal pinLiteralsToParameters (registry: TraitRegistry) (parameters: HMTy
 /// side channel, and a nested `seq` shadows the outer one for free. The name
 /// contains a space, which no token can, so nothing in source can collide with
 /// it or read it.
-let private seqElementSlot = " seq-element"
+let private seqElementSlot : Name = Name.ofString " seq-element"
 
 let internal withSeqElement (elemType: HMType) (env: Env) : Env =
     { env with
@@ -608,19 +608,19 @@ let internal withSeqElement (elemType: HMType) (env: Env) : Env =
 ///   of the signature (a method's own generics).
 let traitMethodScheme
     (registry: TraitRegistry)
-    (traitName: string)
-    (implementorVar: string)
-    (assocTypes: string list)
+    (traitName: Name)
+    (implementorVar: Name)
+    (assocTypes: Name list)
     (sigType: HMType)
     : Scheme =
     let assocSubst =
         assocTypes
-        |> List.map (fun a -> "'" + a, TAssoc(traitName, a, TVar("'" + implementorVar)))
+        |> List.map (fun a -> Name.ofString("'" + Name.text a), TAssoc(traitName, a, TVar(Name.ofString("'" + Name.text implementorVar))))
         |> Map.ofList
 
     let methodType = substTypeVars assocSubst sigType
     let methodVars = freeTVars registry methodType |> List.distinct
-    let implVar = "'" + implementorVar
+    let implVar = Name.ofString("'" + Name.text implementorVar)
     Scheme(implVar :: (methodVars |> List.filter ((<>) implVar)), [], methodType)
 
 /// `env` with each trait method that `body` names bound and dispatched on,
@@ -637,8 +637,8 @@ let traitMethodScheme
 /// - Returns the environment, and a function that restores in an
 ///   environment the names that this function changed.
 let reachTraitMethods
-    (qualification: Map<string, string>)
-    (parameters: string list)
+    (qualification: Map<Name, Name>)
+    (parameters: Name list)
     (body: Expr)
     (env: Env)
     : Env * (Env -> Env) =
@@ -664,7 +664,7 @@ let reachTraitMethods
         env, id
     else
 
-    let bindingOf (n: string) =
+    let bindingOf (n: Name) =
         match traitMethodOf env.Registry n with
         | Some(traitName, methodName) ->
             match Map.tryFind traitName env.Registry.Traits with
@@ -728,7 +728,7 @@ let reachTraitMethods
 /// A name absent from `Resolved` was not a module-level *binding* at all. That
 /// is the usual case for a union constructor such as `folding`, which reaches
 /// its meaning through the registry, where nothing in scope can interfere.
-let internal unshadow (name: string) (env: Env) : Env =
+let internal unshadow (name: Name) (env: Env) : Env =
     let env =
         if shadowsModuleLevel env name then
             { env with Unshadowed = Set.add name env.Unshadowed }
@@ -785,7 +785,7 @@ let internal unshadow (name: string) (env: Env) : Env =
 /// itself is not known here, since `Prelude` is compiled after this file. So a
 /// module that defines its own `str`, shadows it locally and interpolates
 /// there still emits the bare name — which is what every case did before.
-let private resolvedSpelling (name: string) (env: Env) : string option =
+let private resolvedSpelling (name: Name) (env: Env) : Name option =
     let shadowed =
         shadowsModuleLevel env name
         || Set.contains name env.Unshadowed
@@ -795,13 +795,13 @@ let private resolvedSpelling (name: string) (env: Env) : string option =
     else
         match Map.tryFind name env.Registry.ImportAliases with
         | Some origin when origin.OriginModule <> "" ->
-            Some(Naming.qualifiedBinding origin.OriginModule origin.OriginalName)
+            Some(Name.ofString(Naming.qualifiedBinding origin.OriginModule (Name.text origin.OriginalName)))
         | _ -> None
 
 /// Rewrites the head of a typed resolved reference to its qualified spelling,
 /// where `resolvedSpelling` says there is one. `env` is the scope *before*
 /// `unshadow`, which is where the local is.
-let internal requalifyResolved (name: string) (env: Env) (te: TypedExpr) : TypedExpr =
+let internal requalifyResolved (name: Name) (env: Env) (te: TypedExpr) : TypedExpr =
     match resolvedSpelling name env with
     | None -> te
     | Some q ->
@@ -831,8 +831,8 @@ let internal currentSeqElement (env: Env) (formName: string) (r: Range) : HMType
 /// fields as written, and the field types under that substitution.
 let internal instantiateRecord
     (registry: TraitRegistry)
-    (recordTypeName: string)
-    : HMType * (string * HMType) list * Map<string, HMType> =
+    (recordTypeName: Name)
+    : HMType * (Name * HMType) list * Map<Name, HMType> =
 
     let tArgs, expectedFields = Map.find recordTypeName registry.Records
 
@@ -852,9 +852,9 @@ let internal instantiateRecord
 
 /// What a refusal of an unknown constructor in a pattern adds: the spelling an
 /// import gives it, or the `only` or `except` that left it out.
-let private patternNote (env: Env) (r: Range) (name: string) : string =
+let private patternNote (env: Env) (r: Range) (name: Name) : string =
     match hiddenSpellingNote env.Registry.ImportAliases name with
-    | "" -> Diagnostics.withheldNote r.Module name
+    | "" -> Diagnostics.withheldNote r.Module (Name.text name)
     | spelled -> spelled
 
 /// Checks a pattern against the type of the value it will meet, answering the
@@ -870,7 +870,7 @@ let rec checkPattern
     (env: Env)
     (expectedType: HMType)
     (pat: Pattern)
-    : TypedPattern * Map<string, HMType> =
+    : TypedPattern * Map<Name, HMType> =
     // A mismatch is reported at the innermost pattern that it is found in.
     Diagnostics.locatedAt (patternRange pat) (fun () -> checkPatternNode inferStep env expectedType pat)
 
@@ -879,7 +879,7 @@ and private checkPatternNode
     (env: Env)
     (expectedType: HMType)
     (pat: Pattern)
-    : TypedPattern * Map<string, HMType> =
+    : TypedPattern * Map<Name, HMType> =
     let checkPattern env expectedType pat = checkPattern inferStep env expectedType pat
 
     match pat with
@@ -913,12 +913,12 @@ and private checkPatternNode
             match Map.tryFind unionName env.Registry.Unions with
             | Some(_, cases) when cases |> List.exists (fun (c, payload) -> payload.IsEmpty && (c = keyed || c = name)) ->
                 let shown =
-                    match Naming.typeKeyParts unionName with
+                    match Naming.typeKeyParts (Name.text unionName) with
                     | Some(_, bare) -> bare
-                    | None -> unionName
+                    | None -> Name.text unionName
 
                 failwithf
-                    $"Pattern Error at %s{Lexer.formatPos r}: %s{name} is a case of %s{shown}, but a bare name that does not begin with a capital is a variable in a pattern, and would match every value. Write (%s{name}) to match the case."
+                    $"Pattern Error at %s{Lexer.formatPos r}: %s{Name.text name} is a case of %s{shown}, but a bare name that does not begin with a capital is a variable in a pattern, and would match every value. Write (%s{Name.text name}) to match the case."
             | _ -> ()
         | _ -> ()
 
@@ -1011,7 +1011,7 @@ and private checkPatternNode
                 let typed, binders = checkPattern env expectedType alt
 
                 if not (Map.isEmpty binders) then
-                    let names = binders |> Map.toList |> List.map fst |> String.concat ", "
+                    let names = binders |> Map.toList |> List.map (fst >> Name.text) |> String.concat ", "
 
                     failwithf
                         $"Pattern Error at %s{Lexer.formatPos typed.Range}: this alternative binds %s{names}, and one of several alternatives cannot. Only one of them runs, so a name bound here has no value on the arms reached through the others."
@@ -1129,7 +1129,7 @@ and private checkPatternNode
         Map.containsKey name env.Registry.Records
         || Map.containsKey (originalName env.Registry name) env.Registry.Records
         ->
-        Diagnostics.refuseAmbiguous Diagnostics.ValueName r name
+        Diagnostics.refuseAmbiguous Diagnostics.ValueName r (Name.text name)
 
         let recordTypeName =
             if Map.containsKey name env.Registry.Records then name
@@ -1137,38 +1137,38 @@ and private checkPatternNode
 
         if not (representationVisible env.Registry (codeModule env r) recordTypeName) then
             failwithf
-                $"Pattern Error at %s{Lexer.formatPos r}: '%s{Naming.showTypeName recordTypeName}' cannot be taken apart here. %s{opaqueTypeNote env.Registry recordTypeName}"
+                $"Pattern Error at %s{Lexer.formatPos r}: '%s{Naming.showTypeName (Name.text recordTypeName)}' cannot be taken apart here. %s{opaqueTypeNote env.Registry recordTypeName}"
 
         let shown = name
 
         let recordType, declaredFields, fieldTypes = instantiateRecord env.Registry recordTypeName
         unify env.Registry expectedType recordType
 
-        let fieldList = declaredFields |> List.map fst |> String.concat ", "
+        let fieldList = declaredFields |> List.map (fst >> Name.text) |> String.concat ", "
 
         // A bare name is a pun: `(Car brand)` is `(Car (brand brand))`. The
         // binder may have been freshened by hygiene or shadowing to
         // `brand__12` before it gets here, so its base name is tried when the
         // name itself is not a field.
-        let fieldAndPattern (arg: Pattern) : string * Pattern * Range =
+        let fieldAndPattern (arg: Pattern) : Name * Pattern * Range =
             match arg with
-            | PConstruct(field, [ inner ], fr) when field.Length > 0 && not (System.Char.IsUpper field[0]) ->
+            | PConstruct(field, [ inner ], fr) when (Name.text field).Length > 0 && not (System.Char.IsUpper((Name.text field)[0])) ->
                 field, inner, fr
             | PFieldOr(field, inner, _, fr) ->
                 let field =
                     if Map.containsKey field fieldTypes then field
-                    else Gensym.baseName field
+                    else Name.ofString(Gensym.baseName (Name.text field))
 
                 field, inner, fr
             | PIdent(binder, br) ->
                 let field =
                     if Map.containsKey binder fieldTypes then binder
-                    else Gensym.baseName binder
+                    else Name.ofString(Gensym.baseName (Name.text binder))
 
                 field, arg, br
             | bad ->
                 failwithf
-                    $"Pattern Error at %s{Lexer.formatPos (patternRange bad)}: '%s{shown}' is a record type, so each part of its pattern is one of its fields, written (field-name pattern) or as a bare field name."
+                    $"Pattern Error at %s{Lexer.formatPos (patternRange bad)}: '%s{Name.text shown}' is a record type, so each part of its pattern is one of its fields, written (field-name pattern) or as a bare field name."
 
         let written =
             (Map.empty, args)
@@ -1177,7 +1177,7 @@ and private checkPatternNode
 
                 if Map.containsKey field acc then
                     failwithf
-                        $"Pattern Error at %s{Lexer.formatPos fr}: field '%s{field}' of '%s{shown}' is matched twice."
+                        $"Pattern Error at %s{Lexer.formatPos fr}: field '%s{Name.text field}' of '%s{Name.text shown}' is matched twice."
 
                 match Map.tryFind field fieldTypes with
                 | Some fieldType ->
@@ -1185,7 +1185,7 @@ and private checkPatternNode
                     Map.add field (typed, binders) acc
                 | None ->
                     failwithf
-                        $"Pattern Error at %s{Lexer.formatPos fr}: '%s{shown}' has no field '%s{field}'. Its fields are: %s{fieldList}.")
+                        $"Pattern Error at %s{Lexer.formatPos fr}: '%s{Name.text shown}' has no field '%s{Name.text field}'. Its fields are: %s{fieldList}.")
 
         // Every field, in declaration order, with a wildcard for each one left
         // out. The exhaustiveness checker then reads the record as a
@@ -1252,7 +1252,7 @@ and private checkPatternNode
     | PConstruct(name, args, r) ->
         // A prefixed constructor is a spelling: the typed pattern carries the
         // name the union declared, which is what codegen emits a case class for.
-        Diagnostics.refuseAmbiguous Diagnostics.ValueName r name
+        Diagnostics.refuseAmbiguous Diagnostics.ValueName r (Name.text name)
         let name = originalName env.Registry name
 
         match Map.tryFind name env.Registry.OpaqueCases with
@@ -1260,10 +1260,10 @@ and private checkPatternNode
             // A newtype's one constructor is the type itself.
             if name = typeKey then
                 failwithf
-                    $"Pattern Error at %s{Lexer.formatPos r}: the newtype %s{Naming.showTypeName typeKey} cannot be taken apart here. %s{opaqueTypeNote env.Registry typeKey}"
+                    $"Pattern Error at %s{Lexer.formatPos r}: the newtype %s{Naming.showTypeName (Name.text typeKey)} cannot be taken apart here. %s{opaqueTypeNote env.Registry typeKey}"
 
             failwithf
-                $"Pattern Error: the constructor '%s{Naming.showTypeName name}' at %s{Lexer.formatPos r} is a case of %s{Naming.showTypeName typeKey}, which cannot be taken apart here. %s{opaqueTypeNote env.Registry typeKey}"
+                $"Pattern Error: the constructor '%s{Naming.showTypeName (Name.text name)}' at %s{Lexer.formatPos r} is a case of %s{Naming.showTypeName (Name.text typeKey)}, which cannot be taken apart here. %s{opaqueTypeNote env.Registry typeKey}"
         | _ -> ()
 
         let binding = 
@@ -1271,7 +1271,7 @@ and private checkPatternNode
             | Some b -> b
             | None ->
                 failwithf
-                    $"Pattern Error: Unknown constructor '%s{name}' at %s{Lexer.formatPos r}%s{patternNote env r name}."
+                    $"Pattern Error: Unknown constructor '%s{Name.text name}' at %s{Lexer.formatPos r}%s{patternNote env r name}."
 
         let consType, _, _ = instantiate env.Registry binding.Scheme
 
@@ -1299,7 +1299,7 @@ and private checkPatternNode
         currentEnv
     | PList(items, tailOpt, r) ->
         let elemType = freshMeta ()
-        let listType = TCon("List", [ elemType ])
+        let listType = TCon(Name.ofString "List", [ elemType ])
         unify env.Registry expectedType listType
         let mutable currentEnv = Map.empty
 
@@ -1323,7 +1323,7 @@ and private checkPatternNode
         currentEnv
     | PVec(items, tailOpt, r) ->
         let elemType = freshMeta ()
-        let vecType = TCon("Vec", [ elemType ])
+        let vecType = TCon(Name.ofString "Vec", [ elemType ])
         unify env.Registry expectedType vecType
         let mutable currentEnv = Map.empty
 
@@ -1348,7 +1348,7 @@ and private checkPatternNode
         currentEnv
     | PArray(items, tailOpt, r) ->
         let elemType = freshMeta ()
-        let arrayType = TCon("Array", [ elemType ])
+        let arrayType = TCon(Name.ofString "Array", [ elemType ])
         unify env.Registry expectedType arrayType
         let mutable currentEnv = Map.empty
 

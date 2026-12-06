@@ -21,7 +21,7 @@ open Bjolang.Ast
 /// A guarded use may point at a binding that is not established yet, so it
 /// makes a group mutually recursive rather than mis-ordered. One unguarded use
 /// is therefore the stronger claim and wins over any number of guarded ones.
-let exprFreeVars (isGuarded: bool) (bound: Set<string>) (expr: Expr) : Map<string, bool> =
+let exprFreeVars (isGuarded: bool) (bound: Set<Name>) (expr: Expr) : Map<Name, bool> =
     let mutable acc = Map.empty
 
     let record name (_: Lexer.Range) guarded =
@@ -33,11 +33,11 @@ let exprFreeVars (isGuarded: bool) (bound: Set<string>) (expr: Expr) : Map<strin
     acc
 
 /// Kosaraju's algorithm: compute SCCs of a graph, returned in reverse topological order.
-let computeSCCs (nodes: Set<string>) (edges: Map<string, Map<string, bool>>) : Set<string> list =
+let computeSCCs (nodes: Set<Name>) (edges: Map<Name, Map<Name, bool>>) : Set<Name> list =
     let mutable visited = Set.empty
-    let mutable order: string list = []
+    let mutable order: Name list = []
 
-    let rec dfsForward (node: string) =
+    let rec dfsForward (node: Name) =
         // Prevent traversal from escaping into external/global symbols
         if Set.contains node nodes && not (Set.contains node visited) then
             visited <- Set.add node visited
@@ -77,9 +77,9 @@ let computeSCCs (nodes: Set<string>) (edges: Map<string, Map<string, bool>>) : S
             Map.empty
 
     visited <- Set.empty
-    let mutable sccs: Set<string> list = []
+    let mutable sccs: Set<Name> list = []
 
-    let rec dfsReverse (node: string) (acc: Set<string>) =
+    let rec dfsReverse (node: Name) (acc: Set<Name>) =
         if Set.contains node nodes && not (Set.contains node visited) then
             visited <- Set.add node visited
             let mutable acc' = Set.add node acc
@@ -108,7 +108,7 @@ let computeSCCs (nodes: Set<string>) (edges: Map<string, Map<string, bool>>) : S
 ///
 /// Only the group's own names are recorded: recording every name a body read
 /// allocated a pair for each, and the ordering rule asks about no other.
-let private unguardedUses (relevant: Set<string>) (bound: Set<string>) (expr: Expr) : (string * Lexer.Range) list =
+let private unguardedUses (relevant: Set<Name>) (bound: Set<Name>) (expr: Expr) : (Name * Lexer.Range) list =
     let mutable uses = []
     let mutable seen = Set.empty
 
@@ -125,7 +125,7 @@ let private unguardedUses (relevant: Set<string>) (bound: Set<string>) (expr: Ex
 
 /// What a binding runs when it is called: its parameters and its body. `None`
 /// for a value, whose init runs where it is written.
-let private calledBody (isFun: bool) (args: DefunArg list) (value: Expr) : (Set<string> * Expr) option =
+let private calledBody (isFun: bool) (args: DefunArg list) (value: Expr) : (Set<Name> * Expr) option =
     if isFun then
         Some(Set.ofList (allArgNames args), value)
     else
@@ -140,9 +140,9 @@ let private calledBody (isFun: bool) (args: DefunArg list) (value: Expr) : (Set<
 /// runs its body there and then, so what that body reads counts as read by the
 /// init that calls it.
 let private checkDefinedBeforeUse
-    (bindings: (string * bool * DefunArg list * FType option * Expr) list)
-    (nodes: Set<string>)
-    (sourceIndex: Map<string, int>)
+    (bindings: (Name * bool * DefunArg list * FType option * Expr) list)
+    (nodes: Set<Name>)
+    (sourceIndex: Map<Name, int>)
     =
     let called =
         bindings
@@ -153,7 +153,7 @@ let private checkDefinedBeforeUse
         |> Map.ofList
 
     // The first value a call to `f` reads that is not yet defined at `index`.
-    let rec readsLate (index: int) (visited: Set<string>) (f: string) : string option =
+    let rec readsLate (index: int) (visited: Set<Name>) (f: Name) : Name option =
         Map.find f called
         |> List.tryPick (fun m ->
             if Map.containsKey m called then
@@ -169,12 +169,12 @@ let private checkDefinedBeforeUse
                 if not (Map.containsKey m called) then
                     if Map.find m sourceIndex >= index then
                         failwithf
-                            $"Syntax error at %s{Lexer.formatPos r}: '%s{m}' is used before its definition. The definitions in a body run in the order they are written, so a def can only read the ones above it. Move this one below '%s{m}', or read '%s{m}' inside a function that is called later."
+                            $"Syntax error at %s{Lexer.formatPos r}: '%s{Name.text m}' is used before its definition. The definitions in a body run in the order they are written, so a def can only read the ones above it. Move this one below '%s{Name.text m}', or read '%s{Name.text m}' inside a function that is called later."
                 else
                     match readsLate index (Set.singleton m) m with
                     | Some late ->
                         failwithf
-                            $"Syntax error at %s{Lexer.formatPos r}: '%s{m}' is called here, before '%s{late}' is defined, and it reads '%s{late}'. The definitions in a body run in the order they are written. Move this one below '%s{late}'."
+                            $"Syntax error at %s{Lexer.formatPos r}: '%s{Name.text m}' is called here, before '%s{Name.text late}' is defined, and it reads '%s{Name.text late}'. The definitions in a body run in the order they are written. Move this one below '%s{Name.text late}'."
                     | None -> ()
 
 /// Recursively optimizes ELetRec blocks into minimal ELet/ELetRec chains
@@ -290,7 +290,7 @@ let rec letrecifyExpr (expr: Expr) : Expr =
             valuesInOrder
             |> List.pairwise
             |> List.fold
-                (fun (acc: Map<string, Map<string, bool>>) (earlier, later) ->
+                (fun (acc: Map<Name, Map<Name, bool>>) (earlier, later) ->
                     let deps = Map.tryFind later acc |> Option.defaultValue Map.empty
                     Map.add later (Map.add earlier false deps) acc)
                 edges
@@ -298,7 +298,7 @@ let rec letrecifyExpr (expr: Expr) : Expr =
         let sccs = computeSCCs nodes orderEdges
 
         /// A component's position: that of its earliest member.
-        let keyOf (scc: Set<string>) =
+        let keyOf (scc: Set<Name>) =
             scc |> Set.toSeq |> Seq.map (fun n -> Map.find n sourceIndex) |> Seq.min
 
         let ownerOf =
@@ -307,7 +307,7 @@ let rec letrecifyExpr (expr: Expr) : Expr =
             |> Map.ofList
 
         /// The components this one has to follow.
-        let dependsOn (scc: Set<string>) =
+        let dependsOn (scc: Set<Name>) =
             scc
             |> Set.toList
             |> List.collect (fun n ->
@@ -319,7 +319,7 @@ let rec letrecifyExpr (expr: Expr) : Expr =
             |> Set.ofList
 
         let orderedSccs =
-            let rec go (remaining: Set<string> list) (emitted: Set<int>) acc =
+            let rec go (remaining: Set<Name> list) (emitted: Set<int>) acc =
                 match remaining with
                 | [] -> List.rev acc
                 | _ ->

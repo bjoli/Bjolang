@@ -78,11 +78,11 @@ let freeNames = Ast.freeNames
 /// The qualified references (`Naming.qualifiedBinding`) that `body` names,
 /// free or resolved. A macro expansion writes one for a binding of the
 /// macro's module, also as an `EResolved`, which `freeNames` does not return.
-let rec private qualifiedReferences (body: Expr) : Set<string> =
+let rec private qualifiedReferences (body: Expr) : Set<Name> =
     let own =
         match body with
         | EIdent(n, _)
-        | EResolved(n, _) when Naming.isQualifiedBinding n -> Set.singleton n
+        | EResolved(n, _) when Naming.isQualifiedBinding (Name.text n) -> Set.singleton n
         | _ -> Set.empty
 
     Ast.exprChildren body |> List.fold (fun acc e -> Set.union acc (qualifiedReferences e)) own
@@ -97,12 +97,12 @@ let rec private qualifiedReferences (body: Expr) : Set<string> =
 ///   the module publishes its binding with the body (`Exports.autoExportKeys`).
 /// - A name with no module class of its own (a data constructor, a `Prelude`
 ///   binding, a trait method) is not in the qualification.
-let qualificationOf (moduleOf: Map<string, string * string>) (parameters: string list) (body: Expr) : Map<string, string> =
+let qualificationOf (moduleOf: Map<Name, string * Name>) (parameters: Name list) (body: Expr) : Map<Name, Name> =
     let free =
         freeNames (Set.ofList parameters) body
         |> Seq.choose (fun n ->
             match Map.tryFind n moduleOf with
-            | Some(m, original) -> Some(n, Naming.qualifiedBinding m original)
+            | Some(m, original) -> Some(n, Name.ofString(Naming.qualifiedBinding m (Name.text original)))
             | None -> None)
 
     let written = qualifiedReferences body |> Seq.map (fun n -> n, n)
@@ -113,7 +113,7 @@ let qualificationOf (moduleOf: Map<string, string * string>) (parameters: string
 // Typed: the parameterized core
 // ---------------------------------------------------------------------------
 
-let rec private typedPatternBinders (pat: TypedPattern) : string list =
+let rec private typedPatternBinders (pat: TypedPattern) : Name list =
     match pat.Node with
     | TPWildcard
     | TPInt _
@@ -160,7 +160,7 @@ let patternNames = typedPatternBinders
 /// bare name to something different, or another library can. Thus the body
 /// goes to the qualified reference when that reference is bound, also when the
 /// bare name is bound.
-let reachHidden (isBound: string -> bool) (qualification: Map<string, string>) (body: Expr) : Expr =
+let reachHidden (isBound: Name -> bool) (qualification: Map<Name, Name>) (body: Expr) : Expr =
     // Only a name bound here under its qualified reference. A name with no
     // such binding — a builtin most of all, which binds no import edge
     // keeps — is left to mean what it means here, as it always did.
@@ -186,16 +186,16 @@ let reachHidden (isBound: string -> bool) (qualification: Map<string, string>) (
 /// rewritten where they are named, as a free name and as the head of a
 /// pattern; types and traits in the type annotations the body writes.
 let keyTypeSpellings
-    (valueKeyOf: string -> string option)
-    (typeKeyOf: string -> string option)
-    (traitKeyOf: string -> string option)
-    (isBound: string -> bool)
-    (parameters: string list)
+    (valueKeyOf: Name -> Name option)
+    (typeKeyOf: Name -> Name option)
+    (traitKeyOf: Name -> Name option)
+    (isBound: Name -> bool)
+    (parameters: Name list)
     (body: Expr)
     : Expr =
-    let valueKey (n: string) = valueKeyOf n |> Option.defaultValue n
-    let typeKey (n: string) = typeKeyOf n |> Option.defaultValue n
-    let traitKey (n: string) = traitKeyOf n |> Option.defaultValue n
+    let valueKey (n: Name) = valueKeyOf n |> Option.defaultValue n
+    let typeKey (n: Name) = typeKeyOf n |> Option.defaultValue n
+    let traitKey (n: Name) = traitKeyOf n |> Option.defaultValue n
 
     let subst =
         freeNames (Set.ofList parameters) body
@@ -205,12 +205,12 @@ let keyTypeSpellings
 
     let rec ftype (t: FType) : FType =
         match t with
-        | TName(n, r) when not (n.StartsWith "'") -> TName(typeKey n, r)
+        | TName(n, r) when not ((Name.text n).StartsWith "'") -> TName(typeKey n, r)
         | TName _ -> t
         // The item an `assoc` names is the trait's, not a type.
-        | TApp("assoc", [ TName(tr, trRange); item; implType ], r) ->
-            TApp("assoc", [ TName(traitKey tr, trRange); item; ftype implType ], r)
-        | TApp("dyn", TName(tr, trRange) :: items, r) -> TApp("dyn", TName(traitKey tr, trRange) :: List.map ftype items, r)
+        | TApp((Name.Is "assoc"), [ TName(tr, trRange); item; implType ], r) ->
+            TApp(Name.ofString "assoc", [ TName(traitKey tr, trRange); item; ftype implType ], r)
+        | TApp((Name.Is "dyn"), TName(tr, trRange) :: items, r) -> TApp(Name.ofString "dyn", TName(traitKey tr, trRange) :: List.map ftype items, r)
         | TApp(n, args, r) -> TApp(typeKey n, List.map ftype args, r)
         | TArrow(mandatory, keywords, rest, ret, colour, r) ->
             TArrow(
@@ -267,8 +267,8 @@ let keyTypeSpellings
 /// For a body about to be published: a name that cases of several unions
 /// have is no spelling of one key, and `keyTypeSpellings` cannot key it.
 /// Inference has chosen the case of each use, by type, and recorded where.
-let keyChosenCases (chosen: Lexer.Range -> string -> string option) (body: Expr) : Expr =
-    let key (r: Lexer.Range) (n: string) = chosen r n |> Option.defaultValue n
+let keyChosenCases (chosen: Lexer.Range -> Name -> Name option) (body: Expr) : Expr =
+    let key (r: Lexer.Range) (n: Name) = chosen r n |> Option.defaultValue n
 
     let rec pattern (p: Pattern) : Pattern =
         match p with
@@ -299,12 +299,12 @@ let keyChosenCases (chosen: Lexer.Range -> string -> string option) (body: Expr)
 
 /// A type variable's name without its `'`, as a scheme and a written type
 /// may spell it with or without one.
-let bareVar (v: string) = v.TrimStart '\''
+let bareVar (v: Name) : Name = Name.ofString((Name.text v).TrimStart '\'')
 
 /// A written type with its type variables replaced by surface types.
-let rec substFType (subst: Map<string, FType>) (ft: FType) : FType =
+let rec substFType (subst: Map<Name, FType>) (ft: FType) : FType =
     match ft with
-    | TName(n, _) when n.StartsWith "'" -> Map.tryFind (bareVar n) subst |> Option.defaultValue ft
+    | TName(n, _) when (Name.text n).StartsWith "'" -> Map.tryFind (bareVar n) subst |> Option.defaultValue ft
     | TName _ -> ft
     | TApp(n, args, r) -> TApp(n, List.map (substFType subst) args, r)
     | TArrow(mandatory, keywords, rest, ret, colour, r) ->
@@ -389,18 +389,18 @@ and mapArgTypes (ty: FType -> FType) (args: DefunArg list) : DefunArg list =
 /// variable, and that is what keeps the local function from being generalized
 /// on its own. A copy at other types has to name those types, or the variable
 /// belongs to no signature, and the local is generalized over it.
-let substBodyTypes (subst: Map<string, FType>) (expr: Expr) : Expr = mapBodyTypes (substFType subst) expr
+let substBodyTypes (subst: Map<Name, FType>) (expr: Expr) : Expr = mapBodyTypes (substFType subst) expr
 
 /// `substBodyTypes` for an argument list.
-let substArgs (subst: Map<string, FType>) (args: DefunArg list) : DefunArg list = mapArgTypes (substFType subst) args
+let substArgs (subst: Map<Name, FType>) (args: DefunArg list) : DefunArg list = mapArgTypes (substFType subst) args
 
 /// The type variables the types of `expr` name, without their `'`.
-let bodyTypeVars (expr: Expr) : Set<string> =
-    let found = System.Collections.Generic.HashSet<string>()
+let bodyTypeVars (expr: Expr) : Set<Name> =
+    let found = System.Collections.Generic.HashSet<Name>()
 
     let rec visit (ft: FType) =
         match ft with
-        | TName(n, _) when n.StartsWith "'" -> found.Add(bareVar n) |> ignore
+        | TName(n, _) when (Name.text n).StartsWith "'" -> found.Add(bareVar n) |> ignore
         | TName _ -> ()
         | TApp(_, args, _) -> List.iter visit args
         | TArrow(mandatory, keywords, rest, ret, _, _) ->
@@ -421,7 +421,7 @@ let bodyTypeVars (expr: Expr) : Set<string> =
 /// Two callers, both splicing a body from another module into this one:
 /// `TraitInline` at an inlined trait method, and `Monomorphise` at a
 /// specialised copy of an imported constrained function.
-let applyQualification (qualification: Map<string, string>) (expr: TypedExpr) : TypedExpr =
+let applyQualification (qualification: Map<Name, Name>) (expr: TypedExpr) : TypedExpr =
     if Map.isEmpty qualification then
         expr
     else
@@ -454,15 +454,15 @@ let applyQualification (qualification: Map<string, string>) (expr: TypedExpr) : 
 /// wants — and any `Some` both rewrites the binder and extends the substitution
 /// over its scope.
 let rec private renameCore
-    (freshenBinder: Set<string> -> string -> string option)
-    (scope: Set<string>)
-    (subst: Map<string, string>)
+    (freshenBinder: Set<Name> -> Name -> Name option)
+    (scope: Set<Name>)
+    (subst: Map<Name, Name>)
     (expr: TypedExpr)
     : TypedExpr =
 
     /// Binds `names`, returning their emitted spellings, the extended scope and
     /// the extended substitution.
-    let bind (names: string list) (scope: Set<string>) (subst: Map<string, string>) =
+    let bind (names: Name list) (scope: Set<Name>) (subst: Map<Name, Name>) =
         let mutable sc = scope
         let mutable sb = subst
 
@@ -486,7 +486,7 @@ let rec private renameCore
     /// A keyword parameter's name is left alone, for the reason `isRenamable`
     /// gives: it is emitted as a C# named argument at every call site, so
     /// renaming the parameter would rename only one end of it.
-    let bindParams (fn: LocalFun) (scope: Set<string>) (subst: Map<string, string>) =
+    let bindParams (fn: LocalFun) (scope: Set<Name>) (subst: Map<Name, Name>) =
         let keywordNames = fn.KeywordArgs |> List.map (fun (n, _, _) -> n) |> Set.ofList
         let renamable = fn.Params |> List.filter (fun n -> not (Set.contains n keywordNames))
         let renamed, scope', subst' = bind renamable scope subst
@@ -513,8 +513,8 @@ let rec private renameCore
     let renameFunValue
         (isFun: bool)
         (fn: LocalFun)
-        (scope: Set<string>)
-        (subst: Map<string, string>)
+        (scope: Set<Name>)
+        (subst: Map<Name, Name>)
         (value: TypedExpr)
         =
         if not isFun then
@@ -550,7 +550,7 @@ let rec private renameCore
     // in a module that imports `str` therefore compiled to C# that binds `str`
     // and reads `str__1`, and the first anyone heard of it was CS0103 in a
     // generated file.
-    let rec renamePattern (innerSubst: Map<string, string>) (p: TypedPattern) : TypedPattern =
+    let rec renamePattern (innerSubst: Map<Name, Name>) (p: TypedPattern) : TypedPattern =
         let spelled n =
             Map.tryFind n innerSubst |> Option.defaultValue n
 
@@ -633,7 +633,7 @@ let rec private renameCore
             /// substitution is left in place, because these names are not a new
             /// binding — they are the same one, spelled wherever it was already
             /// decided.
-            let keep (names: string list) (scope: Set<string>) (subst: Map<string, string>) =
+            let keep (names: Name list) (scope: Set<Name>) (subst: Map<Name, Name>) =
                 let renamed = names |> List.map (fun n -> Map.tryFind n subst |> Option.defaultValue n)
                 renamed, (renamed |> List.fold (fun acc n -> Set.add n acc) scope), subst
 
@@ -692,7 +692,7 @@ let rec private renameCore
     { expr with Node = node }
 
 /// Renames *free* occurrences of the keys of `subst`, respecting every binder.
-let renameExpr (subst: Map<string, string>) (expr: TypedExpr) : TypedExpr =
+let renameExpr (subst: Map<Name, Name>) (expr: TypedExpr) : TypedExpr =
     if Map.isEmpty subst then
         expr
     else
@@ -709,7 +709,7 @@ let renameExpr (subst: Map<string, string>) (expr: TypedExpr) : TypedExpr =
 ///
 /// Returns the expression untouched unless a `let` in it binds one of the
 /// names, which is the only binder that can be called with type arguments.
-let renameLocalBinders (names: Set<string>) (expr: TypedExpr) : TypedExpr =
+let renameLocalBinders (names: Set<Name>) (expr: TypedExpr) : TypedExpr =
     let shadows =
         TypeVisitor.foldExpr
             (fun found (e: TypedExpr) ->
@@ -725,7 +725,7 @@ let renameLocalBinders (names: Set<string>) (expr: TypedExpr) : TypedExpr =
         expr
     else
         renameCore
-            (fun _ n -> if Set.contains n names then Some(Gensym.fresh (Gensym.baseName n)) else None)
+            (fun _ n -> if Set.contains n names then Some(Gensym.freshLike n) else None)
             Set.empty
             Map.empty
             expr
@@ -733,21 +733,21 @@ let renameLocalBinders (names: Set<string>) (expr: TypedExpr) : TypedExpr =
 /// Freshens every binder in a typed expression, plus free occurrences of
 /// `roots`. The typed counterpart of `freshen`, used to keep beta reduction
 /// hygienic.
-let freshenTyped (roots: string list) (expr: TypedExpr) : TypedExpr * Map<string, string> =
+let freshenTyped (roots: Name list) (expr: TypedExpr) : TypedExpr * Map<Name, Name> =
     let rootSubst =
         roots
         |> List.filter isRenamable
-        |> List.map (fun r -> r, Gensym.fresh r)
+        |> List.map (fun r -> r, Gensym.fresh (Name.text r))
         |> Map.ofList
 
-    renameCore (fun _ n -> Some(Gensym.fresh (Gensym.baseName n))) Set.empty rootSubst expr, rootSubst
+    renameCore (fun _ n -> Some(Gensym.freshLike n)) Set.empty rootSubst expr, rootSubst
 
 /// Freshens every binder in a typed expression, and renames its free names by
 /// `rootSubst`. For parts that share their free names, such as a body and the
 /// defaults of its keyword parameters: each part gets its own fresh binders,
 /// and all of them get the same new names for the roots.
-let freshenTypedWith (rootSubst: Map<string, string>) (expr: TypedExpr) : TypedExpr =
-    renameCore (fun _ n -> Some(Gensym.fresh (Gensym.baseName n))) Set.empty rootSubst expr
+let freshenTypedWith (rootSubst: Map<Name, Name>) (expr: TypedExpr) : TypedExpr =
+    renameCore (fun _ n -> Some(Gensym.freshLike n)) Set.empty rootSubst expr
 
 // ---------------------------------------------------------------------------
 // The global CS0136 pass
@@ -785,16 +785,16 @@ let freshenTypedWith (rootSubst: Map<string, string>) (expr: TypedExpr) : TypedE
 let private shadowing
     (globals: System.Collections.Generic.HashSet<string>)
     (used: System.Collections.Generic.HashSet<string>)
-    (_scope: Set<string>)
-    (name: string)
-    : string option =
-    let emitted = Naming.sanitizeIdent name
+    (_scope: Set<Name>)
+    (name: Name)
+    : Name option =
+    let emitted = Naming.sanitizeIdent (Name.text name)
 
     if not (globals.Contains emitted) && used.Add emitted then
         None
     else
         // Fresh, so it needs no checking against `used` itself.
-        Some(Gensym.fresh (Gensym.baseName name))
+        Some(Gensym.freshLike name)
 
 /// Every top-level name in the program.
 ///
@@ -805,7 +805,7 @@ let private shadowing
 /// own. Making the local's name unique is what makes that decision safe, and it
 /// is what lets an inlined body reach a module-level helper past a caller's
 /// local of the same name.
-let rec private topLevelNames (decls: TDecl list) : Set<string> =
+let rec private topLevelNames (decls: TDecl list) : Set<Name> =
     decls
     |> List.collect (function
         | TModule(_, inner, _) -> Set.toList (topLevelNames inner)
@@ -826,7 +826,7 @@ let rec private topLevelNames (decls: TDecl list) : Set<string> =
 /// binding would already have been made and would merely be preserved
 /// faithfully.
 let rec private uniquifyDeclWith
-    (globals: Set<string>)
+    (globals: Set<Name>)
     (emittedGlobals: System.Collections.Generic.HashSet<string>)
     (decl: TDecl)
     : TDecl =
@@ -835,8 +835,8 @@ let rec private uniquifyDeclWith
     /// default is evaluated in the method that declares it, not somewhere else.
     /// `scope` is the globals and `own`, the names the member itself already
     /// binds, which are all its set starts with.
-    let inFunction (scope: Set<string>) (own: string seq) (subst: Map<string, string>) =
-        let used = System.Collections.Generic.HashSet<string>(own |> Seq.map Naming.sanitizeIdent)
+    let inFunction (scope: Set<Name>) (own: Name seq) (subst: Map<Name, Name>) =
+        let used = System.Collections.Generic.HashSet<string>(own |> Seq.map (Name.text >> Naming.sanitizeIdent))
         fun (body: TypedExpr) -> renameCore (shadowing emittedGlobals used) scope subst body
 
     match decl with
@@ -863,11 +863,11 @@ let rec private uniquifyDeclWith
         // a module-level name, and whether it takes a name an earlier parameter
         // in the same signature already mangles to.
         let taken =
-            System.Collections.Generic.HashSet<string>(globals |> Seq.map Naming.sanitizeIdent)
+            System.Collections.Generic.HashSet<string>(globals |> Seq.map (Name.text >> Naming.sanitizeIdent))
 
-        let renameParam (n: string) =
-            if isRenamable n && not (n.StartsWith "_dict_") && not (taken.Add(Naming.sanitizeIdent n)) then
-                Some(n, Gensym.fresh (Gensym.baseName n))
+        let renameParam (n: Name) =
+            if isRenamable n && not ((Name.text n).StartsWith "_dict_") && not (taken.Add(Naming.sanitizeIdent (Name.text n))) then
+                Some(n, Gensym.freshLike n)
             else
                 None
 
@@ -913,7 +913,7 @@ let rec private uniquifyDeclWith
 
 /// `builtins` are renamed around too: `Codegen` passes a builtin by name as a
 /// lambda calling it, which would capture a local of the same name instead.
-let uniquifyProgram (builtins: Set<string>) (decls: TDecl list) : TDecl list =
+let uniquifyProgram (builtins: Set<Name>) (decls: TDecl list) : TDecl list =
     let globals = Set.union (topLevelNames decls) builtins
-    let emittedGlobals = System.Collections.Generic.HashSet<string>(globals |> Seq.map Naming.sanitizeIdent)
+    let emittedGlobals = System.Collections.Generic.HashSet<string>(globals |> Seq.map (Name.text >> Naming.sanitizeIdent))
     decls |> List.map (uniquifyDeclWith globals emittedGlobals)

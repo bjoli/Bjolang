@@ -46,7 +46,7 @@ let private isConstant (expr: TypedExpr) : bool =
 /// `spawn` with the operands of its call bound to locals around it. Returns the
 /// node unchanged unless it is a spawned call with an operand to bind.
 let private splitSpawn (expr: TypedExpr) : TypedExpr =
-    let bindings = ResizeArray<string * TypedExpr>()
+    let bindings = ResizeArray<Name * TypedExpr>()
 
     let bound (operand: TypedExpr) : TypedExpr =
         if isConstant operand then
@@ -85,7 +85,7 @@ let private splitSpawn (expr: TypedExpr) : TypedExpr =
     | _ -> expr
 
 /// Whether `name` is a local that `split` bound.
-let isSpawnOperand (name: string) : bool = Gensym.baseName name = "spawnarg"
+let isSpawnOperand (name: Name) : bool = Gensym.baseName (Name.text name) = "spawnarg"
 
 /// `expr` with the operands of every spawned call in it bound in the spawning
 /// fiber. Idempotent: a bound operand is a name, which is bound again only as
@@ -99,7 +99,7 @@ let rec split (expr: TypedExpr) : TypedExpr =
         | TIdent(n, []) -> isSpawnOperand n
         | _ -> isConstant a
 
-    let allBound (args: TypedExpr list) (kwArgs: (string * TypedExpr) list) =
+    let allBound (args: TypedExpr list) (kwArgs: (Name * TypedExpr) list) =
         List.forall isBound args && List.forall (snd >> isBound) kwArgs
 
     match expr.Node with

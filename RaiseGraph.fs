@@ -79,7 +79,7 @@ type private Source =
       Guard: Guard }
 
 type private Call =
-    { Callee: string
+    { Callee: Name
       Where: Range
       Guard: Guard }
 
@@ -125,7 +125,7 @@ let private noGuard = { Caught = []; Only = [] }
 /// The variable an `(Err e)` pattern binds.
 let private errBinding (p: TypedPattern) =
     match p.Node with
-    | TPConstruct(name, [ { Node = TPIdent v } ]) when name = "Err" || name.EndsWith ".Err" -> Some v
+    | TPConstruct(name, [ { Node = TPIdent v } ]) when Name.text name = "Err" || (Name.text name).EndsWith ".Err" -> Some v
     | _ -> None
 
 /// A raise that its own runner takes, which no caller rescues:
@@ -159,8 +159,8 @@ let rec private raisedType (registry: TraitRegistry) (e: TypedExpr) : string opt
     | TCaseCast(inner, _, _) -> raisedType registry inner
     | _ ->
         match Unification.prune registry e.Type with
-        | TCon("System.Exception", []) -> None
-        | TCon(name, []) -> Some name
+        | TCon((Name.Is "System.Exception"), []) -> None
+        | TCon(name, []) -> Some(Name.text name)
         | _ -> None
 
 /// What an `Err` of type `t` holds, raised: a .NET exception type is itself
@@ -169,38 +169,38 @@ let rec private raisedType (registry: TraitRegistry) (e: TypedExpr) : string opt
 /// `System.Exception` and for a type that says nothing.
 let private carriedBy (registry: TraitRegistry) (t: HMType) : string list =
     match Unification.prune registry t with
-    | TCon("System.Exception", []) -> []
+    | TCon((Name.Is "System.Exception"), []) -> []
     | TCon(name, args) ->
         match Map.tryFind name registry.CarriedExceptions with
         | Some types -> types
         | None ->
-            match args, resolve name with
+            match args, resolve (Name.text name) with
             | [], Some clr when
                 typeof<System.Exception>.IsAssignableFrom clr
-                && isCondition (markedDefects registry) name
+                && isCondition (markedDefects registry) (Name.text name)
                 ->
-                [ name ]
+                [ Name.text name ]
             | _ -> []
     | _ -> []
 
 /// `(as-exception e)`, called as the trait method or by its name: `e`.
 let private (|AsException|_|) (e: TypedExpr) : TypedExpr option =
     match e.Node with
-    | TTraitCall({ Method = "as-exception" }, [ held ], []) -> Some held
-    | TApply({ Node = TIdent("as-exception", _) }, [ held ], []) -> Some held
+    | TTraitCall({ Method = (Name.Is "as-exception") }, [ held ], []) -> Some held
+    | TApply({ Node = TIdent((Name.Is "as-exception"), _) }, [ held ], []) -> Some held
     | _ -> None
 
 /// The `Err` type of a `Result`.
 let private errTypeOf (registry: TraitRegistry) (t: HMType) : HMType option =
     match Unification.prune registry t with
-    | TCon("Result", [ e; _ ]) -> Some e
+    | TCon((Name.Is "Result"), [ e; _ ]) -> Some e
     | _ -> None
 
 /// The definitions a dependency published as raising, by the name a call
 /// writes: as is, without a module-class qualifier, or through the alias an
 /// import modifier made.
-let private importedSet (registry: TraitRegistry) (name: string) : string list option =
-    let written = Naming.writtenName name
+let private importedSet (registry: TraitRegistry) (name: Name) : string list option =
+    let written = Naming.writtenNameOf name
 
     match Map.tryFind name registry.RaisingNames with
     | Some ts -> Some ts
@@ -236,8 +236,8 @@ let private propertyDecl (registry: TraitRegistry) (clrType: string option) (mem
 /// that are not declared (not while a `try`'s body is walked again).
 type private Context =
     { Guard: Guard
-      Tries: Map<string, string list * TypedExpr>
-      Rethrows: Map<string, string list * TypedExpr>
+      Tries: Map<Name, string list * TypedExpr>
+      Rethrows: Map<Name, string list * TypedExpr>
       Record: bool }
 
 /// - `tasks`: whether a `(bjo ...)` body counts toward the definition it is
@@ -272,7 +272,7 @@ let private scanBody (registry: TraitRegistry) (tasks: bool) (body: TypedExpr) :
                 foreign ctx leaf where raises exceptions
         | None -> if ctx.Record then undeclared.Add(leaf, where)
 
-    let call (ctx: Context) (name: string) (where: Range) =
+    let call (ctx: Context) (name: Name) (where: Range) =
         calls.Add
             { Callee = name
               Where = where
@@ -300,7 +300,7 @@ let private scanBody (registry: TraitRegistry) (tasks: bool) (body: TypedExpr) :
 
         // `(raise e)` of what a `try` caught raises again the conditions of
         // its body that the `#:catch` took.
-        | TApply({ Node = TIdent("raise", _) }, [ { Node = TIdent(v, _) } ], []) when ctx.Rethrows.ContainsKey v ->
+        | TApply({ Node = TIdent((Name.Is "raise"), _) }, [ { Node = TIdent(v, _) } ], []) when ctx.Rethrows.ContainsKey v ->
             let types, inner = ctx.Rethrows[v]
 
             walk
@@ -310,7 +310,7 @@ let private scanBody (registry: TraitRegistry) (tasks: bool) (body: TypedExpr) :
                 inner
 
         // `(raise (as-exception e))`: what the type of `e` carries.
-        | TApply({ Node = TIdent("raise", _) } as target, [ AsException held as arg ], kwArgs) ->
+        | TApply({ Node = TIdent((Name.Is "raise"), _) } as target, [ AsException held as arg ], kwArgs) ->
             match carriedBy registry held.Type with
             | [] -> ()
             | types ->
@@ -324,7 +324,7 @@ let private scanBody (registry: TraitRegistry) (tasks: bool) (body: TypedExpr) :
             walk' arg
             kwArgs |> List.iter (snd >> walk')
 
-        | TApply({ Node = TIdent("raise", _) } as target, [ arg ], kwArgs) ->
+        | TApply({ Node = TIdent((Name.Is "raise"), _) } as target, [ arg ], kwArgs) ->
             match raisedType registry arg with
             | Some t ->
                 sources.Add
@@ -339,7 +339,7 @@ let private scanBody (registry: TraitRegistry) (tasks: bool) (body: TypedExpr) :
             kwArgs |> List.iter (snd >> walk')
 
         // `(raise-err r)`: what the `Err` type of `r` carries.
-        | TApply({ Node = TIdent("raise-err", _) } as target, [ arg ], kwArgs) ->
+        | TApply({ Node = TIdent((Name.Is "raise-err"), _) } as target, [ arg ], kwArgs) ->
             match errTypeOf registry arg.Type |> Option.map (carriedBy registry) with
             | Some(_ :: _ as types) ->
                 sources.Add
@@ -445,7 +445,7 @@ let private scanBody (registry: TraitRegistry) (tasks: bool) (body: TypedExpr) :
       Calls = List.ofSeq calls
       Undeclared = List.ofSeq undeclared }
 
-let rec private collectNodes (registry: TraitRegistry) (tasks: bool) (decl: TDecl) : (string * Scan) list =
+let rec private collectNodes (registry: TraitRegistry) (tasks: bool) (decl: TDecl) : (Name * Scan) list =
     match decl with
     | TDefun(name, _, _, kwDefaults, _, _, _, body, _) ->
         let scans =
@@ -468,7 +468,7 @@ let rec private collectNodes (registry: TraitRegistry) (tasks: bool) (decl: TDec
 let checkedDecls = Compilation.Per<TDecl list>(fun () -> [])
 
 /// `raisingDefinitions`, with `tasks` as `scanBody` takes it.
-let private definitionSets (registry: TraitRegistry) (tasks: bool) (decls: TDecl list) : Map<string, Map<string, Witness>> =
+let private definitionSets (registry: TraitRegistry) (tasks: bool) (decls: TDecl list) : Map<Name, Map<string, Witness>> =
     let nodes = decls |> List.collect (collectNodes registry tasks)
     let own = nodes |> List.map fst |> Set.ofList
     let marked = markedDefects registry
@@ -476,12 +476,12 @@ let private definitionSets (registry: TraitRegistry) (tasks: bool) (decls: TDecl
     let counts (fromRaise: bool) (t: string) =
         not (isCancellation t) && (not fromRaise || isCondition marked t)
 
-    let start (name: string, scan: Scan) =
+    let start (name: Name, scan: Scan) =
         let found =
             [ for s in scan.Sources do
                   for t in s.Types do
                       if counts (s.Leaf = "raise") t && passes s.Guard t then
-                          yield t, { Path = [ name; s.Leaf ]; Where = s.Where }
+                          yield t, { Path = [ Name.text name; s.Leaf ]; Where = s.Where }
 
               // An imported definition is a leaf: its set is published whole.
               for c in scan.Calls do
@@ -490,7 +490,7 @@ let private definitionSets (registry: TraitRegistry) (tasks: bool) (decls: TDecl
                       | Some ts ->
                           for t in ts do
                               if passes c.Guard t then
-                                  yield t, { Path = [ name; c.Callee ]; Where = c.Where }
+                                  yield t, { Path = [ Name.text name; Name.text c.Callee ]; Where = c.Where }
                       | None -> () ]
 
         // The first witness of each type, as the source has them.
@@ -516,7 +516,7 @@ let private definitionSets (registry: TraitRegistry) (tasks: bool) (decls: TDecl
                 if Set.contains c.Callee own then
                     for KeyValue(t, w) in sets[c.Callee] do
                         if not (Map.containsKey t mine) && passes c.Guard t then
-                            mine <- Map.add t { w with Path = name :: w.Path } mine
+                            mine <- Map.add t { w with Path = Name.text name :: w.Path } mine
                             changed <- true
 
             sets <- Map.add name mine sets
@@ -525,14 +525,14 @@ let private definitionSets (registry: TraitRegistry) (tasks: bool) (decls: TDecl
 
 /// For each definition of the module, each condition that can leave it, with
 /// a witness. A definition that raises none is not in the map.
-let raisingDefinitions (registry: TraitRegistry) (decls: TDecl list) : Map<string, Map<string, Witness>> =
+let raisingDefinitions (registry: TraitRegistry) (decls: TDecl list) : Map<Name, Map<string, Witness>> =
     definitionSets registry true decls
 
 /// What the module publishes in `RaisingDefs`: for each of `exported` that
 /// can raise a condition, the types. A name the module re-exports is
 /// published with the set its own module published, since an importer reads
 /// only the metadata of the module it imports.
-let publishedSets (registry: TraitRegistry) (decls: TDecl list) (exported: Set<string>) : (string * string list) list =
+let publishedSets (registry: TraitRegistry) (decls: TDecl list) (exported: Set<Name>) : (Name * string list) list =
     let own = raisingDefinitions registry decls
 
     exported
@@ -544,7 +544,7 @@ let publishedSets (registry: TraitRegistry) (decls: TDecl list) (exported: Set<s
 
 /// For each definition of the module, the .NET members it calls itself with
 /// no declaration of what they raise, and where.
-let undeclaredCalls (registry: TraitRegistry) (decls: TDecl list) : Map<string, (string * Range) list> =
+let undeclaredCalls (registry: TraitRegistry) (decls: TDecl list) : Map<Name, (string * Range) list> =
     decls
     |> List.collect (collectNodes registry true)
     |> List.choose (fun (name, scan) -> if scan.Undeclared.IsEmpty then None else Some(name, scan.Undeclared))
@@ -579,12 +579,12 @@ let report (registry: TraitRegistry) (decls: TDecl list) : string =
     let sb = System.Text.StringBuilder()
     let line (s: string) = sb.Append(s).Append('\n') |> ignore
 
-    let bySource (m: Map<string, 'v>) (merge: 'v -> 'v -> 'v) =
+    let bySource (m: Map<Name, 'v>) (merge: 'v -> 'v -> 'v) =
         m
         |> Map.toList
         |> List.fold
             (fun acc (name, v) ->
-                let key = sourceName name
+                let key = sourceName (Name.text name)
 
                 match Map.tryFind key acc with
                 | Some old -> Map.add key (merge old v) acc
@@ -637,12 +637,12 @@ let isUncounted (registry: TraitRegistry) (t: string) =
 
 /// Sets under the names the source writes: a definition and its copies are
 /// one, with the first witness of each type.
-let private mergedBySource (sets: Map<string, Map<string, Witness>>) : Map<string, Map<string, Witness>> =
+let private mergedBySource (sets: Map<Name, Map<string, Witness>>) : Map<string, Map<string, Witness>> =
     sets
     |> Map.toList
     |> List.fold
         (fun acc (name, set) ->
-            let key = sourceName name
+            let key = sourceName (Name.text name)
 
             let merged =
                 match Map.tryFind key acc with
@@ -687,13 +687,13 @@ let mixedFunctions
     decls
     |> List.collect defuns
     |> List.choose (fun (name, ret, r) ->
-        let key = sourceName name
+        let key = sourceName (Name.text name)
 
         match Unification.prune registry ret, Map.tryFind key sets with
-        | TCon("Result", [ err; _ ]), Some set ->
+        | TCon((Name.Is "Result"), [ err; _ ]), Some set ->
             let holds =
                 match Unification.prune registry err with
-                | TCon("System.Exception", []) -> fun (_: string) -> true
+                | TCon((Name.Is "System.Exception"), []) -> fun (_: string) -> true
                 | _ ->
                     let carried = carriedBy registry err
                     fun t -> carried |> List.exists (isUnder t)

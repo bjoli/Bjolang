@@ -32,14 +32,14 @@ let unionLexerRanges (r1: Lexer.Range) (r2: Lexer.Range) : Lexer.Range =
 /// `->` the lambda's rather than the thread's.
 let rec expandBareArg (expr: SExpr) : SExpr =
     match expr with
-    | SAtom({ Token = Lexer.Symbol "&" } as atom) -> SAtom { atom with Token = Lexer.Symbol "&1" }
+    | SAtom({ Token = Lexer.Symbol (Name.Is "&") } as atom) -> SAtom { atom with Token = Lexer.Symbol (Name.ofString "&1") }
     | SList(items, r) -> SList(List.map expandBareArg items, r)
     | other -> other
 
 let rec collectPositionalArgs (expr: SExpr) : Set<int> =
     match expr with
-    | SAtom { Token = Lexer.Symbol sym } when sym.Length > 1 && sym.StartsWith("&") ->
-        match System.Int32.TryParse(sym.Substring(1)) with
+    | SAtom { Token = Lexer.Symbol sym } when (Name.text sym).Length > 1 && (Name.text sym).StartsWith("&") ->
+        match System.Int32.TryParse((Name.text sym).Substring(1)) with
         | true, n when n > 0 -> Set.singleton n
         | _ -> Set.empty
     | SList(items, _) ->
@@ -52,7 +52,7 @@ let rec collectPositionalArgs (expr: SExpr) : Set<int> =
 /// `#(...)` before the one around it. Kept as `&1`, the inner one's parameter
 /// would be counted as the outer one's too: `#(wrap e #(f &))` was a function
 /// of one argument rather than a thunk. Renamed, it is a name like any other.
-let rec private renamePlaceholders (names: Map<string, string>) (expr: SExpr) : SExpr =
+let rec private renamePlaceholders (names: Map<Name, Name>) (expr: SExpr) : SExpr =
     match expr with
     | SAtom({ Token = Lexer.Symbol sym } as atom) when names.ContainsKey sym ->
         SAtom { atom with Token = Lexer.Symbol names[sym] }
@@ -73,7 +73,7 @@ let rec private collapseSynQuote (nodes: SExpr list) : SExpr list =
     | SAtom({ Token = SynQuote } as q) :: rest ->
         match collapseSynQuote rest with
         | form :: tail ->
-            let head = SAtom { Token = Lexer.Symbol "syntax-quote"; Range = q.Range }
+            let head = SAtom { Token = Lexer.Symbol (Name.ofString "syntax-quote"); Range = q.Range }
             SList([ head; form ], unionLexerRanges q.Range (getRange form)) :: tail
         | [] -> failwithf $"Unexpected #' at end of form at %s{Lexer.formatPos q.Range}"
     | node :: rest -> node :: collapseSynQuote rest
@@ -141,7 +141,7 @@ let rec private readIn (opener: LexedToken option) (tokens: LexedToken list) : S
 
         let finalNodes =
             if dotMakesTuple && List.exists isDot innerNodes then
-                let tupleToken = { Token = Lexer.Symbol "Tuple"; Range = startRange }
+                let tupleToken = { Token = Lexer.Symbol (Name.ofString "Tuple"); Range = startRange }
                 SAtom tupleToken :: List.filter (not << isDot) innerNodes
             else
                 undotted innerNodes
@@ -150,7 +150,7 @@ let rec private readIn (opener: LexedToken option) (tokens: LexedToken list) : S
 
     /// Prepends a reserved head — `vec-literal`, `array-literal`,
     /// `comprehension` — to a body.
-    let headed (name: string) (r: Lexer.Range) (innerNodes: SExpr list) =
+    let headed (name: Name) (r: Lexer.Range) (innerNodes: SExpr list) =
         SAtom { Token = Lexer.Symbol name; Range = r } :: innerNodes
 
     // Every level ends at one of these four, so collapsing here covers all of
@@ -177,7 +177,7 @@ let rec private readIn (opener: LexedToken option) (tokens: LexedToken list) : S
 
         // Quoted list: '(items...) → (quoted-list items...)
         | { Token = Quote; Range = qr } :: ({ Token = LParen } as bracket) :: rest ->
-            let node, afterList = readForm true bracket qr (headed "quoted-list" qr) rest
+            let node, afterList = readForm true bracket qr (headed (Name.ofString "quoted-list") qr) rest
             loop (node :: acc) afterList
 
         // Function shorthand: #(+ &1 &2 5) → (fun (&1 &2) (+ &1 &2 5))
@@ -189,9 +189,9 @@ let rec private readIn (opener: LexedToken option) (tokens: LexedToken list) : S
             let bodySList = expandBareArg rawBody
             let argIndices = collectPositionalArgs bodySList
             let maxArg = if Set.isEmpty argIndices then 0 else Set.maxElement argIndices
-            let names = Map.ofList [ for i in 1 .. maxArg -> $"&{i}", Gensym.fresh $"&{i}" ]
-            let paramNames = [ for i in 1 .. maxArg -> names[$"&{i}"] ]
-            let funToken = SAtom { Token = Lexer.Symbol "fun"; Range = hr }
+            let names = Map.ofList [ for i in 1 .. maxArg -> Name.ofString $"&{i}", Gensym.fresh $"&{i}" ]
+            let paramNames = [ for i in 1 .. maxArg -> names[Name.ofString $"&{i}"] ]
+            let funToken = SAtom { Token = Lexer.Symbol (Name.ofString "fun"); Range = hr }
             let paramList = SList(paramNames |> List.map (fun p -> SAtom { Token = Lexer.Symbol p; Range = hr }), hr)
             let lambdaSExpr = SList([ funToken; paramList; renamePlaceholders names bodySList ], getRange bodySList)
             loop (lambdaSExpr :: acc) afterList
@@ -201,7 +201,7 @@ let rec private readIn (opener: LexedToken option) (tokens: LexedToken list) : S
         // The range starts at the `#`, so a diagnostic underlines the literal
         // and not the bracket half of it.
         | { Token = Hash; Range = hr } :: ({ Token = LBracket } as bracket) :: rest ->
-            let node, afterList = readForm false bracket hr (headed "array-literal" hr) rest
+            let node, afterList = readForm false bracket hr (headed (Name.ofString "array-literal") hr) rest
             loop (node :: acc) afterList
 
         // Hash macro call: #name(args...) or #name[args...] → (#name args...)
@@ -212,7 +212,7 @@ let rec private readIn (opener: LexedToken option) (tokens: LexedToken list) : S
         // the form a tuple, which would lose the head; an argument that is
         // itself a `(k . v)` gets the tuple rule from its own parentheses.
         | { Token = Lexer.Symbol name; Range = hr } :: ({ Token = (LParen | LBracket) } as bracket) :: rest when
-            name.StartsWith "#"
+            (Name.text name).StartsWith "#"
             ->
             let node, afterList = readForm false bracket hr (headed name hr) rest
             loop (node :: acc) afterList
@@ -226,12 +226,12 @@ let rec private readIn (opener: LexedToken option) (tokens: LexedToken list) : S
         // Read as an ordinary list under a reserved head, exactly as a vec
         // literal is; the parser is where it becomes a loop.
         | ({ Token = LBrace; Range = r } as bracket) :: rest ->
-            let node, afterList = readForm false bracket r (headed "comprehension" r) rest
+            let node, afterList = readForm false bracket r (headed (Name.ofString "comprehension") r) rest
             loop (node :: acc) afterList
 
         // Vec literal: [items...] → (vec-literal items...)
         | ({ Token = LBracket; Range = r } as bracket) :: rest ->
-            let node, afterList = readForm false bracket r (headed "vec-literal" r) rest
+            let node, afterList = readForm false bracket r (headed (Name.ofString "vec-literal") r) rest
             loop (node :: acc) afterList
 
         | token :: rest -> loop (SAtom token :: acc) rest
@@ -264,13 +264,13 @@ let private expandIncludeBytes (filePath: string) (form: SExpr) : SExpr * Set<st
 
     let rec go (s: SExpr) =
         match s with
-        | SList(SAtom { Token = Lexer.Symbol "include-bytes"; Range = hr } :: args, r) ->
+        | SList(SAtom { Token = Lexer.Symbol (Name.Is "include-bytes"); Range = hr } :: args, r) ->
             let where = Lexer.formatPos r
 
             let rel, elem =
                 match args with
                 | [ SAtom { Token = Lexer.StringLit p } ] -> p, "byte"
-                | [ SAtom { Token = Lexer.StringLit p }; SAtom { Token = Lexer.Keyword "of" }; SAtom { Token = Lexer.Symbol t } ] -> p, t
+                | [ SAtom { Token = Lexer.StringLit p }; SAtom { Token = Lexer.Keyword (Name.Is "of") }; SAtom { Token = Lexer.Symbol t } ] -> p, Name.text t
                 | _ ->
                     failwithf
                         "Syntax error in include-bytes at %s: expected (include-bytes \"path\") or (include-bytes \"path\" #:of type), the path a string literal."
@@ -305,7 +305,7 @@ let private expandIncludeBytes (filePath: string) (form: SExpr) : SExpr * Set<st
                     size
 
             read <- Set.add target read
-            let marker = SAtom { Token = Lexer.QuotedSymbol $"include-bytes-%s{elem}"; Range = hr }
+            let marker = SAtom { Token = Lexer.QuotedSymbol(Name.ofString $"include-bytes-%s{elem}"); Range = hr }
             let data = SAtom { Token = Lexer.StringLit(Convert.ToBase64String bytes); Range = r }
             SList([ marker; data ], r)
         | SList(items, r) -> SList(List.map go items, r)
@@ -343,7 +343,7 @@ let rec private expandIncludes
         forms
         |> List.collect (fun form ->
             match form with
-            | SList([ SAtom { Token = Lexer.Symbol "include" }; SAtom { Token = Lexer.StringLit rel } ], r) ->
+            | SList([ SAtom { Token = Lexer.Symbol (Name.Is "include") }; SAtom { Token = Lexer.StringLit rel } ], r) ->
                 let target =
                     Path.GetFullPath(Path.Combine(Path.GetDirectoryName(filePath: string), rel))
 
@@ -379,7 +379,7 @@ let rec private expandIncludes
                 visited <- Set.union visited innerVisited
                 inner
 
-            | SList(SAtom { Token = Lexer.Symbol "include" } :: _, r) ->
+            | SList(SAtom { Token = Lexer.Symbol (Name.Is "include") } :: _, r) ->
                 failwithf
                     "Include Error: malformed include at %s. Expected (include \"path\")"
                     (includedFrom r)
@@ -465,11 +465,11 @@ let private constrainedBodyTemplate
 
     let defaults = lazy (withMacrosOf macros (fun () -> List.map parseDefault entry.Keywords))
 
-    { Params = entry.Params
-      Keywords = entry.Keywords |> List.map fst
+    { Params = List.map Name.ofString entry.Params
+      Keywords = entry.Keywords |> List.map (fst >> Name.ofString)
       Defaults = defaults
       Body = body
-      Qualification = Map.ofList entry.Qualification
+      Qualification = entry.Qualification |> List.map (fun (k, v) -> Name.ofString k, Name.ofString v) |> Map.ofList
       OriginModule = entry.OriginModule
       Inline = entry.Inline
       Imported = true }
@@ -507,13 +507,13 @@ let private inlineImplDecl
     let body = lazy (withMacrosOf macros parse)
 
     DInlineImpl(
-        entry.TraitName,
-        entry.MethodName,
+        Name.ofString entry.TraitName,
+        Name.ofString entry.MethodName,
         entry.ImplKey,
         entry.OriginModule,
-        entry.Params,
+        List.map Name.ofString entry.Params,
         body,
-        entry.Qualification,
+        entry.Qualification |> List.map (fun (k, v) -> Name.ofString k, Name.ofString v),
         range
     )
 
@@ -535,12 +535,12 @@ let private publishedAliasPrefix = "clr_import__"
 type private ImportSurface =
     { /// Exported bindings, foreign aliases and macros — the names a modifier
       /// may filter or rename.
-      Defs: Set<string>
+      Defs: Set<Name>
       /// The `def/hash-extend`s, by bare name. Their own set because `#fl`
       /// is its own namespace: `only`, `except` and `rename` are about the
       /// defs and do not see these, and a `prefix` reaches them as it reaches
       /// everything.
-      HashMacros: Set<string>
+      HashMacros: Set<Name>
       /// The spelling a type is written under here, and the key it resolves
       /// to.
       ///
@@ -548,20 +548,20 @@ type private ImportSurface =
       /// a module publishes two kinds: the ones it declared, keyed by itself,
       /// and the ones it re-exported, keyed by whoever declared them. The
       /// second kind has no derivation from this module's name at all.
-      Types: Map<string, string>
+      Types: Map<Name, Name>
       /// The same, for the constructors, as pairs: two unions may each have a
       /// case of one name. A record is built by its own name, so its type name
       /// is in here too.
-      Constructors: (string * string) list
+      Constructors: (Name * Name) list
       /// A constructor's key -> its type's key. A constructor follows its
       /// type, so `(only m Figure)` keeps `Figure`'s cases and no others.
-      TypeOfCase: Map<string, string>
+      TypeOfCase: Map<Name, Name>
       /// The name source writes for each trait -> its key
       /// (`Naming.traitKey`).
-      Traits: Map<string, string>
+      Traits: Map<Name, Name>
       /// The name source writes for each method -> its key, and the key of
       /// the trait that declares it.
-      TraitMethods: Map<string, string * string> }
+      TraitMethods: Map<Name, Name * Name> }
 
 /// `moduleName` is the dependency's own, and is what a type name is read back
 /// through: a declaration is keyed by the module that wrote it, and what an
@@ -577,7 +577,7 @@ let private surfaceOf
     (clauseMacros: ModuleMetadata.MacroEntry list)
     (accMacros: ModuleMetadata.MacroEntry list)
     : ImportSurface =
-    let bare = Naming.bareTypeName moduleName
+    let bare (n: Name) = Name.ofString(Naming.bareTypeName moduleName (Name.text n))
 
     let rec typeDefsIn (ds: Decl list) =
         ds
@@ -615,20 +615,20 @@ let private surfaceOf
          |> List.collect (function
              // An implicit export, declared under its qualified reference: not
              // a name an import edge offers, or that a modifier may filter.
-             | DExtern(visible, _, _, _, _) when Naming.isQualifiedBinding visible -> []
+             | DExtern(visible, _, _, _, _) when Naming.isQualifiedBinding (Name.text visible) -> []
              | DExtern(visible, _, _, _, _) -> [ visible ]
              | DImportExtern(specs, _) ->
                  specs
                  |> List.map (fun s -> s.Alias)
-                 |> List.filter (fun a -> not (a.StartsWith publishedAliasPrefix))
+                 |> List.filter (fun a -> not ((Name.text a).StartsWith publishedAliasPrefix))
              | _ -> []))
-        @ (macros |> List.map (fun m -> m.Name))
-        @ (patternMacros |> List.map (fun m -> m.Name))
-        @ (clauseMacros |> List.map (fun m -> m.Name))
-        @ (accMacros |> List.map (fun m -> m.Name))
+        @ (macros |> List.map (fun m -> Name.ofString m.Name))
+        @ (patternMacros |> List.map (fun m -> Name.ofString m.Name))
+        @ (clauseMacros |> List.map (fun m -> Name.ofString m.Name))
+        @ (accMacros |> List.map (fun m -> Name.ofString m.Name))
         |> Set.ofList
 
-      HashMacros = hashMacros |> List.map (fun m -> m.Name) |> Set.ofList
+      HashMacros = hashMacros |> List.map (fun m -> Name.ofString m.Name) |> Set.ofList
 
       Types =
         (typeDefs |> List.map (fun td -> bare td.Name, td.Name))
@@ -667,7 +667,7 @@ let private surfaceOf
       Traits =
         decls
         |> List.choose (function
-            | DTrait(key, _, _, _, _, _, _, _, _) -> Some(Naming.bareTraitName key, key)
+            | DTrait(key, _, _, _, _, _, _, _, _) -> Some(Name.ofString(Naming.bareTraitName (Name.text key)), key)
             | _ -> None)
         |> Map.ofList
 
@@ -675,7 +675,7 @@ let private surfaceOf
         decls
         |> List.collect (function
             | DTrait(traitKey, _, _, _, signatures, _, _, _, _) ->
-                signatures |> List.map (fun (m, _, _) -> m, (Naming.traitMethodKey traitKey m, traitKey))
+                signatures |> List.map (fun (m, _, _) -> m, (Name.ofString(Naming.traitMethodKey (Name.text traitKey) (Name.text m)), traitKey))
             | _ -> [])
         |> Map.ofList }
 
@@ -691,21 +691,21 @@ let private defRenaming
     (moduleLabel: string)
     (surface: ImportSurface)
     (modifiers: ImportModifier list)
-    : Map<string, string> =
+    : Map<Name, Name> =
 
     let where = Lexer.formatPos r
 
     /// Refuses a name `only`, `except` or `rename` may not touch, and a name
     /// the dependency does not offer at all.
-    let checkTouchable (form: string) (visible: Map<string, string>) (name: string) : unit =
+    let checkTouchable (form: string) (visible: Map<Name, Name>) (name: Name) : unit =
         let advice =
             if form = "rename" then
-                $"(rename ...) applies to defs and macros. Write (prefix-types ...) to rename a module's types, constructors and traits together, or a local (type (: new-name %s{name})) for one of them."
+                $"(rename ...) applies to defs and macros. Write (prefix-types ...) to rename a module's types, constructors and traits together, or a local (type (: new-name %s{Name.text name})) for one of them."
             else
                 "A trait always arrives with its module, so (only ...) and (except ...) do not name one."
 
         let refuse (what: string) : unit =
-            failwithf $"Invalid (%s{form} ...) at %s{where}: '%s{name}' %s{what}. %s{advice}"
+            failwithf $"Invalid (%s{form} ...) at %s{where}: '%s{Name.text name}' %s{what}. %s{advice}"
 
         // A type may be named by `only` and `except`: they decide whether its
         // bare name arrives (see `keptTypes`). A constructor follows its type
@@ -724,23 +724,23 @@ let private defRenaming
             match owner with
             | Some typeName ->
                 failwithf
-                    $"Invalid (%s{form} ...) at %s{where}: '%s{name}' is a constructor of '%s{typeName}', and a constructor follows its type. Name '%s{typeName}' in (%s{form} ...) to have or leave out the type and all its constructors."
+                    $"Invalid (%s{form} ...) at %s{where}: '%s{Name.text name}' is a constructor of '%s{Name.text typeName}', and a constructor follows its type. Name '%s{Name.text typeName}' in (%s{form} ...) to have or leave out the type and all its constructors."
             | None -> refuse "is a constructor"
         elif List.exists (fst >> (=) name) surface.Constructors then refuse "is a constructor"
         elif Map.containsKey name surface.Traits then refuse "is a trait"
         else
             match Map.tryFind name surface.TraitMethods with
             | Some(_, ownerKey) ->
-                let owner = Naming.showTraitName ownerKey
+                let owner = Naming.showTraitName (Name.text ownerKey)
 
                 failwithf
-                    $"Invalid (%s{form} ...) at %s{where}: '%s{name}' is a method of the trait '%s{owner}'. A trait method is dispatched under the name it was declared with, so an individual one cannot be remapped — prefix the module that declares the trait instead, which renames its methods together and still dispatches."
+                    $"Invalid (%s{form} ...) at %s{where}: '%s{Name.text name}' is a method of the trait '%s{owner}'. A trait method is dispatched under the name it was declared with, so an individual one cannot be remapped — prefix the module that declares the trait instead, which renames its methods together and still dispatches."
             | None ->
                 if not (visible |> Map.exists (fun _ v -> v = name)) then
                     failwithf
-                        $"Invalid (%s{form} ...) at %s{where}: '%s{name}' is not exported by %s{moduleLabel}."
+                        $"Invalid (%s{form} ...) at %s{where}: '%s{Name.text name}' is not exported by %s{moduleLabel}."
 
-    let step (visible: Map<string, string>) (m: ImportModifier) : Map<string, string> =
+    let step (visible: Map<Name, Name>) (m: ImportModifier) : Map<Name, Name> =
         match m with
         | Only names ->
             for n in names do
@@ -757,10 +757,10 @@ let private defRenaming
             visible |> Map.filter (fun _ v -> not (Set.contains v drop))
 
         | Prefix a
-        | PrefixDefs a -> visible |> Map.map (fun _ v -> a + v)
+        | PrefixDefs a -> visible |> Map.map (fun _ v -> Name.ofString(a + Name.text v))
 
         | Postfix a
-        | PostfixDefs a -> visible |> Map.map (fun _ v -> v + a)
+        | PostfixDefs a -> visible |> Map.map (fun _ v -> Name.ofString(Name.text v + a))
 
         | Rename pairs ->
             for (oldName, _) in pairs do
@@ -792,13 +792,13 @@ let private defRenaming
 /// Only `prefix` and `postfix` apply. The three that name things — `only`,
 /// `except`, `rename` — name defs, and a hash macro is not one; so every hash
 /// macro always arrives, under whatever spelling the affixes give it.
-let private hashRenaming (surface: ImportSurface) (modifiers: ImportModifier list) : Map<string, string> =
-    let step (visible: Map<string, string>) (m: ImportModifier) =
+let private hashRenaming (surface: ImportSurface) (modifiers: ImportModifier list) : Map<Name, Name> =
+    let step (visible: Map<Name, Name>) (m: ImportModifier) =
         match m with
         | Prefix a
-        | PrefixDefs a -> visible |> Map.map (fun _ v -> a + v)
+        | PrefixDefs a -> visible |> Map.map (fun _ v -> Name.ofString(a + Name.text v))
         | Postfix a
-        | PostfixDefs a -> visible |> Map.map (fun _ v -> v + a)
+        | PostfixDefs a -> visible |> Map.map (fun _ v -> Name.ofString(Name.text v + a))
         | _ -> visible
 
     surface.HashMacros
@@ -832,7 +832,7 @@ let private hashRenaming (surface: ImportSurface) (modifiers: ImportModifier lis
 let private typeRenaming
     (surface: ImportSurface)
     (modifiers: ImportModifier list)
-    : (string * string * AliasKind) list =
+    : (Name * Name * AliasKind) list =
 
     // (key, the name source writes, the spelling this edge gives it, kind).
     // The middle one is only here to answer "did a modifier change anything",
@@ -848,7 +848,7 @@ let private typeRenaming
 
     // The type's own name, for a type and for one of its constructors: what
     // `only` and `except` name.
-    let typeNameOf (key: string) (kind: AliasKind) =
+    let typeNameOf (key: Name) (kind: AliasKind) =
         let typeKey =
             match kind with
             | AliasConstructor -> Map.tryFind key surface.TypeOfCase
@@ -857,7 +857,7 @@ let private typeRenaming
         typeKey
         |> Option.bind (fun tk -> surface.Types |> Map.tryFindKey (fun _ k -> k = tk))
 
-    let named (names: string list) (key: string, _: string, _: string, kind: AliasKind) =
+    let named (names: Name list) (key: Name, _: Name, _: Name, kind: AliasKind) =
         match kind with
         | AliasType
         | AliasConstructor ->
@@ -866,12 +866,12 @@ let private typeRenaming
             | None -> None
         | _ -> None
 
-    let step (visible: (string * string * string * AliasKind) list) (m: ImportModifier) =
+    let step (visible: (Name * Name * Name * AliasKind) list) (m: ImportModifier) =
         match m with
         | Prefix a
-        | PrefixTypes a -> visible |> List.map (fun (key, o, v, k) -> key, o, a + v, k)
+        | PrefixTypes a -> visible |> List.map (fun (key, o, v, k) -> key, o, Name.ofString(a + Name.text v), k)
         | Postfix a
-        | PostfixTypes a -> visible |> List.map (fun (key, o, v, k) -> key, o, v + a, k)
+        | PostfixTypes a -> visible |> List.map (fun (key, o, v, k) -> key, o, Name.ofString(Name.text v + a), k)
         | Only names -> visible |> List.filter (fun e -> named names e |> Option.defaultValue true)
         | Except names -> visible |> List.filter (fun e -> named names e |> Option.map not |> Option.defaultValue true)
         | _ -> visible
@@ -886,12 +886,12 @@ let private typeRenaming
 /// The types one import edge offers, as keys, after its `only` and `except`.
 /// A spelling of a type, bare or prefixed, arrives only for these, and a
 /// constructor only with its type.
-let private offeredTypes (surface: ImportSurface) (modifiers: ImportModifier list) : Set<string> =
-    let keyOf (n: string) = Map.tryFind n surface.Types
+let private offeredTypes (surface: ImportSurface) (modifiers: ImportModifier list) : Set<Name> =
+    let keyOf (n: Name) = Map.tryFind n surface.Types
 
     modifiers
     |> List.fold
-        (fun (kept: Set<string>) m ->
+        (fun (kept: Set<Name>) m ->
             match m with
             | Only names -> names |> List.choose keyOf |> Set.ofList |> Set.intersect kept
             | Except names -> Set.difference kept (names |> List.choose keyOf |> Set.ofList)
@@ -922,7 +922,7 @@ let private respells (modifiers: ImportModifier list) : bool =
 /// A type a module does not name does not crowd its scope: an imported
 /// signature names a type by key, and so does a published body, so neither
 /// needs the bare name.
-let private keptTypes (surface: ImportSurface) (modifiers: ImportModifier list) : Set<string> =
+let private keptTypes (surface: ImportSurface) (modifiers: ImportModifier list) : Set<Name> =
     if respells modifiers then Set.empty else offeredTypes surface modifiers
 
 /// The keys whose bare spellings one import edge keeps: the kept types, and
@@ -932,7 +932,7 @@ let private keptTypes (surface: ImportSurface) (modifiers: ImportModifier list) 
 /// And the traits and their methods, unless the edge spells them its own
 /// way. A trait always arrives with its module, so `only` and `except` do not
 /// leave one out.
-let private keptSpellings (surface: ImportSurface) (modifiers: ImportModifier list) : Set<string> =
+let private keptSpellings (surface: ImportSurface) (modifiers: ImportModifier list) : Set<Name> =
     let kept = keptTypes surface modifiers
     let anyKept = not kept.IsEmpty
 
@@ -967,7 +967,7 @@ let private offeredNames
     (moduleName: string)
     (decls: Decl list)
     (surface: ImportSurface)
-    (renaming: Map<string, string>)
+    (renaming: Map<Name, Name>)
     (modifiers: ImportModifier list)
     : (Diagnostics.NameSpace * string * string * string * bool) list =
     let provider = Naming.moduleNameOfPath moduleName
@@ -977,7 +977,7 @@ let private offeredNames
         |> List.collect (function
             | DExtern(visible, origin, _, _, _) ->
                 let home = if origin.OriginModule = "" then moduleName else origin.OriginModule
-                [ visible, home + "::" + origin.OriginalName ]
+                [ visible, home + "::" + Name.text origin.OriginalName ]
             | DImportExtern(specs, _) -> specs |> List.map (fun s -> s.Alias, "clr:" + s.ClrTarget)
             | _ -> [])
         |> Map.ofList
@@ -986,8 +986,8 @@ let private offeredNames
         renaming
         |> Map.toList
         |> List.map (fun (original, visible) ->
-            let thing = Map.tryFind original origins |> Option.defaultValue (moduleName + "::" + original)
-            Diagnostics.ValueName, visible, thing, provider, false)
+            let thing = Map.tryFind original origins |> Option.defaultValue (moduleName + "::" + Name.text original)
+            Diagnostics.ValueName, Name.text visible, thing, provider, false)
 
     let kept = keptSpellings surface modifiers
 
@@ -995,28 +995,28 @@ let private offeredNames
         (surface.Types
          |> Map.toList
          |> List.filter (fun (_, key) -> Set.contains key kept)
-         |> List.map (fun (n, key) -> Diagnostics.TypeName, n, key, provider, true))
+         |> List.map (fun (n, key) -> Diagnostics.TypeName, Name.text n, Name.text key, provider, true))
         @ (surface.Constructors
            |> List.filter (fun (_, key) -> Set.contains key kept)
-           |> List.map (fun (n, key) -> Diagnostics.ValueName, n, key, provider, true))
+           |> List.map (fun (n, key) -> Diagnostics.ValueName, Name.text n, Name.text key, provider, true))
         // A trait and its methods, which arrive with the module.
         @ (surface.Traits
            |> Map.toList
            |> List.filter (fun (_, key) -> Set.contains key kept)
-           |> List.map (fun (n, key) -> Diagnostics.TraitName, n, key, provider, true))
+           |> List.map (fun (n, key) -> Diagnostics.TraitName, Name.text n, Name.text key, provider, true))
         @ (surface.TraitMethods
            |> Map.toList
            |> List.filter (fun (_, (key, _)) -> Set.contains key kept)
-           |> List.map (fun (n, (key, _)) -> Diagnostics.ValueName, n, key, provider, true))
+           |> List.map (fun (n, (key, _)) -> Diagnostics.ValueName, Name.text n, Name.text key, provider, true))
 
     let spelled =
         typeRenaming surface modifiers
         |> List.choose (fun (key, visible, kind) ->
             match kind with
-            | AliasType -> Some(Diagnostics.TypeName, visible, key, provider, true)
+            | AliasType -> Some(Diagnostics.TypeName, Name.text visible, Name.text key, provider, true)
             | AliasConstructor
-            | AliasMethod -> Some(Diagnostics.ValueName, visible, key, provider, true)
-            | AliasTrait -> Some(Diagnostics.TraitName, visible, key, provider, true)
+            | AliasMethod -> Some(Diagnostics.ValueName, Name.text visible, Name.text key, provider, true)
+            | AliasTrait -> Some(Diagnostics.TraitName, Name.text visible, Name.text key, provider, true)
             | AliasDef
             | AliasMacro -> None)
 
@@ -1027,9 +1027,9 @@ let private offeredNames
 /// because a type brings its cases and a trait method brings its trait.
 let private reExportableNames
     (surface: ImportSurface)
-    (renaming: Map<string, string>)
+    (renaming: Map<Name, Name>)
     (modifiers: ImportModifier list)
-    : string list =
+    : Name list =
     let kept = keptSpellings surface modifiers
     let defs = renaming |> Map.toList |> List.map snd
     let hashes = hashRenaming surface modifiers |> Map.toList |> List.map snd
@@ -1058,14 +1058,14 @@ let private reExportableNames
 /// Replaces each `(everything-from path)` inside a top-level `(re-export ...)`
 /// with the names that this module's imports of `path` bring into scope.
 /// `offered` holds each import edge's path and its re-exportable names.
-let private expandEverythingFrom (offered: (ImportPath * string list) list) (forms: SExpr list) : SExpr list =
+let private expandEverythingFrom (offered: (ImportPath * Name list) list) (forms: SExpr list) : SExpr list =
     let expandItem (item: SExpr) : SExpr list =
         match item with
-        | SList([ SAtom({ Token = Lexer.Symbol "everything-from" } as head); pathForm ], r) ->
+        | SList([ SAtom({ Token = Lexer.Symbol (Name.Is "everything-from") } as head); pathForm ], r) ->
             let where = Lexer.formatPos r
 
             let path =
-                match DeclParser.parseDecl (SList([ SAtom { head with Token = Lexer.Symbol "import" }; pathForm ], r)) with
+                match DeclParser.parseDecl (SList([ SAtom { head with Token = Lexer.Symbol (Name.ofString "import") }; pathForm ], r)) with
                 | DImport([ { Path = path; Modifiers = [] } ], _) -> path
                 | _ ->
                     failwithf
@@ -1084,7 +1084,7 @@ let private expandEverythingFrom (offered: (ImportPath * string list) list) (for
             |> List.concat
             |> List.distinct
             |> List.map (fun name -> SAtom { Token = Lexer.Symbol name; Range = r })
-        | SList(SAtom { Token = Lexer.Symbol "everything-from" } :: _, r) ->
+        | SList(SAtom { Token = Lexer.Symbol (Name.Is "everything-from") } :: _, r) ->
             failwithf
                 $"Invalid (everything-from ...) at %s{Lexer.formatPos r}: it takes exactly one module path."
         | other -> [ other ]
@@ -1092,7 +1092,7 @@ let private expandEverythingFrom (offered: (ImportPath * string list) list) (for
     forms
     |> List.map (fun form ->
         match form with
-        | SList((SAtom { Token = Lexer.Symbol "re-export" } as head) :: items, r) ->
+        | SList((SAtom { Token = Lexer.Symbol (Name.Is "re-export") } as head) :: items, r) ->
             SList(head :: List.collect expandItem items, r)
         | other -> other)
 
@@ -1115,19 +1115,19 @@ let private withheldNames
             let (_, surface, _) = List.head group
             let kept = group |> List.map (fun (_, s, ms) -> keptSpellings s ms) |> Set.unionMany
             let provider = Naming.moduleNameOfPath moduleName
-            let typeName (key: string) = surface.Types |> Map.tryFindKey (fun _ k -> k = key)
+            let typeName (key: Name) = surface.Types |> Map.tryFindKey (fun _ k -> k = key) |> Option.map Name.text
 
             let types =
                 surface.Types
                 |> Map.toSeq
                 |> Seq.filter (fun (_, key) -> not (Set.contains key kept))
-                |> Seq.map (fun (n, _) -> n, (provider, None))
+                |> Seq.map (fun (n, _) -> Name.text n, (provider, None))
 
             let constructors =
                 surface.Constructors
                 |> Seq.filter (fun (n, key) -> not (Set.contains key kept) && not (Map.containsKey n surface.Types))
                 |> Seq.map (fun (n, key) ->
-                    n, (provider, Map.tryFind key surface.TypeOfCase |> Option.bind typeName))
+                    Name.text n, (provider, Map.tryFind key surface.TypeOfCase |> Option.bind typeName))
 
             Seq.append types constructors)
     |> Map.ofSeq
@@ -1155,7 +1155,7 @@ let private ambiguousNames
 
 /// The names a module's own top-level declarations give, which win over an
 /// import's (rule 1).
-let private ownNames (decls: Decl list) : Set<string> =
+let private ownNames (decls: Decl list) : Set<Name> =
     decls
     |> List.collect (function
         | DDef(n, _, _)
@@ -1186,7 +1186,7 @@ let private ownNames (decls: Decl list) : Set<string> =
 /// The names one import edge binds as something other than a macro: its
 /// bindings and foreign aliases under the names `renaming` gives them, and its
 /// types, constructors and trait methods.
-let private plainNamesOf (decls: Decl list) (surface: ImportSurface) (renaming: Map<string, string>) : string list =
+let private plainNamesOf (decls: Decl list) (surface: ImportSurface) (renaming: Map<Name, Name>) : Name list =
     let bindings =
         decls
         |> List.collect (function
@@ -1216,7 +1216,7 @@ let private plainNamesOf (decls: Decl list) (surface: ImportSurface) (renaming: 
 ///   binding or a type too.
 /// - Also returns the bindings their templates may name, as (module, name):
 ///   the defining module's exports (`MacroBinding.Exports`).
-let private takeMacroExports (own: Set<string>) (plain: Set<string>) (decls: Decl list) =
+let private takeMacroExports (own: Set<Name>) (plain: Set<Name>) (decls: Decl list) =
     let written =
         decls
         |> List.collect (function
@@ -1226,7 +1226,7 @@ let private takeMacroExports (own: Set<string>) (plain: Set<string>) (decls: Dec
         |> List.filter (fun name -> not (Set.contains name own))
         |> List.distinct
 
-    let ofKind (tryKind: string -> Macro.MacroBinding option) =
+    let ofKind (tryKind: Name -> Macro.MacroBinding option) =
         written |> List.choose (fun name -> tryKind name |> Option.map (fun binding -> name, binding))
 
     let macros = ofKind Macro.tryImported
@@ -1235,12 +1235,12 @@ let private takeMacroExports (own: Set<string>) (plain: Set<string>) (decls: Dec
     let clauses = ofKind Macro.tryImportedClause
     let accs = ofKind Macro.tryImportedAcc
 
-    let entriesOf (bindings: (string * Macro.MacroBinding) list) =
+    let entriesOf (bindings: (Name * Macro.MacroBinding) list) =
         bindings
         |> List.map (fun (name, binding) ->
-            ({ Name = name
+            ({ Name = Name.text name
                ModuleName = binding.ModuleName
-               Transformer = binding.Transformer }
+               Transformer = Name.text binding.Transformer }
             : ModuleMetadata.MacroEntry))
 
     let scope =
@@ -1279,8 +1279,8 @@ let private takeMacroExports (own: Set<string>) (plain: Set<string>) (decls: Dec
 /// has to be able to check a copy of it, or splice it. The body's
 /// qualification map names exactly this spelling, and
 /// `AlphaRename.reachHidden` points the body at it before the check.
-let private applyDefRenaming (moduleName: string) (renaming: Map<string, string list>) (decls: Decl list) : Decl list =
-    let visible (n: string) =
+let private applyDefRenaming (moduleName: string) (renaming: Map<Name, Name list>) (decls: Decl list) : Decl list =
+    let visible (n: Name) =
         match Map.tryFind n renaming with
         | Some names -> names
         | None -> []
@@ -1291,7 +1291,7 @@ let private applyDefRenaming (moduleName: string) (renaming: Map<string, string 
         decls
         |> List.collect (function
             | DTrait(key, _, _, _, signatures, _, _, _, _) ->
-                signatures |> List.map (fun (m, _, _) -> Naming.traitMethodKey key m)
+                signatures |> List.map (fun (m, _, _) -> Name.ofString(Naming.traitMethodKey (Name.text key) (Name.text m)))
             | _ -> [])
         |> Set.ofList
 
@@ -1307,7 +1307,7 @@ let private applyDefRenaming (moduleName: string) (renaming: Map<string, string 
                     []
                 else
                     let home = if origin.OriginModule = "" then moduleName else origin.OriginModule
-                    [ Naming.qualifiedBinding home origin.OriginalName ]
+                    [ Name.ofString(Naming.qualifiedBinding home (Name.text origin.OriginalName)) ]
 
             spellings @ hidden |> List.map (fun v -> DExtern(v, origin, t, constraints, r))
         // Under each name an edge keeps. A binding no edge keeps is bound only
@@ -1318,7 +1318,7 @@ let private applyDefRenaming (moduleName: string) (renaming: Map<string, string 
             let kept =
                 specs
                 |> List.collect (fun s ->
-                    if s.Alias.StartsWith publishedAliasPrefix then
+                    if (Name.text s.Alias).StartsWith publishedAliasPrefix then
                         [ s ]
                     else
                         visible s.Alias |> List.map (fun v -> { s with Alias = v }))
@@ -1522,12 +1522,12 @@ let private installAssemblyResolver () =
 /// methods. Read from the metadata alone, so it holds across compilations.
 /// Concurrent, as `dllCache` is.
 let private macroTraitMethods =
-    System.Collections.Concurrent.ConcurrentDictionary<System.Reflection.Assembly, Set<string>>()
+    System.Collections.Concurrent.ConcurrentDictionary<System.Reflection.Assembly, Set<Name>>()
 
 /// The exports and trait methods of a module whose macro another module
 /// exports again, by its assembly. Concurrent, as `dllCache` is.
 let private reExportSources =
-    System.Collections.Concurrent.ConcurrentDictionary<System.Reflection.Assembly, Map<string, string> * Set<string>>()
+    System.Collections.Concurrent.ConcurrentDictionary<System.Reflection.Assembly, Map<Name, string> * Set<Name>>()
 
 /// The assembly that defines a re-exported macro, with what its templates
 /// resolve against: the module's exports, as `macroBindingsOf` reads them off
@@ -1553,11 +1553,11 @@ let private reExportSource (moduleKey: string) (publisher: string) =
                 meta.Defs
                 |> List.map (fun d ->
                     match d.Origin with
-                    | Some(originModule, originalName) -> originalName, originModule
-                    | None -> d.Name, "")
+                    | Some(originModule, originalName) -> Name.ofString originalName, originModule
+                    | None -> Name.ofString d.Name, "")
                 |> Map.ofList
 
-            let traitMethods = Set.ofList meta.MacroTraitMethods
+            let traitMethods = meta.MacroTraitMethods |> List.map Name.ofString |> Set.ofList
             reExportSources[asm] <- (exports, traitMethods)
             asm, exports, traitMethods
 
@@ -1592,8 +1592,8 @@ let private macroBindingsOf
     (clauseEntries: ModuleMetadata.MacroEntry list)
     (accEntries: ModuleMetadata.MacroEntry list)
     (decls: Decl list)
-    (renaming: Map<string, string>)
-    (hashRenaming: Map<string, string>)
+    (renaming: Map<Name, Name>)
+    (hashRenaming: Map<Name, Name>)
     : ((Macro.MacroBinding -> unit) * Macro.MacroBinding) list =
 
     if not (entries.IsEmpty && patternEntries.IsEmpty && hashEntries.IsEmpty && clauseEntries.IsEmpty && accEntries.IsEmpty) then
@@ -1637,7 +1637,7 @@ let private macroBindingsOf
             (what: string)
             (entry: ModuleMetadata.MacroEntry)
             (transformer: string)
-            (visibleName: string)
+            (visibleName: Name)
             : Macro.MacroBinding =
             // The assembly name is the module key.
             let asm, exports, traitMethods =
@@ -1665,33 +1665,33 @@ let private macroBindingsOf
 
             { Name = visibleName
               ModuleName = entry.ModuleName
-              Transformer = entry.Transformer
+              Transformer = Name.ofString entry.Transformer
               Exports = exports
               TraitMethods = traitMethods
               Method = method }
 
         [ for entry in entries do
-              match Map.tryFind entry.Name renaming with
+              match Map.tryFind (Name.ofString entry.Name) renaming with
               | None -> ()
               | Some visibleName -> Macro.register, bindingOf "macro" entry entry.Transformer visibleName
 
           for entry in patternEntries do
-              match Map.tryFind entry.Name renaming with
+              match Map.tryFind (Name.ofString entry.Name) renaming with
               | None -> ()
               | Some visibleName -> Macro.registerPattern, bindingOf "pattern macro" entry entry.Transformer visibleName
 
           for entry in clauseEntries do
-              match Map.tryFind entry.Name renaming with
+              match Map.tryFind (Name.ofString entry.Name) renaming with
               | None -> ()
               | Some visibleName -> Macro.registerClause, bindingOf "clause macro" entry entry.Transformer visibleName
 
           for entry in accEntries do
-              match Map.tryFind entry.Name renaming with
+              match Map.tryFind (Name.ofString entry.Name) renaming with
               | None -> ()
               | Some visibleName -> Macro.registerAcc, bindingOf "collector macro" entry entry.Transformer visibleName
 
           for entry in hashEntries do
-              match Map.tryFind entry.Name hashRenaming with
+              match Map.tryFind (Name.ofString entry.Name) hashRenaming with
               | None -> ()
               | Some visibleName ->
                   Macro.registerHash, bindingOf "hash macro" entry ("#" + entry.Transformer) visibleName ]
@@ -1807,7 +1807,7 @@ type private CachedDll =
       Frameworks: string list
       /// The names reading it reserved, reserved again by each compilation that
       /// takes the entry. See `Gensym.startRecording`.
-      Reserved: string list
+      Reserved: Name list
       /// `Decls` without the inline templates, which are its last
       /// declarations. Also what an edge view of the module is matched on.
       Eager: Decl list
@@ -1830,13 +1830,13 @@ type private EdgeView =
       Decls: Decl list
       Macros: ModuleMetadata.MacroEntry list
       Surface: ImportSurface
-      Renaming: Map<string, string>
+      Renaming: Map<Name, Name>
       /// Empty for an import of the prelude, which the ambiguity check skips.
       Offers: (Diagnostics.NameSpace * string * string * string * bool) list
-      ReExportable: string list
-      PlainNames: string list
-      TypeRenaming: (string * string * AliasKind) list
-      KeptSpellings: Set<string>
+      ReExportable: Name list
+      PlainNames: Name list
+      TypeRenaming: (Name * Name * AliasKind) list
+      KeptSpellings: Set<Name>
       /// Each binding with the macro table it goes into, in registration
       /// order.
       MacroBindings: ((Macro.MacroBinding -> unit) * Macro.MacroBinding) list }
@@ -1857,7 +1857,7 @@ let private edgeViews =
 /// One import edge as `loadModuleGraph` records it: the renaming, the type
 /// spellings, the keys whose bare names it keeps, and the import's position.
 type private EdgeRecord =
-    Map<string, string> * (string * string * AliasKind) list * Set<string> * Lexer.Range
+    Map<Name, Name> * (Name * Name * AliasKind) list * Set<Name> * Lexer.Range
 
 /// An imported module's declarations as its importers see them, with the
 /// spellings its edges made visible, apart from the edges' positions. See
@@ -1866,12 +1866,12 @@ type private ModuleView =
     { /// The module's declarations and the tables of each edge the view was
       /// made from, compared by reference.
       Decls: Decl list
-      Edges: (Map<string, string> * (string * string * AliasKind) list * Set<string>) list
+      Edges: (Map<Name, Name> * (Name * Name * AliasKind) list * Set<Name>) list
       /// Each spelling with the index of the edge whose position it reports.
       Spellings: (Diagnostics.NameSpace * string * string * string * bool * int) list
       /// The type spellings, each with the index of its edge. They become
       /// `DImportAlias` declarations, which carry the position.
-      TypeSpellings: (string * string * AliasKind * int) list
+      TypeSpellings: (Name * Name * AliasKind * int) list
       /// The renamed declarations, after the `DImportAlias` declarations.
       Renamed: Decl list }
 
@@ -1902,7 +1902,7 @@ type private Linked =
 ///   again to order them was about 1.6 ms of each entry.
 /// - Concurrent, as `dllCache` is.
 let private linkedCache =
-    System.Collections.Concurrent.ConcurrentDictionary<string * int64, Linked * string list>()
+    System.Collections.Concurrent.ConcurrentDictionary<string * int64, Linked * Name list>()
 
 // ---------------------------------------------------------------------------
 // Building an imported source module
@@ -2102,7 +2102,7 @@ let importsOf (forms: SExpr list) : (ImportSpec * Lexer.Range) list =
     forms
     |> List.collect (fun form ->
         match form with
-        | SList(SAtom { Token = Lexer.Symbol "import" } :: _, _) ->
+        | SList(SAtom { Token = Lexer.Symbol (Name.Is "import") } :: _, _) ->
             match DeclParser.parseDecl form with
             | DImport(specs, r) -> specs |> List.map (fun s -> s, r)
             | _ -> []
@@ -2142,7 +2142,7 @@ let private withImplicitPrelude (absPath: string) (forms: SExpr list) : SExpr li
               Module = Naming.moduleKeyOfPath absPath }
 
         let sym name = SAtom { Token = Lexer.Symbol name; Range = r }
-        SList([ sym "import"; SList([ sym "std"; sym "prelude" ], r) ], r) :: forms
+        SList([ sym (Name.ofString "import"); SList([ sym (Name.ofString "std"); sym (Name.ofString "prelude") ], r) ], r) :: forms
 
 /// Det föråldringskollen behöver veta om en `.bjo`, utan att tolka den.
 type private SourceFacts =
@@ -2210,7 +2210,7 @@ let private factsOf (bjoPath: string) : SourceFacts =
                   ImportForms =
                     expanded
                     |> List.filter (function
-                        | SList(SAtom { Token = Lexer.Symbol "import" } :: _, _) -> true
+                        | SList(SAtom { Token = Lexer.Symbol (Name.Is "import") } :: _, _) -> true
                         | _ -> false) }
 
             // Not under the file's timestamp when the text was the host's: the
@@ -2226,8 +2226,8 @@ let private factsOf (bjoPath: string) : SourceFacts =
 /// and its source is read instead.
 let rec private importText (s: SExpr) : string option =
     match s with
-    | SAtom { Token = Lexer.Symbol n } -> Some n
-    | SAtom { Token = Lexer.Keyword k } -> Some("#:" + k)
+    | SAtom { Token = Lexer.Symbol n } -> Some(Name.text n)
+    | SAtom { Token = Lexer.Keyword k } -> Some("#:" + Name.text k)
     | SAtom { Token = Lexer.StringLit v } ->
         Some("\"" + v.Replace("\\", "\\\\").Replace("\"", "\\\"").Replace("\n", "\\n") + "\"")
     | SList(items, _) ->
@@ -2748,7 +2748,7 @@ let private shapeEntryPoint (decls: Decl list) : Decl list =
     let entryPoint =
         decls
         |> List.tryPick (function
-            | DDefun("main", args, _, colour, r) -> Some(args, colour, r)
+            | DDefun((Name.Is "main"), args, _, colour, r) -> Some(args, colour, r)
             | _ -> None)
 
     match entryPoint with
@@ -2764,21 +2764,21 @@ let private shapeEntryPoint (decls: Decl list) : Decl list =
 
                 decls
                 |> List.map (function
-                    | DDefun("main", args, body, colour, r) -> DDefun("main", received :: args, body, colour, r)
+                    | DDefun((Name.Is "main"), args, body, colour, r) -> DDefun(Name.ofString "main", received :: args, body, colour, r)
                     | d -> d)
 
         // The parameter is declared rather than the whole type, so that what
         // `main` returns is inferred. The entry point returns 0 for a `main`
         // that does not return an int.
-        if decls |> List.exists (function DSignature("main", _, _, _) -> true | _ -> false) then
+        if decls |> List.exists (function DSignature((Name.Is "main"), _, _, _) -> true | _ -> false) then
             withParameter
         else
-            let argsType = TApp("Vec", [ TName("string", r) ], r)
+            let argsType = TApp(Name.ofString "Vec", [ TName(Name.ofString "string", r) ], r)
 
             withParameter
             |> List.map (function
-                | DDefun("main", MandatoryArg(n, None) :: rest, body, colour, r) ->
-                    DDefun("main", MandatoryArg(n, Some argsType) :: rest, body, colour, r)
+                | DDefun((Name.Is "main"), MandatoryArg(n, None) :: rest, body, colour, r) ->
+                    DDefun(Name.ofString "main", MandatoryArg(n, Some argsType) :: rest, body, colour, r)
                 | d -> d)
 
 /// The type `main` ended up with, once the whole program has been checked.
@@ -2796,19 +2796,19 @@ let private checkEntryPoint (env: TypedAST.Env) (decls: Decl list) : unit =
         | Some(DModule(_, inner, _)) ->
             inner
             |> List.tryPick (function
-                | DDefun("main", _, _, _, r)
-                | DDef("main", _, r)
-                | DDefMutable("main", _, r) -> Some r
+                | DDefun((Name.Is "main"), _, _, _, r)
+                | DDef((Name.Is "main"), _, r)
+                | DDefMutable((Name.Is "main"), _, r) -> Some r
                 | _ -> None)
         | _ -> None
 
-    match definedHere, Map.tryFind "main" env.Bindings with
+    match definedHere, Map.tryFind (Name.ofString "main") env.Bindings with
     | Some r, Some binding ->
         let (TypedAST.Scheme(_, constraints, t)) = binding.Scheme
         let actual = Unification.prune env.Registry t
 
         match actual with
-        | TypedAST.TFun([ TypedAST.TCon("Vec", [ TypedAST.TCon(TypedAST.TypeConstants.StringName, []) ]) ], _, _) when
+        | TypedAST.TFun([ TypedAST.TCon((Name.Is "Vec"), [ TypedAST.TCon((Name.Is TypedAST.TypeConstants.StringName), []) ]) ], _, _) when
             constraints.IsEmpty
             ->
             ()
@@ -2830,20 +2830,20 @@ let wrapInModule (moduleName: string) (filePath: string) (decls: Decl list) : De
             let last = List.last decls
             unionLexerRanges (Ast.declRange first) (Ast.declRange last)
     
-    [ DModule(moduleName, decls, r) ]
+    [ DModule(Name.ofString moduleName, decls, r) ]
 
 let loadModuleGraph
     (mainFilePath: string)
     : Decl list
       * string list
-      * Set<string * (string * string)>
-      * Set<string * (string * string)>
-      * ((string * (string * string)) * string list) list
-      * Map<string * string, (int * string) list>
-      * Map<string * string, int list>
-      * Set<string * (string * string)>
-      * Map<string, TypedAST.InlineTemplate>
-      * (string * string * string) list
+      * Set<Name * (string * Name)>
+      * Set<Name * (string * Name)>
+      * ((Name * (string * Name)) * string list) list
+      * Map<string * Name, (int * Name) list>
+      * Map<string * Name, int list>
+      * Set<Name * (string * Name)>
+      * Map<Name, TypedAST.InlineTemplate>
+      * (string * Name * string) list
       * Docs.Entry list =
     // A stale import found before any dependency build starts builds every
     // import of this file in parallel. See `buildImportsFirst`.
@@ -2915,6 +2915,12 @@ let loadModuleGraph
     /// The traits a dependency re-exported: the module whose metadata
     /// published each, and the module that declared it.
     let reExportedTraits = System.Collections.Generic.HashSet<string * string * string>()
+
+    /// A fact's origin, as the module that defined it and the name there.
+    let namedOrigin (moduleKey: string, name: string) = moduleKey, Name.ofString name
+
+    /// A fact's binding name and origin, as Names.
+    let namedFact (name: string, origin: string * string) = Name.ofString name, namedOrigin origin
 
     let noteFacts (facts: DllFacts) =
         for entry in facts.Blocking do
@@ -3059,7 +3065,7 @@ let loadModuleGraph
                     Frameworks.noteImported meta.Frameworks
 
                     if not meta.MacroTraitMethods.IsEmpty then
-                        macroTraitMethods[asm] <- Set.ofList meta.MacroTraitMethods
+                        macroTraitMethods[asm] <- meta.MacroTraitMethods |> List.map Name.ofString |> Set.ofList
 
                     // Where a name this DLL publishes was defined, as its
                     // extern's origin says: a facade's entry names the module
@@ -3161,13 +3167,13 @@ let loadModuleGraph
                     // module and make each a second trait. A trait of another
                     // module has a prefixed key, and a module of the standard
                     // library keeps bare keys: `keyTraits` changes neither.
-                    let traitOrigins = Map.ofList meta.TraitOrigins
+                    let traitOrigins = meta.TraitOrigins |> List.map (fun (k, m) -> Name.ofString k, m) |> Map.ofList
                     let rekeys = not (Naming.isStdModuleKey (Naming.moduleKeyOfPath absPath))
 
                     let isCarriedTrait (d: Decl) =
                         match d with
                         | DTrait(key, _, _, _, _, _, _, _, _) ->
-                            rekeys && Map.containsKey key traitOrigins && Naming.bareTraitName key = key
+                            rekeys && Map.containsKey key traitOrigins && Naming.bareTraitName (Name.text key) = Name.text key
                         | _ -> false
 
                     let carriedTraitDecls = declsFromText |> List.filter isCarriedTrait
@@ -3178,7 +3184,7 @@ let loadModuleGraph
                             | DTrait(key, _, _, _, _, _, _, _, _) -> Map.find key traitOrigins
                             | _ -> "")
                         |> List.map (fun (originModule, decls) ->
-                            DModule(originModule, decls, Ast.declRange (List.head decls)))
+                            DModule(Name.ofString originModule, decls, Ast.declRange (List.head decls)))
 
                     let declsFromText = declsFromText |> List.filter (isCarriedTrait >> not)
 
@@ -3196,8 +3202,8 @@ let loadModuleGraph
                     let typeSpellingDecls =
                         let bare = Naming.bareTypeName (Naming.moduleKeyOfPath absPath)
 
-                        let spellingOf (kind: AliasKind) (r: Lexer.Range) (keyed: string) =
-                            let name = bare keyed
+                        let spellingOf (kind: AliasKind) (r: Lexer.Range) (keyed: Name) =
+                            let name = Name.ofString(bare (Name.text keyed))
                             if name = keyed then [] else [ DImportAlias(name, keyed, kind, r) ]
 
                         declsFromText
@@ -3225,11 +3231,11 @@ let loadModuleGraph
                     let traitSpellingDecls =
                         declsFromText
                         |> List.collect (function
-                            | DTrait(key, _, _, _, signatures, _, _, _, r) when Naming.bareTraitName key <> key ->
-                                DImportAlias(Naming.bareTraitName key, key, AliasTrait, r)
+                            | DTrait(key, _, _, _, signatures, _, _, _, r) when Naming.bareTraitName (Name.text key) <> Name.text key ->
+                                DImportAlias(Name.ofString(Naming.bareTraitName (Name.text key)), key, AliasTrait, r)
                                 :: (signatures
                                     |> List.map (fun (m, _, _) ->
-                                        DImportAlias(m, Naming.traitMethodKey key m, AliasMethod, r)))
+                                        DImportAlias(m, Name.ofString(Naming.traitMethodKey (Name.text key) (Name.text m)), AliasMethod, r)))
                             | _ -> [])
 
                     // The types this assembly re-exported: declarations another
@@ -3260,7 +3266,7 @@ let loadModuleGraph
                     let reExportedSpellings =
                         reExportedGroups
                         |> List.collect (fun (entry, decls) ->
-                            let bare = Naming.bareTypeName entry.OriginModule
+                            let bare (n: Name) = Name.ofString(Naming.bareTypeName entry.OriginModule (Name.text n))
                             let r = Ast.declRange (List.head decls)
 
                             // The cases, and the type itself for a record or
@@ -3279,13 +3285,13 @@ let loadModuleGraph
                                                     | SimpleCase(n, _) -> bare n, n
                                                     | DataCase(n, _, _) -> bare n, n)
                                             | Record _
-                                            | Newtype _ when td.Name = entry.Key -> [ entry.Name, entry.Key ]
+                                            | Newtype _ when Name.text td.Name = entry.Key -> [ Name.ofString entry.Name, Name.ofString entry.Key ]
                                             | Record _
                                             | Newtype _
                                             | Alias _ -> [])
                                     | _ -> [])
 
-                            DImportAlias(entry.Name, entry.Key, AliasType, r)
+                            DImportAlias(Name.ofString entry.Name, Name.ofString entry.Key, AliasType, r)
                             :: (constructors
                                 |> List.map (fun (visible, n) -> DImportAlias(visible, n, AliasConstructor, r))))
 
@@ -3304,7 +3310,7 @@ let loadModuleGraph
                          |> List.groupBy (fun (entry, _) -> entry.OriginModule)
                          |> List.map (fun (originModule, group) ->
                              let decls = group |> List.collect snd
-                             DModule(originModule, decls, Ast.declRange (List.head decls))))
+                             DModule(Name.ofString originModule, decls, Ast.declRange (List.head decls))))
                         @ carriedTraits
 
                     // An exported binding becomes an extern: a name with a type
@@ -3334,7 +3340,7 @@ let loadModuleGraph
                                         match d.Origin with
                                         | Some(originModule, originalName) ->
                                             { OriginModule = originModule
-                                              OriginalName = originalName
+                                              OriginalName = Name.ofString originalName
                                               Kind = AliasDef
                                               IsMethod = d.IsMethod
                                               IsMutable = d.IsMutable }
@@ -3360,7 +3366,7 @@ let loadModuleGraph
                                                 else
                                                     origin.OriginModule
 
-                                            Naming.qualifiedBinding home origin.OriginalName
+                                            Name.ofString(Naming.qualifiedBinding home (Name.text origin.OriginalName))
                                         else
                                             name
 
@@ -3456,7 +3462,7 @@ let loadModuleGraph
                             | SList(SAtom { Token = Lexer.Symbol d }
                                     :: SList(SAtom { Token = Lexer.Symbol name } :: _, _)
                                     :: _,
-                                    _) when d = definer -> Some name
+                                    _) when Name.text d = definer -> Some name
                             | _ -> None)
                         |> Set.ofList
 
@@ -3505,10 +3511,10 @@ let loadModuleGraph
                     // The names the imports bind as something other than a
                     // macro: a binding, a type, a constructor or a trait
                     // method. Read by `takeMacroExports`.
-                    let plainImports = System.Collections.Generic.HashSet<string>()
+                    let plainImports = System.Collections.Generic.HashSet<Name>()
                     // Each edge's path and the names `(everything-from ...)`
                     // re-exports from it.
-                    let reExportable = ResizeArray<ImportPath * string list>()
+                    let reExportable = ResizeArray<ImportPath * Name list>()
 
                     for (dep, spec, r) in importEdges do
                         load dep
@@ -3596,7 +3602,7 @@ let loadModuleGraph
                     // type checker.
                     for form in forms do
                         match form with
-                        | SList([ SAtom { Token = Lexer.Keyword "alias" }
+                        | SList([ SAtom { Token = Lexer.Keyword (Name.Is "alias") }
                                   SAtom { Token = Lexer.Symbol newName }
                                   SAtom { Token = Lexer.Symbol oldName } ],
                                 _) ->
@@ -3646,7 +3652,9 @@ let loadModuleGraph
                         |> Map.filter (fun _ (providers, _) ->
                             not (TypeEnv.compilingReplEntry.Value && fromEntry providers))
 
-                    let setAmbiguous (own: Set<string>) =
+                    let setAmbiguous (own: Set<Name>) =
+                        let own = own |> Set.map Name.text
+
                         let kept =
                             ambiguous |> Map.filter (fun (_, name) _ -> not (Set.contains name own))
 
@@ -3694,7 +3702,7 @@ let loadModuleGraph
                             ModuleMetadata.reExportedHashMacros.Value <- hashes
                             ModuleMetadata.reExportedClauseMacros.Value <- clauses
                             ModuleMetadata.reExportedAccMacros.Value <- accs
-                            ModuleMetadata.reExportedMacroScope.Value <- scope
+                            ModuleMetadata.reExportedMacroScope.Value <- scope |> List.map (fun (m, n) -> m, Name.text n)
                             parsed
                         else
                             parsed
@@ -3818,7 +3826,7 @@ let loadModuleGraph
 
         let valueSpellings =
             [ for (original, visible, i) in merged ->
-                  Diagnostics.ValueName, visible, m.ModuleName, original, visible <> original, i ]
+                  Diagnostics.ValueName, Name.text visible, m.ModuleName, Name.text original, visible <> original, i ]
 
         // Reported under the name source writes rather than the key, which
         // is what the reader of the collision message is looking at. A key
@@ -3830,8 +3838,9 @@ let loadModuleGraph
                   let readable =
                       match kind with
                       | AliasTrait
-                      | AliasMethod -> Naming.showTraitName key
+                      | AliasMethod -> Naming.showTraitName (Name.text key)
                       | _ ->
+                          let key = Name.text key
                           let bare = Naming.bareTypeName m.ModuleName key
                           if bare = key then Naming.showTypeName key else bare
 
@@ -3844,7 +3853,7 @@ let loadModuleGraph
                       | AliasConstructor
                       | AliasMethod -> Diagnostics.ValueName
 
-                  yield nameSpace, visible, m.ModuleName, readable, true, i ]
+                  yield nameSpace, Name.text visible, m.ModuleName, readable, true, i ]
 
         let byOriginal =
             merged
@@ -3949,7 +3958,7 @@ let loadModuleGraph
 
             match decls with
             | [] -> None
-            | first :: _ -> Some(DModule(moduleKey, decls, declRange first))
+            | first :: _ -> Some(DModule(Name.ofString moduleKey, decls, declRange first))
 
         let linkedOf (dll: string) =
             let read () =
@@ -4079,14 +4088,19 @@ let loadModuleGraph
 
     allDecls,
     dllDeps |> Seq.toList,
-    Set.ofSeq blockingDefs,
-    Set.ofSeq waitingDefs,
-    raisingDefs |> Seq.map (fun kv -> kv.Key, kv.Value) |> List.ofSeq,
-    runTimeTypeParams |> Seq.map (fun kv -> kv.Key, kv.Value) |> Map.ofSeq,
-    elsewhereParams |> Seq.map (fun kv -> kv.Key, kv.Value) |> Map.ofSeq,
-    Set.ofSeq doubleDefs,
-    constrainedBodies |> Seq.map (fun kv -> kv.Key, kv.Value) |> Map.ofSeq,
-    List.ofSeq reExportedTraits,
+    blockingDefs |> Seq.map namedFact |> Set.ofSeq,
+    waitingDefs |> Seq.map namedFact |> Set.ofSeq,
+    raisingDefs |> Seq.map (fun kv -> namedFact kv.Key, kv.Value) |> List.ofSeq,
+    runTimeTypeParams
+    |> Seq.map (fun kv ->
+        namedOrigin kv.Key, kv.Value |> List.map (fun (i, p) -> i, Name.ofString p))
+    |> Map.ofSeq,
+    elsewhereParams |> Seq.map (fun kv -> namedOrigin kv.Key, kv.Value) |> Map.ofSeq,
+    doubleDefs |> Seq.map namedFact |> Set.ofSeq,
+    constrainedBodies |> Seq.map (fun kv -> Name.ofString kv.Key, kv.Value) |> Map.ofSeq,
+    reExportedTraits
+    |> Seq.map (fun (facade, traitName, origin) -> facade, Name.ofString traitName, origin)
+    |> List.ofSeq,
     List.ofSeq mainDocs
 
 /// Which module each top-level name belongs to.
@@ -4105,10 +4119,12 @@ let loadModuleGraph
 /// the name: the alias has no module class of its own, and a copy of a body
 /// that calls it has to leave the name as written. Qualified to the import, the
 /// copy called the import's function.
-let private moduleOfName (decls: TypedAST.TDecl list) : Map<string, string * string> =
+let private moduleOfName (decls: TypedAST.TDecl list) : Map<Name, string * Name> =
     decls
     |> TypedAST.collectDecls (function
         | TypedAST.TModule(modName, inner, _) ->
+            let modName = Name.text modName
+
             inner
             |> List.collect (function
                 | TypedAST.TDef(n, _, _, _) -> [ n, Some(modName, n) ]
@@ -4134,7 +4150,7 @@ let private moduleOfName (decls: TypedAST.TDecl list) : Map<string, string * str
 /// impls either. Without it, a body that calls a module-level `helper`, inlined
 /// into a caller that happens to have a local named `helper`, emits a bare
 /// `helper` that binds to the local.
-let private qualifyInlineTemplates (moduleOf: Map<string, string * string>) (env: TypedAST.Env) : TypedAST.Env =
+let private qualifyInlineTemplates (moduleOf: Map<Name, string * Name>) (env: TypedAST.Env) : TypedAST.Env =
     let qualified =
         env.Registry.InlineMethods
         |> Map.map (fun _ (tpl: TypedAST.InlineTemplate) ->
@@ -4153,7 +4169,7 @@ let private qualifyInlineTemplates (moduleOf: Map<string, string * string>) (env
 /// origin of the last extern for it, in the order the modules are checked,
 /// which is the entry `checkExtern` leaves in `ImportAliases`. The module
 /// being compiled is last and imports nothing of its own, so it is left out.
-let private importOrigins (decls: Decl list) : Map<string, string * string> =
+let private importOrigins (decls: Decl list) : Map<Name, string * Name> =
     let dependencies = decls |> List.truncate (max 0 (List.length decls - 1))
 
     dependencies
@@ -4166,7 +4182,7 @@ let private importOrigins (decls: Decl list) : Map<string, string * string> =
                     (fun acc d ->
                         match d with
                         | DExtern(visible, origin, _, _, _) ->
-                            let m = if origin.OriginModule = "" then moduleName else origin.OriginModule
+                            let m = if origin.OriginModule = "" then Name.text moduleName else origin.OriginModule
                             Map.add visible (m, origin.OriginalName) acc
                         | _ -> acc)
                     acc
@@ -4253,7 +4269,7 @@ let runFrontend (codegen: bool) (mainFilePath: string) =
         // prelude's `read-line__bjo` nor reported as parking.
         let origins = Timing.phase "import origins" (fun () -> importOrigins parsedModuleDecls)
 
-        let stillBound (name: string, origin: string * string) =
+        let stillBound (name: Name, origin: string * Name) =
             match Map.tryFind name origins with
             | Some bound -> bound = origin
             | None -> true
@@ -4261,7 +4277,7 @@ let runFrontend (codegen: bool) (mainFilePath: string) =
         let importedDoublePairs =
             importedDoubles
             |> Seq.filter stillBound
-            |> Seq.map (fun (name, _) -> name, Naming.suspendingCopy name)
+            |> Seq.map (fun (name, _) -> name, Naming.suspendingCopyOf name)
             |> Map.ofSeq
 
         // Which of the dependencies' exports park a thread goes in here too,
@@ -4372,7 +4388,7 @@ let runFrontend (codegen: bool) (mainFilePath: string) =
             let raised =
                 if docEntries.IsEmpty then Map.empty else RaiseGraph.bySourceName env.Registry typedAst
 
-            Timing.phase "docs" (fun () -> Docs.check env moduleKey mainDecls docEntries raised)
+            Timing.phase "docs" (fun () -> Docs.check env (Name.text moduleKey) mainDecls docEntries raised)
             Docs.published.Value <- if codegen then Docs.publish mainDecls docEntries raised else ""
         | _ -> Docs.published.Value <- ""
 
@@ -4381,7 +4397,7 @@ let runFrontend (codegen: bool) (mainFilePath: string) =
         // a value. A deprecated function is skipped: its deprecation names
         // what to use instead.
         for name, err, set, r in Timing.phase "mixed raises" (fun () -> RaiseGraph.mixedFunctions env.Registry typedAst) do
-            if not (Map.containsKey name env.DeprecatedNames) then
+            if not (Map.containsKey (Name.ofString name) env.DeprecatedNames) then
                 let types = set |> Map.toList |> List.map fst |> String.concat ", "
                 let first = set |> Map.toList |> List.head |> snd
                 let errName = DotNetInterop.showType err

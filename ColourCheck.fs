@@ -370,7 +370,7 @@ let rec private checkExpr (site: Site) (expr: TypedExpr) : unit =
                 if inlined || groundEffect m.Effect = EAsync || not (isAllowed site) then
                     site
                 else
-                    InEscapingLoop(m.LoopName, escaped)
+                    InEscapingLoop(Name.text m.LoopName, List.map Name.text escaped)
 
             members |> List.iter (fun m -> checkExpr (memberSite m) m.Body)
 
@@ -425,7 +425,7 @@ let rec private checkExpr (site: Site) (expr: TypedExpr) : unit =
             refuse
                 site
                 expr.Range
-                $"calling '%s{mName}' is a yield point (the trait that declares it writes -bjo->, so every implementation of it may suspend)"
+                $"calling '%s{Name.text mName}' is a yield point (the trait that declares it writes -bjo->, so every implementation of it may suspend)"
                 []
 
         checkExpr site dict
@@ -435,7 +435,7 @@ let rec private checkExpr (site: Site) (expr: TypedExpr) : unit =
         if suspends target.Type && not (isAllowed site) then
             let what =
                 match target.Node with
-                | TIdent(name, _) -> $"'%s{name}'"
+                | TIdent(name, _) -> $"'%s{Name.text name}'"
                 | _ -> "this"
 
             refuse site expr.Range $"calling %s{what} is a yield point" []
@@ -454,8 +454,8 @@ let rec private checkExpr (site: Site) (expr: TypedExpr) : unit =
                 // gets its own pin, and a different answer: that parameter
                 // would have taken a suspending lambda, and the fix is to write
                 // one.
-                | TFun(_, _, ESync) -> ByParameter(callee, paramTypes[i])
-                | TFun(_, _, (EMeta _ as eff)) when pruneEffect eff = ESync -> ByPolyParameter(callee, isAllowed site)
+                | TFun(_, _, ESync) -> ByParameter(Name.text callee, paramTypes[i])
+                | TFun(_, _, (EMeta _ as eff)) when pruneEffect eff = ESync -> ByPolyParameter(Name.text callee, isAllowed site)
                 | _ -> Unpinned(isAllowed site)
             | _ -> Unpinned(isAllowed site)
 
@@ -491,8 +491,8 @@ and private descendArg (site: Site) (pin: Pin) (arg: TypedExpr) : unit =
 ///
 /// In a bjoroutine, a local function that does not suspend was pinned
 /// ordinary by a use as a value, and that use is the reason to report.
-and private descendBinding (site: Site) (name: string) (value: TypedExpr) : unit =
-    let inner = if isAllowed site then InPinnedLocalFun name else InLocalFun name
+and private descendBinding (site: Site) (name: Name) (value: TypedExpr) : unit =
+    let inner = if isAllowed site then InPinnedLocalFun(Name.text name) else InLocalFun(Name.text name)
 
     match value.Node with
     | TLambda(_, body) when not (suspends value.Type) -> checkExpr inner body
@@ -511,7 +511,7 @@ let private checkDecl (registry: TraitRegistry) (decl: TDecl) : unit =
         let site =
             match owner with
             | TDefun(_, _, _, _, _, _, EAsync, _, _) -> Allowed
-            | TDefun(name, _, _, _, _, _, _, _, _) -> InDefun name
+            | TDefun(name, _, _, _, _, _, _, _, _) -> InDefun(Name.text name)
             | _ -> InModuleValue
 
         match owner with
@@ -530,10 +530,10 @@ let private checkDecl (registry: TraitRegistry) (decl: TDecl) : unit =
                 // the definition reaches a function with a suspending form.
                 if Set.contains name registry.InferredCopies then
                     failwithf
-                        $"%s{ex.Message}\n  This is the suspending copy of '%s{name}'. The compiler makes it because '%s{name}' calls a function that has a suspending form, so that a bjoroutine that calls '%s{name}' can suspend there instead of blocking its thread. As written the definition is fine: the yield point exists only in the copy.\n  Change the construct in the way, since both copies are made from this one body."
+                        $"%s{ex.Message}\n  This is the suspending copy of '%s{Name.text name}'. The compiler makes it because '%s{Name.text name}' calls a function that has a suspending form, so that a bjoroutine that calls '%s{Name.text name}' can suspend there instead of blocking its thread. As written the definition is fine: the yield point exists only in the copy.\n  Change the construct in the way, since both copies are made from this one body."
                 else
                     failwithf
-                        $"%s{ex.Message}\n  This is the suspending copy of '%s{name}', which exists because its signature declares a -?-> parameter. As written the definition is fine: the yield point exists only in the copy.\n  If that parameter does not need to take both colours, declare it -> and there is only one copy. Otherwise change the construct in the way, since both copies are made from this one body."
+                        $"%s{ex.Message}\n  This is the suspending copy of '%s{Name.text name}', which exists because its signature declares a -?-> parameter. As written the definition is fine: the yield point exists only in the copy.\n  If that parameter does not need to take both colours, declare it -> and there is only one copy. Otherwise change the construct in the way, since both copies are made from this one body."
         | _ -> checkExpr site e
 
         e)
@@ -569,12 +569,12 @@ let rec private checkSuspends (registry: TraitRegistry) (decl: TDecl) : unit =
     | TDefun(name, _, _, _, _, _, EAsync, body, r) when
         not (Set.contains name registry.ColourDeclared)
         && not (Set.contains name registry.GeneratedCopies)
-        && not (Set.contains (Naming.suspendingCopy name) registry.GeneratedCopies)
-        && not (Naming.isSuspendingCopy name)
+        && not (Set.contains (Naming.suspendingCopyOf name) registry.GeneratedCopies)
+        && not (Naming.isSuspendingCopy (Name.text name))
         && not (TypeVisitor.reachesAwait body)
         ->
         Diagnostics.warn
-            $"'%s{name}' is defined with defbjo, but nothing in its body suspends. It is emitted as an async method and awaited at every call site, for a yield point that is not there. Define it with defun — an ordinary function is accepted where a bjoroutine is demanded — or write its signature -bjo-> if calling it is meant to be a yield point whatever the body does.\n  at %s{Lexer.formatPos r}"
+            $"'%s{Name.text name}' is defined with defbjo, but nothing in its body suspends. It is emitted as an async method and awaited at every call site, for a yield point that is not there. Define it with defun — an ordinary function is accepted where a bjoroutine is demanded — or write its signature -bjo-> if calling it is meant to be a yield point whatever the body does.\n  at %s{Lexer.formatPos r}"
     | _ -> ()
 
 /// Reports every declaration that yields where it may not, not just the first.

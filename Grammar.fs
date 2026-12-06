@@ -29,13 +29,15 @@ let private fail (r: Range) (message: string) : 'a =
 
 /// The lower-case names that are types in a grammar. A lower-case symbol at the
 /// head of a list is a keyword, except these.
-let terminalNames =
-    Set.ofList
-        [ "string"; "symbol"; "int"; "long"; "double"; "float"; "char"; "bool"; "byte"; "sbyte"; "short"
-          "ushort"; "uint"; "ulong"; "decimal" ]
+let terminalNames: Set<Name> =
+    [ "string"; "symbol"; "int"; "long"; "double"; "float"; "char"; "bool"; "byte"; "sbyte"; "short"
+      "ushort"; "uint"; "ulong"; "decimal" ]
+    |> List.map Name.ofString
+    |> Set.ofList
 
 /// A grammar writes the type of a symbol as `symbol`, as it writes `string`.
-let private typeName (name: string) = if name = "symbol" then "Symbol" else name
+let private typeName (name: Name) : Name =
+    if Name.text name = "symbol" then Name.ofString "Symbol" else name
 
 let rec private renameSymbolType (t: FType) : FType =
     match t with
@@ -53,12 +55,14 @@ let rec private renameSymbolType (t: FType) : FType =
 
 let private parseType (s: SExpr) = renameSymbolType (TypeSyntax.parseType s)
 
-let private isUpper (name: string) = name.Length > 0 && System.Char.IsUpper name[0]
+let private isUpper (name: Name) =
+    let text = Name.text name
+    text.Length > 0 && System.Char.IsUpper text[0]
 
 /// What the reader needs to know about the grammar it reads.
 type private Scope =
-    { Params: Set<string>
-      Productions: Set<string>
+    { Params: Set<Name>
+      Productions: Set<Name>
       HasParams: bool }
 
 let rec private parseItem (scope: Scope) (s: SExpr) : GItem =
@@ -66,44 +70,44 @@ let rec private parseItem (scope: Scope) (s: SExpr) : GItem =
 
     match s with
     | SAtom { Token = Symbol name } -> GType(TName(typeName name, r), r)
-    | SAtom { Token = QuotedSymbol q } when scope.Params.Contains q -> GType(TName("'" + q, r), r)
+    | SAtom { Token = QuotedSymbol q } when scope.Params.Contains q -> GType(TName(Name.ofString("'" + Name.text q), r), r)
     | SAtom { Token = QuotedSymbol q } -> GKeyword(q, r)
     | SAtom { Token = Keyword k } ->
-        fail r $"`:%s{k}` alone is not an item. A combinator is the head of a list: (:or ...), (:each ...) or (:? item)."
+        fail r $"`:%s{Name.text k}` alone is not an item. A combinator is the head of a list: (:or ...), (:each ...) or (:? item)."
     | SAtom _ -> fail r "this is not an item of a grammar. An item is a type, a production, 'keyword or a list."
     | SList([], _) -> GList(None, [], r)
-    | SList(SAtom { Token = Keyword "or" } :: alternatives, _) ->
+    | SList(SAtom { Token = Keyword (Name.Is "or") } :: alternatives, _) ->
         if alternatives.IsEmpty then
             fail r "(:or) has no alternatives."
 
         GOr(alternatives |> List.map (parseLabelled scope "an alternative of :or" "(: Case item)"), r)
-    | SList(SAtom { Token = Keyword "each" } :: fields, _) ->
+    | SList(SAtom { Token = Keyword (Name.Is "each") } :: fields, _) ->
         if fields.IsEmpty then
             fail r "(:each) has no items."
 
         GEach(fields |> List.map (parseLabelled scope "an item of :each" "(: field item)"), r)
-    | SList([ SAtom { Token = Keyword "?" }; item ], _) -> GOpt(parseItem scope item, r)
-    | SList(SAtom { Token = Keyword "?" } :: _, _) -> fail r "(:? item) takes one item."
+    | SList([ SAtom { Token = Keyword (Name.Is "?") }; item ], _) -> GOpt(parseItem scope item, r)
+    | SList(SAtom { Token = Keyword (Name.Is "?") } :: _, _) -> fail r "(:? item) takes one item."
     // A list without a keyword, said explicitly. Module metadata writes every
     // such list this way, because its first element can look like a type.
-    | SList(SAtom { Token = Keyword "list" } :: elements, _) -> GList(None, parseElements scope elements, r)
+    | SList(SAtom { Token = Keyword (Name.Is "list") } :: elements, _) -> GList(None, parseElements scope elements, r)
     // A keyword, said explicitly. Module metadata writes every keyword this
     // way, because 'kw and the parameter %kw are the same token.
-    | SList([ SAtom { Token = Keyword "keyword" }; SAtom { Token = Symbol kw } ], _) -> GKeyword(kw, r)
-    | SList(SAtom { Token = Keyword "keyword-list" } :: SAtom { Token = Symbol kw } :: elements, _) ->
+    | SList([ SAtom { Token = Keyword (Name.Is "keyword") }; SAtom { Token = Symbol kw } ], _) -> GKeyword(kw, r)
+    | SList(SAtom { Token = Keyword (Name.Is "keyword-list") } :: SAtom { Token = Symbol kw } :: elements, _) ->
         GList(Some kw, parseElements scope elements, r)
     | SList(SAtom { Token = Keyword k } :: _, _) ->
-        fail r $"`:%s{k}` is not a combinator. The combinators are :or, :each, :? and :list."
-    | SList([ t; SAtom { Token = Keyword "check" }; SAtom { Token = Symbol f } ], _) -> GChecked(parseType t, f, None, r)
+        fail r $"`:%s{Name.text k}` is not a combinator. The combinators are :or, :each, :? and :list."
+    | SList([ t; SAtom { Token = Keyword (Name.Is "check") }; SAtom { Token = Symbol f } ], _) -> GChecked(parseType t, f, None, r)
     | SList([ t
-              SAtom { Token = Keyword "check" }
+              SAtom { Token = Keyword (Name.Is "check") }
               SAtom { Token = Symbol f }
-              SAtom { Token = Keyword "module" }
+              SAtom { Token = Keyword (Name.Is "module") }
               SAtom { Token = Symbol m } ],
-            _) -> GChecked(parseType t, f, Some m, r)
-    | SList(_ :: SAtom { Token = Keyword "check" } :: _, _) ->
+            _) -> GChecked(parseType t, f, Some(Name.text m), r)
+    | SList(_ :: SAtom { Token = Keyword (Name.Is "check") } :: _, _) ->
         fail r "a checked item is written (T #:check function), with the type of the atom and the name of the function."
-    | SList(SAtom { Token = Symbol "vec-literal" } :: elements, _) -> GVec(parseElements scope elements, r)
+    | SList(SAtom { Token = Symbol (Name.Is "vec-literal") } :: elements, _) -> GVec(parseElements scope elements, r)
     | SList(SAtom { Token = Colon } :: _, _) ->
         fail r "a label (: name item) is an element of a sequence, of :or or of :each, not an item by itself."
     // `'kw` at the head names the keyword whatever its spelling.
@@ -121,8 +125,8 @@ let rec private parseItem (scope: Scope) (s: SExpr) : GItem =
                     GList(None, parseElements scope items, r)
             else
                 GType(parseType s, r)
-        elif terminalNames.Contains name || name = "->" then
-            if name = "->" then
+        elif terminalNames.Contains name || Name.text name = "->" then
+            if Name.text name = "->" then
                 GType(parseType s, r)
             else
                 GList(None, parseElements scope items, r)
@@ -141,7 +145,7 @@ and private isTypeArguments (items: SExpr list) =
         | _ -> false)
 
 /// `(: Name item)` in `:or` and `:each`. `,T` is allowed as the item.
-and private parseLabelled (scope: Scope) (what: string) (shape: string) (s: SExpr) : string * GItem * Range =
+and private parseLabelled (scope: Scope) (what: string) (shape: string) (s: SExpr) : Name * GItem * Range =
     let r = getRange s
 
     match s with
@@ -149,8 +153,8 @@ and private parseLabelled (scope: Scope) (what: string) (shape: string) (s: SExp
         match parts with
         | [ SAtom { Token = Comma }; t ] -> name, GSpliceOnly(parseType t, getRange t), r
         | [ item ] -> name, parseItem scope item, r
-        | [] -> fail r $"%s{name} has no item. Write %s{shape}."
-        | _ -> fail r $"%s{name} has more than one item. Put them in a list, or in a production of their own."
+        | [] -> fail r $"%s{Name.text name} has no item. Write %s{shape}."
+        | _ -> fail r $"%s{Name.text name} has more than one item. Put them in a list, or in a production of their own."
     | _ -> fail r $"%s{what} is written %s{shape}."
 
 /// The elements of a sequence: items, labels and repeats.
@@ -158,7 +162,7 @@ and private parseElements (scope: Scope) (items: SExpr list) : GElem list =
     /// A repeat mark after an item, if there is one, and what follows it.
     let takeRep (rest: SExpr list) : GRep * SExpr list =
         match rest with
-        | SAtom { Token = Spread } :: SAtom { Token = Symbol "+" } :: after -> GPlus, after
+        | SAtom { Token = Spread } :: SAtom { Token = Symbol (Name.Is "+") } :: after -> GPlus, after
         | SAtom { Token = Spread } :: after -> GStar, after
         | _ -> GOne, rest
 
@@ -186,17 +190,17 @@ and private parseElements (scope: Scope) (items: SExpr list) : GElem list =
                     let rep, left = takeRep marks
 
                     if not left.IsEmpty then
-                        fail lr $"the label %s{label} has more than one item."
+                        fail lr $"the label %s{Name.text label} has more than one item."
 
                     GSpliceOnly(parseType t, getRange t), rep
                 | item :: marks ->
                     let rep, left = takeRep marks
 
                     if not left.IsEmpty then
-                        fail lr $"the label %s{label} has more than one item. Put them in a list."
+                        fail lr $"the label %s{Name.text label} has more than one item. Put them in a list."
 
                     parseItem scope item, rep
-                | [] -> fail lr $"the label %s{label} has no item."
+                | [] -> fail lr $"the label %s{Name.text label} has no item."
 
             go
                 ({ Label = Some label
@@ -227,7 +231,7 @@ let parse (rulesOnly: bool) (head: SExpr) (forms: SExpr list) (r: Range) : Gramm
     let name, typeArgs = TypeSyntax.parseTypeDefHead head
 
     if forms.IsEmpty then
-        fail r $"the grammar %s{name} has no productions."
+        fail r $"the grammar %s{Name.text name} has no productions."
 
     let isProduction (s: SExpr) =
         match s with
@@ -250,13 +254,13 @@ let parse (rulesOnly: bool) (head: SExpr) (forms: SExpr list) (r: Range) : Gramm
     let productionNames = productionForms |> List.map (fun (n, _, _) -> n)
 
     match productionNames |> List.countBy id |> List.tryFind (fun (_, c) -> c > 1) with
-    | Some(dup, _) -> fail r $"the production %s{dup} is declared twice."
+    | Some(dup, _) -> fail r $"the production %s{Name.text dup} is declared twice."
     | None -> ()
 
     if List.head productionNames <> name then
         fail
             r
-            $"the first production of the grammar %s{name} is %s{List.head productionNames}. The first production is the grammar's own type, so it has the grammar's name."
+            $"the first production of the grammar %s{Name.text name} is %s{Name.text (List.head productionNames)}. The first production is the grammar's own type, so it has the grammar's name."
 
     let scope =
         { Params = Set.ofList typeArgs
@@ -269,7 +273,7 @@ let parse (rulesOnly: bool) (head: SExpr) (forms: SExpr list) (r: Range) : Gramm
         productionForms
         |> List.map (fun (n, body, pr) ->
             if body.IsEmpty then
-                fail pr $"the production %s{n} is empty."
+                fail pr $"the production %s{Name.text n} is empty."
 
             { Name = n
               Body = parseElements scope body
@@ -284,18 +288,18 @@ let parse (rulesOnly: bool) (head: SExpr) (forms: SExpr list) (r: Range) : Gramm
 /// The kind of type a production is, read off its body.
 type ProductionShape =
     /// `(:or ...)`: a union.
-    | ShapeUnion of (string * GItem * Range) list
+    | ShapeUnion of (Name * GItem * Range) list
     /// One type: an alias of it.
     | ShapeAlias of GItem
     /// `(kw elem ...)` or `[elem ...]`: a record, read from a nested list.
     | ShapeNested of GItem
     /// `(:each ...)`: a record, read in place.
-    | ShapeEach of (string * GItem * Range) list
+    | ShapeEach of (Name * GItem * Range) list
     /// Several elements: a record, read in place.
     | ShapeSequence of GElem list
     /// `(T #:check f)`: a type the program declares itself, with the
     /// production's name.
-    | ShapeChecked of FType * string * string option
+    | ShapeChecked of FType * Name * string option
 
 let shapeOf (p: GProduction) : ProductionShape =
     match p.Body with
@@ -315,7 +319,7 @@ let applyProductions (g: Grammar) (t: FType) : FType =
     let rec go (t: FType) =
         match t with
         | TName(n, r) when names.Contains n && not g.TypeArgs.IsEmpty ->
-            TApp(n, g.TypeArgs |> List.map (fun a -> TName("'" + a, r)), r)
+            TApp(n, g.TypeArgs |> List.map (fun a -> TName(Name.ofString("'" + Name.text a), r)), r)
         | TName _ -> t
         | TApp(n, args, r) -> TApp(n, List.map go args, r)
         | TArrow(ps, kws, rest, ret, c, r) ->
@@ -344,8 +348,8 @@ let rec itemValueType (g: Grammar) (item: GItem) : FType option =
     | GKeyword _ -> None
     | GOpt(inner, r) ->
         match itemValueType g inner with
-        | Some t -> Some(TApp("Option", [ t ], r))
-        | None -> Some(TName("bool", r))
+        | Some t -> Some(TApp(Name.ofString "Option", [ t ], r))
+        | None -> Some(TName(Name.ofString "bool", r))
     | GList(_, elements, r)
     | GVec(elements, r) ->
         match elements |> List.choose (elementValueType g) with
@@ -370,14 +374,14 @@ and elementValueType (g: Grammar) (e: GElem) : FType option =
 
     match e.Rep, itemValueType g e.Item with
     | GOne, t -> t
-    | _, Some t -> Some(TApp("List", [ t ], e.Range))
+    | _, Some t -> Some(TApp(Name.ofString "List", [ t ], e.Range))
     | _, None -> fail e.Range "a repeat of an item that keeps nothing. A repeated keyword is not a value."
 
 /// The fields of a record production. A labelled element is a field. An
 /// `:each` in the sequence adds its fields. An element without a label must
 /// keep nothing.
 let recordFields (g: Grammar) (elements: GElem list) : RecordField list =
-    let eachFields (fields: (string * GItem * Range) list) =
+    let eachFields (fields: (Name * GItem * Range) list) =
         fields
         |> List.map (fun (name, item, r) ->
             match itemValueType g item with
@@ -386,7 +390,7 @@ let recordFields (g: Grammar) (elements: GElem list) : RecordField list =
                   Type = t
                   Mutable = false
                   Range = r }
-            | None -> fail r $"the item %s{name} keeps nothing. Write it as (:? 'keyword) to keep whether it is there.")
+            | None -> fail r $"the item %s{Name.text name} keeps nothing. Write it as (:? 'keyword) to keep whether it is there.")
 
     let fields =
         elements
@@ -400,7 +404,7 @@ let recordFields (g: Grammar) (elements: GElem list) : RecordField list =
                         Type = t
                         Mutable = false
                         Range = e.Range } ]
-                | None -> fail e.Range $"the label %s{label} is on an item that keeps nothing."
+                | None -> fail e.Range $"the label %s{Name.text label} is on an item that keeps nothing."
             | _ ->
                 match elementValueType g e with
                 | None -> []
@@ -410,7 +414,7 @@ let recordFields (g: Grammar) (elements: GElem list) : RecordField list =
                         "this element keeps a value, and in a record production every value has a label. Write (: name item).")
 
     match fields |> List.countBy (fun f -> f.Name) |> List.tryFind (fun (_, c) -> c > 1) with
-    | Some(dup, _) -> fail (List.head elements).Range $"the field %s{dup} is given twice."
+    | Some(dup, _) -> fail (List.head elements).Range $"the field %s{Name.text dup} is given twice."
     | None -> ()
 
     fields
@@ -457,7 +461,7 @@ let deriveTypes (g: Grammar) : TypeDef list =
         | Record([], _) ->
             fail
                 p.Range
-                $"the production %s{p.Name} keeps no value, so it is no type. Put its keywords in the item that uses it."
+                $"the production %s{Name.text p.Name} keeps no value, so it is no type. Put its keywords in the item that uses it."
         | _ -> ()
 
         { Name = p.Name

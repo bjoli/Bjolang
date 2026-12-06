@@ -140,11 +140,11 @@ let rec private rootName (name: string) =
     let stripped = Gensym.baseName name
     if stripped = name then name else rootName stripped
 
-let private baseIs (prefix: string) (name: string) = rootName name = prefix
+let private baseIs (prefix: string) (name: Name) = rootName (Name.text name) = prefix
 
 /// How many times `name` is referenced. The same count `TraitInline` keeps,
 /// kept private there and repeated here rather than exported for one caller.
-let rec private occurrences (name: string) (expr: TypedExpr) : int =
+let rec private occurrences (name: Name) (expr: TypedExpr) : int =
     let here =
         match expr.Node with
         | TIdent(n, _) when n = name -> 1
@@ -155,17 +155,17 @@ let rec private occurrences (name: string) (expr: TypedExpr) : int =
 
     TypeVisitor.children expr |> List.sumBy (occurrences name) |> (+) here
 
-let private mentions (name: string) (expr: TypedExpr) = occurrences name expr > 0
+let private mentions (name: Name) (expr: TypedExpr) = occurrences name expr > 0
 
 /// Replaces every reference to `name` with `replacement`. The caller freshens
 /// the expression first, so no binder in it can capture a free variable of the
 /// replacement.
-let rec private substitute (name: string) (replacement: TypedExpr) (expr: TypedExpr) : TypedExpr =
+let rec private substitute (name: Name) (replacement: TypedExpr) (expr: TypedExpr) : TypedExpr =
     match expr.Node with
     | TIdent(n, _) when n = name -> replacement
     | _ -> TypeVisitor.mapChildren (substitute name replacement) expr
 
-let private isCallTo (name: string) (e: TypedExpr) =
+let private isCallTo (name: Name) (e: TypedExpr) =
     match e.Node with
     | TApply({ Node = TIdent(n, _) }, _, _) when n = name -> true
     | _ -> false
@@ -175,16 +175,16 @@ let private size (expr: TypedExpr) : int = TypeVisitor.guardFreeSize expr
 /// `(seq-enumerator-end! cursor)`: what the Seq impl's `iterable-end` is once
 /// spliced. A consumer's cursor walks a seq literal, so this is the only form
 /// in which a consumer ends it.
-let private isEndOf (cursor: string) (e: TypedExpr) =
+let private isEndOf (cursor: Name) (e: TypedExpr) =
     match e.Node with
-    | TApply({ Node = TIdent("seq-enumerator-end!", _) }, [ { Node = TIdent(c, _) } ], []) -> c = cursor
+    | TApply({ Node = TIdent((Name.Is "seq-enumerator-end!"), _) }, [ { Node = TIdent(c, _) } ], []) -> c = cursor
     | _ -> false
 
 /// `(set! cell value)` as a statement, where `cell` is a loop guard cell (see
 /// `LoopDesugar.guardLoop`). The last part is the statement's rest.
 let private (|GuardStore|_|) (e: TypedExpr) =
     match e.Node with
-    | TLet("_", false, _, { Node = TSet(cell, _) }, rest) when LoopDesugar.isGuardCell cell -> Some(cell, rest)
+    | TLet((Name.Is "_"), false, _, { Node = TSet(cell, _) }, rest) when LoopDesugar.isGuardCell cell -> Some(cell, rest)
     | _ -> None
 
 /// Whether `expr` reads a loop guard cell: a loop guard's cleanup does.
@@ -199,7 +199,7 @@ let private readsGuardCell (expr: TypedExpr) =
         expr
 
 /// `expr` without the stores into `cells`.
-let rec private withoutStores (cells: Set<string>) (expr: TypedExpr) : TypedExpr =
+let rec private withoutStores (cells: Set<Name>) (expr: TypedExpr) : TypedExpr =
     match expr with
     | GuardStore(cell, rest) when Set.contains cell cells -> withoutStores cells rest
     | _ -> TypeVisitor.mapChildren (withoutStores cells) expr
@@ -233,7 +233,7 @@ let rec private ownYields (expr: TypedExpr) : TypedExpr list =
 /// `(let ((_ (yield x))) rest)` — a `:do (yield x)` and what follows it.
 let private isYieldStatement (e: TypedExpr) =
     match e.Node with
-    | TLet("_", false, _, { Node = TYield _ }, _) -> true
+    | TLet((Name.Is "_"), false, _, { Node = TYield _ }, _) -> true
     | _ -> false
 
 /// Every node on the tail spine of `expr`: the node itself and, through a
@@ -279,9 +279,9 @@ let rec private retype (expr: TypedExpr) : TypedExpr =
 /// `(begin (set! c1 v1) ... (set! cn vn) tail)`. Every `vi` is an expression of
 /// the consumer's scope, where the slots are immutable names, so none of them
 /// reads a cell and the order of the stores is not observable.
-let private stores r (cells: string list) (values: TypedExpr list) (tail: TypedExpr) : TypedExpr =
+let private stores r (cells: Name list) (values: TypedExpr list) (tail: TypedExpr) : TypedExpr =
     List.foldBack
-        (fun (cell, v) rest -> at r rest.Type (TLet("_", false, noParams, at r unitT (TSet(cell, v)), rest)))
+        (fun (cell, v) rest -> at r rest.Type (TLet(Name.ofString "_", false, noParams, at r unitT (TSet(cell, v)), rest)))
         (List.zip cells values)
         tail
 
@@ -293,20 +293,20 @@ let private stores r (cells: string list) (values: TypedExpr list) (tail: TypedE
 /// it, taken apart.
 type private Consumer =
     { /// The `loopseq__N` the prologue bound the source to.
-      SeqName: string
+      SeqName: Name
       /// The `looplevel__N` member: every jump inside the body calls it.
-      Level: string
+      Level: Name
       /// Its `loopcur__N` parameter.
-      Cursor: string
+      Cursor: Name
       /// Its `:with` slots, in parameter order.
-      Withs: string list
+      Withs: Name list
       /// Its accumulator slots, which are also `loopexit`'s parameters.
-      Accs: string list
+      Accs: Name list
       /// The slots' initial values, from the entry call: `:with` starts, then
       /// collector inits.
       Starts: TypedExpr list
       /// The `loopexit__N` finish member.
-      ExitName: string
+      ExitName: Name
       /// The call to it at exhaustion, on the slot names. Reused verbatim
       /// where a `:with`'s `end` holds, since the reads bind those names.
       /// Without the `iterable-end` that a level of several drivers puts in
@@ -333,10 +333,10 @@ type private Consumer =
       Group: TypedExpr }
 
 let private recognize
-    (seqName: string)
-    (exitName: string)
+    (seqName: Name)
+    (exitName: Name)
     (exitFn: LocalFun)
-    (lvl: string * bool * LocalFun * TypedExpr)
+    (lvl: Name * bool * LocalFun * TypedExpr)
     (entry: TypedExpr)
     (group: TypedExpr)
     : Consumer option =
@@ -397,7 +397,7 @@ let private recognize
                 // exhaustion exit.
                 let rec peelEnds (e: TypedExpr) =
                     match e with
-                    | { Node = TLet("_", false, _, v, inner) } when isEndOf cur v -> peelEnds inner
+                    | { Node = TLet((Name.Is "_"), false, _, v, inner) } when isEndOf cur v -> peelEnds inner
                     | GuardStore(_, inner) -> peelEnds inner
                     | _ -> e
 
@@ -461,10 +461,10 @@ let private recognize
 /// which has the same shape with cells in front — taken apart.
 type private Producer =
     { /// The group's members, all `looplevel`s.
-      Members: string list
+      Members: Name list
       /// The finish member the group calls when the sequence ends. Its
       /// binding is dropped by `Rebuild`; `fuse` replaces every call to it.
-      ExitName: string
+      ExitName: Name
       /// The `TLetRec` node.
       Group: TypedExpr
       /// Rebuilds the prologue — `loopseq`, cells, spliced-argument `let`s —
@@ -475,7 +475,7 @@ type private Producer =
 /// nothing and its body is the empty `(when #f ())` — which is also what an
 /// earlier fusion's consumer left, when that consumer was a `seql`. Anything
 /// else does work of its own at the end of the sequence, and is not this shape.
-let private isTrivialExit (name: string) (fn: LocalFun) (v: TypedExpr) =
+let private isTrivialExit (name: Name) (fn: LocalFun) (v: TypedExpr) =
     baseIs "loopexit" name
     && fn.Params.IsEmpty
     && (match v.Node with
@@ -483,7 +483,7 @@ let private isTrivialExit (name: string) (fn: LocalFun) (v: TypedExpr) =
         | _ -> false)
 
 let private recognizeProducer (body: TypedExpr) : Producer option =
-    let rec walk (e: TypedExpr) (exitFound: string option) (wrap: TypedExpr -> TypedExpr) =
+    let rec walk (e: TypedExpr) (exitFound: Name option) (wrap: TypedExpr -> TypedExpr) =
         match e.Node with
         | TLetRec(bindings, entry) ->
             // The finish member sits in one of two places. A body compiled
@@ -616,7 +616,7 @@ let private fuse (c: Consumer) (producerBody: TypedExpr) : TypedExpr option =
     // 2. The consumer's slots become cells; its finish, called on the
     //    accumulators' cells, is what the producer's exits become.
     let slots = c.Withs @ c.Accs
-    let cells = slots |> List.map (fun s -> Gensym.fresh (Gensym.baseName s + "_cell"))
+    let cells = slots |> List.map (fun s -> Gensym.fresh (Gensym.baseName (Name.text s) + "_cell"))
     let cellTypes = c.Starts |> List.map (fun s -> s.Type)
     let accCells = List.zip cells cellTypes |> List.skip c.Withs.Length
 
@@ -692,7 +692,7 @@ let private fuse (c: Consumer) (producerBody: TypedExpr) : TypedExpr option =
     let rec endsToCall (call: TypedExpr) (e: TypedExpr) : TypedExpr =
         if isEndOf c.Cursor e then call else TypeVisitor.mapChildren (endsToCall call) e
 
-    let perSite (ends: (string * TypedExpr) option) (x: TypedExpr) (rest: TypedExpr) : TypedExpr =
+    let perSite (ends: (Name * TypedExpr) option) (x: TypedExpr) (rest: TypedExpr) : TypedExpr =
         let call =
             match ends with
             | Some(name, fn) when needsEnds ->
@@ -709,7 +709,7 @@ let private fuse (c: Consumer) (producerBody: TypedExpr) : TypedExpr option =
 
         let exitEnding, body =
             match call with
-            | Some call -> at r c.ExitCall.Type (TLet("_", false, noParams, call, c.ExitCall)), endsToCall call k1
+            | Some call -> at r c.ExitCall.Type (TLet(Name.ofString "_", false, noParams, call, c.ExitCall)), endsToCall call k1
             | None -> c.ExitCall, k1
 
         let rec asStores (e: TypedExpr) : TypedExpr =
@@ -736,7 +736,7 @@ let private fuse (c: Consumer) (producerBody: TypedExpr) : TypedExpr option =
     // 5. Yields replaced, innermost first, so that a continuation holding a
     //    later yield is spliced already rewritten. `ends` is the innermost
     //    `loopends` around the expression.
-    let rec replaceYields (ends: (string * TypedExpr) option) (e: TypedExpr) : TypedExpr =
+    let rec replaceYields (ends: (Name * TypedExpr) option) (e: TypedExpr) : TypedExpr =
         match e with
         | { Node = TSeq _ }
         | { Node = THoist _ }
@@ -746,7 +746,7 @@ let private fuse (c: Consumer) (producerBody: TypedExpr) : TypedExpr option =
             let e = TypeVisitor.mapChildren (replaceYields ends) e
 
             match e.Node with
-            | TLet("_", false, _, { Node = TYield x }, rest) -> perSite ends x rest
+            | TLet((Name.Is "_"), false, _, { Node = TYield x }, rest) -> perSite ends x rest
             | _ -> e
 
     let fusedGroup = replaceYields None group'

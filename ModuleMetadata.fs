@@ -640,18 +640,18 @@ let rec private putForm (w: Writer) (out: Stream) (form: SExpr) =
 
         match t.Token with
         | Lexer.Symbol s ->
-            let i = indexOf w s
+            let i = indexOf w (Name.text s)
 
             if w.Symbols.Add i then
                 w.SymbolOrder.Add i
 
             putUInt out i
         | Lexer.StringLit s
+        | Lexer.NumberLit s -> putStr w out s
         | Lexer.ResolvedSymbol s
-        | Lexer.NumberLit s
         | Lexer.Keyword s
         | Lexer.TypeVar s
-        | Lexer.QuotedSymbol s -> putStr w out s
+        | Lexer.QuotedSymbol s -> putStr w out (Name.text s)
         | Lexer.CharLit c -> putUInt out c
         | Lexer.BoolLit b -> putFlag out b
         | _ -> ()
@@ -912,12 +912,12 @@ let rec private getForm (file: string) (shift: int) (c: Cursor) : SExpr =
             | 15uy -> Lexer.StringLit(getStr c)
             | 16uy -> Lexer.CharLit(getUInt c)
             | 17uy -> Lexer.BoolLit(getFlag c)
-            | 18uy -> Lexer.ResolvedSymbol(getStr c)
+            | 18uy -> Lexer.ResolvedSymbol(Name.ofString(getStr c))
             | 19uy -> Lexer.NumberLit(getStr c)
-            | 20uy -> Lexer.Keyword(getStr c)
-            | 21uy -> Lexer.Symbol(getStr c)
-            | 22uy -> Lexer.TypeVar(getStr c)
-            | 23uy -> Lexer.QuotedSymbol(getStr c)
+            | 20uy -> Lexer.Keyword(Name.ofString(getStr c))
+            | 21uy -> Lexer.Symbol(Name.ofString(getStr c))
+            | 22uy -> Lexer.TypeVar(Name.ofString(getStr c))
+            | 23uy -> Lexer.QuotedSymbol(Name.ofString(getStr c))
             | _ -> malformed ()
 
         let start = getAt shift c
@@ -1073,7 +1073,7 @@ let deserialize (assemblyPath: string) (section: System.ArraySegment<byte>) : Me
     let c = { c with Strings = strings }
 
     for _ in 1 .. getUInt c do
-        Gensym.reserve (getStr c)
+        Gensym.reserve (Name.ofString(getStr c))
 
     let file = assemblyPath
     let deps = getList getStr c

@@ -27,8 +27,8 @@ open Bjolang.Annotations
 /// see it at all. Rather than make `infer` bidirectional, the obligation is
 /// simply recorded and revisited once the surrounding expression has had its say.
 type Wanted =
-    { Trait: string
-      Method: string
+    { Trait: Name
+      Method: Name
       Kind: TraitKind
       /// One entry per occurrence of the hole: the meta standing for the
       /// constructor application, and the arguments it was applied to.
@@ -48,7 +48,7 @@ let private undecidedWanteds = Compilation.PerList<Wanted>()
 /// chose, each with the type it asks it at, where, and why: the `(Num %a)` of
 /// `(Summing %a)` at the `string` a loop sums. Checked in `solvePending`, so
 /// that the error names the use rather than the implementation's body.
-let private clrObligations = Compilation.PerList<string * HMType * Range * string>()
+let private clrObligations = Compilation.PerList<Name * HMType * Range * string>()
 
 /// The wanteds of .NET-interface traits whose constraint is already queued in
 /// `clrObligations`, so that the solver's later passes over the same wanted do
@@ -66,7 +66,7 @@ let private clrChecked = Compilation.PerSet<Wanted>(fun () -> System.Collections
 /// dictionary, but an inlined call has no dictionary, so without this such a
 /// call compiled at a type its impl does not cover; and a type left open made
 /// C# that did not compile.
-let private obligations = Compilation.PerList<string * HMType * Range * string>()
+let private obligations = Compilation.PerList<Name * HMType * Range * string>()
 
 /// The holes an unresolved obligation of `kind` is still watching.
 ///
@@ -200,7 +200,7 @@ let queuedCount () : int =
 /// `solvePending` checks it once the declaration is inferred. `Lowering` checks
 /// it too, but only in code that `Simplify` has kept: a use in `(if #f ...)`
 /// is gone by then. A constraint on any other trait is passed over here.
-let queueClrObligation (env: Env) (traitName: string) (t: HMType) (range: Range) (describe: string) : unit =
+let queueClrObligation (env: Env) (traitName: Name) (t: HMType) (range: Range) (describe: string) : unit =
     match Map.tryFind traitName env.Registry.Traits with
     | Some { ClrConstraint = Some _ } -> clrObligations.Add(traitName, t, range, describe)
     | _ -> ()
@@ -209,7 +209,7 @@ let queueClrObligation (env: Env) (traitName: string) (t: HMType) (range: Range)
 /// instantiated it to, to be settled as `obligations` says. One over a .NET
 /// interface is `queueClrObligation`'s, and one of an inline trait is decided
 /// where its call is inlined.
-let queueCallObligation (env: Env) (traitName: string) (t: HMType) (range: Range) (describe: string) : unit =
+let queueCallObligation (env: Env) (traitName: Name) (t: HMType) (range: Range) (describe: string) : unit =
     match Map.tryFind traitName env.Registry.Traits with
     | Some { ClrConstraint = None; Kind = InterfaceTrait } -> obligations.Add(traitName, t, range, describe)
     | _ -> ()
@@ -226,7 +226,7 @@ let queueCallObligation (env: Env) (traitName: string) (t: HMType) (range: Range
 let rec checkClrConstraint
     (env: Env)
     (clr: ClrConstraintInfo)
-    (traitName: string)
+    (traitName: Name)
     (implType: HMType)
     (range: Lexer.Range)
     (describe: string)
@@ -243,7 +243,7 @@ let rec checkClrConstraint
     // true report of a real problem, in the wrong language.
     | TMeta _ ->
         failwithf
-            $"Type Error at %s{Lexer.formatPos range}: nothing here says what type '%s{traitName}' is needed at, %s{describe}. A constraint has to be discharged at a type, and this expression never says which one — annotate it."
+            $"Type Error at %s{Lexer.formatPos range}: nothing here says what type '%s{Name.text traitName}' is needed at, %s{describe}. A constraint has to be discharged at a type, and this expression never says which one — annotate it."
     // A newtype is what it wraps to .NET, which would say yes for it. It has
     // the interface only if it was given it, `#:via` a type that has it.
     | TCon(name, _) as newtype when Map.containsKey name env.Registry.Newtypes ->
@@ -254,7 +254,7 @@ let rec checkClrConstraint
             // source writes.
             let rec written (t: HMType) =
                 match t with
-                | TCon(n, args) -> TCon(Naming.bareTypeName env.CurrentModule n, List.map written args)
+                | TCon(n, args) -> TCon(Name.ofString(Naming.bareTypeName env.CurrentModule (Name.text n)), List.map written args)
                 | TTuple args -> TTuple(List.map written args)
                 | TFun(args, ret, eff) -> TFun(List.map written args, written ret, eff)
                 | other -> other
@@ -264,7 +264,7 @@ let rec checkClrConstraint
             let wrapped = DotNetInterop.showType (written (eraseNewtypesIn env.Registry.Newtypes newtype))
 
             failwithf
-                $"Type Error at %s{Lexer.formatPos range}: '%s{shown}' does not satisfy '%s{traitName}', needed %s{describe}. A newtype has only what is implemented for it, and this is not: write (impl (%s{traitName} %s{target}) #:via %s{wrapped})."
+                $"Type Error at %s{Lexer.formatPos range}: '%s{shown}' does not satisfy '%s{Name.text traitName}', needed %s{describe}. A newtype has only what is implemented for it, and this is not: write (impl (%s{Name.text traitName} %s{target}) #:via %s{wrapped})."
     // A number with a unit is no `Num`: a function generic over `Num` may
     // multiply, and its type says the unit stays. Comparing is the carrier's.
     | TNum(carrier, unit) ->
@@ -275,7 +275,7 @@ let rec checkClrConstraint
             match describe.IndexOf "call '" with
             | i when i >= 0 ->
                 let rest = describe.Substring(i + 6)
-                Map.containsKey (rest.Substring(0, max 0 (rest.IndexOf '\''))) clr.Members
+                Map.containsKey (Name.ofString(rest.Substring(0, max 0 (rest.IndexOf '\'')))) clr.Members
             | _ -> false
 
         match clr.InterfaceName with
@@ -291,7 +291,7 @@ let rec checkClrConstraint
             let unitText = UnitTable.showTerm unit
 
             failwithf
-                $"Type Error at %s{Lexer.formatPos range}: '%s{shown}' does not satisfy '%s{traitName}', needed %s{describe}. A number with a unit is not a %s{traitName}: (* x x) on %s{unitText} is %s{unitText}^2, and a function generic over %s{traitName} says it is %s{unitText}. Write the function over (double %%u), or take the number out with (number-in x %s{unitText})."
+                $"Type Error at %s{Lexer.formatPos range}: '%s{shown}' does not satisfy '%s{Name.text traitName}', needed %s{describe}. A number with a unit is not a %s{Name.text traitName}: (* x x) on %s{unitText} is %s{unitText}^2, and a function generic over %s{Name.text traitName} says it is %s{unitText}. Write the function over (double %%u), or take the number out with (number-in x %s{unitText})."
         | _ -> checkClrConstraint env clr traitName carrier range describe
     | resolved ->
         // The interface is written over the trait's own implementor variable,
@@ -299,8 +299,8 @@ let rec checkClrConstraint
         // `(INumber %a)` into `INumber<int>`.
         let implVar =
             match Map.tryFind traitName env.Registry.Traits with
-            | Some info -> "'" + info.ImplementorVar
-            | None -> "'a"
+            | Some info -> Name.ofString("'" + Name.text info.ImplementorVar)
+            | None -> Name.ofString "'a"
 
         let subst = Map.ofList [ implVar, resolved ]
         let args = clr.Args |> List.map (substTypeVars subst >> prune env.Registry)
@@ -309,11 +309,11 @@ let rec checkClrConstraint
 
         let refuse (why: string) =
             failwithf
-                $"Type Error at %s{Lexer.formatPos range}: '%s{DotNetInterop.showType resolved}' does not satisfy '%s{traitName}', needed %s{describe}. %s{why}"
+                $"Type Error at %s{Lexer.formatPos range}: '%s{DotNetInterop.showType resolved}' does not satisfy '%s{Name.text traitName}', needed %s{describe}. %s{why}"
 
         if clrArgs |> List.exists Option.isNone then
             refuse
-                $"'%s{traitName}' is the .NET interface '%s{clr.InterfaceName}', and this type has no .NET counterpart to ask about."
+                $"'%s{Name.text traitName}' is the .NET interface '%s{clr.InterfaceName}', and this type has no .NET counterpart to ask about."
         else
 
         let clrArgs = clrArgs |> List.map Option.get
@@ -330,7 +330,7 @@ let rec checkClrConstraint
 
             if not satisfied then
                 refuse
-                    $"'%s{traitName}' is the .NET interface '%s{clr.InterfaceName}', which '%s{DotNetInterop.showType resolved}' does not implement — and cannot be made to, since the interface belongs to .NET rather than to this program."
+                    $"'%s{Name.text traitName}' is the .NET interface '%s{clr.InterfaceName}', which '%s{DotNetInterop.showType resolved}' does not implement — and cannot be made to, since the interface belongs to .NET rather than to this program."
 
 /// Instantiates an impl's target pattern, giving fresh metas to the impl's own
 /// prefix variables.
@@ -339,7 +339,7 @@ let rec checkClrConstraint
 /// standing for the class's *type parameters*. The two are not the same list:
 /// `impl Show for (List int)` has a one-argument prefix and no type parameters
 /// at all, and naming `Show_List<int>` for it is a type error in C#.
-let private instantiateImplPrefix (target: ImplTarget) : HMType list * HMType list * Map<string, HMType> =
+let private instantiateImplPrefix (target: ImplTarget) : HMType list * HMType list * Map<Name, HMType> =
     let vars = target.FixedPrefix |> List.collect typeVarsOf |> List.distinct
     let subst = vars |> List.map (fun v -> v, freshMeta ()) |> Map.ofList
     let prefix = target.FixedPrefix |> List.map (substTypeVars subst)
@@ -355,12 +355,12 @@ let private pinEquations = Compilation.PerList<HMType * HMType * string * Lexer.
 /// Queues the pins of a constraint in an implementation's where clause, at
 /// the types `subst` gives the implementation's variables: the impl of
 /// `traitName` holds there only if each does.
-let private queueImplPins (traitName: string) (target: ImplTarget) (c: TraitConstraint) (subst: Map<string, HMType>) (r: Lexer.Range) : unit =
+let private queueImplPins (traitName: Name) (target: ImplTarget) (c: TraitConstraint) (subst: Map<Name, HMType>) (r: Lexer.Range) : unit =
     for (assocName, pinType) in c.Pins do
         pinEquations.Add(
             TAssoc(c.TraitName, assocName, substTypeVars subst c.TargetType),
             substTypeVars subst pinType,
-            $"the associated type #:%s{assocName} of '%s{c.TraitName}', which the where clause of the implementation of '%s{traitName}' for '%s{Naming.showTypeName target.Ctor}' pins",
+            $"the associated type #:%s{Name.text assocName} of '%s{Name.text c.TraitName}', which the where clause of the implementation of '%s{Name.text traitName}' for '%s{Naming.showTypeName (Name.text target.Ctor)}' pins",
             r
         )
 
@@ -375,7 +375,7 @@ let private literalTakes (open': HMType) (pattern: HMType) : bool =
 /// The head a wanted's implementor has, and the implementations at that head
 /// its arguments could still be an instance of. `None` while the implementor
 /// is not known to have a head.
-let private candidatesOf (registry: TraitRegistry) (w: Wanted) : (string * (ImplTarget * Map<string, HMType>) list) option =
+let private candidatesOf (registry: TraitRegistry) (w: Wanted) : (Name * (ImplTarget * Map<Name, HMType>) list) option =
     w.HoleArgs
     |> List.tryPick (fun (m, _) -> implHeadOf (prune registry m))
     |> Option.map (fun (ctor, args) -> ctor, implsMatching registry w.Trait ctor args literalTakes)
@@ -394,9 +394,9 @@ let private takeUndecided () : Wanted list =
 /// parameters.
 let private settleOn
     (registry: TraitRegistry)
-    (traitName: string)
+    (traitName: Name)
     (target: ImplTarget)
-    (ctor: string)
+    (ctor: Name)
     (holes: (HMType * HMType list) list)
     (r: Range)
     (user: string)
@@ -413,7 +413,7 @@ let private settleOn
         unify registry hole (implTargetType ctor (prefix @ occArgs))
 
     let describe =
-        $"by the implementation of '%s{Naming.showTraitName traitName}' for '%s{Naming.showTypeName ctor}', which %s{user}"
+        $"by the implementation of '%s{Naming.showTraitName (Name.text traitName)}' for '%s{Naming.showTypeName (Name.text ctor)}', which %s{user}"
 
     // A type that only a `(where (Num %a))` asks anything of is a number
     // nothing says the type of, as a bare literal is: the count of a
@@ -460,7 +460,7 @@ let private tryResolveWanted (env: Env) (w: Wanted) : bool =
         | Some info -> info.ClrConstraint.IsSome
         | None -> false) then
         match w.Ref.Holes with
-        | hole :: _ when clrChecked.Add w -> clrObligations.Add(w.Trait, hole, w.Range, $"to call '%s{w.Ref.Method}'")
+        | hole :: _ when clrChecked.Add w -> clrObligations.Add(w.Trait, hole, w.Range, $"to call '%s{Name.text w.Ref.Method}'")
         | _ -> ()
 
         false
@@ -494,14 +494,14 @@ let private tryResolveWanted (env: Env) (w: Wanted) : bool =
             // generic code ever baking in the wrong one.
             //
             // A function type is passed over: no blanket reaches it.
-            match (if ctor = ProcedureCtor then None else Map.tryFind w.Trait registry.BlanketImpls) with
+            match (if Name.text ctor = ProcedureCtor then None else Map.tryFind w.Trait registry.BlanketImpls) with
             | Some blanket ->
                 let hole =
                     match w.HoleArgs with
                     | (m, _) :: _ -> prune registry m
                     | [] ->
                         failwithf
-                            $"Internal error: trait obligation for '%s{w.Trait}' has no implementor at %s{Lexer.formatPos w.Range}"
+                            $"Internal error: trait obligation for '%s{Name.text w.Trait}' has no implementor at %s{Lexer.formatPos w.Range}"
 
                 w.Ref.Resolved <- Some(blanket.Key, [ hole ])
                 true
@@ -511,16 +511,16 @@ let private tryResolveWanted (env: Env) (w: Wanted) : bool =
                 let shown =
                     match w.HoleArgs with
                     | (m, _) :: _ -> DotNetInterop.showType (prune registry m)
-                    | [] -> Naming.showTypeName ctor
+                    | [] -> Naming.showTypeName (Name.text ctor)
 
                 let hint =
-                    if ctor = ProcedureCtor then
+                    if Name.text ctor = ProcedureCtor then
                         " A function type has the implementations written for Procedure and no others: a blanket implementation does not reach it."
                     else
                         persistentTwinHint registry w.Trait ctor shown
 
                 failwithf
-                    $"Type Error at %s{Lexer.formatPos w.Range}: no implementation of trait '%s{w.Trait}' for '%s{shown}', required by '%s{w.Method}'.%s{hint}"
+                    $"Type Error at %s{Lexer.formatPos w.Range}: no implementation of trait '%s{Name.text w.Trait}' for '%s{shown}', required by '%s{Name.text w.Method}'.%s{hint}"
         | atHead ->
         match candidatesOf registry w |> Option.map snd |> Option.defaultValue [] with
         // Two or more still fit. Choosing now would be a guess, so the
@@ -530,7 +530,7 @@ let private tryResolveWanted (env: Env) (w: Wanted) : bool =
             let shown =
                 match w.HoleArgs with
                 | (m, _) :: _ -> DotNetInterop.showType (prune registry m)
-                | [] -> Naming.showTypeName ctor
+                | [] -> Naming.showTypeName (Name.text ctor)
 
             let written =
                 atHead
@@ -538,9 +538,9 @@ let private tryResolveWanted (env: Env) (w: Wanted) : bool =
                 |> String.concat " and "
 
             failwithf
-                $"Type Error at %s{Lexer.formatPos w.Range}: no implementation of trait '%s{w.Trait}' for '%s{shown}', required by '%s{w.Method}'. It has implementations for %s{written} only."
+                $"Type Error at %s{Lexer.formatPos w.Range}: no implementation of trait '%s{Name.text w.Trait}' for '%s{shown}', required by '%s{Name.text w.Method}'. It has implementations for %s{written} only."
         | [ target, _ ] ->
-            let classTypeArgs = settleOn registry w.Trait target ctor w.HoleArgs w.Range $"'%s{w.Method}' uses"
+            let classTypeArgs = settleOn registry w.Trait target ctor w.HoleArgs w.Range $"'%s{Name.text w.Method}' uses"
             w.Ref.Resolved <- Some(target.Key, classTypeArgs |> List.map (prune registry))
             true
 
@@ -577,10 +577,10 @@ let solveWanteds (env: Env) (wanteds: Wanted list) : unit =
 
             if holes |> List.exists (function TVar _ -> true | _ -> false) then
                 failwithf
-                    $"Type Error at %s{Lexer.formatPos w.Range}: '%s{w.Method}' cannot be used at a generic type; '%s{w.Trait}' is an inline-only trait, so there is no dictionary to pass. Give the call a concrete type, or make the caller monomorphic."
+                    $"Type Error at %s{Lexer.formatPos w.Range}: '%s{Name.text w.Method}' cannot be used at a generic type; '%s{Name.text w.Trait}' is an inline-only trait, so there is no dictionary to pass. Give the call a concrete type, or make the caller monomorphic."
             else
                 failwithf
-                    $"Type Error at %s{Lexer.formatPos w.Range}: cannot determine which '%s{w.Trait}' instance '%s{w.Method}' uses here; add a type annotation. Nothing in this expression says what the constructor is — a `(do ...)` block with no `:bind` never mentions one."
+                    $"Type Error at %s{Lexer.formatPos w.Range}: cannot determine which '%s{Name.text w.Trait}' instance '%s{Name.text w.Method}' uses here; add a type annotation. Nothing in this expression says what the constructor is — a `(do ...)` block with no `:bind` never mentions one."
 
 /// Settles every numeric literal that nothing pinned down, and holds the rest
 /// to being numbers.
@@ -594,23 +594,23 @@ let solveWanteds (env: Env) (wanteds: Wanted list) : unit =
 /// to generalize, and a case of no particular union has no class to be made
 /// from.
 let private settleOpenCases (env: Env) (final: bool) : bool =
-    let unionNames (keys: string list) =
+    let unionNames (keys: Name list) =
         keys
-        |> List.choose Naming.unionOfCaseKey
-        |> List.map Naming.showTypeName
+        |> List.choose (Name.text >> Naming.unionOfCaseKey >> Option.map Name.ofString)
+        |> List.map (Name.text >> Naming.showTypeName)
         |> function
             | [ one ] -> one
             | several -> String.concat ", " (List.take (several.Length - 1) several) + " and " + List.last several
 
-    let choose (c: OpenCase) (union: string) =
+    let choose (c: OpenCase) (union: Name) =
         match candidateOf c.Candidates union with
         | None ->
             failwithf
-                $"Type Error at %s{Lexer.formatPos c.Range}: %s{c.Written} is used here as a %s{Naming.showTypeName union}, which has no case %s{c.Written}. It is a case of %s{unionNames c.Candidates}."
+                $"Type Error at %s{Lexer.formatPos c.Range}: %s{Name.text c.Written} is used here as a %s{Naming.showTypeName (Name.text union)}, which has no case %s{Name.text c.Written}. It is a case of %s{unionNames c.Candidates}."
         | Some key ->
             if not (representationVisible env.Registry c.CodeModule union) then
                 failwithf
-                    $"Type Error at %s{Lexer.formatPos c.Range}: '%s{c.Written}' is a case of %s{Naming.showTypeName union}, which cannot be built or taken apart here. %s{opaqueTypeNote env.Registry union}"
+                    $"Type Error at %s{Lexer.formatPos c.Range}: '%s{Name.text c.Written}' is a case of %s{Naming.showTypeName (Name.text union)}, which cannot be built or taken apart here. %s{opaqueTypeNote env.Registry union}"
 
             let consType, tArgs, _ = instantiate env.Registry (lookup env key).Scheme
 
@@ -644,8 +644,8 @@ let private settleOpenCases (env: Env) (final: bool) : bool =
     // case of the module the use is in wins over an imported one (rule 1 of
     // MODULES.org), and an imported one over the standard library's (rule 2).
     let byScope (c: OpenCase) =
-        let own = c.Candidates |> List.filter (fun k -> Naming.bareTypeName c.CodeModule k <> k)
-        let notStd = c.Candidates |> List.filter (Naming.isStdModuleKey >> not)
+        let own = c.Candidates |> List.filter (fun k -> Naming.bareTypeName c.CodeModule (Name.text k) <> Name.text k)
+        let notStd = c.Candidates |> List.filter (Name.text >> Naming.isStdModuleKey >> not)
 
         match own, notStd with
         | [ one ], _ -> Some one
@@ -656,7 +656,7 @@ let private settleOpenCases (env: Env) (final: bool) : bool =
         match openCases |> Seq.tryFind (fun c -> (byScope c).IsSome) with
         | Some c ->
             openCases.Remove c |> ignore
-            choose c (Naming.unionOfCaseKey (byScope c).Value).Value
+            choose c (Name.ofString (Naming.unionOfCaseKey (Name.text (byScope c).Value)).Value)
             pass true |> ignore
             decideByScope true
         | None -> decided
@@ -671,17 +671,17 @@ let private settleOpenCases (env: Env) (final: bool) : bool =
             if c.InPattern then
                 "Give the value matched a type, with a signature or as (: value Type)."
             else
-                let union = (Naming.unionOfCaseKey c.Candidates.Head).Value
+                let union = (Naming.unionOfCaseKey (Name.text c.Candidates.Head)).Value
 
                 let bare =
                     match Naming.typeKeyParts union with
                     | Some(_, name) -> name
                     | None -> union
 
-                $"Write the type with it, as in (: %s{c.Written} %s{bare}), or give what it is passed to a signature."
+                $"Write the type with it, as in (: %s{Name.text c.Written} %s{bare}), or give what it is passed to a signature."
 
         failwithf
-            $"Type Error at %s{Lexer.formatPos c.Range}: %s{c.Written} is a case of %s{unionNames c.Candidates}, and nothing here says which one this is. %s{advice}"
+            $"Type Error at %s{Lexer.formatPos c.Range}: %s{Name.text c.Written} is a case of %s{unionNames c.Candidates}, and nothing here says which one this is. %s{advice}"
 
     progress
 
@@ -751,7 +751,7 @@ let private defaultNumericLiterals (env: Env) : unit =
         // type of: a local function that takes the collection is never called.
         | TAssoc(traitName, assocName, impl) as projection when not (List.isEmpty (metaIdsOf impl)) ->
             failwithf
-                $"Type Error at %s{Lexer.formatPos r}: nothing says what type '%s{text}' has. Its type is '%s{DotNetInterop.showType projection}': the %%%s{assocName} of an implementation of '%s{traitName}', and nothing says which implementation. Give the value it goes with a type, for example with a parameter annotation."
+                $"Type Error at %s{Lexer.formatPos r}: nothing says what type '%s{text}' has. Its type is '%s{DotNetInterop.showType projection}': the %%%s{Name.text assocName} of an implementation of '%s{Name.text traitName}', and nothing says which implementation. Give the value it goes with a type, for example with a parameter annotation."
         | other ->
             let note =
                 match literalNotes.TryGetValue r with
@@ -783,13 +783,13 @@ let pendingCount () : int = queuedCount () + pinEquations.Count
 /// Queues the pins of a function's instantiated constraints, each an equation
 /// between the projection at this use and the pinned type, as
 /// `traitCallType` does for a member's.
-let queuePins (name: string) (constraints: TraitConstraint list) (r: Lexer.Range) : unit =
+let queuePins (name: Name) (constraints: TraitConstraint list) (r: Lexer.Range) : unit =
     for c in constraints do
         for (assocName, pinType) in c.Pins do
             pinEquations.Add(
                 TAssoc(c.TraitName, assocName, c.TargetType),
                 pinType,
-                $"the associated type #:%s{assocName} of '%s{c.TraitName}', which the where clause of '%s{name}' pins",
+                $"the associated type #:%s{Name.text assocName} of '%s{Name.text c.TraitName}', which the where clause of '%s{Name.text name}' pins",
                 r
             )
 
@@ -867,7 +867,7 @@ let private solveDeferredProjections (env: Env) : bool =
     progress
 
 /// The implementations that fit an obligation of `traitName` at `ground`.
-let private obligationCandidates (registry: TraitRegistry) (traitName: string) (ground: HMType) =
+let private obligationCandidates (registry: TraitRegistry) (traitName: Name) (ground: HMType) =
     implsFor registry traitName ground literalTakes
 
 /// Settles what `obligations` holds, as far as the types say: that
@@ -898,7 +898,7 @@ let private settleObligations (env: Env) : bool =
                 checkClrConstraint env clr traitName ground r describe
             | _ ->
                 match obligationCandidates registry traitName ground with
-                | [ target, subst ] when target.Ctor = BlanketCtor ->
+                | [ target, subst ] when Name.text target.Ctor = BlanketCtor ->
                     progress <- true
 
                     for c in target.Constraints do
@@ -931,7 +931,7 @@ let private settleObligations (env: Env) : bool =
                             $" It has implementations for %s{written} only."
 
                     failwithf
-                        $"Type Error at %s{Lexer.formatPos r}: no implementation of trait '%s{Naming.showTraitName traitName}' for '%s{DotNetInterop.showType ground}', needed %s{describe}.%s{others}"
+                        $"Type Error at %s{Lexer.formatPos r}: no implementation of trait '%s{Naming.showTraitName (Name.text traitName)}' for '%s{DotNetInterop.showType ground}', needed %s{describe}.%s{others}"
                 | _ -> obligations.Add entry
         | TMeta _ -> obligations.Add entry
         | _ -> ()
@@ -958,7 +958,7 @@ let private refuseUndecidedObligations (env: Env) : unit =
                 |> String.concat " and "
 
             failwithf
-                $"Type Error at %s{Lexer.formatPos r}: which implementation of '%s{Naming.showTraitName traitName}' is needed %s{describe} is not decided. The type is '%s{DotNetInterop.showType ground}', and the implementations for %s{written} both fit it. Say what the type is, with an annotation."
+                $"Type Error at %s{Lexer.formatPos r}: which implementation of '%s{Naming.showTraitName (Name.text traitName)}' is needed %s{describe} is not decided. The type is '%s{DotNetInterop.showType ground}', and the implementations for %s{written} both fit it. Say what the type is, with an annotation."
 
 /// Solves everything raised since the last call: see `solvePending`.
 ///
@@ -1012,7 +1012,7 @@ let private settlePending (env: Env) : unit =
                 let shown =
                     match w.HoleArgs with
                     | (m, _) :: _ -> DotNetInterop.showType (prune env.Registry m)
-                    | [] -> Naming.showTypeName ctor
+                    | [] -> Naming.showTypeName (Name.text ctor)
 
                 shown,
                 candidates
@@ -1021,7 +1021,7 @@ let private settlePending (env: Env) : unit =
             | None -> "", ""
 
         failwithf
-            $"Type Error at %s{Lexer.formatPos w.Range}: which implementation of '%s{w.Trait}' '%s{w.Method}' uses here is not decided. Its type is '%s{shown}', and the implementations for %s{written} both fit it. Say what the type is, with an annotation."
+            $"Type Error at %s{Lexer.formatPos w.Range}: which implementation of '%s{Name.text w.Trait}' '%s{Name.text w.Method}' uses here is not decided. Its type is '%s{shown}', and the implementations for %s{written} both fit it. Say what the type is, with an annotation."
     | [] -> ()
 
     refuseUndecidedObligations env
@@ -1042,7 +1042,7 @@ let private settlePending (env: Env) : unit =
 
 /// The constraints raised and not settled yet, each with the type it is asked
 /// at: what a hole's type may be waiting on.
-let private raisedConstraints () : (string * HMType) list =
+let private raisedConstraints () : (Name * HMType) list =
     [ for w in Seq.append wantedQueue undecidedWanteds do
           for (m, _) in w.HoleArgs do
               w.Trait, m
@@ -1051,7 +1051,7 @@ let private raisedConstraints () : (string * HMType) list =
 
 /// Whether a constraint over a .NET interface holds at a type, for a binding
 /// offered as what fits a hole.
-let private clrHolds (env: Env) (r: Range) (traitName: string) (t: HMType) : bool =
+let private clrHolds (env: Env) (r: Range) (traitName: Name) (t: HMType) : bool =
     match Map.tryFind traitName env.Registry.Traits with
     | Some { ClrConstraint = Some clr } ->
         try
@@ -1125,7 +1125,7 @@ let solvePending (env: Env) : unit =
 /// The trait's constructor variable abstracts over the *trailing* `HoleArity`
 /// arguments; everything before them is fixed by this impl.
 let implTargetOf
-    (traitName: string)
+    (traitName: Name)
     (info: TraitInfo)
     (targetType: HMType)
     (constraints: TraitConstraint list)
@@ -1135,7 +1135,7 @@ let implTargetOf
     | TCon(ctor, args) ->
         if args.Length < info.HoleArity then
             failwithf
-                $"Kind Error at %s{Lexer.formatPos r}: trait '%s{traitName}' abstracts over the last %d{info.HoleArity} argument(s) of its implementor, but '%s{ctor}' is applied to only %d{args.Length}. A constructor whose abstracted argument is not last — `Either e` in the first position — needs a newtype that flips them."
+                $"Kind Error at %s{Lexer.formatPos r}: trait '%s{Name.text traitName}' abstracts over the last %d{info.HoleArity} argument(s) of its implementor, but '%s{Name.text ctor}' is applied to only %d{args.Length}. A constructor whose abstracted argument is not last — `Either e` in the first position — needs a newtype that flips them."
 
         { Ctor = ctor
           Key = (implKey targetType).Value
@@ -1154,7 +1154,7 @@ let implTargetOf
     | TVar _ ->
         if info.HoleArity > 0 then
             failwithf
-                $"Kind Error at %s{Lexer.formatPos r}: trait '%s{traitName}' abstracts over the last %d{info.HoleArity} argument(s) of its implementor, so it cannot have a blanket implementation. A blanket names a bare type variable, and there is nothing to apply it to."
+                $"Kind Error at %s{Lexer.formatPos r}: trait '%s{Name.text traitName}' abstracts over the last %d{info.HoleArity} argument(s) of its implementor, so it cannot have a blanket implementation. A blanket names a bare type variable, and there is nothing to apply it to."
 
         // A blanket may not be conditional, and this is not a limitation of the
         // implementation. Its target *is* the implementor, so `(where (C %a))`
@@ -1163,9 +1163,9 @@ let implTargetOf
         // written at a constructor, where the demand lands on a smaller type.
         if not constraints.IsEmpty then
             failwithf
-                $"Type Error at %s{Lexer.formatPos r}: a blanket implementation of '%s{traitName}' cannot have a where clause. Its target is the implementor itself, so the constraint would be discharged at the very type it is being proved for."
+                $"Type Error at %s{Lexer.formatPos r}: a blanket implementation of '%s{Name.text traitName}' cannot have a where clause. Its target is the implementor itself, so the constraint would be discharged at the very type it is being proved for."
 
-        { Ctor = BlanketCtor
+        { Ctor = (Name.ofString BlanketCtor)
           Key = (implKey targetType).Value
           Via = None
           FixedPrefix = [ targetType ]
@@ -1179,7 +1179,7 @@ let implTargetOf
     | TTuple args ->
         if info.HoleArity > 0 then
             failwithf
-                $"Kind Error at %s{Lexer.formatPos r}: trait '%s{traitName}' abstracts over the last %d{info.HoleArity} argument(s) of its implementor, and a tuple has no constructor for it to abstract over."
+                $"Kind Error at %s{Lexer.formatPos r}: trait '%s{Name.text traitName}' abstracts over the last %d{info.HoleArity} argument(s) of its implementor, and a tuple has no constructor for it to abstract over."
 
         { Ctor = tupleCtor args.Length
           Key = (implKey targetType).Value
@@ -1205,13 +1205,13 @@ let implTargetOf
 /// (`dynSuperclasses`), by a class that forwards to the boxed value's own
 /// implementation, which the box holds. A superclass declares no associated
 /// types (`superclassesBoxable`).
-let registerDynImpl (traitName: string) (info: TraitInfo) (env: Env) : Env =
+let registerDynImpl (traitName: Name) (info: TraitInfo) (env: Env) : Env =
     match info.DynSafe with
     | Error _ -> env
     | Ok() ->
-        let key = Naming.dynTypeName traitName info.AssociatedTypes
+        let key = Name.ofString(Naming.dynTypeName (Name.text traitName) (info.AssociatedTypes |> List.map Name.text))
         // One type variable per associated type, named after the associated type.
-        let vars = info.AssociatedTypes |> List.map (fun a -> TVar("'" + a))
+        let vars = info.AssociatedTypes |> List.map (fun a -> TVar(Name.ofString("'" + Name.text a)))
         let dynType = TCon(key, vars)
 
         let implTarget =
@@ -1235,27 +1235,27 @@ let registerDynImpl (traitName: string) (info: TraitInfo) (env: Env) : Env =
 ///
 /// Catching missing associated type bindings on declaration prevents confusing
 /// late projection failures and ensures trait objects can reliably pin them.
-let checkAssocBindings (traitName: string) (info: TraitInfo) (bound: string list) (r: Range) : unit =
+let checkAssocBindings (traitName: Name) (info: TraitInfo) (bound: Name list) (r: Range) : unit =
     let listed =
         if info.AssociatedTypes.IsEmpty then
             "it declares none"
         else
-            "it declares " + String.concat " " (info.AssociatedTypes |> List.map (fun a -> "%" + a))
+            "it declares " + String.concat " " (info.AssociatedTypes |> List.map (fun a -> "%" + Name.text a))
 
     for name in bound do
         if not (List.contains name info.AssociatedTypes) then
             failwithf
-                $"Type Error at %s{Lexer.formatPos r}: this implementation of '%s{traitName}' binds (type %%%s{name} ...), which the trait does not declare — %s{listed}."
+                $"Type Error at %s{Lexer.formatPos r}: this implementation of '%s{Name.text traitName}' binds (type %%%s{Name.text name} ...), which the trait does not declare — %s{listed}."
 
     for (name, count) in bound |> List.countBy id do
         if count > 1 then
             failwithf
-                $"Type Error at %s{Lexer.formatPos r}: this implementation of '%s{traitName}' binds %%%s{name} %d{count} times, and an associated type has one binding."
+                $"Type Error at %s{Lexer.formatPos r}: this implementation of '%s{Name.text traitName}' binds %%%s{Name.text name} %d{count} times, and an associated type has one binding."
 
     for assocName in info.AssociatedTypes do
         if not (List.contains assocName bound) then
             failwithf
-                $"Type Error at %s{Lexer.formatPos r}: this implementation of '%s{traitName}' does not bind its associated type %%%s{assocName}. Write (type %%%s{assocName} <type>) in it — %s{listed}."
+                $"Type Error at %s{Lexer.formatPos r}: this implementation of '%s{Name.text traitName}' does not bind its associated type %%%s{Name.text assocName}. Write (type %%%s{Name.text assocName} <type>) in it — %s{listed}."
 
 /// How many parameters a trait method declares, or `None` when it declares
 /// something that is not an arrow.
@@ -1263,7 +1263,7 @@ let checkAssocBindings (traitName: string) (info: TraitInfo) (bound: string list
 /// Read out of the trait rather than out of a binding, because an inline
 /// trait's methods are not bound at all. Only the count is taken, so no
 /// instantiation happens and nothing is unified.
-let internal traitMethodArity (env: Env) (methodKey: string) : int option =
+let internal traitMethodArity (env: Env) (methodKey: Name) : int option =
     match traitMethodOf env.Registry methodKey with
     | None -> None
     | Some(traitName, methodName) ->
@@ -1281,7 +1281,7 @@ let internal traitMethodArity (env: Env) (methodKey: string) : int option =
                 | _ -> None
 
 /// Instantiates a trait method at a call site and records the obligation.
-let internal traitCallType (env: Env) (traitName: string) (methodName: string) (r: Range) : HMType * TraitRef =
+let internal traitCallType (env: Env) (traitName: Name) (methodName: Name) (r: Range) : HMType * TraitRef =
     let info = Map.find traitName env.Registry.Traits
 
     let methodType, holeArgs, memberConstraints =
@@ -1291,7 +1291,7 @@ let internal traitCallType (env: Env) (traitName: string) (methodName: string) (
             | Some tpl ->
                 let t, holes = instantiateTemplateFresh tpl
                 t, holes, []
-            | None -> failwithf $"Internal error: '%s{methodName}' is not a method of inline trait '%s{traitName}'"
+            | None -> failwithf $"Internal error: '%s{Name.text methodName}' is not a method of inline trait '%s{Name.text traitName}'"
         | InterfaceTrait ->
             // Instantiated from the trait's own signature rather than from
             // whatever `methodName` happens to be bound to. Inside an `impl`
@@ -1301,15 +1301,15 @@ let internal traitCallType (env: Env) (traitName: string) (methodName: string) (
             let sigType =
                 match Map.tryFind methodName info.Signatures with
                 | Some t -> t
-                | None -> failwithf $"Internal error: '%s{methodName}' is not a method of trait '%s{traitName}'"
+                | None -> failwithf $"Internal error: '%s{Name.text methodName}' is not a method of trait '%s{Name.text traitName}'"
 
-            let implVar = "'" + info.ImplementorVar
+            let implVar = Name.ofString("'" + Name.text info.ImplementorVar)
 
             // An associated type is a projection out of the implementor, so it
             // is pinned by the same meta rather than being free on its own.
             let assocSubst =
                 info.AssociatedTypes
-                |> List.map (fun a -> "'" + a, TAssoc(traitName, a, TVar implVar))
+                |> List.map (fun a -> Name.ofString("'" + Name.text a), TAssoc(traitName, a, TVar implVar))
                 |> Map.ofList
 
             let withAssoc = substTypeVars assocSubst sigType
@@ -1358,7 +1358,7 @@ let internal traitCallType (env: Env) (traitName: string) (methodName: string) (
                     pinEquations.Add(
                         TAssoc(c.TraitName, assocName, c.TargetType),
                         pinType,
-                        $"the associated type #:%s{assocName} of '%s{c.TraitName}', which the where clause of '%s{methodName}' pins",
+                        $"the associated type #:%s{Name.text assocName} of '%s{Name.text c.TraitName}', which the where clause of '%s{Name.text methodName}' pins",
                         r)
 
             // An implementor of arity zero is the hole, applied to nothing.
@@ -1384,7 +1384,7 @@ let internal traitCallType (env: Env) (traitName: string) (methodName: string) (
 
 /// The `#:mutable` fields of a record type, or `[]` for one that has none —
 /// which includes every type that is not a record at all.
-let mutableFieldsOf (registry: TraitRegistry) (recordTypeName: string) : string list =
+let mutableFieldsOf (registry: TraitRegistry) (recordTypeName: Name) : Name list =
     Map.tryFind recordTypeName registry.MutableRecordFields |> Option.defaultValue []
 
 /// Whether `moduleName` is the module that declared the record keyed
@@ -1396,8 +1396,8 @@ let mutableFieldsOf (registry: TraitRegistry) (recordTypeName: string) : string 
 /// this module built comes back unchanged and any other key grows a second
 /// prefix, which is exactly the question being asked. Nothing has to guess where
 /// the key divides, which `typeKeyParts` would have to.
-let internal declaredHere (moduleName: string) (recordTypeName: string) : bool =
-    Naming.typeKey moduleName recordTypeName = recordTypeName
+let internal declaredHere (moduleName: string) (recordTypeName: Name) : bool =
+    Naming.typeKey moduleName (Name.text recordTypeName) = Name.text recordTypeName
 
 /// Which record type a `record-ref` or `record-set` is talking about.
 ///
@@ -1420,14 +1420,14 @@ let internal recordTypeOfField
     (codeModule: string)
     (verb: string)
     (targetType: HMType)
-    (field: string)
+    (field: Name)
     (r: Range)
-    : string =
-    let visible (typeKey: string) = representationVisible registry codeModule typeKey
+    : Name =
+    let visible (typeKey: Name) = representationVisible registry codeModule typeKey
 
-    let refuse (typeKey: string) =
+    let refuse (typeKey: Name) =
         failwithf
-            $"Type Error at %s{formatPos r}: '%s{field}' cannot be %s{verb} here. %s{opaqueTypeNote registry typeKey}"
+            $"Type Error at %s{formatPos r}: '%s{Name.text field}' cannot be %s{verb} here. %s{opaqueTypeNote registry typeKey}"
 
     match prune registry targetType with
     | TCon(name, _) when Map.containsKey name registry.Records ->
@@ -1441,12 +1441,12 @@ let internal recordTypeOfField
         | [] ->
             match owners with
             | hidden :: _ -> refuse hidden
-            | [] -> failwithf $"Type Error at %s{formatPos r}: no record or struct type has a field named '%s{field}'."
+            | [] -> failwithf $"Type Error at %s{formatPos r}: no record or struct type has a field named '%s{Name.text field}'."
         | many ->
-            let owners = String.concat ", " many
+            let owners = many |> List.map Name.text |> String.concat ", "
 
             failwithf
-                $"Type Error at %s{formatPos r}: '%s{field}' is a field of %s{owners}, and the type of the value here is not known yet. Annotate it, or give the enclosing function a signature."
+                $"Type Error at %s{formatPos r}: '%s{Name.text field}' is a field of %s{owners}, and the type of the value here is not known yet. Annotate it, or give the enclosing function a signature."
 
 
 /// A syntactic value, in the sense the value restriction means it.
@@ -1524,7 +1524,7 @@ let rec isSyntacticValue (registry: TraitRegistry) (expr: TypedExpr) =
 /// The callee's *declared* parameters, from the scheme rather than from the
 /// node: `instantiate` freshens `EPoly` away, and in the ordinary copy the
 /// fresh cell is then pinned `ESync` by the argument.
-let internal usesColour (env: Env) (name: string) (body: TypedExpr) : bool =
+let internal usesColour (env: Env) (name: Name) (body: TypedExpr) : bool =
     let declaredParams (callee: TypedExpr) =
         match callee.Node with
         | TIdent(n, _) ->
@@ -1584,13 +1584,13 @@ let internal yieldPointsOfDecl (decl: TDecl) : string list =
                                    | _ -> ESync) with
                 | EAsync ->
                     match target.Node with
-                    | TIdent(n, _) -> found.Add n
+                    | TIdent(n, _) -> found.Add(Name.text n)
                     | _ -> found.Add "an expression"
                 | _ -> ()
             // A dispatched trait method the trait declared `-bjo->`. Counted so
             // that a `defbjouble` whose suspending half reaches one is a pair of
             // colours rather than two spellings of the same body.
-            | TInterfaceCall(_, mName, methodType, _, _) when callSuspends methodType -> found.Add mName
+            | TInterfaceCall(_, mName, methodType, _, _) when callSuspends methodType -> found.Add(Name.text mName)
             | _ -> ())
         ()
     |> ignore

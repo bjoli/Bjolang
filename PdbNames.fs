@@ -90,7 +90,9 @@ let private seen (originals: Dictionary<string, string>) (csName: string) : Seen
                 | true, original -> original
                 | _ -> stripped
 
-        if Gensym.isWritten bjolang then Some(Shown bjolang) else Some Hidden
+        match Name.tryFind bjolang with
+        | ValueSome name when Gensym.isWritten name -> Some(Shown bjolang)
+        | _ -> Some Hidden
 
 let private readU16 (b: byte[]) (at: int) = int b[at] ||| (int b[at + 1] <<< 8)
 

@@ -78,13 +78,13 @@ let private maxDepth = 100
 /// One macro the compilation can call.
 type MacroBinding =
     { /// The Bjolang name, as written at a call site.
-      Name: string
+      Name: Name
       /// The Bjolang module the transformer was defined in. Used to spell
       /// `Module_Module::helper` for rule 2.
       ModuleName: string
       /// The macro's name in `ModuleName`. What a module that exports this
       /// macro again publishes, so its importers find the same transformer.
-      Transformer: string
+      Transformer: Name
       /// What that module publishes, and where each one is *defined*. A
       /// template may only name an exported binding of its own module;
       /// anything else has nowhere to resolve to.
@@ -94,14 +94,14 @@ type MacroBinding =
       /// lives in the class of whoever wrote it, and qualifying such a name to
       /// the macro's own module names a member that is not there. `""` is
       /// "this module", which is how a `.dll`'s metadata spells it.
-      Exports: Map<string, string>
+      Exports: Map<Name, string>
       /// The methods of the traits that module *declares*. Rule 3a: a template
       /// calling one of these meant the method, whatever the call site binds.
       /// A trait it merely imports is not in here — see `Todo.org`.
-      TraitMethods: Set<string>
+      TraitMethods: Set<Name>
       Method: MethodInfo }
 
-let private table = Compilation.PerDictionary<string, MacroBinding>()
+let private table = Compilation.PerDictionary<Name, MacroBinding>()
 
 /// The same, for `def/pattern`.
 ///
@@ -109,43 +109,43 @@ let private table = Compilation.PerDictionary<string, MacroBinding>()
 /// positions and a name may be in both: `Cons` is a function in expression
 /// position and a constructor in pattern position, and a pattern macro is how a
 /// library says the same thing about a name of its own.
-let private patternTable = Compilation.PerDictionary<string, MacroBinding>()
+let private patternTable = Compilation.PerDictionary<Name, MacroBinding>()
 
 /// The same, for `def/hash-extend`.
 ///
 /// Keyed on the bare name: `#fl(...)` looks up `fl`. A third table because the
 /// spelling is its own namespace — `#map` beside the prelude's `map`.
-let private hashTable = Compilation.PerDictionary<string, MacroBinding>()
+let private hashTable = Compilation.PerDictionary<Name, MacroBinding>()
 
 /// The same, for `def/loop-clause`: a macro for the sequence of a loop's `:for`.
 ///
 /// A table of its own because it is asked in one position only, the head of
 /// the sequence in `(:for pat (head ...))`, and is called with the whole
 /// clause rather than the sequence form: what it returns is loop clauses.
-let private clauseTable = Compilation.PerDictionary<string, MacroBinding>()
+let private clauseTable = Compilation.PerDictionary<Name, MacroBinding>()
 
 /// The same, for `def/acc-clause`: a macro for the collector of a loop's
 /// `:acc`, asked at the head of the collector in `(:acc [acc] (head ...))` and
 /// called with the whole clause. A table of its own, so that a clause macro is
 /// not asked in an `:acc` nor a collector macro in a `:for`.
-let private accTable = Compilation.PerDictionary<string, MacroBinding>()
+let private accTable = Compilation.PerDictionary<Name, MacroBinding>()
 
 /// Macros defined by the module currently being parsed.
 ///
 /// They are not in `table` and cannot be: the transformer would have to be
 /// compiled before the file defining it has been read. Tracked anyway so that
 /// using one says so, rather than failing later with "Unbound variable".
-let private localMacros = Compilation.Per<Set<string>>((fun () -> Set.empty))
-let private localPatternMacros = Compilation.Per<Set<string>>((fun () -> Set.empty))
-let private localHashMacros = Compilation.Per<Set<string>>((fun () -> Set.empty))
-let private localClauseMacros = Compilation.Per<Set<string>>((fun () -> Set.empty))
-let private localAccMacros = Compilation.Per<Set<string>>((fun () -> Set.empty))
+let private localMacros = Compilation.Per<Set<Name>>((fun () -> Set.empty))
+let private localPatternMacros = Compilation.Per<Set<Name>>((fun () -> Set.empty))
+let private localHashMacros = Compilation.Per<Set<Name>>((fun () -> Set.empty))
+let private localClauseMacros = Compilation.Per<Set<Name>>((fun () -> Set.empty))
+let private localAccMacros = Compilation.Per<Set<Name>>((fun () -> Set.empty))
 
-let setLocalMacros (names: Set<string>) = localMacros.Value <- names
-let setLocalPatternMacros (names: Set<string>) = localPatternMacros.Value <- names
-let setLocalHashMacros (names: Set<string>) = localHashMacros.Value <- names
-let setLocalClauseMacros (names: Set<string>) = localClauseMacros.Value <- names
-let setLocalAccMacros (names: Set<string>) = localAccMacros.Value <- names
+let setLocalMacros (names: Set<Name>) = localMacros.Value <- names
+let setLocalPatternMacros (names: Set<Name>) = localPatternMacros.Value <- names
+let setLocalHashMacros (names: Set<Name>) = localHashMacros.Value <- names
+let setLocalClauseMacros (names: Set<Name>) = localClauseMacros.Value <- names
+let setLocalAccMacros (names: Set<Name>) = localAccMacros.Value <- names
 
 /// Registers the macros an imported assembly publishes.
 ///
@@ -172,41 +172,41 @@ let registerAcc (binding: MacroBinding) = accTable[binding.Name] <- binding
 ///
 /// `ModuleName`, `Exports` and `Method` are the original's — the transformer
 /// and the module its templates resolve against do not move.
-let private aliasIn (tbl: Dictionary<string, MacroBinding>) (newName: string) (oldName: string) : bool =
+let private aliasIn (tbl: Dictionary<Name, MacroBinding>) (newName: Name) (oldName: Name) : bool =
     match tbl.TryGetValue oldName with
     | true, binding ->
         tbl[newName] <- { binding with Name = newName }
         true
     | _ -> false
 
-let alias (newName: string) (oldName: string) : bool = aliasIn table.Current newName oldName
+let alias (newName: Name) (oldName: Name) : bool = aliasIn table.Current newName oldName
 
 /// The imported macro a name is bound to, if any. Not the current module's own
 /// macros: those have no transformer yet.
-let tryImported (name: string) : MacroBinding option =
+let tryImported (name: Name) : MacroBinding option =
     match table.TryGetValue name with
     | true, binding -> Some binding
     | _ -> None
 
-let private tryIn (tbl: Dictionary<string, MacroBinding>) (name: string) =
+let private tryIn (tbl: Dictionary<Name, MacroBinding>) (name: Name) =
     match tbl.TryGetValue name with
     | true, binding -> Some binding
     | _ -> None
 
 /// The same, for the other four kinds. A hash macro is asked with its bare
 /// name, `fl` for `#fl`.
-let tryImportedPattern (name: string) = tryIn patternTable.Current name
-let tryImportedHash (name: string) = tryIn hashTable.Current name
-let tryImportedClause (name: string) = tryIn clauseTable.Current name
-let tryImportedAcc (name: string) = tryIn accTable.Current name
+let tryImportedPattern (name: Name) = tryIn patternTable.Current name
+let tryImportedHash (name: Name) = tryIn hashTable.Current name
+let tryImportedClause (name: Name) = tryIn clauseTable.Current name
+let tryImportedAcc (name: Name) = tryIn accTable.Current name
 
-let aliasPattern (newName: string) (oldName: string) : bool = aliasIn patternTable.Current newName oldName
+let aliasPattern (newName: Name) (oldName: Name) : bool = aliasIn patternTable.Current newName oldName
 
-let aliasHash (newName: string) (oldName: string) : bool = aliasIn hashTable.Current newName oldName
+let aliasHash (newName: Name) (oldName: Name) : bool = aliasIn hashTable.Current newName oldName
 
-let aliasClause (newName: string) (oldName: string) : bool = aliasIn clauseTable.Current newName oldName
+let aliasClause (newName: Name) (oldName: Name) : bool = aliasIn clauseTable.Current newName oldName
 
-let aliasAcc (newName: string) (oldName: string) : bool = aliasIn accTable.Current newName oldName
+let aliasAcc (newName: Name) (oldName: Name) : bool = aliasIn accTable.Current newName oldName
 
 /// Whether a head symbol names a macro — including one a macro wrote.
 ///
@@ -214,30 +214,30 @@ let aliasAcc (newName: string) (oldName: string) : bool = aliasIn accTable.Curre
 /// macro's call to itself is written in a template, so it arrives renamed. This
 /// is what `parseBody` asks before deciding how to read a form, and a recursive
 /// macro that expands to a `def` is read wrongly if the answer is no.
-let isMacro (name: string) =
-    let known (n: string) = table.ContainsKey n || Set.contains n localMacros.Value
+let isMacro (name: Name) =
+    let known (n: Name) = table.ContainsKey n || Set.contains n localMacros.Value
     known name || known (Hygiene.headName name)
 
-let isPatternMacro (name: string) =
-    let known (n: string) =
+let isPatternMacro (name: Name) =
+    let known (n: Name) =
         patternTable.ContainsKey n || Set.contains n localPatternMacros.Value
 
     known name || known (Hygiene.headName name)
 
-let isClauseMacro (name: string) =
-    let known (n: string) =
+let isClauseMacro (name: Name) =
+    let known (n: Name) =
         clauseTable.ContainsKey n || Set.contains n localClauseMacros.Value
 
     known name || known (Hygiene.headName name)
 
-let isAccMacro (name: string) =
-    let known (n: string) =
+let isAccMacro (name: Name) =
+    let known (n: Name) =
         accTable.ContainsKey n || Set.contains n localAccMacros.Value
 
     known name || known (Hygiene.headName name)
 
 /// Asked with the bare name, `fl` for `#fl`.
-let isHashMacro (name: string) =
+let isHashMacro (name: Name) =
     hashTable.ContainsKey name || Set.contains name localHashMacros.Value
 
 // ---------------------------------------------------------------------------
@@ -287,16 +287,16 @@ let rec private ofSExpr (s: SExpr) : Syn =
 
     let node: Syn =
         match s with
-        | SAtom { Token = Symbol sym } -> Syn.SSym(BjolangRuntime.Symbol.Intern sym)
-        | SAtom { Token = ResolvedSymbol sym } -> Syn.SSym(BjolangRuntime.Symbol.Intern sym)
-        | SAtom { Token = QuotedSymbol sym } -> Syn.SDatum(BjolangRuntime.Symbol.Intern sym)
+        | SAtom { Token = Symbol sym } -> Syn.SSym(BjolangRuntime.Symbol.Intern(Name.text sym))
+        | SAtom { Token = ResolvedSymbol sym } -> Syn.SSym(BjolangRuntime.Symbol.Intern(Name.text sym))
+        | SAtom { Token = QuotedSymbol sym } -> Syn.SDatum(BjolangRuntime.Symbol.Intern(Name.text sym))
         | SAtom { Token = NumberLit n } -> Syn.SInt(BjoString.Utf8String.FromUtf16 n)
         | SAtom { Token = StringLit str } -> Syn.SStr(BjoString.Utf8String.FromUtf16 str)
         | SAtom { Token = CharLit c } -> Syn.SChar(Bjolang.Runtime.BjoChar(uint c))
         // As the symbol it is spelled with: `Syntax` has no boolean node, and
         // `neverRenamed` below already knows these two names.
         | SAtom { Token = BoolLit b } -> Syn.SSym(BjolangRuntime.Symbol.Intern(if b then "#t" else "#f"))
-        | SAtom { Token = Keyword k } -> Syn.SKey(BjolangRuntime.Keyword.Intern k)
+        | SAtom { Token = Keyword k } -> Syn.SKey(BjolangRuntime.Keyword.Intern(Name.text k))
         | SAtom { Token = t } ->
             match Map.tryFind t punctSpelling with
             | Some spelling -> Syn.SPunct(BjoString.Utf8String.FromUtf16 spelling)
@@ -329,11 +329,11 @@ let syntaxOfSExpr (s: SExpr) : Syn = ofSExpr s
 /// `Hygiene.headName` strips the mark wherever one is dispatched on, which is
 /// what lets a template write `let`, `if` and `(Cons a Nil)` unchanged while a
 /// call to the macro module's own helper keeps the mark that resolves it.
-let private neverRenamed (name: string) =
+let private neverRenamed (name: Name) =
     not (AlphaRename.isRenamable name)
-    || name = "=>"
-    || name.StartsWith "#"
-    || name.StartsWith "&"
+    || Name.text name = "=>"
+    || (Name.text name).StartsWith "#"
+    || (Name.text name).StartsWith "&"
 
 /// Lowers a transformer's result back to a form, renaming as it goes.
 ///
@@ -346,7 +346,7 @@ let private neverRenamed (name: string) =
 /// site's — a constructed node reports where the macro was written, which is
 /// the only place a reader can act on. Its code is the macro module's, though,
 /// unless `inject` handed it to the call site.
-let rec private toSExpr (memo: Dictionary<string, string>) (macroModule: string) (callSite: Range) (node: Syn) : SExpr =
+let rec private toSExpr (memo: Dictionary<Name, Name>) (macroModule: string) (callSite: Range) (node: Syn) : SExpr =
     let r =
         if node.Range.IsUnset && node.Origin = Origin.Template then
             { callSite with Module = macroModule }
@@ -357,17 +357,17 @@ let rec private toSExpr (memo: Dictionary<string, string>) (macroModule: string)
     match node with
     // Back to the token the reader wrote. Neither renamed nor looked up: the
     // name means what it meant at module level, whatever is in scope here.
-    | :? Syn.SSym as s when node.Origin = Origin.Resolved -> atom (ResolvedSymbol s.Item1.Name)
+    | :? Syn.SSym as s when node.Origin = Origin.Resolved -> atom (ResolvedSymbol(Name.ofString s.Item1.Name))
 
     | :? Syn.SSym as s ->
-        let name = s.Item1.Name
+        let name = Name.ofString s.Item1.Name
 
         let spelled =
             if node.Origin = Origin.Template && not (neverRenamed name) then
                 match memo.TryGetValue name with
                 | true, existing -> existing
                 | _ ->
-                    let fresh = Gensym.fresh name
+                    let fresh = Gensym.fresh (Name.text name)
                     memo[name] <- fresh
                     fresh
             else
@@ -378,15 +378,15 @@ let rec private toSExpr (memo: Dictionary<string, string>) (macroModule: string)
         // symbol spelled `#t` is not something that reads any more.
         // `neverRenamed` is what guarantees `spelled` is still the original.
         match spelled with
-        | "#t" -> atom (BoolLit true)
-        | "#f" -> atom (BoolLit false)
+        | (Name.Is "#t") -> atom (BoolLit true)
+        | (Name.Is "#f") -> atom (BoolLit false)
         | _ -> atom (Symbol spelled)
 
-    | :? Syn.SDatum as d -> atom (QuotedSymbol d.Item1.Name)
+    | :? Syn.SDatum as d -> atom (QuotedSymbol(Name.ofString d.Item1.Name))
     | :? Syn.SInt as n -> atom (NumberLit(n.Item1.ToString()))
     | :? Syn.SStr as s -> atom (StringLit(s.Item1.ToString()))
     | :? Syn.SChar as c -> atom (CharLit(int c.Item1.Value))
-    | :? Syn.SKey as k -> atom (Keyword k.Item1.Name)
+    | :? Syn.SKey as k -> atom (Keyword(Name.ofString k.Item1.Name))
     | :? Syn.SPunct as p ->
         match Map.tryFind (p.Item1.ToString()) punctToken with
         | Some t -> atom t
@@ -434,8 +434,8 @@ let private compareIdent =
 /// could not apply to a `(begin (def x 0) (defun (f) x))` at all.
 let private resolveIntroduced
     (binding: MacroBinding)
-    (memo: Dictionary<string, string>)
-    (bound: Set<string>)
+    (memo: Dictionary<Name, Name>)
+    (bound: Set<Name>)
     (e: Expr)
     : Expr =
     if memo.Count = 0 then
@@ -463,7 +463,7 @@ let private resolveIntroduced
                     // `Facade_Module::name` is a spelling nothing answers to.
                     let home = if home = "" then binding.ModuleName else home
 
-                    Some(n, Naming.qualifiedBinding home original)
+                    Some(n, Name.ofString(Naming.qualifiedBinding home (Name.text original)))
                 | None ->
                     // Rule 3. A prelude binding, a data constructor, an
                     // operator, or a special form that reached here as an
@@ -514,7 +514,7 @@ let expansionSites () : Set<string * Position * Position> =
 /// An expansion that is itself a macro call expands again at the same call
 /// site, since a template's nodes carry the site's range, so one call can be
 /// observed several times, each a step further.
-let observe = Compilation.Per<(string -> Range -> SExpr -> SExpr -> Map<string, string> -> unit) option>((fun () -> None))
+let observe = Compilation.Per<(Name -> Range -> SExpr -> SExpr -> Map<Name, Name> -> unit) option>((fun () -> None))
 
 /// Expands one form against one table.
 ///
@@ -523,11 +523,11 @@ let observe = Compilation.Per<(string -> Range -> SExpr -> SExpr -> Map<string, 
 /// same hygiene, the same depth guard, the same wrapping of a transformer's own
 /// failure.
 let private expandIn
-    (tbl: Dictionary<string, MacroBinding>)
-    (local: Set<string>)
+    (tbl: Dictionary<Name, MacroBinding>)
+    (local: Set<Name>)
     (what: string)
     (form: SExpr)
-    (head: string)
+    (head: Name)
     (callSite: Range)
     : Expansion option =
     // A macro call written by another macro arrives renamed. Rule 3 again,
@@ -543,7 +543,7 @@ let private expandIn
     // would otherwise arrive several passes later.
     if key.IsNone && Set.contains head local then
         failwithf
-            $"'%s{head}' is a %s{what} defined in this module, and a %s{what} cannot be used where it is defined, at %s{Lexer.formatPos callSite}. Its transformer runs inside the compiler, so it has to be compiled before whatever uses it is read — which cannot be true of the file it is written in. Move it to a module of its own and import that. An (include ...) will not do: an included file becomes part of this one."
+            $"'%s{Name.text head}' is a %s{what} defined in this module, and a %s{what} cannot be used where it is defined, at %s{Lexer.formatPos callSite}. Its transformer runs inside the compiler, so it has to be compiled before whatever uses it is read — which cannot be true of the file it is written in. Move it to a module of its own and import that. An (include ...) will not do: an included file becomes part of this one."
 
     match key with
     | None -> None
@@ -551,14 +551,14 @@ let private expandIn
         // Written as it is, so written by the program. A call another macro
         // wrote arrives renamed, and means the macro its author meant.
         if key = head then
-            Diagnostics.refuseAmbiguous Diagnostics.ValueName callSite head
+            Diagnostics.refuseAmbiguous Diagnostics.ValueName callSite (Name.text head)
 
         let binding = tbl[key]
 
         // A macro *may* expand to a call to itself — that is how a form of
         // any length is taken apart, and each round is one level. This is
         // where it stops being that.
-        let site = ($"%s{what}:%s{binding.Name}", callSite)
+        let site = ($"%s{what}:%s{Name.text binding.Name}", callSite)
 
         let seen =
             match expansions.TryGetValue site with
@@ -567,7 +567,7 @@ let private expandIn
 
         if seen >= maxDepth then
             failwithf
-                $"'%s{binding.Name}' has expanded %d{maxDepth} times at %s{Lexer.formatPos callSite}, which is as far as expansion goes. A transformer that expands to a call to itself on the same input does not terminate; one that recurses on a smaller form does, so check that this one is taking something off."
+                $"'%s{Name.text binding.Name}' has expanded %d{maxDepth} times at %s{Lexer.formatPos callSite}, which is as far as expansion goes. A transformer that expands to a call to itself on the same input does not terminate; one that recurses on a smaller form does, so check that this one is taking something off."
 
         expansions[site] <- seen + 1
 
@@ -581,9 +581,9 @@ let private expandIn
                 let inner = if isNull ex.InnerException then ex :> exn else ex.InnerException
 
                 failwithf
-                    $"The %s{what} '%s{binding.Name}' failed at %s{Lexer.formatPos callSite}: %s{inner.Message}"
+                    $"The %s{what} '%s{Name.text binding.Name}' failed at %s{Lexer.formatPos callSite}: %s{inner.Message}"
 
-        let memo = Dictionary<string, string>()
+        let memo = Dictionary<Name, Name>()
         let expanded = toSExpr memo binding.ModuleName callSite result
 
         // The parser has to see through these marks when it dispatches a
@@ -620,7 +620,7 @@ let expandPattern (form: SExpr) : Expansion option =
     match form with
     | SList(SAtom { Token = Symbol head } :: _, callSite) ->
         expandIn patternTable.Current localPatternMacros.Value "pattern macro" form head callSite
-    | SAtom { Token = Symbol head; Range = r } when head.Length > 0 && System.Char.IsUpper head[0] ->
+    | SAtom { Token = Symbol head; Range = r } when (Name.text head).Length > 0 && System.Char.IsUpper((Name.text head)[0]) ->
         expandIn patternTable.Current localPatternMacros.Value "pattern macro" form head r
     | _ -> None
 
@@ -632,8 +632,8 @@ let expandPattern (form: SExpr) : Expansion option =
 /// depth count apart from an ordinary macro of the same name at one call site.
 let expandHash (form: SExpr) : Expansion option =
     match form with
-    | SList(SAtom { Token = Symbol head } :: _, callSite) when head.StartsWith "#" ->
-        expandIn hashTable.Current localHashMacros.Value "hash macro" form (head.Substring 1) callSite
+    | SList(SAtom { Token = Symbol head } :: _, callSite) when (Name.text head).StartsWith "#" ->
+        expandIn hashTable.Current localHashMacros.Value "hash macro" form (Name.ofString((Name.text head).Substring 1)) callSite
     | _ -> None
 
 /// Expands one loop clause `(:for pat (head ...))`, if `head` is a clause
@@ -643,7 +643,7 @@ let expandHash (form: SExpr) : Expansion option =
 /// `expandIn` strips the mark.
 let expandClause (form: SExpr) : Expansion option =
     match form with
-    | SList([ SAtom { Token = Keyword "for" }; _; SList(SAtom { Token = Symbol head } :: _, _) ], callSite) ->
+    | SList([ SAtom { Token = Keyword (Name.Is "for") }; _; SList(SAtom { Token = Symbol head } :: _, _) ], callSite) ->
         expandIn clauseTable.Current localClauseMacros.Value "clause macro" form head callSite
     | _ -> None
 
@@ -656,8 +656,8 @@ let expandAcc (form: SExpr) : Expansion option =
         expandIn accTable.Current localAccMacros.Value "collector macro" form head callSite
 
     match form with
-    | SList(SAtom { Token = Keyword "acc" } :: SAtom { Token = Symbol _ } :: SList(SAtom { Token = Symbol head } :: _, _) :: _, callSite)
-    | SList(SAtom { Token = Keyword "acc" } :: SList(SAtom { Token = Symbol head } :: _, _) :: _, callSite) ->
+    | SList(SAtom { Token = Keyword (Name.Is "acc") } :: SAtom { Token = Symbol _ } :: SList(SAtom { Token = Symbol head } :: _, _) :: _, callSite)
+    | SList(SAtom { Token = Keyword (Name.Is "acc") } :: SList(SAtom { Token = Symbol head } :: _, _) :: _, callSite) ->
         expandHead head callSite
     | _ -> None
 
@@ -689,16 +689,16 @@ let install () =
 /// between compilations cannot make a wrong decision, but it never shrinks, and
 /// a long-lived process is exactly where that matters.
 type State =
-    { Bindings: (string * MacroBinding) list
-      PatternBindings: (string * MacroBinding) list
-      HashBindings: (string * MacroBinding) list
-      ClauseBindings: (string * MacroBinding) list
-      AccBindings: (string * MacroBinding) list
-      Local: Set<string>
-      LocalPatterns: Set<string>
-      LocalHashes: Set<string>
-      LocalClauses: Set<string>
-      LocalAccs: Set<string>
+    { Bindings: (Name * MacroBinding) list
+      PatternBindings: (Name * MacroBinding) list
+      HashBindings: (Name * MacroBinding) list
+      ClauseBindings: (Name * MacroBinding) list
+      AccBindings: (Name * MacroBinding) list
+      Local: Set<Name>
+      LocalPatterns: Set<Name>
+      LocalHashes: Set<Name>
+      LocalClauses: Set<Name>
+      LocalAccs: Set<Name>
       Expansions: ((string * Range) * int) list }
 
 let emptyState =

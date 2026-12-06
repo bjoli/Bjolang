@@ -31,16 +31,18 @@ open Bjolang.Unification
 /// forward dictionaries to it, and a qualified name is not a key there. Left
 /// alone, an inlined body that calls a constrained generic function would
 /// silently lose its dictionary arguments.
-let unqualify (name: string) =
-    match name.LastIndexOf "::" with
+let unqualify (name: Name) : Name =
+    let text = Name.text name
+
+    match text.LastIndexOf "::" with
     | -1 -> name
-    | i when name.Substring(0, i).EndsWith "_Module" -> name.Substring(i + 2)
+    | i when text.Substring(0, i).EndsWith "_Module" -> Name.ofString(text.Substring(i + 2))
     | _ -> name
 
 /// The binding a callee's name stands for: the name itself first, which is
 /// where an import this module hid is bound (see `Pipeline.applyDefRenaming`),
 /// and then the name with its qualifier taken off.
-let private bindingOf (env: Env) (name: string) : Binding option =
+let private bindingOf (env: Env) (name: Name) : Binding option =
     match Map.tryFind name env.Bindings with
     | Some b -> Some b
     | None -> Map.tryFind (unqualify name) env.Bindings
@@ -52,7 +54,7 @@ let private bindingOf (env: Env) (name: string) : Binding option =
 /// name them all. For a concrete implementor `prune` resolves each projection
 /// through the registry; for a type variable it leaves a `TAssoc` standing,
 /// which the code generator spells as a synthesized type parameter.
-let dictionaryType (env: Env) (traitName: string) (implType: HMType) : HMType =
+let dictionaryType (env: Env) (traitName: Name) (implType: HMType) : HMType =
     let assocArgs =
         match Map.tryFind traitName env.Registry.Traits with
         | Some info ->
@@ -85,7 +87,7 @@ let pinnedDictionaryType (env: Env) (c: TraitConstraint) : HMType =
     | t -> t
 
 /// The .NET interface `traitName` stands for, if it stands for one.
-let clrConstraintOf (env: Env) (traitName: string) : ClrConstraintInfo option =
+let clrConstraintOf (env: Env) (traitName: Name) : ClrConstraintInfo option =
     match Map.tryFind traitName env.Registry.Traits with
     | Some info -> info.ClrConstraint
     | None -> None
@@ -99,7 +101,7 @@ let clrConstraintOf (env: Env) (traitName: string) : ClrConstraintInfo option =
 /// `leafConstraints` gave it.
 let checkImplClrConstraints
     (env: Env)
-    (traitName: string)
+    (traitName: Name)
     (implType: HMType)
     (range: Lexer.Range)
     (describe: string)
@@ -115,7 +117,7 @@ let checkImplClrConstraints
                     c.TraitName
                     (substTypeVars subst c.TargetType)
                     range
-                    $"by the implementation of '%s{traitName}' for '%s{DotNetInterop.showType (prune env.Registry implType)}', %s{describe}"
+                    $"by the implementation of '%s{Name.text traitName}' for '%s{DotNetInterop.showType (prune env.Registry implType)}', %s{describe}"
             | None -> ()
     | None -> ()
 
@@ -125,7 +127,7 @@ let checkImplClrConstraints
 /// conditional impl is emitted without an `Instance`, so the landing pad that
 /// routes through one does not exist for it. A `#:via` one has no class at
 /// all; its dictionary is the via type's, which `buildEvidence` builds.
-let isConditional (env: Env) (traitName: string) (implKey: string) =
+let isConditional (env: Env) (traitName: Name) (implKey: string) =
     match Map.tryFind (traitName, implKey) env.Registry.ImplTargets with
     | Some target -> target.Via.IsSome || not (dictionaryConstraints env.Registry target).IsEmpty
     | None -> false
@@ -156,9 +158,9 @@ let isConditional (env: Env) (traitName: string) (implKey: string) =
 /// Direct recursion only. Two constrained functions calling each other are each
 /// other's callee rather than their own, and still take the ordinary route.
 type Scope =
-    { Dicts: Map<string, string>
-      Self: (string * HMType) option
-      SelfCall: (string * (string * HMType) list) option
+    { Dicts: Map<Name, Name>
+      Self: (Name * HMType) option
+      SelfCall: (Name * (Name * HMType) list) option
       Within: string option }
 
     static member Empty =
@@ -170,7 +172,7 @@ type Scope =
 /// The name a conditional impl reads its own dictionary under. Emitted by
 /// `Codegen` as a property returning `this`, so it costs no storage and the
 /// call through it is a call on a sealed type of exactly known identity.
-let selfDictName (traitName: string) = dictParamName traitName "self"
+let selfDictName (traitName: Name) = dictParamName traitName (Name.ofString "self")
 
 /// The dictionary that proves `traitName` at `implType`, as an expression.
 ///
@@ -188,7 +190,7 @@ let selfDictName (traitName: string) = dictParamName traitName "self"
 let rec buildEvidence
     (env: Env)
     (scope: Scope)
-    (traitName: string)
+    (traitName: Name)
     (implType: HMType)
     (range: Lexer.Range)
     (describe: string)
@@ -217,7 +219,7 @@ let rec buildEvidence
         let name = dictParamName traitName varName
 
         if not (Map.containsKey name scope.Dicts) then
-            failwithf $"Missing dictionary '%s{name}' %s{describe} at %s{Lexer.formatPos range}"
+            failwithf $"Missing dictionary '%s{Name.text name}' %s{describe} at %s{Lexer.formatPos range}"
 
         { Type = dictType
           Range = range
@@ -260,13 +262,13 @@ let rec buildEvidence
                     |> String.concat " and "
 
                 failwithf
-                    $"Type Error at %s{Lexer.formatPos range}: no implementation of trait '%s{traitName}' for '%s{DotNetInterop.showType resolved}', needed %s{describe}. The implementations for '%s{Naming.showTypeName typeName}' are written for %s{written} only."
-            | None when typeName = ProcedureCtor ->
+                    $"Type Error at %s{Lexer.formatPos range}: no implementation of trait '%s{Name.text traitName}' for '%s{DotNetInterop.showType resolved}', needed %s{describe}. The implementations for '%s{Naming.showTypeName (Name.text typeName)}' are written for %s{written} only."
+            | None when Name.text typeName = ProcedureCtor ->
                 failwithf
-                    $"Type Error at %s{Lexer.formatPos range}: no implementation of trait '%s{Naming.showTraitName traitName}' for '%s{DotNetInterop.showType resolved}', needed %s{describe}. A function type has the implementations written for Procedure and no others: a blanket implementation does not reach it.%s{within}"
+                    $"Type Error at %s{Lexer.formatPos range}: no implementation of trait '%s{Naming.showTraitName (Name.text traitName)}' for '%s{DotNetInterop.showType resolved}', needed %s{describe}. A function type has the implementations written for Procedure and no others: a blanket implementation does not reach it.%s{within}"
             | None ->
                 failwithf
-                    $"Type Error at %s{Lexer.formatPos range}: no implementation of trait '%s{traitName}' for '%s{DotNetInterop.showType resolved}', needed %s{describe}."
+                    $"Type Error at %s{Lexer.formatPos range}: no implementation of trait '%s{Name.text traitName}' for '%s{DotNetInterop.showType resolved}', needed %s{describe}."
 
         match selected with
         // `#:via`: the via type's dictionary, which is the same value at run
@@ -380,10 +382,10 @@ let rec buildEvidence
         match Unification.loopWithoutExitFor other with
         | Some(loopName, loopRange) ->
             failwithf
-                $"Type Error at %s{Lexer.formatPos range}: the loop '%s{loopName}' at %s{Lexer.formatPos loopRange} never returns, because each of its branches calls it again. Nothing gives its result a type, so there is no implementation of trait '%s{traitName}' to find for it, needed %s{describe}. Give the loop a branch that returns a value.%s{within}"
+                $"Type Error at %s{Lexer.formatPos range}: the loop '%s{Name.text loopName}' at %s{Lexer.formatPos loopRange} never returns, because each of its branches calls it again. Nothing gives its result a type, so there is no implementation of trait '%s{Name.text traitName}' to find for it, needed %s{describe}. Give the loop a branch that returns a value.%s{within}"
         | None ->
             failwithf
-                $"Type Error at %s{Lexer.formatPos range}: no implementation of trait '%s{traitName}' for '%s{DotNetInterop.showType other}', needed %s{describe}. That type has no head constructor, so it cannot have one — and a blanket implementation is only reached through a head.%s{within}"
+                $"Type Error at %s{Lexer.formatPos range}: no implementation of trait '%s{Name.text traitName}' for '%s{DotNetInterop.showType other}', needed %s{describe}. That type has no head constructor, so it cannot have one — and a blanket implementation is only reached through a head.%s{within}"
 
 /// Whether naming `name` here means naming a C# method that takes dictionary
 /// parameters — which is what makes such a method not the delegate its Bjolang
@@ -392,7 +394,7 @@ let rec buildEvidence
 /// A CLR constraint contributes none: it is a `where` clause on the method
 /// rather than a parameter, so a function constrained only by one already has
 /// the arity it appears to have.
-let private takesDictionaries (env: Env) (scope: Scope) (name: string) (tArgs: HMType list) : bool =
+let private takesDictionaries (env: Env) (scope: Scope) (name: Name) (tArgs: HMType list) : bool =
     match scope.SelfCall with
     // Inside its own body a function is bound monomorphically, so there are no
     // type arguments to go by and the dictionaries it was handed are the answer.
@@ -429,18 +431,18 @@ module DictionaryLowering =
                     | h :: _ -> prune env.Registry h
                     | [] ->
                         failwithf
-                            $"Trait method '%s{tref.Method}' has no implementor to dispatch on at %s{Lexer.formatPos expr.Range}"
+                            $"Trait method '%s{Name.text tref.Method}' has no implementor to dispatch on at %s{Lexer.formatPos expr.Range}"
 
-                Traits.checkClrConstraint env clr tref.Trait hole expr.Range $"to call '%s{tref.Method}'"
+                Traits.checkClrConstraint env clr tref.Trait hole expr.Range $"to call '%s{Name.text tref.Method}'"
 
                 if not (Map.containsKey tref.Method clr.Members) then
                     failwithf
-                        $"Internal error: '%s{tref.Method}' is a method of '%s{tref.Trait}' with no #:clr-member at %s{Lexer.formatPos expr.Range}"
+                        $"Internal error: '%s{Name.text tref.Method}' is a method of '%s{Name.text tref.Trait}' with no #:clr-member at %s{Lexer.formatPos expr.Range}"
 
                 // Static or instance is not decided here. Both go through the
                 // trait's generated helper, which is what makes every member
                 // reachable at every implementor — see `TClrMemberCall`.
-                { expr with Node = TClrMemberCall(tref.Trait, tref.Method, hole, loweredArgs) }
+                { expr with Node = TClrMemberCall(Name.text tref.Trait, Name.text tref.Method, hole, loweredArgs) }
 
             | None ->
 
@@ -457,7 +459,7 @@ module DictionaryLowering =
                         c.TraitName
                         (prune env.Registry c.TargetType)
                         expr.Range
-                        $"for the where clause of '%s{tref.Method}'")
+                        $"for the where clause of '%s{Name.text tref.Method}'")
 
             let loweredArgs = memberDictArgs @ loweredArgs
 
@@ -473,7 +475,7 @@ module DictionaryLowering =
                         | h :: _ -> prune env.Registry h
                         | [] ->
                             failwithf
-                                $"Trait method '%s{tref.Method}' has no implementor to dispatch on at %s{Lexer.formatPos expr.Range}"
+                                $"Trait method '%s{Name.text tref.Method}' has no implementor to dispatch on at %s{Lexer.formatPos expr.Range}"
 
                     let dict =
                         buildEvidence
@@ -482,13 +484,13 @@ module DictionaryLowering =
                             tref.Trait
                             hole
                             expr.Range
-                            $"to call '%s{tref.Method}'"
+                            $"to call '%s{Name.text tref.Method}'"
 
                     TInterfaceCall(dict.Type, tref.Method, tref.MethodType, dict, loweredArgs)
 
                 | Some(implKey, tyArgs) ->
                     match tref.Holes with
-                    | h :: _ -> checkImplClrConstraints env tref.Trait h expr.Range $"to call '%s{tref.Method}'"
+                    | h :: _ -> checkImplClrConstraints env tref.Trait h expr.Range $"to call '%s{Name.text tref.Method}'"
                     | [] -> ()
 
                     // Static dispatch: the landing pad, named directly.
@@ -527,7 +529,7 @@ module DictionaryLowering =
                         | h :: _ -> prune env.Registry h
                         | [] ->
                             failwithf
-                                $"Trait method '%s{tref.Method}' has no implementor to dispatch on at %s{Lexer.formatPos expr.Range}"
+                                $"Trait method '%s{Name.text tref.Method}' has no implementor to dispatch on at %s{Lexer.formatPos expr.Range}"
 
                     let dictIdent =
                         buildEvidence env scope tref.Trait hole expr.Range "for trait dispatch"
@@ -568,7 +570,7 @@ module DictionaryLowering =
             let callee =
                 { Type = tfun ((dicts |> List.map (fun d -> d.Type)) @ [ lowered.Type ]) expr.Type
                   Range = expr.Range
-                  Node = TIdent(Naming.dynBoxFactoryName traitName, implType :: assocTypes) }
+                  Node = TIdent(Name.ofString(Naming.dynBoxFactoryName (Name.text traitName)), implType :: assocTypes) }
                 : TypedExpr
 
             { expr with Node = TApply(callee, dicts @ [ lowered ], []) }
@@ -661,7 +663,7 @@ module DictionaryLowering =
                                                 c.TraitName
                                                 resolvedType
                                                 expr.Range
-                                                $"to call '%s{calleeName}'"
+                                                $"to call '%s{Name.text calleeName}'"
 
                                             None
                                         | None ->
@@ -672,7 +674,7 @@ module DictionaryLowering =
                                                     c.TraitName
                                                     resolvedType
                                                     expr.Range
-                                                    $"to call '%s{calleeName}'"
+                                                    $"to call '%s{Name.text calleeName}'"
                                             ))
 
                                 TApply(
@@ -769,9 +771,9 @@ module DictionaryLowering =
                         let typeVarName =
                             match prune env.Registry c.TargetType with
                             | TVar n -> n
-                            | _ -> "unknown"
+                            | _ -> Name.ofString "unknown"
 
-                        let paramName = $"_dict_%s{c.TraitName}_%s{typeVarName}"
+                        let paramName = Name.ofString $"_dict_%s{Name.text c.TraitName}_%s{Name.text typeVarName}"
                         Some(paramName, pinnedDictionaryType env c))
 
                 // Each associated type of a constrained trait becomes a type
@@ -786,7 +788,7 @@ module DictionaryLowering =
                         | TVar typeVarName, Some info ->
                             info.AssociatedTypes
                             |> List.filter (fun a -> not (List.exists (fun (p, _) -> p = a) c.Pins))
-                            |> List.map (assocTypeVar typeVarName)
+                            |> List.map (fun a -> assocTypeVar typeVarName a)
                         | _ -> [])
 
                 // A function's dictionaries all arrive as parameters: there is
@@ -845,7 +847,7 @@ module DictionaryLowering =
                   SelfCall = None
                   Within =
                     Some
-                        $"the implementation of '%s{traitName}' for '%s{DotNetInterop.showType targetType}'" }
+                        $"the implementation of '%s{Name.text traitName}' for '%s{DotNetInterop.showType targetType}'" }
 
             let lowerMethod (m: TDecl) =
                 match m with
@@ -858,7 +860,7 @@ module DictionaryLowering =
                         args
                         |> List.fold
                             (fun (s: Scope) (argName, _) ->
-                                if argName.StartsWith "_dict_" then
+                                if (Name.text argName).StartsWith "_dict_" then
                                     { s with Dicts = Map.add argName argName s.Dicts }
                                 else
                                     s)

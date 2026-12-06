@@ -36,7 +36,7 @@ open Bjolang.ForeignTyping
 /// One inside a lambda, a `seq` or a `bjo`, or the name passed as a value, is
 /// given its copy by where it stands, and a lambda that has to be ordinary
 /// needs the ordinary one, so such a body keeps the original's name.
-let private callingItself (name: string) (body: Expr) : Expr =
+let private callingItself (name: Name) (body: Expr) : Expr =
     let mutable uses = 0
     let mutable deferred = false
 
@@ -56,7 +56,7 @@ let private callingItself (name: string) (body: Expr) : Expr =
         + (Ast.exprChildren e |> List.sumBy calls)
 
     if uses > 0 && not deferred && calls body = uses then
-        AlphaRename.renameFree (Map.ofList [ name, Naming.suspendingCopy name ]) body
+        AlphaRename.renameFree (Map.ofList [ name, Naming.suspendingCopyOf name ]) body
     else
         body
 
@@ -152,7 +152,7 @@ let expandPolymorphicDefuns (decls: Decl list) : Decl list =
     let declaresPoly (ftype: FType) =
         parameters ftype
         |> List.exists (function
-            | TApp("-?->", _, _) -> true
+            | TApp((Name.Is "-?->"), _, _) -> true
             | _ -> false)
 
     let signatures =
@@ -190,8 +190,8 @@ let expandPolymorphicDefuns (decls: Decl list) : Decl list =
                 // original that is a recolour; for a `defbjo` it is what it
                 // already was.
                 [ d
-                  DSignature(Naming.suspendingCopy name, suspendingSignature ftype, constraints, sigRange)
-                  DDefun(Naming.suspendingCopy name, args, callingItself name body, Suspending, r) ]
+                  DSignature(Naming.suspendingCopyOf name, suspendingSignature ftype, constraints, sigRange)
+                  DDefun(Naming.suspendingCopyOf name, args, callingItself name body, Suspending, r) ]
             | _ -> [ d ]
         | _ -> [ d ])
 
@@ -218,7 +218,7 @@ let expandPolymorphicDefuns (decls: Decl list) : Decl list =
 /// blocking lint already makes. Both cost at most a copy nobody calls;
 /// neither can produce a wrong one, because a copy is only ever *chosen* by
 /// `selectDoubles`, which reads the real types.
-let expandReachingDefuns (registry: TraitRegistry) (decls: Decl list) : Decl list * Map<string, string> =
+let expandReachingDefuns (registry: TraitRegistry) (decls: Decl list) : Decl list * Map<Name, Name> =
     let signatures =
         decls
         |> List.choose (function
@@ -249,10 +249,10 @@ let expandReachingDefuns (registry: TraitRegistry) (decls: Decl list) : Decl lis
             match definer with
             | Some "defbjouble" ->
                 failwithf
-                    $"Type Error at %s{Lexer.formatPos r}: '%s{name}' is written #:sync, but it is a defbjouble — it has a #:bjo body, written by hand. #:sync says there is to be no second body; delete one of the two."
+                    $"Type Error at %s{Lexer.formatPos r}: '%s{Name.text name}' is written #:sync, but it is a defbjouble — it has a #:bjo body, written by hand. #:sync says there is to be no second body; delete one of the two."
             | Some d ->
                 failwithf
-                    $"Type Error at %s{Lexer.formatPos r}: '%s{name}' is written #:sync, but it is defined with %s{d}, which is the suspending colour. #:sync suppresses the copy an ordinary defun would be given; a bjoroutine has no copy to suppress."
+                    $"Type Error at %s{Lexer.formatPos r}: '%s{Name.text name}' is written #:sync, but it is defined with %s{d}, which is the suspending colour. #:sync suppresses the copy an ordinary defun would be given; a bjoroutine has no copy to suppress."
             | None -> ()
 
         marked |> List.map fst |> Set.ofList
@@ -274,11 +274,11 @@ let expandReachingDefuns (registry: TraitRegistry) (decls: Decl list) : Decl lis
         decls
         |> List.choose (function
             | DDefun(name, args, body, Ordinary, r) when
-                not (Naming.isSuspendingCopy name)
-                && name <> "main"
+                not (Naming.isSuspendingCopy (Name.text name))
+                && Name.text name <> "main"
                 && not (Set.contains name syncOnly)
                 && Map.containsKey name signatures
-                && not (Map.containsKey (Naming.suspendingCopy name) signatures)
+                && not (Map.containsKey (Naming.suspendingCopyOf name) signatures)
                 ->
                 Some(name, (args, body, r))
             | _ -> None)
@@ -344,7 +344,7 @@ let expandReachingDefuns (registry: TraitRegistry) (decls: Decl list) : Decl lis
         |> List.collect (fun d ->
             match d with
             | DDefun(name, args, body, Ordinary, r) when Set.contains name reaching ->
-                let twin = Naming.suspendingCopy name
+                let twin = Naming.suspendingCopyOf name
                 let ftype, constraints, sigRange = Map.find name signatures
 
                 // The *same* signature, unrepainted: `DDefun(..., Suspending,
@@ -355,4 +355,4 @@ let expandReachingDefuns (registry: TraitRegistry) (decls: Decl list) : Decl lis
                   DDefun(twin, args, callingItself name body, Suspending, r) ]
             | _ -> [ d ])
 
-    expanded, (reaching |> Seq.map (fun n -> n, Naming.suspendingCopy n) |> Map.ofSeq)
+    expanded, (reaching |> Seq.map (fun n -> n, Naming.suspendingCopyOf n) |> Map.ofSeq)

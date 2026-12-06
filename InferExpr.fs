@@ -28,13 +28,13 @@ open Bjolang.ForeignTyping
 /// `None` is the ordinary case and keeps the type-directed path: an unquoted
 /// `,my-rot-13` is a `(-> string string)` and is selected by that type, having
 /// no shape a reader could select it by.
-let private literalPayloadHeads (expr: Expr) : string list option =
+let private literalPayloadHeads (expr: Expr) : Name list option =
     match expr with
-    | EList _ -> Some [ "List" ]
-    | EVec _ -> Some [ "Vec" ]
-    | EArray _ -> Some [ "Array" ]
-    | EString _ -> Some [ TypeConstants.StringName ]
-    | EQuotedSymbol _ -> Some [ TypeConstants.SymbolName ]
+    | EList _ -> Some [ (Name.ofString "List") ]
+    | EVec _ -> Some [ (Name.ofString "Vec") ]
+    | EArray _ -> Some [ (Name.ofString "Array") ]
+    | EString _ -> Some [ (Name.ofString TypeConstants.StringName) ]
+    | EQuotedSymbol _ -> Some [ (Name.ofString TypeConstants.SymbolName) ]
     // A numeric literal's own type rather than "int or double": `1` and `1.0`
     // are different shapes to a reader, and a union carrying both would
     // otherwise be ambiguous for every number written in it.
@@ -92,7 +92,7 @@ let private formTextAt (r: Range) : string option =
 
 /// The callee of a call, when it is a module-level function without a type
 /// signature (`unsignedFunctions`), with its name.
-let private unsignedCallee (env: Env) (target: Expr) : (string * UnsignedFunction) option =
+let private unsignedCallee (env: Env) (target: Expr) : (Name * UnsignedFunction) option =
     match target with
     | EIdent(name, _) ->
         match unsignedFunctions.TryGetValue name, tryFindBinding name env with
@@ -148,7 +148,7 @@ let private mismatchAt (registry: TraitRegistry) (expected: HMType) (found: HMTy
 ///   that decided the part of its type that does not match, when that is
 ///   known. `at` is that part: `None` for the head, else the argument of the
 ///   head, as `mismatchAt` returns it.
-let private unsignedNote (name: string) (f: UnsignedFunction) (index: int option) (at: (int * HMType) option) : string =
+let private unsignedNote (name: Name) (f: UnsignedFunction) (index: int option) (at: (int * HMType) option) : string =
     let decided =
         match index |> Option.bind (fun i -> List.tryItem i f.Parameters) with
         | Some(parameter, decision) ->
@@ -164,7 +164,7 @@ let private unsignedNote (name: string) (f: UnsignedFunction) (index: int option
             | None -> ""
         | None -> ""
 
-    $"'%s{name}' has no type signature. The one inferred from its body is %s{f.Signature}.%s{decided}"
+    $"'%s{Name.text name}' has no type signature. The one inferred from its body is %s{f.Signature}.%s{decided}"
 
 /// `a`, `a or b`, `a, b or c`.
 /// Gives the unresolved type arguments of a cast's operand the target's.
@@ -179,7 +179,7 @@ let private unsignedNote (name: string) (f: UnsignedFunction) (index: int option
 /// - CLR types are left alone, since a covariant interface or array can be
 ///   cast to another instance of itself.
 let rec private fillCastArguments (registry: TraitRegistry) (target: HMType) (operand: HMType) =
-    let isClr (name: string) = name.Contains '.' && not (Naming.isModuleKey name)
+    let isClr (name: Name) = (Name.text name).Contains '.' && not (Naming.isModuleKey (Name.text name))
 
     match prune registry target, prune registry operand with
     | TCon(t, targs), TCon(o, oargs) when t = o && targs.Length = oargs.Length && not (isClr t) ->
@@ -205,13 +205,13 @@ let private orList (names: string list) : string =
 let private deprecationsWarned = Compilation.PerSet<string>()
 
 /// Warns when `name` is deprecated and still means the binding that was.
-let private warnIfDeprecated (env: Env) (name: string) (r: Range) =
+let private warnIfDeprecated (env: Env) (name: Name) (r: Range) =
     match Map.tryFind name env.DeprecatedNames with
     | Some instead ->
         let at = Lexer.formatPos r
 
-        if deprecationsWarned.Add(name + "@" + at) then
-            Diagnostics.warn $"`%s{name}` at %s{at} is deprecated, %s{instead}."
+        if deprecationsWarned.Add(Name.text name + "@" + at) then
+            Diagnostics.warn $"`%s{Name.text name}` at %s{at} is deprecated, %s{instead}."
     | None -> ()
 
 // ---------------------------------------------------------------------------
@@ -234,11 +234,11 @@ let private grammarAtomValue (atomType: HMType) (expr: Expr) : obj option =
 
     match expr, atomType with
     | EString(s, _), _ -> Some(box (BjoString.Utf8String.FromUtf16 s))
-    | EQuotedSymbol(s, _), _ -> Some(box (BjolangRuntime.Symbol.Intern s))
+    | EQuotedSymbol(s, _), _ -> Some(box (BjolangRuntime.Symbol.Intern(Name.text s)))
     | EBool(b, _), _ -> Some(box b)
-    | EInt(n, _), TCon(name, []) when name = TypeConstants.Int32Name -> Some(box (System.Int32.Parse(n, invariant)))
-    | EInt(n, _), TCon(name, []) when name = TypeConstants.Int64Name -> Some(box (System.Int64.Parse(n, invariant)))
-    | EInt(n, _), TCon(name, []) when name = TypeConstants.DoubleName -> Some(box (System.Double.Parse(n, invariant)))
+    | EInt(n, _), TCon(name, []) when Name.text name = TypeConstants.Int32Name -> Some(box (System.Int32.Parse(n, invariant)))
+    | EInt(n, _), TCon(name, []) when Name.text name = TypeConstants.Int64Name -> Some(box (System.Int64.Parse(n, invariant)))
+    | EInt(n, _), TCon(name, []) when Name.text name = TypeConstants.DoubleName -> Some(box (System.Double.Parse(n, invariant)))
     | _ -> None
 
 /// Whether an element of a quoted literal is written data. Anything else is a
@@ -258,7 +258,7 @@ let private isWrittenLiteral (expr: Expr) =
     | _ -> false
 
 /// The production a type is, with its type arguments, if it is one.
-let private grammarOf (registry: TraitRegistry) (t: HMType) : (string * HMType list * GrammarProduction) option =
+let private grammarOf (registry: TraitRegistry) (t: HMType) : (Name * HMType list * GrammarProduction) option =
     match prune registry t with
     | TCon(key, args) -> Map.tryFind key registry.Grammars |> Option.map (fun p -> key, args, p)
     | _ -> None
@@ -300,13 +300,13 @@ let private grammarCanBeEmpty (e: GrammarElement) =
 /// What a literal can start with, as far as a grammar decides by it.
 type private GrammarStart =
     /// `'kw`: the symbol alone.
-    | StartKeyword of string
+    | StartKeyword of Name
     /// `(kw ...)`: a list with the keyword at its head.
-    | StartKeywordList of string
+    | StartKeywordList of Name
     | StartList
     | StartVec
     | StartArray
-    | StartAtom of string
+    | StartAtom of Name
     | StartSplice of string
     /// A type the grammar does not decide by: a parameter, or a type outside
     /// any grammar that a literal is elaborated into by its own rules.
@@ -317,7 +317,7 @@ type private GrammarStart =
 let rec private grammarStarts
     (registry: TraitRegistry)
     (inst: HMType -> HMType)
-    (visited: Set<string>)
+    (visited: Set<Name>)
     (item: GrammarItem)
     : Set<GrammarStart> =
     match item with
@@ -340,9 +340,9 @@ let rec private grammarStarts
             | TVar _
             | TMeta _ -> Set.singleton StartAny
             | TCon(name, _) when Map.containsKey name registry.Unions -> Set.singleton StartAny
-            | TCon("List", _) -> Set.singleton StartList
-            | TCon("Vec", _) -> Set.singleton StartVec
-            | TCon("Array", _) -> Set.singleton StartArray
+            | TCon((Name.Is "List"), _) -> Set.singleton StartList
+            | TCon((Name.Is "Vec"), _) -> Set.singleton StartVec
+            | TCon((Name.Is "Array"), _) -> Set.singleton StartArray
             | TCon(name, []) -> Set.singleton (StartAtom name)
             | other -> Set.singleton (StartSplice(DotNetInterop.showType other))
 
@@ -374,7 +374,7 @@ and private sequenceStarts registry inst visited (elements: GrammarElement list)
 let rec private grammarFits
     (registry: TraitRegistry)
     (inst: HMType -> HMType)
-    (visited: Set<string>)
+    (visited: Set<Name>)
     (item: GrammarItem)
     (expr: Expr)
     : bool =
@@ -393,9 +393,9 @@ let rec private grammarFits
             | Some heads -> List.contains name heads
             | None ->
                 match expr with
-                | EChar _ -> name = TypeConstants.CharName
-                | EBool _ -> name = TypeConstants.BooleanName
-                | EKeyword _ -> name = TypeConstants.KeywordName
+                | EChar _ -> Name.text name = TypeConstants.CharName
+                | EBool _ -> Name.text name = TypeConstants.BooleanName
+                | EKeyword _ -> Name.text name = TypeConstants.KeywordName
                 | _ -> false
         | StartSplice _, _ -> not (isWrittenLiteral expr)
         | _ -> false
@@ -444,8 +444,8 @@ let private withArticle (name: string) : string =
 /// How a diagnostic names what an item expects.
 let rec private describeGrammarItem (registry: TraitRegistry) (inst: HMType -> HMType) (item: GrammarItem) : string =
     match item with
-    | GrKeyword kw -> $"`%s{kw}`"
-    | GrList(Some kw, _) -> $"(%s{kw} ...)"
+    | GrKeyword kw -> $"`%s{Name.text kw}`"
+    | GrList(Some kw, _) -> $"(%s{Name.text kw} ...)"
     | GrList(None, _) -> "a list"
     | GrVec _ -> "a vec"
     | GrOpt inner -> describeGrammarItem registry inst inner
@@ -454,32 +454,32 @@ let rec private describeGrammarItem (registry: TraitRegistry) (inst: HMType -> H
     | GrEach fields -> fields |> List.map (snd >> describeGrammarItem registry inst) |> orList
     | GrType t ->
         match grammarOf registry (inst t) with
-        | Some(_, _, p) -> p.Name
+        | Some(_, _, p) -> Name.text p.Name
         | None ->
             match prune registry (inst t) with
-            | TCon(name, []) when name = TypeConstants.SymbolName -> "a symbol"
-            | TCon(name, []) when name = TypeConstants.StringName -> "a string"
+            | TCon(name, []) when Name.text name = TypeConstants.SymbolName -> "a symbol"
+            | TCon(name, []) when Name.text name = TypeConstants.StringName -> "a string"
             | other -> withArticle (DotNetInterop.showType other)
 
 /// How a diagnostic names what a literal holds at the place it went wrong.
 let private describeFound (expr: Expr) : string =
     match expr with
-    | EList(EQuotedSymbol(kw, _) :: _, _) -> $"(%s{kw} ...)"
+    | EList(EQuotedSymbol(kw, _) :: _, _) -> $"(%s{Name.text kw} ...)"
     | EList([], _) -> "an empty list"
     | EList _ -> "a list"
     | EVec _ -> "a vec"
     | EArray _ -> "an array"
-    | EQuotedSymbol(s, _) -> $"the symbol `%s{s}`"
+    | EQuotedSymbol(s, _) -> $"the symbol `%s{Name.text s}`"
     | EString(s, _) -> $"the string \"%s{s}\""
     | EInt(n, _) -> $"the number %s{n}"
     | EChar _ -> "a character"
     | EBool _ -> "a boolean"
-    | EKeyword(k, _) -> $"the keyword #:%s{k}"
+    | EKeyword(k, _) -> $"the keyword #:%s{Name.text k}"
     | ESplice _ -> "a splice ,@"
     | _ -> "a value spliced in with ,"
 
-let private grammarError (r: Range) (context: string) (message: string) : 'a =
-    failwithf $"Type Error at %s{Lexer.formatPos r}: %s{context}: %s{message}"
+let private grammarError (r: Range) (context: Name) (message: string) : 'a =
+    failwithf $"Type Error at %s{Lexer.formatPos r}: %s{Name.text context}: %s{message}"
 
 /// Whether any element of a literal is itself a list or vec literal.
 ///
@@ -562,16 +562,16 @@ let private joinLiteralElement
 /// A declared union wins over a builtin of the same name, as it does in
 /// `Exhaustiveness`: a module that defines its own `Result` propagates its own
 /// cases.
-let private unionCasesOf (registry: TraitRegistry) (t: HMType) : (string * int) list option =
+let private unionCasesOf (registry: TraitRegistry) (t: HMType) : (Name * int) list option =
     match t with
     | TCon(name, args) ->
         match Map.tryFind name registry.Unions with
         | Some(_, cases) -> Some(cases |> List.map (fun (caseName, payloads) -> caseName, payloads.Length))
         | None ->
             match name, args with
-            | "Option", [ _ ] -> Some [ "None", 0; "Some", 1 ]
-            | "Result", [ _; _ ] -> Some [ "Err", 1; "Ok", 1 ]
-            | "List", [ _ ] -> Some [ "Nil", 0; "Cons", 2 ]
+            | (Name.Is "Option"), [ _ ] -> Some [ (Name.ofString "None"), 0; (Name.ofString "Some"), 1 ]
+            | (Name.Is "Result"), [ _; _ ] -> Some [ (Name.ofString "Err"), 1; (Name.ofString "Ok"), 1 ]
+            | (Name.Is "List"), [ _ ] -> Some [ (Name.ofString "Nil"), 0; (Name.ofString "Cons"), 2 ]
             | _ -> None
     | _ -> None
 
@@ -596,7 +596,7 @@ let private uncoveredCases
     (registry: TraitRegistry)
     (t: HMType)
     (binder: TypedPattern)
-    : (string * int) list option =
+    : (Name * int) list option =
     let rec covered (pat: TypedPattern) =
         match pat.Node with
         | TPAs(inner, _) -> covered inner
@@ -621,10 +621,10 @@ let private uncoveredCases
 /// against. A top-level `defun` establishes its `FunMeta` before its body for
 /// exactly the same reason.
 type private LocalFunShape =
-    { Mandatory: (string * HMType) list
-      Keywords: (string * HMType * Expr) list
+    { Mandatory: (Name * HMType) list
+      Keywords: (Name * HMType * Expr) list
       /// Name and *element* type; the parameter itself is an array of it.
-      Rest: (string * HMType) option
+      Rest: (Name * HMType) option
       RetType: HMType
       /// The flat arrow a call unifies against: mandatory, then keyword, then
       /// the rest array. The layout a top-level `defun` builds, because the
@@ -656,7 +656,7 @@ let private localFunShape (env: Env) (args: DefunArg list) (retAnn: FType option
         (mandatory |> List.map snd)
         @ (keywords |> List.map (fun (_, t, _) -> t))
         @ (match rest with
-           | Some(_, t) -> [ TCon("Array", [ t ]) ]
+           | Some(_, t) -> [ TCon(Name.ofString "Array", [ t ]) ]
            | None -> [])
 
     { Mandatory = mandatory
@@ -690,7 +690,7 @@ let private localFunShape (env: Env) (args: DefunArg list) (retAnn: FType option
 /// is an `EResolved`, which `renameFree` leaves alone, so what it renames is what
 /// the user wrote. The local goes in under a spelling no source can write, and
 /// the answer puts the name back in the typed tree.
-let private shieldLocal (name: string) (env: Env) (args: Expr list) : Env * Expr list * (TypedExpr -> TypedExpr) =
+let private shieldLocal (name: Name) (env: Env) (args: Expr list) : Env * Expr list * (TypedExpr -> TypedExpr) =
     let local = tryFindBinding name env
     let escape = if env.Escapes.IsEmpty then None else Map.tryFind name env.Escapes
     let shadowed = escape.IsSome || (local.IsSome && shadowsModuleLevel env name)
@@ -701,8 +701,8 @@ let private shieldLocal (name: string) (env: Env) (args: Expr list) : Env * Expr
     if not shadowed || not (mentioned ()) then
         env, args, id
     else
-        let hidden = $"%s{name} (local)"
-        let carry (m: Map<string, 'v>) = match Map.tryFind name m with Some v -> Map.add hidden v m | None -> m
+        let hidden = Name.ofString $"%s{Name.text name} (local)"
+        let carry (m: Map<Name, 'v>) = match Map.tryFind name m with Some v -> Map.add hidden v m | None -> m
 
         { env with
             LocalBindings =
@@ -810,7 +810,7 @@ let rec infer (env: Env) (expr: Expr) : HMType * TypedExpr =
 /// resolves *past*. A constructor's key is what holds the binding, so a bare
 /// name is in `Bindings` only when something else put it there.
 and private resolveAliasedHead (env: Env) (expr: Expr) : Expr =
-    let resolve (name: string) =
+    let resolve (name: Name) =
         // A binder inside this declaration wins; a name that still means what it
         // meant at module level does not. The comparison is against `Resolved`
         // rather than a mere `containsKey` because a declaration's own name can
@@ -830,7 +830,7 @@ and private resolveAliasedHead (env: Env) (expr: Expr) : Expr =
     //
     // By reference, not by value: a parameter `f` of the imported `f`'s type is
     // a binding equal to the import's, and it is still a local.
-    let checkAmbiguous (name: string) (r: Range) =
+    let checkAmbiguous (name: Name) (r: Range) =
         let isLocal =
             if env.LocalBindings.IsEmpty && obj.ReferenceEquals(env.Bindings, env.Resolved) then
                 false
@@ -848,7 +848,7 @@ and private resolveAliasedHead (env: Env) (expr: Expr) : Expr =
                 | None, _ -> false
 
         if not isLocal then
-            Diagnostics.refuseAmbiguous Diagnostics.ValueName r name
+            Diagnostics.refuseAmbiguous Diagnostics.ValueName r (Name.text name)
 
     match expr with
     | EIdent(name, r) ->
@@ -874,21 +874,21 @@ and private inferNode (env: Env) (expr: Expr) : HMType * TypedExpr =
         failwithf
             $"Type Error at %s{Lexer.formatPos r}: (by-colour ...) chooses a body by the colour of the definition it is in, and this one is not in a definition, or is in a body spliced from another module. Write it in a defun, a defbjo or a defbjouble."
     // `<9.81 m/s^2>`, which the reader gives as `(quantity "9.81" "m/s^2")`.
-    | EApp(EIdent("quantity", _), [ EString(number, _); EString(unitText, _) ], r) when
-        not (containsBinding "quantity" env)
+    | EApp(EIdent((Name.Is "quantity"), _), [ EString(number, _); EString(unitText, _) ], r) when
+        not (containsBinding (Name.ofString "quantity") env)
         ->
         inferQuantity env number unitText r
 
     // `(number-in x km/h)`: the number x is in km/h.
-    | EApp(EIdent("number-in", _), x :: (_ :: _ as unitWords), r) when
-        not (containsBinding "number-in" env)
+    | EApp(EIdent((Name.Is "number-in"), _), x :: (_ :: _ as unitWords), r) when
+        not (containsBinding (Name.ofString "number-in") env)
         && unitWords |> List.forall (function EIdent _ | EString _ | EInt _ -> true | _ -> false)
         ->
         // `1/s` is read as the number 1 and the symbol `/s`.
         let unitText =
             unitWords
             |> List.map (function
-                | EIdent(n, _)
+                | EIdent(n, _) -> Name.text n
                 | EString(n, _)
                 | EInt(n, _) -> n
                 | _ -> "")
@@ -916,7 +916,7 @@ and private inferNode (env: Env) (expr: Expr) : HMType * TypedExpr =
 
     | EIdent(name, r) when Map.containsKey name env.Escapes ->
         failwithf
-            $"Type Error at %s{Lexer.formatPos r}: `%s{name}` is an escape, not a value: it can only be applied inside its own `with-return`."
+            $"Type Error at %s{Lexer.formatPos r}: `%s{Name.text name}` is an escape, not a value: it can only be applied inside its own `with-return`."
 
     | EWithReturn(name, body, r) ->
         // Every rule about where `name` may be applied is a question about
@@ -953,12 +953,12 @@ and private inferNode (env: Env) (expr: Expr) : HMType * TypedExpr =
     // misses the same call one helper function away, and there is no use of
     // these primitives outside std/eq that is not that loop waiting to happen.
     | EIdent(name, r) when
-        Set.contains name Naming.eqPrivateBindings
+        Set.contains (Name.text name) Naming.eqPrivateBindings
         // The module whose code the reference is, by its simple name.
         && Naming.moduleNameOfPath (codeModule env r) <> Naming.eqModuleName
         ->
         failwithf
-            $"Type Error at %s{Lexer.formatPos r}: '%s{name}' is private to std/eq. It is .NET's equality, and a type's own `Eq` implementation is what .NET equality is made *of* — writing one in terms of the other is a loop. Use structural-equals and structural-hash for the field-by-field comparison, compare the fields yourself, or derive."
+            $"Type Error at %s{Lexer.formatPos r}: '%s{Name.text name}' is private to std/eq. It is .NET's equality, and a type's own `Eq` implementation is what .NET equality is made *of* — writing one in terms of the other is a loop. Use structural-equals and structural-hash for the field-by-field comparison, compare the fields yourself, or derive."
 
     // A trait method written where a value is wanted, rewritten into the lambda
     // it stands for: `even?` becomes `(fun (x) (even? x))`.
@@ -996,13 +996,13 @@ and private inferNode (env: Env) (expr: Expr) : HMType * TypedExpr =
         let traitName = env.Registry.TraitMethods[name]
 
         failwithf
-            $"Type Error at %s{Lexer.formatPos r}: '%s{Naming.showTraitName name}' is a method of the inline-only trait '%s{Naming.showTraitName traitName}' and has no value form. Apply it directly, or wrap it in a lambda at a known type."
+            $"Type Error at %s{Lexer.formatPos r}: '%s{Naming.showTraitName (Name.text name)}' is a method of the inline-only trait '%s{Naming.showTraitName (Name.text traitName)}' and has no value form. Apply it directly, or wrap it in a lambda at a known type."
 
     | EIdent(name, r) when
         not (containsBinding name env)
-        && not (name.EndsWith ".")
-        && name.Contains "."
-        && Map.containsKey (name.Substring(0, name.LastIndexOf ".")) env.Registry.ClrClasses
+        && not ((Name.text name).EndsWith ".")
+        && (Name.text name).Contains "."
+        && Map.containsKey (Name.ofString((Name.text name).Substring(0, (Name.text name).LastIndexOf "."))) env.Registry.ClrClasses
         ->
         inferStaticMember env name r
 
@@ -1018,7 +1018,7 @@ and private inferNode (env: Env) (expr: Expr) : HMType * TypedExpr =
     // it is applied to, and a bare `apply` has no `f` to read them from. Said
     // here rather than left to `lookup`, which would report it as unbound and
     // send the reader looking for a missing import.
-    | EIdent("apply", r) when not (containsBinding "apply" env) ->
+    | EIdent((Name.Is "apply"), r) when not (containsBinding (Name.ofString "apply") env) ->
         failwithf
             $"Type Error at %s{Lexer.formatPos r}: 'apply' is a form, not a value, so it has no value form. Write the call out — (apply f xs) — or wrap it in a lambda over a function you name there."
 
@@ -1068,12 +1068,12 @@ and private inferNode (env: Env) (expr: Expr) : HMType * TypedExpr =
     // as a name, and the rewritten call does not match here again.
     | EApp(EResolved(name, mr), [ where; (EIdent _ as value) ], r) when
         name = defPanicName
-        && Map.containsKey "written" env.Resolved
-        && (match Map.tryFind "written" env.Registry.TraitMethods with
-            | Some traitName -> Naming.showTraitName traitName = "Written"
+        && Map.containsKey (Name.ofString "written") env.Resolved
+        && (match Map.tryFind (Name.ofString "written") env.Registry.TraitMethods with
+            | Some traitName -> Naming.showTraitName (Name.text traitName) = "Written"
             | None -> false)
         ->
-        infer env (EApp(EResolved(name, mr), [ where; EApp(EResolved("written", mr), [ value ], mr) ], r))
+        infer env (EApp(EResolved(name, mr), [ where; EApp(EResolved(Name.ofString "written", mr), [ value ], mr) ], r))
 
     | EApp(EResolved(name, mr), args, r) ->
         let shielded, args, restore = shieldLocal name env args
@@ -1106,7 +1106,7 @@ and private inferNode (env: Env) (expr: Expr) : HMType * TypedExpr =
     | EApp(EIdent(recordTypeName, hr), args, r) when Map.containsKey recordTypeName env.Registry.Records ->
         if not (representationVisible env.Registry (codeModule env hr) recordTypeName) then
             failwithf
-                $"Type Error at %s{Lexer.formatPos r}: '%s{Naming.showTypeName recordTypeName}' cannot be constructed here. %s{opaqueTypeNote env.Registry recordTypeName}"
+                $"Type Error at %s{Lexer.formatPos r}: '%s{Naming.showTypeName (Name.text recordTypeName)}' cannot be constructed here. %s{opaqueTypeNote env.Registry recordTypeName}"
 
         inferRecordConstruct env recordTypeName args r
 
@@ -1119,8 +1119,8 @@ and private inferNode (env: Env) (expr: Expr) : HMType * TypedExpr =
     // arguments, so reflection does not merely check the call — it informs it.
 
     // `(.-Property target)` — an instance property or field read.
-    | EApp(EIdent(name, _), args, r) when name.StartsWith ".-" && name.Length > 2 ->
-        let propName = name.Substring 2
+    | EApp(EIdent(name, _), args, r) when (Name.text name).StartsWith ".-" && (Name.text name).Length > 2 ->
+        let propName = Name.ofString((Name.text name).Substring 2)
         let where = Lexer.formatPos r
 
         match args with
@@ -1138,35 +1138,35 @@ and private inferNode (env: Env) (expr: Expr) : HMType * TypedExpr =
                     |> List.contains recordTypeName)
                 ->
                 failwithf
-                    $"Type Error at %s{where}: '%s{name}' reads a .NET property, but its target has the record type %s{DotNetInterop.showType targetType}, where '%s{propName}' is a field. Write (.%s{propName} ...) to read it."
+                    $"Type Error at %s{where}: '%s{Name.text name}' reads a .NET property, but its target has the record type %s{DotNetInterop.showType targetType}, where '%s{Name.text propName}' is a field. Write (.%s{Name.text propName} ...) to read it."
             | _ -> ()
 
-            let clrTarget = receiverClrType where name targetType
+            let clrTarget = receiverClrType where (Name.text name) targetType
 
             let propType, typedTarget =
                 onStringOrClrString env.Registry targetType typedTarget (fun target ->
-                    DotNetInterop.resolveMemberRead where (Option.defaultValue clrTarget target) propName false)
+                    DotNetInterop.resolveMemberRead where (Option.defaultValue clrTarget target) (Name.text propName) false)
 
             let read =
                 marshalResult
                     { Type = propType
                       Range = r
-                      Node = TDotPropertyGet(typedTarget, propName, propType) }
+                      Node = TDotPropertyGet(typedTarget, Name.text propName, propType) }
 
             read.Type, read
         | _ ->
             failwithf
-                $"Type Error at %s{where}: '%s{name}' reads a property, so it takes exactly one argument — the object to read it from — but was given %d{args.Length}."
+                $"Type Error at %s{where}: '%s{Name.text name}' reads a property, so it takes exactly one argument — the object to read it from — but was given %d{args.Length}."
 
     // `(.name target)` — a record or struct field, or an instance method call.
-    | EApp(EIdent(name, _), args, r) when name.StartsWith "." && name.Length > 1 ->
+    | EApp(EIdent(name, _), args, r) when (Name.text name).StartsWith "." && (Name.text name).Length > 1 ->
         inferDotMethod env name args r
 
 
     | EApp(EIdent(name, _), args, r) when
-        name.EndsWith "."
-        && name.Length > 1
-        && Map.containsKey (name.Substring(0, name.Length - 1)) env.Registry.ClrClasses
+        (Name.text name).EndsWith "."
+        && (Name.text name).Length > 1
+        && Map.containsKey (Name.ofString((Name.text name).Substring(0, (Name.text name).Length - 1))) env.Registry.ClrClasses
         ->
         inferClassConstruct env name args r
 
@@ -1177,7 +1177,7 @@ and private inferNode (env: Env) (expr: Expr) : HMType * TypedExpr =
         inferExternCall env name args r
 
 
-    | EApp(EIdent("apply", _), args, r) when not (containsBinding "apply" env) ->
+    | EApp(EIdent((Name.Is "apply"), _), args, r) when not (containsBinding (Name.ofString "apply") env) ->
         inferApply env args r
 
 
@@ -1210,7 +1210,7 @@ and private inferNode (env: Env) (expr: Expr) : HMType * TypedExpr =
             match Map.tryFind name env.Registry.ImportAliases with
             | Some alias when alias.IsMutable ->
                 failwithf
-                    $"Type Error: Cannot mutate '%s{name}' at %s{Lexer.formatPos r}. It is a def/mutable of the module '%s{Naming.moduleNameOfPath alias.OriginModule}', and only that module may write it. Give that module a function that sets it, and export the function."
+                    $"Type Error: Cannot mutate '%s{Name.text name}' at %s{Lexer.formatPos r}. It is a def/mutable of the module '%s{Naming.moduleNameOfPath alias.OriginModule}', and only that module may write it. Give that module a function that sets it, and export the function."
             | _ ->
                 // A binding that is not a `def/mutable` cannot change, so
                 // `(set! name value)` writes what it holds, through
@@ -1225,16 +1225,16 @@ and private inferNode (env: Env) (expr: Expr) : HMType * TypedExpr =
                 let writable =
                     match prune env.Registry targetType with
                     | TCon(ctor, _) ->
-                        hasImplAtHead env.Registry "Derefable!" ctor
-                        || Map.containsKey "Derefable!" env.Registry.BlanketImpls
+                        hasImplAtHead env.Registry (Name.ofString "Derefable!") ctor
+                        || Map.containsKey (Name.ofString "Derefable!") env.Registry.BlanketImpls
                     | TVar _ -> true
                     | _ -> false
 
                 if not writable then
                     failwithf
-                        $"Type Error: Cannot mutate immutable variable '%s{name}' at %s{Lexer.formatPos r}. set! with a name and a value writes a def/mutable, or what a Box holds. A Box whose type is not known here needs an annotation."
+                        $"Type Error: Cannot mutate immutable variable '%s{Name.text name}' at %s{Lexer.formatPos r}. set! with a name and a value writes a def/mutable, or what a Box holds. A Box whose type is not known here needs an annotation."
 
-                infer env (EApp(EResolved("deref-set!", r), [ EIdent(name, r); value ], r))
+                infer env (EApp(EResolved(Name.ofString "deref-set!", r), [ EIdent(name, r); value ], r))
         else
 
         let valType, typedVal = infer env value
@@ -1307,11 +1307,11 @@ and private inferNode (env: Env) (expr: Expr) : HMType * TypedExpr =
     | ELetTuple(names, value, body, r) ->
         inferLetTuple infer env names value body r
 
-    | EList(exprs, r) -> inferCollection env "List" "list" TListMake exprs r
+    | EList(exprs, r) -> inferCollection env (Name.ofString "List") (Name.ofString "list") TListMake exprs r
 
-    | EVec(exprs, r) -> inferCollection env "Vec" "vec" TVecMake exprs r
+    | EVec(exprs, r) -> inferCollection env (Name.ofString "Vec") (Name.ofString "vec") TVecMake exprs r
 
-    | EArray(exprs, r) -> inferCollection env "Array" "array" TArrayMake exprs r
+    | EArray(exprs, r) -> inferCollection env (Name.ofString "Array") (Name.ofString "array") TArrayMake exprs r
 
     // Only a literal's own elements are splice positions, and both paths that
     // build one take the splices out before any element is inferred. So an
@@ -1381,7 +1381,7 @@ and private inferNode (env: Env) (expr: Expr) : HMType * TypedExpr =
     | EYieldFrom(source, r) ->
         let elemType = currentSeqElement env "yield-from" r
         let sourceType, tSource = infer env source
-        unify env.Registry sourceType (TCon("Seq", [ elemType ]))
+        unify env.Registry sourceType (TCon(Name.ofString "Seq", [ elemType ]))
 
         TypeConstants.unitType,
         { Type = TypeConstants.unitType
@@ -1416,7 +1416,7 @@ and private inferNode (env: Env) (expr: Expr) : HMType * TypedExpr =
             match prune env.Registry t with
             | TCon(name, _) when Map.containsKey name env.Registry.Newtypes ->
                 failwithf
-                    $"Type Error at %s{Lexer.formatPos r}: a cast cannot make or take apart the newtype %s{Naming.showTypeName name}. Write (%s{Naming.bareTypeName env.CurrentModule name} x) to make one, and take one apart with a pattern."
+                    $"Type Error at %s{Lexer.formatPos r}: a cast cannot make or take apart the newtype %s{Naming.showTypeName (Name.text name)}. Write (%s{Naming.bareTypeName env.CurrentModule (Name.text name)} x) to make one, and take one apart with a pattern."
             | _ -> ()
 
         fillCastArguments env.Registry targetType exprType
@@ -1444,10 +1444,10 @@ and private inferNode (env: Env) (expr: Expr) : HMType * TypedExpr =
 /// refuses `,@` inside `#[...]` for that reason, which is why this is an
 /// internal failure and not a diagnostic: reaching it means the parser let one
 /// through.
-and private spliceConversions (ctor: string) : string * string =
-    match ctor with
-    | "List" -> "list->seq", "seq->list"
-    | "Vec" -> "vec->seq", "seq->vec"
+and private spliceConversions (ctor: Name) : Name * Name =
+    match Name.text ctor with
+    | "List" -> Name.ofString "list->seq", Name.ofString "seq->list"
+    | "Vec" -> Name.ofString "vec->seq", Name.ofString "seq->vec"
     | other -> failwithf "internal: %s literals have no splice lowering" other
 
 /// A spliced literal, assembled from the pieces `splicePieces` grouped it into.
@@ -1468,7 +1468,7 @@ and private spliceConversions (ctor: string) : string * string =
 /// appends are nested. `seq-append` is lazy, and that never shows — everything
 /// handed to it is a collection that has already been built.
 and private assembleSplicedLiteral
-    (ctor: string)
+    (ctor: Name)
     (elemTy: HMType)
     (pieces: TypedExpr list)
     (r: Range)
@@ -1482,9 +1482,9 @@ and private assembleSplicedLiteral
     | [ single ] -> collTy, { single with Range = r }
     | _ ->
         let toSeq, fromSeq = spliceConversions ctor
-        let seqTy = TCon("Seq", [ elemTy ])
+        let seqTy = TCon(Name.ofString "Seq", [ elemTy ])
 
-        let call1 (fn: string) (argTy: HMType) (retTy: HMType) (arg: TypedExpr) : TypedExpr =
+        let call1 (fn: Name) (argTy: HMType) (retTy: HMType) (arg: TypedExpr) : TypedExpr =
             { Type = retTy
               Range = arg.Range
               Node =
@@ -1509,7 +1509,7 @@ and private assembleSplicedLiteral
                     TApply(
                         { Type = tfun [ seqTy; seqTy ] seqTy
                           Range = r
-                          Node = TIdent("seq-append", []) },
+                          Node = TIdent(Name.ofString "seq-append", []) },
                         [ left; right ],
                         []
                     ) })
@@ -1524,7 +1524,7 @@ and private assembleSplicedLiteral
 /// `,@` rather than at the literal, because the literal is not what is wrong.
 and private checkSplice
     (env: Env)
-    (literalName: string)
+    (literalName: Name)
     (collTy: HMType)
     (inner: Expr)
     (sr: Range)
@@ -1538,7 +1538,7 @@ and private checkSplice
             DotNetInterop.showTypesTogether [ prune env.Registry collTy; prune env.Registry innerType ]
 
         failwithf
-            $"Type Error at %s{Lexer.formatPos sr}: ,@ puts the elements of a collection into the %s{literalName} literal around it, so it has to be handed that same kind of collection:\n  expected %s{shown[0]}\n  got      %s{shown[1]}\nWrite ,x instead to place a single element."
+            $"Type Error at %s{Lexer.formatPos sr}: ,@ puts the elements of a collection into the %s{Name.text literalName} literal around it, so it has to be handed that same kind of collection:\n  expected %s{shown[0]}\n  got      %s{shown[1]}\nWrite ,x instead to place a single element."
 
     typedInner
 
@@ -1555,8 +1555,8 @@ and private checkSplice
 /// the same one question asked of a whole collection instead of one value.
 and private inferCollection
     (env: Env)
-    (ctor: string)
-    (literalName: string)
+    (ctor: Name)
+    (literalName: Name)
     (mkNode: TypedExpr list -> TExprNode)
     (exprs: Expr list)
     (r: Range)
@@ -1569,7 +1569,7 @@ and private inferCollection
             elements
             |> List.map (fun e ->
                 let t, te = infer env e
-                joinLiteralElement env r literalName exprs elementType t
+                joinLiteralElement env r (Name.text literalName) exprs elementType t
                 te)
 
         { Type = collectionType
@@ -1585,7 +1585,7 @@ and private inferCollection
             | Choice2Of2(inner, sr) -> checkSplice env literalName collectionType inner sr)
         |> fun pieces -> assembleSplicedLiteral ctor elementType pieces r
 
-and private inferEscapeCall (env: Env) (name: string) (args: Expr list) (r: Range) : HMType * TypedExpr =
+and private inferEscapeCall (env: Env) (name: Name) (args: Expr list) (r: Range) : HMType * TypedExpr =
     let info = env.Escapes[name]
 
     let typedValue =
@@ -1601,7 +1601,7 @@ and private inferEscapeCall (env: Env) (name: string) (args: Expr list) (r: Rang
             Some typedValue
         | _ ->
             failwithf
-                $"Type Error at %s{Lexer.formatPos r}: `%s{name}` leaves its block with one value or with none, and here it was given %d{List.length args}."
+                $"Type Error at %s{Lexer.formatPos r}: `%s{Name.text name}` leaves its block with one value or with none, and here it was given %d{List.length args}."
 
     // Never yields a value, so it is given a fresh metavariable: it stands
     // wherever a value of any type was wanted and constrains nothing there.
@@ -1677,10 +1677,10 @@ and private inferDefMatch
                 match propagated, failure, sequel with
                 | Some caseName, _, _ ->
                     failwithf
-                        $"Type Error at %s{Lexer.formatPos r}: `:propagate` would return %s{Naming.showTypeName caseName} here, but this body has type %s{shown[1]}."
+                        $"Type Error at %s{Lexer.formatPos r}: `:propagate` would return %s{Naming.showTypeName (Name.text caseName)} here, but this body has type %s{shown[1]}."
                 | None, FailDefault _, EIdent(name, _) ->
                     failwithf
-                        $"Type Error at %s{Lexer.formatPos typedBody.Range}: `:default` gives %s{name} its value, so it has %s{name}'s type:\n  the default: %s{shown[0]}\n  %s{name}: %s{shown[1]}"
+                        $"Type Error at %s{Lexer.formatPos typedBody.Range}: `:default` gives %s{Name.text name} its value, so it has %s{Name.text name}'s type:\n  the default: %s{shown[0]}\n  %s{Name.text name}: %s{shown[1]}"
                 | None, _, _ ->
                     // The `void` sequel is the mistake this form invites, and
                     // it is worth naming: it is what a body written for its
@@ -1717,7 +1717,7 @@ and private propagatedArms
     (scrutineeType: HMType)
     (binder: TypedPattern)
     (r: Range)
-    : (string * (Pattern * Expr)) list =
+    : (Name * (Pattern * Expr)) list =
     let settled =
         try
             prune env.Registry scrutineeType
@@ -1726,10 +1726,10 @@ and private propagatedArms
 
     let shown = DotNetInterop.showType settled
 
-    let rebuild (caseName: string, arity: int) =
+    let rebuild (caseName: Name, arity: int) =
         if not (containsBinding caseName env) then
             failwithf
-                $"Type Error at %s{Lexer.formatPos r}: `:propagate` rebuilds the cases this pattern leaves out, and %s{Naming.showTypeName caseName} of %s{shown} is not in scope here. Import it, or use :leave-with or :leave."
+                $"Type Error at %s{Lexer.formatPos r}: `:propagate` rebuilds the cases this pattern leaves out, and %s{Naming.showTypeName (Name.text caseName)} of %s{shown} is not in scope here. Import it, or use :leave-with or :leave."
 
         let carried = List.init arity (fun _ -> Gensym.fresh "carried")
 
@@ -1752,10 +1752,10 @@ and private propagatedArms
 // `Class.Member` — a static field or property. This is how an enum value
 // such as `FileMode.Open` is written, and it is why `import/class` is
 // useful for a type that has no constructor at all.
-and private inferStaticMember (env: Env) (name: string) (r: Range) : HMType * TypedExpr =
-    let split = name.LastIndexOf "."
-    let alias = name.Substring(0, split)
-    let memberName = name.Substring(split + 1)
+and private inferStaticMember (env: Env) (name: Name) (r: Range) : HMType * TypedExpr =
+    let split = (Name.text name).LastIndexOf "."
+    let alias = Name.ofString((Name.text name).Substring(0, split))
+    let memberName = (Name.text name).Substring(split + 1)
     let info = env.Registry.ClrClasses[alias]
     let where = Lexer.formatPos r
     let clrType = DotNetInterop.resolveType $" at %s{where}" info.ClrName
@@ -1792,13 +1792,13 @@ and private lambdaResult (t: HMType) : HMType =
 // namespace shared by every module in the compilation, so without this an
 // alias published by some imported library would silently capture calls to a
 // function defined right here.
-and private inferExternValue (env: Env) (name: string) (r: Range) : HMType * TypedExpr =
+and private inferExternValue (env: Env) (name: Name) (r: Range) : HMType * TypedExpr =
     let info = env.Registry.ClrExterns[name]
     let where, clrType, receiverType = externTarget info r
 
     // Named once: three of the four shapes below build a lambda over the
     // receiver, and all of them have to agree on what its type is.
-    let identOf (n: string) (t: HMType) : TypedExpr =
+    let identOf (n: Name) (t: HMType) : TypedExpr =
         { Type = t
           Range = r
           Node = TIdent(n, []) }
@@ -1824,7 +1824,7 @@ and private inferExternValue (env: Env) (name: string) (r: Range) : HMType * Typ
                   Node = TDotPropertySet(recv, info.MemberName, value) }
             | _ ->
                 failwithf
-                    $"Type Error at %s{where}: '%s{name}' names a member of the generic type '%s{info.ClrType}', which is used through its receiver."
+                    $"Type Error at %s{where}: '%s{Name.text name}' names a member of the generic type '%s{info.ClrType}', which is used through its receiver."
 
         let funType =
             match info.Kind with
@@ -1931,7 +1931,7 @@ and private inferExternValue (env: Env) (name: string) (r: Range) : HMType * Typ
         // user never wrote.
         if info.IsAsync then
             failwithf
-                $"Type Error at %s{where}: '%s{name}' names the async .NET method '%s{info.ClrType}.%s{info.MemberName}', and calling it is a yield point, so it cannot be used as a value — the (fun ...) it would become may not suspend. Call it directly, or wrap the call in a bjoroutine of your own and pass that."
+                $"Type Error at %s{where}: '%s{Name.text name}' names the async .NET method '%s{info.ClrType}.%s{info.MemberName}', and calling it is a yield point, so it cannot be used as a value — the (fun ...) it would become may not suspend. Call it directly, or wrap the call in a bjoroutine of your own and pass that."
 
         match info.GenericTypeArgs with
         // A generic method as a value. The eta-expansion is built from the
@@ -1983,7 +1983,7 @@ and private inferExternValue (env: Env) (name: string) (r: Range) : HMType * Typ
                     | recv :: rest -> Some recv, rest
                     | [] ->
                         failwithf
-                            $"Type Error at %s{where}: '%s{name}' names the instance method '%s{info.ClrType}.%s{info.MemberName}', whose receiver is its first argument, but its declared type takes none."
+                            $"Type Error at %s{where}: '%s{Name.text name}' names the instance method '%s{info.ClrType}.%s{info.MemberName}', whose receiver is its first argument, but its declared type takes none."
                 else
                     None, declaredParams
 
@@ -1997,7 +1997,7 @@ and private inferExternValue (env: Env) (name: string) (r: Range) : HMType * Typ
             // The lambda takes Bjolang strings where the method takes .NET
             // ones, and converts them in the call; and arrays where it takes
             // spans, cast to the span.
-            let passed (n: string) (t: HMType) : TypedExpr =
+            let passed (n: Name) (t: HMType) : TypedExpr =
                 match bjolangViewOf t, DotNetInterop.spanArrayViewOf t with
                 | Some seen, _ -> toClrString (identOf n seen) t
                 | None, Some array -> toSpan (identOf n array) t
@@ -2041,10 +2041,10 @@ and private inferExternValue (env: Env) (name: string) (r: Range) : HMType * Typ
               Node = TLambda(paramNames, body) }
         | _ ->
             failwithf
-                $"Type Error at %s{where}: '%s{name}' names the .NET method '%s{info.ClrType}.%s{info.MemberName}', and a method group is not a value. To use it as one, give it a signature in its import/extern clause; otherwise call it directly."
+                $"Type Error at %s{where}: '%s{Name.text name}' names the .NET method '%s{info.ClrType}.%s{info.MemberName}', and a method group is not a value. To use it as one, give it a signature in its import/extern clause; otherwise call it directly."
 
 // A hole is whatever the code around it makes it. See `Holes`.
-and private inferHole (env: Env) (name: string) (r: Range) : HMType * TypedExpr =
+and private inferHole (env: Env) (name: Name) (r: Range) : HMType * TypedExpr =
     let t = freshMeta ()
 
     Holes.pending.Add
@@ -2060,7 +2060,7 @@ and private inferHole (env: Env) (name: string) (r: Range) : HMType * TypedExpr 
 
 // A reference to a case that several unions have, whose union is not known
 // here. See `TypeEnv.openCase`.
-and private inferOpenCase (env: Env) (name: string) (candidates: string list) (r: Range) : HMType * TypedExpr =
+and private inferOpenCase (env: Env) (name: Name) (candidates: Name list) (r: Range) : HMType * TypedExpr =
     let t = freshMeta ()
     let placeholder = openCase env name candidates t r false
 
@@ -2071,20 +2071,20 @@ and private inferOpenCase (env: Env) (name: string) (candidates: string list) (r
 
 // The case `name` means where `expected` is the type wanted, when several
 // unions have a case of that name and `expected` is one of them.
-and private caseChosenBy (env: Env) (expected: HMType) (name: string) : string option =
+and private caseChosenBy (env: Env) (expected: HMType) (name: Name) : Name option =
     match caseCandidates env name with
     | [] -> None
     | candidates -> unionHeadOf env.Registry expected |> Option.bind (candidateOf candidates)
 
-and private inferIdent (env: Env) (name: string) (r: Range) : HMType * TypedExpr =
+and private inferIdent (env: Env) (name: Name) (r: Range) : HMType * TypedExpr =
     // A case is referred to by name whether it is built bare or applied, and
     // an application infers its head here, so this covers both.
     match Map.tryFind name env.Registry.OpaqueCases with
     | Some typeKey when not (representationVisible env.Registry (codeModule env r) typeKey) ->
         // A newtype's one constructor is the type itself.
         let what =
-            if name = typeKey then $"the newtype %s{Naming.showTypeName typeKey}"
-            else $"'%s{Naming.showTypeName name}' is a case of %s{Naming.showTypeName typeKey}, which"
+            if name = typeKey then $"the newtype %s{Naming.showTypeName (Name.text typeKey)}"
+            else $"'%s{Naming.showTypeName (Name.text name)}' is a case of %s{Naming.showTypeName (Name.text typeKey)}, which"
 
         failwithf
             $"Type Error at %s{Lexer.formatPos r}: %s{what} cannot be built here. %s{opaqueTypeNote env.Registry typeKey}"
@@ -2095,8 +2095,8 @@ and private inferIdent (env: Env) (name: string) (r: Range) : HMType * TypedExpr
     let t, tArgs, constraints = instantiate env.Registry binding.Scheme
 
     for c in constraints do
-        Traits.queueClrObligation env c.TraitName c.TargetType r $"to call '%s{name}'"
-        Traits.queueCallObligation env c.TraitName c.TargetType r $"to call '%s{name}'"
+        Traits.queueClrObligation env c.TraitName c.TargetType r $"to call '%s{Name.text name}'"
+        Traits.queueCallObligation env c.TraitName c.TargetType r $"to call '%s{Name.text name}'"
 
     Traits.queuePins name constraints r
 
@@ -2137,7 +2137,7 @@ and private inferIdent (env: Env) (name: string) (r: Range) : HMType * TypedExpr
 // `TraitMethodNames` is what distinguishes the method's own binding from a
 // binding over it, which `Bindings` cannot: both sit there under one name.
 // An inline trait's methods are not bound at all, hence the first half.
-and private inferTraitMethodCall (env: Env) (methodKey: string) (args: Expr list) (r: Range) : HMType * TypedExpr =
+and private inferTraitMethodCall (env: Env) (methodKey: Name) (args: Expr list) (r: Range) : HMType * TypedExpr =
     let traitName, methodName = (traitMethodOf env.Registry methodKey).Value
     warnIfDeprecated env methodKey r
 
@@ -2198,7 +2198,7 @@ and private inferTraitMethodCall (env: Env) (methodKey: string) (args: Expr list
 // is known. Both are reread here, where the registry can say so. The type
 // name is the constructor: no field set is ever searched for an owner, and
 // two records sharing a field name are no longer in each other's way.
-and private inferRecordConstruct (env: Env) (recordTypeName: string) (args: Expr list) (r: Range) : HMType * TypedExpr =
+and private inferRecordConstruct (env: Env) (recordTypeName: Name) (args: Expr list) (r: Range) : HMType * TypedExpr =
     let writtenFields =
         args
         |> List.map (fun arg ->
@@ -2214,7 +2214,7 @@ and private inferRecordConstruct (env: Env) (recordTypeName: string) (args: Expr
                 fieldName, value
             | bad ->
                 failwithf
-                    $"Type Error at %s{Lexer.formatPos (exprRange bad)}: '%s{recordTypeName}' is a record type, so each argument is one of its fields, written (field-name value).")
+                    $"Type Error at %s{Lexer.formatPos (exprRange bad)}: '%s{Name.text recordTypeName}' is a record type, so each argument is one of its fields, written (field-name value).")
 
     let instantiatedRecordType, expectedFields, expectedFieldsInstantiated =
         instantiateRecord env.Registry recordTypeName
@@ -2235,13 +2235,13 @@ and private inferRecordConstruct (env: Env) (recordTypeName: string) (args: Expr
     // And a published body writes its types and constructors as their keys
     // (`AlphaRename.keyTypeSpellings`), which reaches a label that spells a
     // constructor as well. The key's module comes off too.
-    let rec original (name: string) =
+    let rec original (name: Name) =
         let unkeyed =
-            match (if name.Contains "." then Naming.typeKeyParts name else None) with
+            match (if (Name.text name).Contains "." then Naming.typeKeyParts (Name.text name) else None) with
             | Some(_, bare) -> bare
-            | None -> name
+            | None -> Name.text name
 
-        let stripped = Gensym.baseName (Naming.writtenName unkeyed)
+        let stripped = Name.ofString(Gensym.baseName (Naming.writtenName unkeyed))
         if stripped = name then name else original stripped
 
     let writtenFields =
@@ -2257,14 +2257,14 @@ and private inferRecordConstruct (env: Env) (recordTypeName: string) (args: Expr
                 else
                     name, value)
 
-    let fieldList = expectedFields |> List.map fst |> String.concat ", "
+    let fieldList = expectedFields |> List.map (fst >> Name.text) |> String.concat ", "
 
     let provided =
         (Map.empty, writtenFields)
         ||> List.fold (fun acc (name, expr) ->
             if Map.containsKey name acc then
                 failwithf
-                    $"Type Error at %s{Lexer.formatPos r}: field '%s{name}' of '%s{recordTypeName}' is given twice."
+                    $"Type Error at %s{Lexer.formatPos r}: field '%s{Name.text name}' of '%s{Name.text recordTypeName}' is given twice."
 
             let exprType, typedExpr = infer env expr
 
@@ -2275,14 +2275,14 @@ and private inferRecordConstruct (env: Env) (recordTypeName: string) (args: Expr
                         env.Registry
                         expectedType
                         exprType
-                        $"the field '%s{name}' of '%s{Naming.showTypeName recordTypeName}'"
+                        $"the field '%s{Name.text name}' of '%s{Naming.showTypeName (Name.text recordTypeName)}'"
                 with ex when Diagnostics.needsLocation ex ->
                     raise (Diagnostics.withLocation (exprRange expr) ex)
 
                 Map.add name (bridgeToSuspending env expectedType typedExpr) acc
             | None ->
                 failwithf
-                    $"Type Error at %s{Lexer.formatPos (exprRange expr)}: '%s{recordTypeName}' has no field '%s{name}'. Its fields are: %s{fieldList}.")
+                    $"Type Error at %s{Lexer.formatPos (exprRange expr)}: '%s{Name.text recordTypeName}' has no field '%s{Name.text name}'. Its fields are: %s{fieldList}.")
 
     // Declaration order, not the order the fields were written in: the
     // constructor a record compiles to takes them positionally, so writing
@@ -2294,7 +2294,7 @@ and private inferRecordConstruct (env: Env) (recordTypeName: string) (args: Expr
             | Some typedExpr -> name, typedExpr
             | None ->
                 failwithf
-                    $"Type Error at %s{Lexer.formatPos r}: '%s{recordTypeName}' is missing field '%s{name}'. Every field has to be given.")
+                    $"Type Error at %s{Lexer.formatPos r}: '%s{Name.text recordTypeName}' is missing field '%s{Name.text name}'. Every field has to be given.")
 
     instantiatedRecordType,
     { Type = instantiatedRecordType
@@ -2308,7 +2308,7 @@ and private inferFieldRead
     (env: Env)
     (targetType: HMType)
     (typedTarget: TypedExpr)
-    (field: string)
+    (field: Name)
     (r: Range)
     : HMType * TypedExpr =
     let recordTypeName = recordTypeOfField env.Registry (codeModule env r) "read" targetType field r
@@ -2321,7 +2321,7 @@ and private inferFieldRead
     let fieldType =
         match Map.tryFind field expectedFieldsInstantiated with
         | Some t -> t
-        | None -> failwithf $"Type Error: Field '%s{field}' does not belong to record '%s{recordTypeName}' at %s{Lexer.formatPos r}"
+        | None -> failwithf $"Type Error: Field '%s{Name.text field}' does not belong to record '%s{Name.text recordTypeName}' at %s{Lexer.formatPos r}"
 
     fieldType,
     { Type = fieldType
@@ -2339,15 +2339,15 @@ and private inferFieldRead
 // A type that is not known yet uses `record-ref`'s fallback when some record
 // declares a field `x`. When none does it stays a .NET call, and gets the
 // error an unknown receiver always gets.
-and private dotReadsField (env: Env) (field: string) (targetType: HMType) : bool =
+and private dotReadsField (env: Env) (field: Name) (targetType: HMType) : bool =
     match prune env.Registry targetType with
     | TCon(name, _) -> Map.containsKey name env.Registry.Records
     | TMeta _ as t -> not (isOpenLiteral t) && Map.containsKey field env.Registry.RecordFields
     | _ -> false
 
 // `.x` or `.-x` written as a value, and not bound by anything.
-and private isDotName (env: Env) (name: string) : bool =
-    name.StartsWith "." && name.Length > 1 && not (containsBinding name env)
+and private isDotName (env: Env) (name: Name) : bool =
+    (Name.text name).StartsWith "." && (Name.text name).Length > 1 && not (containsBinding name env)
 
 // A bare `.x` whose `x` is a record field, rewritten to the lambda
 // `(fun (r) (record-ref r x))`. Anything else comes back unchanged.
@@ -2360,52 +2360,52 @@ and private fieldAccessorLambda (env: Env) (expr: Expr) : Expr =
     match expr with
     | EIdent(name, r) when
         isDotName env name
-        && not (name.StartsWith ".-")
-        && Map.containsKey (name.Substring 1) env.Registry.RecordFields
+        && not ((Name.text name).StartsWith ".-")
+        && Map.containsKey (Name.ofString((Name.text name).Substring 1)) env.Registry.RecordFields
         ->
         let p = Gensym.fresh "record"
-        EFun([ p ], EGetField(EIdent(p, r), name.Substring 1, r), Ordinary, r)
+        EFun([ p ], EGetField(EIdent(p, r), Name.ofString((Name.text name).Substring 1), r), Ordinary, r)
     | _ -> expr
 
 // A bare `.x` or `.-x` in value position.
 //
 // A .NET member cannot be one: it is resolved against the receiver's type,
 // and there is no receiver until it is called.
-and private inferDotValue (env: Env) (name: string) (r: Range) : HMType * TypedExpr =
+and private inferDotValue (env: Env) (name: Name) (r: Range) : HMType * TypedExpr =
     let where = Lexer.formatPos r
 
     match fieldAccessorLambda env (EIdent(name, r)) with
     | EFun _ as lambda -> infer env lambda
-    | _ when name.StartsWith ".-" && name.Length > 2 ->
-        let propName = name.Substring 2
+    | _ when (Name.text name).StartsWith ".-" && (Name.text name).Length > 2 ->
+        let propName = Name.ofString((Name.text name).Substring 2)
 
         if Map.containsKey propName env.Registry.RecordFields then
             failwithf
-                $"Type Error at %s{where}: '%s{name}' reads a .NET property, and a property read is not a value. '%s{propName}' is a record field, so write .%s{propName} instead."
+                $"Type Error at %s{where}: '%s{Name.text name}' reads a .NET property, and a property read is not a value. '%s{Name.text propName}' is a record field, so write .%s{Name.text propName} instead."
         else
             failwithf
-                $"Type Error at %s{where}: '%s{name}' reads a .NET property, and a property read is not a value. Write (fun (x) (%s{name} x)) instead."
+                $"Type Error at %s{where}: '%s{Name.text name}' reads a .NET property, and a property read is not a value. Write (fun (x) (%s{Name.text name} x)) instead."
     | _ ->
         failwithf
-            $"Type Error at %s{where}: '%s{name}' names a .NET method, and a method group is not a value. Write (fun (x) (%s{name} x)) instead."
+            $"Type Error at %s{where}: '%s{Name.text name}' names a .NET method, and a method group is not a value. Write (fun (x) (%s{Name.text name} x)) instead."
 
 // `(.name target)` — a record or struct field, or else an instance method
 // call.
-and private inferDotMethod (env: Env) (name: string) (args: Expr list) (r: Range) : HMType * TypedExpr =
-    let methodName = name.Substring 1
+and private inferDotMethod (env: Env) (name: Name) (args: Expr list) (r: Range) : HMType * TypedExpr =
+    let methodName = Name.ofString((Name.text name).Substring 1)
     let where = Lexer.formatPos r
 
     match args with
     | [] ->
         failwithf
-            $"Type Error at %s{where}: '%s{name}' calls an instance method, so its first argument is the object to call it on, but it was given none."
+            $"Type Error at %s{where}: '%s{Name.text name}' calls an instance method, so its first argument is the object to call it on, but it was given none."
     | target :: rest ->
         let targetType, typedTarget = infer env target
 
         if dotReadsField env methodName targetType then
             if not rest.IsEmpty then
                 failwithf
-                    $"Type Error at %s{where}: '%s{name}' reads a field, so it takes exactly one argument — the record or struct to read it from — but was given %d{args.Length}. To call a function stored in the field, write ((%s{name} target) args...)."
+                    $"Type Error at %s{where}: '%s{Name.text name}' reads a field, so it takes exactly one argument — the record or struct to read it from — but was given %d{args.Length}. To call a function stored in the field, write ((%s{Name.text name} target) args...)."
 
             inferFieldRead env targetType typedTarget methodName r
         else
@@ -2422,7 +2422,7 @@ and private inferDotMethod (env: Env) (name: string) (args: Expr list) (r: Range
             let argTypes = typedArgs |> List.map (fst >> prune env.Registry)
 
             let resolved =
-                DotNetInterop.resolveOpenReceiverMethod where definition typeArgs methodName argTypes
+                DotNetInterop.resolveOpenReceiverMethod where definition typeArgs (Name.text methodName) argTypes
 
             List.iter2
                 (fun argType paramType -> unify env.Registry argType (seenParamType paramType))
@@ -2437,10 +2437,10 @@ and private inferDotMethod (env: Env) (name: string) (args: Expr list) (r: Range
             retType,
             { Type = retType
               Range = r
-              Node = TDotMethodCall(typedTarget, methodName, coercedArgs, Some(metadataOf resolved [])) }
+              Node = TDotMethodCall(typedTarget, Name.text methodName, coercedArgs, Some(metadataOf resolved [])) }
         | None ->
 
-        let clrTarget = receiverClrType where name targetType
+        let clrTarget = receiverClrType where (Name.text name) targetType
 
         let typedArgs = rest |> List.map (infer env)
         let argTypes = typedArgs |> List.map fst
@@ -2449,7 +2449,7 @@ and private inferDotMethod (env: Env) (name: string) (args: Expr list) (r: Range
 
         let resolved, typedTarget =
             onStringOrClrString env.Registry targetType typedTarget (fun target ->
-                DotNetInterop.resolveMethod where false (Option.defaultValue clrTarget target) methodName argTypes)
+                DotNetInterop.resolveMethod where false (Option.defaultValue clrTarget target) (Name.text methodName) argTypes)
 
         let coercedArgs =
             reconcileForeignArgs env.Registry (typedArgs |> List.map snd) resolved.ParameterTypes resolved.ClrParameterTypes
@@ -2463,11 +2463,11 @@ and private inferDotMethod (env: Env) (name: string) (args: Expr list) (r: Range
         retType,
         { Type = retType
           Range = r
-          Node = TDotMethodCall(typedTarget, methodName, coercedArgs, Some(metadataOf resolved [])) }
+          Node = TDotMethodCall(typedTarget, Name.text methodName, coercedArgs, Some(metadataOf resolved [])) }
 
 // `(ClassName. args...)` — construction.
-and private inferClassConstruct (env: Env) (name: string) (args: Expr list) (r: Range) : HMType * TypedExpr =
-    let alias = name.Substring(0, name.Length - 1)
+and private inferClassConstruct (env: Env) (name: Name) (args: Expr list) (r: Range) : HMType * TypedExpr =
+    let alias = Name.ofString((Name.text name).Substring(0, (Name.text name).Length - 1))
     let info = env.Registry.ClrClasses[alias]
     let where = Lexer.formatPos r
 
@@ -2537,7 +2537,7 @@ and private inferGenericConstruct
             | Some t -> t
             | None -> freshMeta ())
 
-    let resultType = TCon(info.ClrName, typeArgs)
+    let resultType = TCon(Name.ofString info.ClrName, typeArgs)
 
     let paramTypes, clrParamTypes =
         match DotNetInterop.tryClrTypeOf resultType with
@@ -2627,7 +2627,7 @@ and private eventHandlerNode
       Range = r
       Node = TEventHandler(receiver, info.ClrType, info.MemberName, delegateType, arity, handler, add) }
 
-and private inferExternCall (env: Env) (name: string) (args: Expr list) (r: Range) : HMType * TypedExpr =
+and private inferExternCall (env: Env) (name: Name) (args: Expr list) (r: Range) : HMType * TypedExpr =
     let info = env.Registry.ClrExterns[name]
     let where, clrType, receiverType = externTarget info r
 
@@ -2648,7 +2648,7 @@ and private inferExternCall (env: Env) (name: string) (args: Expr list) (r: Rang
             coerced, rest
         | [] ->
             failwithf
-                $"Type Error at %s{where}: '%s{name}' names the instance member '%s{info.ClrType}.%s{info.MemberName}', so its first argument is the object to use it on, but it was given none."
+                $"Type Error at %s{where}: '%s{Name.text name}' names the instance member '%s{info.ClrType}.%s{info.MemberName}', so its first argument is the object to use it on, but it was given none."
 
     match info.Kind with
     // A property of a generic type, read or written. The import resolved it
@@ -2660,7 +2660,7 @@ and private inferExternCall (env: Env) (name: string) (args: Expr list) (r: Rang
 
         if args.Length <> paramTypes.Length then
             failwithf
-                $"Type Error at %s{where}: '%s{name}' takes %d{paramTypes.Length} argument(s), but was given %d{args.Length}."
+                $"Type Error at %s{where}: '%s{Name.text name}' takes %d{paramTypes.Length} argument(s), but was given %d{args.Length}."
 
         let typedArgs = args |> List.map (infer env)
         List.iter2 (fun (argType, _) paramType -> unify env.Registry argType paramType) typedArgs paramTypes
@@ -2678,7 +2678,7 @@ and private inferExternCall (env: Env) (name: string) (args: Expr list) (r: Rang
               Node = TDotPropertySet(recv, info.MemberName, value) }
         | _ ->
             failwithf
-                $"Type Error at %s{where}: '%s{name}' names a member of the generic type '%s{info.ClrType}', which is used through its receiver."
+                $"Type Error at %s{where}: '%s{Name.text name}' names a member of the generic type '%s{info.ClrType}', which is used through its receiver."
 
     // A property read. There is no overload set and no conversion to make:
     // the member has one type, and the only thing the call site supplies is
@@ -2688,13 +2688,13 @@ and private inferExternCall (env: Env) (name: string) (args: Expr list) (r: Rang
 
         if not info.IsInstance then
             failwithf
-                $"Type Error at %s{where}: '%s{name}' reads the static property '%s{info.ClrType}.%s{info.MemberName}', so it is a value rather than a call. Write it bare, as '%s{name}'."
+                $"Type Error at %s{where}: '%s{Name.text name}' reads the static property '%s{info.ClrType}.%s{info.MemberName}', so it is a value rather than a call. Write it bare, as '%s{Name.text name}'."
 
         let receiver, rest = takeReceiver typedArgs
 
         if not rest.IsEmpty then
             failwithf
-                $"Type Error at %s{where}: '%s{name}' reads a property, so it takes exactly one argument — the object to read it from — but was given %d{args.Length}."
+                $"Type Error at %s{where}: '%s{Name.text name}' reads a property, so it takes exactly one argument — the object to read it from — but was given %d{args.Length}."
 
         let memberType = DotNetInterop.resolveMemberRead where clrType info.MemberName false
         checkDeclaredExtern where env.Registry info receiverType true [] memberType
@@ -2730,7 +2730,7 @@ and private inferExternCall (env: Env) (name: string) (args: Expr list) (r: Rang
                 let wanted = if info.IsInstance then "the object to write it on and the value" else "the value"
 
                 failwithf
-                    $"Type Error at %s{where}: '%s{name}' writes a property, so it takes %s{wanted}, but was given %d{args.Length} argument(s)."
+                    $"Type Error at %s{where}: '%s{Name.text name}' writes a property, so it takes %s{wanted}, but was given %d{args.Length} argument(s)."
 
         checkDeclaredExtern where env.Registry info receiverType receiver.IsSome [ memberType ] TypeConstants.voidType
 
@@ -2762,7 +2762,7 @@ and private inferExternCall (env: Env) (name: string) (args: Expr list) (r: Rang
             let wanted = if info.IsInstance then "the object and the handler" else "the handler"
 
             failwithf
-                $"Type Error at %s{where}: '%s{name}' %s{what} an event, so it takes %s{wanted}, but was given %d{args.Length} argument(s)."
+                $"Type Error at %s{where}: '%s{Name.text name}' %s{what} an event, so it takes %s{wanted}, but was given %d{args.Length} argument(s)."
 
     // A generic method, applied. There is no overload to choose from the
     // arguments here: the import already chose one, against the declared
@@ -2780,7 +2780,7 @@ and private inferExternCall (env: Env) (name: string) (args: Expr list) (r: Rang
                     $"%d{paramTypes.Length} argument(s)"
 
             failwithf
-                $"Type Error at %s{where}: '%s{name}' takes %s{what}, but was given %d{args.Length}."
+                $"Type Error at %s{where}: '%s{Name.text name}' takes %s{what}, but was given %d{args.Length}."
 
         let typedArgs = List.map2 (inferAtParam env) paramTypes args
 
@@ -2919,7 +2919,7 @@ and private inferApply (env: Env) (args: Expr list) (r: Range) : HMType * TypedE
         | Some m when m.RestParam.IsSome -> m
         | _ ->
             failwithf
-                $"Type Error at %s{where}: '%s{calleeName}' has no #:rest parameter, so there is nothing for 'apply' to spread a collection into. A collection's length is not part of its type, so filling fixed parameters from one would need an arity check at run time. Call '%s{calleeName}' directly with positional arguments instead."
+                $"Type Error at %s{where}: '%s{Name.text calleeName}' has no #:rest parameter, so there is nothing for 'apply' to spread a collection into. A collection's length is not part of its type, so filling fixed parameters from one would need an arity check at run time. Call '%s{Name.text calleeName}' directly with positional arguments instead."
 
     // Keyword arguments are passed straight through. `FunMeta` is what says
     // which names are keywords, and it is the callee's own — the same list
@@ -2933,7 +2933,7 @@ and private inferApply (env: Env) (args: Expr list) (r: Range) : HMType * TypedE
         | EKeyword(kwName, _) :: value :: rest when isDeclaredKw kwName ->
             splitArgs positional ((kwName, value) :: keywords) rest
         | EKeyword(kwName, kr) :: [] when isDeclaredKw kwName ->
-            failwithf $"Keyword argument '#:%s{kwName}' is missing a value at %s{Lexer.formatPos kr}"
+            failwithf $"Keyword argument '#:%s{Name.text kwName}' is missing a value at %s{Lexer.formatPos kr}"
         | arg :: rest -> splitArgs (arg :: positional) keywords rest
 
     let positionalExprs, keywordExprs = splitArgs [] [] callArgs
@@ -2947,15 +2947,15 @@ and private inferApply (env: Env) (args: Expr list) (r: Range) : HMType * TypedE
         | last :: revFixed -> List.rev revFixed, last
         | [] ->
             failwithf
-                $"Type Error at %s{where}: 'apply' needs a collection as its last argument, after any arguments filling '%s{calleeName}'s fixed parameters."
+                $"Type Error at %s{where}: 'apply' needs a collection as its last argument, after any arguments filling '%s{Name.text calleeName}'s fixed parameters."
 
     if fixedExprs.Length < meta.MandatoryCount then
         failwithf
-            $"Type Error at %s{where}: '%s{calleeName}' has %d{meta.MandatoryCount} fixed parameter(s) and 'apply' was given %d{fixedExprs.Length}. Every fixed parameter has to be supplied positionally, before the collection."
+            $"Type Error at %s{where}: '%s{Name.text calleeName}' has %d{meta.MandatoryCount} fixed parameter(s) and 'apply' was given %d{fixedExprs.Length}. Every fixed parameter has to be supplied positionally, before the collection."
 
     if fixedExprs.Length > meta.MandatoryCount then
         failwithf
-            $"Type Error at %s{where}: '%s{calleeName}' has %d{meta.MandatoryCount} fixed parameter(s) and 'apply' was given %d{fixedExprs.Length}. Everything before the collection fills a fixed parameter, one for one, and the collection is what fills the #:rest parameter."
+            $"Type Error at %s{where}: '%s{Name.text calleeName}' has %d{meta.MandatoryCount} fixed parameter(s) and 'apply' was given %d{fixedExprs.Length}. Everything before the collection fills a fixed parameter, one for one, and the collection is what fills the #:rest parameter."
 
     let targetType, typedTarget = infer env calleeExpr
     let fixedTyped = fixedExprs |> List.map (infer env)
@@ -2986,7 +2986,7 @@ and private inferApply (env: Env) (args: Expr list) (r: Range) : HMType * TypedE
                     typedItem)
 
             elemSlot,
-            ({ Type = TCon("Array", [ elemSlot ])
+            ({ Type = TCon(Name.ofString "Array", [ elemSlot ])
                Range = r
                Node = TArrayMake typedItems }: TypedExpr)
         | None ->
@@ -2996,8 +2996,8 @@ and private inferApply (env: Env) (args: Expr list) (r: Range) : HMType * TypedE
             // as C# text in `Codegen` instead would hide it from
             // `containsAwait`, which walks the typed tree to decide whether
             // the enclosing lambda has to be async.
-            let convert (fn: string) (elem: HMType) : TypedExpr =
-                let arrayType = TCon("Array", [ elem ])
+            let convert (fn: Name) (elem: HMType) : TypedExpr =
+                let arrayType = TCon(Name.ofString "Array", [ elem ])
 
                 { Type = arrayType
                   Range = r
@@ -3013,9 +3013,9 @@ and private inferApply (env: Env) (args: Expr list) (r: Range) : HMType * TypedE
             match prune env.Registry collType with
             // Passed through untouched: no conversion and no allocation,
             // which is the case `apply` is actually worth having for.
-            | TCon("Array", [ elem ]) -> elem, typedColl
-            | TCon("Vec", [ elem ]) -> elem, convert "vec->array" elem
-            | TCon("List", [ elem ]) -> elem, convert "list->array" elem
+            | TCon((Name.Is "Array"), [ elem ]) -> elem, typedColl
+            | TCon((Name.Is "Vec"), [ elem ]) -> elem, convert (Name.ofString "vec->array") elem
+            | TCon((Name.Is "List"), [ elem ]) -> elem, convert (Name.ofString "list->array") elem
             | TMeta _ ->
                 failwithf
                     $"Type Error at %s{where}: 'apply' needs to know the last argument's type here to spread it, and nothing has fixed it yet. Annotate it as an Array, a Vec or a List."
@@ -3041,7 +3041,7 @@ and private inferApply (env: Env) (args: Expr list) (r: Range) : HMType * TypedE
             slot)
 
     let retType = freshMeta ()
-    let flatTypes = (fixedTyped |> List.map fst) @ kwSlots @ [ TCon("Array", [ restElem ]) ]
+    let flatTypes = (fixedTyped |> List.map fst) @ kwSlots @ [ TCon(Name.ofString "Array", [ restElem ]) ]
 
     // The effect is the callee's own, copied rather than chosen. A pure `f`
     // gives a pure node and a suspending one a suspending node, which is why
@@ -3120,7 +3120,7 @@ and private inferGeneralApp (env: Env) (target: Expr) (args: Expr list) (r: Rang
     /// The type the callee declares for keyword parameter `kwName`, for the
     /// same use as `expectedParam`. In the flat parameter list the keyword
     /// parameters follow the mandatory ones, in declaration order.
-    let expectedKeyword (kwName: string) : HMType option =
+    let expectedKeyword (kwName: Name) : HMType option =
         match funMeta with
         | None -> None
         | Some meta ->
@@ -3142,7 +3142,7 @@ and private inferGeneralApp (env: Env) (target: Expr) (args: Expr list) (r: Rang
         | EKeyword(kwName, _) :: value :: rest when isDeclaredKw kwName ->
             splitArgs positional ((kwName, value) :: keywords) rest
         | EKeyword(kwName, kr) :: [] when isDeclaredKw kwName ->
-            failwithf $"Keyword argument '#:%s{kwName}' is missing a value at %s{Lexer.formatPos kr}"
+            failwithf $"Keyword argument '#:%s{Name.text kwName}' is missing a value at %s{Lexer.formatPos kr}"
         | arg :: rest -> splitArgs (arg :: positional) keywords rest
 
     let positionalExprs, keywordExprs = splitArgs [] [] args
@@ -3200,7 +3200,7 @@ and private inferGeneralApp (env: Env) (target: Expr) (args: Expr list) (r: Rang
         | _ -> ()
 
     /// The place of keyword parameter `kwName` in the callee's type.
-    let keywordIndex (kwName: string) : int option =
+    let keywordIndex (kwName: Name) : int option =
         funMeta
         |> Option.bind (fun meta ->
             meta.KeywordParams
@@ -3209,7 +3209,7 @@ and private inferGeneralApp (env: Env) (target: Expr) (args: Expr list) (r: Rang
 
     let callee =
         match target with
-        | EIdent(name, _) -> $"'%s{name}'"
+        | EIdent(name, _) -> $"'%s{Name.text name}'"
         | _ -> "the function"
 
     /// An argument that is not a lambda, inferred against the type its
@@ -3293,7 +3293,7 @@ and private inferGeneralApp (env: Env) (target: Expr) (args: Expr list) (r: Rang
         | EFun _ -> ()
         | _ ->
             let argType, typedArg = inferArg value (expectedKeyword kwName) (keywordIndex kwName)
-            pin (expectedKeyword kwName) argType $"the #:%s{kwName} argument to %s{callee}" (Ast.exprRange value) (keywordIndex kwName)
+            pin (expectedKeyword kwName) argType $"the #:%s{Name.text kwName} argument to %s{callee}" (Ast.exprRange value) (keywordIndex kwName)
             keywordSlots[i] <- Some(argType, typedArg))
 
     // A pinned associated type in the callee's where clause can be known
@@ -3381,7 +3381,7 @@ and private inferGeneralApp (env: Env) (target: Expr) (args: Expr list) (r: Rang
                 for (rt, _) in restArgs do
                     unify env.Registry rt elemSlot
 
-                let arrayType = TCon("Array", [elemSlot])
+                let arrayType = TCon(Name.ofString "Array", [elemSlot])
 
                 [ arrayType ],
                 [ ({ Type = arrayType
@@ -3503,7 +3503,7 @@ and private inferIf (tail: Env -> Expr -> HMType * TypedExpr) (env: Env) (cond: 
 // Deliberately not generalized — see `ELetMono`. The value is inferred first,
 // exactly as `let` does, so the binding keeps its concrete head; only the
 // quantification is dropped.
-and private inferLetMono (tail: Env -> Expr -> HMType * TypedExpr) (env: Env) (name: string) (value: Expr) (body: Expr) (r: Range) : HMType * TypedExpr =
+and private inferLetMono (tail: Env -> Expr -> HMType * TypedExpr) (env: Env) (name: Name) (value: Expr) (body: Expr) (r: Range) : HMType * TypedExpr =
     let valType, typedVal = infer env value
 
     let localEnv =
@@ -3520,7 +3520,7 @@ and private inferLetMono (tail: Env -> Expr -> HMType * TypedExpr) (env: Env) (n
       Range = r
       Node = TLet(name, false, noParams, typedVal, typedBody) }
 
-and private inferLetTuple (tail: Env -> Expr -> HMType * TypedExpr) (env: Env) (names: string list) (value: Expr) (body: Expr) (r: Range) : HMType * TypedExpr =
+and private inferLetTuple (tail: Env -> Expr -> HMType * TypedExpr) (env: Env) (names: Name list) (value: Expr) (body: Expr) (r: Range) : HMType * TypedExpr =
     let valType, typedVal = infer env value
     let elementMetas = names |> List.map (fun _ -> freshMeta ())
     Diagnostics.locatedAt (exprRange value) (fun () -> unify env.Registry valType (TTuple elementMetas))
@@ -3543,7 +3543,7 @@ and private inferLetTuple (tail: Env -> Expr -> HMType * TypedExpr) (env: Env) (
       Range = r
       Node = TLetTuple(names, typedVal, typedBody) }
 
-and private inferLet (tail: Env -> Expr -> HMType * TypedExpr) (env: Env) (name: string) (isFun: bool) (args: DefunArg list) (typeAnn: FType option) (value: Expr) (body: Expr) (r: Range) : HMType * TypedExpr =
+and private inferLet (tail: Env -> Expr -> HMType * TypedExpr) (env: Env) (name: Name) (isFun: bool) (args: DefunArg list) (typeAnn: FType option) (value: Expr) (body: Expr) (r: Range) : HMType * TypedExpr =
     let inferBinding () =
         // For a function-shaped binding `typeAnn` is the *return* type, and is
         // already accounted for by the shape; for a value binding it is the
@@ -3660,7 +3660,7 @@ and private inferQuantity (env: Env) (number: string) (unitText: string) (r: Ran
 
         let settled =
             match UnitTable.defaultCarrier table q.Term with
-            | Some c -> resolveTypeAnnotation env.Registry (TName(c, r))
+            | Some c -> resolveTypeAnnotation env.Registry (TName(Name.ofString c, r))
             | None -> TypeConstants.doubleType
 
         openLiterals.Add(carrier, text, r)
@@ -3726,7 +3726,7 @@ and private inferIn (env: Env) (x: Expr) (unitText: string) (r: Range) : HMType 
         let times: TypedExpr =
             { Type = tfun [ carrier; carrier ] carrier
               Range = r
-              Node = TIdent("*", []) }
+              Node = TIdent(Name.ofString "*", []) }
 
         carrier,
         ({ Type = carrier
@@ -3765,7 +3765,7 @@ and private initType (env: Env) (e: Expr) : HMType option =
         | _ -> false
 
     // One-way: only the scheme's own variables are solved, from `actual`.
-    let rec matchType (vars: Set<string>) (sol: Map<string, HMType>) (pattern: HMType) (actual: HMType) =
+    let rec matchType (vars: Set<Name>) (sol: Map<Name, HMType>) (pattern: HMType) (actual: HMType) =
         match pattern, actual with
         | TVar v, _ when vars.Contains v ->
             match Map.tryFind v sol with
@@ -3824,8 +3824,8 @@ and private initType (env: Env) (e: Expr) : HMType option =
 /// Whether every tail position of `e` is a call to one of `names`, so that
 /// `e` never returns. Conservative: a form it does not know counts as an exit,
 /// and so does a binding that shadows one of the names.
-and private exitsOnlyByCalling (names: string list) (e: TypedExpr) : bool =
-    let inner (bound: string list) (b: TypedExpr) =
+and private exitsOnlyByCalling (names: Name list) (e: TypedExpr) : bool =
+    let inner (bound: Name list) (b: TypedExpr) =
         not (bound |> List.exists (fun n -> List.contains n names)) && exitsOnlyByCalling names b
 
     match e.Node with
@@ -3840,7 +3840,7 @@ and private exitsOnlyByCalling (names: string list) (e: TypedExpr) : bool =
     | TLetRec(bindings, b) -> inner (bindings |> List.map (fun (n, _, _, _) -> n)) b
     | _ -> false
 
-and private inferLetRec (tail: Env -> Expr -> HMType * TypedExpr) (env: Env) (bindings: (string * bool * DefunArg list * FType option * Expr) list) (body: Expr) (r: Range) : HMType * TypedExpr =
+and private inferLetRec (tail: Env -> Expr -> HMType * TypedExpr) (env: Env) (bindings: (Name * bool * DefunArg list * FType option * Expr) list) (body: Expr) (r: Range) : HMType * TypedExpr =
     let bindingMetas = bindings |> List.map (fun (n, _, _, _, _) -> n, freshMeta ())
 
     // Every member's shape is read before any body is checked. Two reasons,
@@ -3978,7 +3978,7 @@ and private inferLetRec (tail: Env -> Expr -> HMType * TypedExpr) (env: Env) (bi
       Range = r
       Node = TLetRec(typedBindings, typedBody) }
 
-and private inferLetMutable (tail: Env -> Expr -> HMType * TypedExpr) (env: Env) (name: string) (typeAnn: FType option) (value: Expr) (body: Expr) (r: Range) : HMType * TypedExpr =
+and private inferLetMutable (tail: Env -> Expr -> HMType * TypedExpr) (env: Env) (name: Name) (typeAnn: FType option) (value: Expr) (body: Expr) (r: Range) : HMType * TypedExpr =
     // An annotation is an expectation, as it is for `def`.
     let valType, typedVal =
         match typeAnn with
@@ -4016,7 +4016,7 @@ and private inferSeq (env: Env) (body: Expr) (r: Range) : HMType * TypedExpr =
     // so there is nothing for the body's own type to agree with.
     let _, tBody = infer (withSeqElement elemType env) body
 
-    let seqType = TCon("Seq", [ elemType ])
+    let seqType = TCon(Name.ofString "Seq", [ elemType ])
 
     seqType,
     { Type = seqType
@@ -4041,7 +4041,7 @@ and private inferBjo (env: Env) (call: Expr) (kind: SpawnKind) (r: Range) : HMTy
 
     let formType =
         match kind with
-        | SpawnScoped -> TCon("Promise", [ resultType ])
+        | SpawnScoped -> TCon(Name.ofString "Promise", [ resultType ])
         | SpawnUnit
         | SpawnDaemon
         | SpawnDetached -> TypeConstants.unitType
@@ -4080,22 +4080,22 @@ and private inferTaskEvent (env: Env) (call: Expr) (r: Range) : HMType * TypedEx
         | Some i when not (containsBinding name env) -> i
         | _ ->
             failwithf
-                $"Type Error at %s{where}: '%s{name}' is not a method imported by import/extern, so task->event has no task to make an event of. For a bjoroutine, use (promise-join (bjo (%s{name} ...))) instead."
+                $"Type Error at %s{where}: '%s{Name.text name}' is not a method imported by import/extern, so task->event has no task to make an event of. For a bjoroutine, use (promise-join (bjo (%s{Name.text name} ...))) instead."
 
     if info.Kind <> ExternMethod then
         failwithf
-            $"Type Error at %s{where}: '%s{name}' reads or writes the property '%s{info.ClrType}.%s{info.MemberName}', which produces no task. task->event takes a call to a method imported #:async."
+            $"Type Error at %s{where}: '%s{Name.text name}' reads or writes the property '%s{info.ClrType}.%s{info.MemberName}', which produces no task. task->event takes a call to a method imported #:async."
 
     if not info.IsAsync then
         failwithf
-            $"Type Error at %s{where}: '%s{name}' names '%s{info.ClrType}.%s{info.MemberName}', which is imported without #:async, so calling it produces no task to wait for. An ordinary .NET call is made where it is written and there is nothing to race."
+            $"Type Error at %s{where}: '%s{Name.text name}' names '%s{info.ClrType}.%s{info.MemberName}', which is imported without #:async, so calling it produces no task to wait for. An ordinary .NET call is made where it is written and there is nothing to race."
 
     // The branch's own token is what makes losing mean something. Without a
     // parameter to put it in there is no difference between this and
     // `FromTask`, which §7.3 keeps out of the language on purpose.
     if info.Uncancellable then
         failwithf
-            $"Type Error at %s{where}: '%s{name}' is imported #:uncancellable, so a losing choose branch could not stop it — the work would carry on with nobody listening, which is exactly what task->event exists to prevent. Await it directly instead, or find an overload that takes a CancellationToken."
+            $"Type Error at %s{where}: '%s{Name.text name}' is imported #:uncancellable, so a losing choose branch could not stop it — the work would carry on with nobody listening, which is exactly what task->event exists to prevent. Await it directly instead, or find an overload that takes a CancellationToken."
 
     let _, clrType, receiverType = externTarget info r
     let allTypedArgs = args |> List.map (infer env)
@@ -4114,7 +4114,7 @@ and private inferTaskEvent (env: Env) (call: Expr) (r: Range) : HMType * TypedEx
                 rest
             | [] ->
                 failwithf
-                    $"Type Error at %s{where}: '%s{name}' names the instance method '%s{info.ClrType}.%s{info.MemberName}', so its first argument is the object to call it on, but it was given none."
+                    $"Type Error at %s{where}: '%s{Name.text name}' names the instance method '%s{info.ClrType}.%s{info.MemberName}', so its first argument is the object to call it on, but it was given none."
         else
             None, allTypedArgs
 
@@ -4164,7 +4164,7 @@ and private inferTaskEvent (env: Env) (call: Expr) (r: Range) : HMType * TypedEx
     // Cancellation arrives as one of those values — a losing branch's
     // `Err` is a `TaskCanceledException` nobody ever looks at.
     let eventType =
-        TCon("Event", [ TCon("Result", [ TCon("System.Exception", []); payload ]) ])
+        TCon(Name.ofString "Event", [ TCon(Name.ofString "Result", [ TCon(Name.ofString "System.Exception", []); payload ]) ])
 
     eventType,
     { Type = eventType
@@ -4213,7 +4213,7 @@ and private inferMatch (tail: Env -> Expr -> HMType * TypedExpr) (env: Env) (tar
       Range = r
       Node = TMatch(typedTarget, typedClauses) }
 
-and private inferRecordUpdate (env: Env) (targetName: string) (fields: (string * Expr) list) (r: Range) : HMType * TypedExpr =
+and private inferRecordUpdate (env: Env) (targetName: Name) (fields: (Name * Expr) list) (r: Range) : HMType * TypedExpr =
     let targetBinding = lookup env targetName
     let targetType, _, _ = instantiate env.Registry targetBinding.Scheme
     
@@ -4239,12 +4239,12 @@ and private inferRecordUpdate (env: Env) (targetName: string) (fields: (string *
                         env.Registry
                         expectedType
                         exprType
-                        $"the field '%s{name}' of '%s{Naming.showTypeName recordTypeName}'"
+                        $"the field '%s{Name.text name}' of '%s{Naming.showTypeName (Name.text recordTypeName)}'"
                 with ex when Diagnostics.needsLocation ex ->
                     raise (Diagnostics.withLocation (exprRange expr) ex)
 
                 name, bridgeToSuspending env expectedType typedExpr
-            | None -> failwithf $"Type Error: Field '%s{name}' does not belong to record '%s{recordTypeName}' at %s{Lexer.formatPos r}")
+            | None -> failwithf $"Type Error: Field '%s{Name.text name}' does not belong to record '%s{Name.text recordTypeName}' at %s{Lexer.formatPos r}")
 
     targetType,
     { Type = targetType
@@ -4256,7 +4256,7 @@ and private inferRecordUpdate (env: Env) (targetName: string) (fields: (string *
 // Shaped like `ERecordUpdate` above and checked like it, plus the two
 // questions a write has that a copy does not: is this field writable, and
 // is this module allowed to write it.
-and private inferRecordSet (env: Env) (targetName: string) (fields: (string * Expr) list) (r: Range) : HMType * TypedExpr =
+and private inferRecordSet (env: Env) (targetName: Name) (fields: (Name * Expr) list) (r: Range) : HMType * TypedExpr =
     let targetBinding = lookup env targetName
     let targetType, _, _ = instantiate env.Registry targetBinding.Scheme
 
@@ -4277,7 +4277,7 @@ and private inferRecordSet (env: Env) (targetName: string) (fields: (string * Ex
     // code's module is the range's, so a body its module published writes its
     // own fields wherever it is spliced.
     if not (declaredHere (codeModule env r) recordTypeName) then
-        let shown = Naming.showTypeName recordTypeName
+        let shown = Naming.showTypeName (Name.text recordTypeName)
 
         failwithf
             $"Type Error at %s{formatPos r}: '%s{shown}' was declared in another module, so this one may not write its fields. A module that means its state to be written from outside exports functions that write it."
@@ -4296,22 +4296,22 @@ and private inferRecordSet (env: Env) (targetName: string) (fields: (string * Ex
                             env.Registry
                             expectedType
                             exprType
-                            $"the field '%s{name}' of '%s{Naming.showTypeName recordTypeName}'"
+                            $"the field '%s{Name.text name}' of '%s{Naming.showTypeName (Name.text recordTypeName)}'"
                     with ex when Diagnostics.needsLocation ex ->
                         raise (Diagnostics.withLocation (exprRange expr) ex)
 
                     bridgeToSuspending env expectedType typedExpr
                 | None ->
                     failwithf
-                        $"Type Error at %s{formatPos r}: field '%s{name}' does not belong to record '%s{Naming.showTypeName recordTypeName}'."
+                        $"Type Error at %s{formatPos r}: field '%s{Name.text name}' does not belong to record '%s{Naming.showTypeName (Name.text recordTypeName)}'."
 
             if not (List.contains name mutableFields) then
                 let writable =
                     if mutableFields.IsEmpty then "It has no mutable fields."
-                    else "Its mutable fields are: " + String.concat ", " mutableFields + "."
+                    else "Its mutable fields are: " + String.concat ", " (mutableFields |> List.map Name.text) + "."
 
                 failwithf
-                    $"Type Error at %s{formatPos r}: field '%s{name}' of '%s{Naming.showTypeName recordTypeName}' is not mutable, so it cannot be written in place. Declare it (: %s{name} <type> #:mutable), or use record-set for a copy. %s{writable}"
+                    $"Type Error at %s{formatPos r}: field '%s{Name.text name}' of '%s{Naming.showTypeName (Name.text recordTypeName)}' is not mutable, so it cannot be written in place. Declare it (: %s{Name.text name} <type> #:mutable), or use record-set for a copy. %s{writable}"
 
             name, typedExpr)
 
@@ -4332,7 +4332,7 @@ and private inferRecordSet (env: Env) (targetName: string) (fields: (string * Ex
 // prematurely, and resolving it pins the box. If it remains open,
 // projections linger and the enclosing function receives the constraint as a
 // `_dict_` parameter like any other trait usage.
-and private inferDynPack (env: Env) (writtenTrait: string) (valueExpr: Expr) (r: Range) : HMType * TypedExpr =
+and private inferDynPack (env: Env) (writtenTrait: Name) (valueExpr: Expr) (r: Range) : HMType * TypedExpr =
     let traitName = originalTraitName env.Registry writtenTrait
 
     let info =
@@ -4340,7 +4340,7 @@ and private inferDynPack (env: Env) (writtenTrait: string) (valueExpr: Expr) (r:
         | Some i -> i
         | None ->
             failwithf
-                $"Type Error at %s{Lexer.formatPos r}: '%s{writtenTrait}' is not a trait in scope, so (dyn %s{writtenTrait} ...) packs nothing."
+                $"Type Error at %s{Lexer.formatPos r}: '%s{Name.text writtenTrait}' is not a trait in scope, so (dyn %s{Name.text writtenTrait} ...) packs nothing."
 
     match info.DynSafe with
     | Error why -> failwithf $"Type Error at %s{Lexer.formatPos r}: %s{why}"
@@ -4370,7 +4370,7 @@ and private inferDynPack (env: Env) (writtenTrait: string) (valueExpr: Expr) (r:
     // with explicit annotations.
     let dynType =
         TCon(
-            Naming.dynTypeName traitName info.AssociatedTypes,
+            Name.ofString(Naming.dynTypeName (Name.text traitName) (info.AssociatedTypes |> List.map Name.text)),
             info.AssociatedTypes |> List.map (fun a -> TAssoc(traitName, a, hole))
         )
 
@@ -4394,7 +4394,7 @@ and private inferDynPack (env: Env) (writtenTrait: string) (valueExpr: Expr) (r:
 
 and private inferLocalFunBody
     (env: Env)
-    (name: string)
+    (name: Name)
     (shape: LocalFunShape)
     (args: DefunArg list)
     (r: Range)
@@ -4411,7 +4411,7 @@ and private inferLocalFunBody
 
     let bodyEnv =
         match shape.Rest with
-        | Some(n, t) -> bind n (TCon("Array", [ t ])) bodyEnv
+        | Some(n, t) -> bind n (TCon(Name.ofString "Array", [ t ])) bodyEnv
         | None -> bodyEnv
 
     // The type variables the local function's annotations name are its body's,
@@ -4436,7 +4436,7 @@ and private inferLocalFunBody
                 | TMeta _ -> functionResult env bodyType None
                 | _ -> bodyType
             Diagnostics.locatedAt (exprRange (resultExpr value)) (fun () ->
-                unifyExpecting env.Registry shape.RetType bodyType $"what '%s{name}' returns")
+                unifyExpecting env.Registry shape.RetType bodyType $"what '%s{Name.text name}' returns")
 
             let typedKeywords, _ =
                 shape.Keywords
@@ -4445,7 +4445,7 @@ and private inferLocalFunBody
                         let defaultType, typedDefault = infer currentEnv defaultExpr
 
                         Diagnostics.locatedAt (exprRange defaultExpr) (fun () ->
-                            unifyExpecting env.Registry t defaultType $"the default of #:%s{n}")
+                            unifyExpecting env.Registry t defaultType $"the default of #:%s{Name.text n}")
                         acc @ [ n, t, typedDefault ], bind n t currentEnv)
                     ([], envWithMandatory)
 
@@ -4475,8 +4475,8 @@ and private inferLocalFunBody
 /// a thing, and nothing downstream can tell the two compilers apart.
 and private inferCheckedLiteral
     (env: Env)
-    (ctor: string)
-    (literalName: string)
+    (ctor: Name)
+    (literalName: Name)
     (mkNode: TypedExpr list -> TExprNode)
     (elemTy: HMType)
     (exprs: Expr list)
@@ -4535,12 +4535,12 @@ and private inferCheckedNode (expected: HMType) (env: Env) (expr: Expr) : HMType
         let key = (caseChosenBy env expected name).Value
         chooseCase ir name key
         inferChecked expected env (EApp(EIdent(key, ir), args, r))
-    | EList(exprs, r), TCon("List", [ elemTy ]) ->
-        inferCheckedLiteral env "List" "list" TListMake elemTy exprs r
-    | EVec(exprs, r), TCon("Vec", [ elemTy ]) ->
-        inferCheckedLiteral env "Vec" "vec" TVecMake elemTy exprs r
-    | EArray(exprs, r), TCon("Array", [ elemTy ]) ->
-        inferCheckedLiteral env "Array" "array" TArrayMake elemTy exprs r
+    | EList(exprs, r), TCon((Name.Is "List"), [ elemTy ]) ->
+        inferCheckedLiteral env (Name.ofString "List") (Name.ofString "list") TListMake elemTy exprs r
+    | EVec(exprs, r), TCon((Name.Is "Vec"), [ elemTy ]) ->
+        inferCheckedLiteral env (Name.ofString "Vec") (Name.ofString "vec") TVecMake elemTy exprs r
+    | EArray(exprs, r), TCon((Name.Is "Array"), [ elemTy ]) ->
+        inferCheckedLiteral env (Name.ofString "Array") (Name.ofString "array") TArrayMake elemTy exprs r
 
     // A literal written where a union is expected is elaborated into a case of
     // it, at the top level exactly as in an element position: `(f '(pipe …))`
@@ -4619,8 +4619,8 @@ and private inferTailForm
 /// stays one.
 and private functionResult (env: Env) (bodyType: HMType) (expected: HMType option) : HMType =
     match prune env.Registry bodyType, expected |> Option.map (prune env.Registry) with
-    | TCon(TypeConstants.VoidName, []), Some(TCon(TypeConstants.VoidName, [])) -> bodyType
-    | TCon(TypeConstants.VoidName, []), _ -> TypeConstants.unitType
+    | TCon((Name.Is TypeConstants.VoidName), []), Some(TCon((Name.Is TypeConstants.VoidName), [])) -> bodyType
+    | TCon((Name.Is TypeConstants.VoidName), []), _ -> TypeConstants.unitType
     | _ -> bodyType
 
 /// A bare name of a function with keyword parameters, where a function of only
@@ -4652,7 +4652,7 @@ and private inferAtParam (env: Env) (paramTy: HMType) (arg: Expr) : HMType * Typ
         | None -> infer env arg
     | _ -> infer env arg
 
-and private keywordFreeReference (env: Env) (expected: HMType) (name: string) (r: Range) : (HMType * TypedExpr) option =
+and private keywordFreeReference (env: Env) (expected: HMType) (name: Name) (r: Range) : (HMType * TypedExpr) option =
     match Map.tryFind name env.FunMetas, prune env.Registry expected with
     | Some meta, TFun(expectedParams, _, _) when
         not meta.KeywordParams.IsEmpty
@@ -4707,7 +4707,7 @@ and private keywordFreeReference (env: Env) (expected: HMType) (name: string) (r
 and private inferLambda
     (expected: (HMType list * HMType * Effect) option)
     (env: Env)
-    (args: string list)
+    (args: Name list)
     (body: Expr)
     (colour: Colour)
     (r: Range)
@@ -4860,7 +4860,7 @@ and internal matchGrammar (env: Env) (expected: HMType) (expr: Expr) : TypedExpr
 /// it goes.
 and private spliceIntoGrammar
     (env: Env)
-    (key: string)
+    (key: Name)
     (args: HMType list)
     (p: GrammarProduction)
     (ty: HMType)
@@ -4907,13 +4907,13 @@ and private spliceIntoGrammar
 
             let found =
                 match typed.Node with
-                | TIdent(n, _) -> $"'%s{n}', %s{number}"
+                | TIdent(n, _) -> $"'%s{Name.text n}', %s{number}"
                 | _ -> number
 
             let expected =
                 match p.Shape with
                 | GsUnion alternatives -> describeGrammarItem env.Registry inst (GrOr alternatives)
-                | _ -> p.Name
+                | _ -> Name.text p.Name
 
             grammarError typed.Range p.Name $"expected %s{expected}; found %s{found}."
     | found ->
@@ -4952,7 +4952,7 @@ and private spliceIntoGrammar
                     p.Name
                     $"expected %s{describeGrammarItem env.Registry inst (GrOr alternatives)}; found %s{withArticle (DotNetInterop.showType found)}."
             | many ->
-                let names = many |> List.map (fst >> Naming.showTypeName) |> orList
+                let names = many |> List.map (fst >> Name.text >> Naming.showTypeName) |> orList
 
                 grammarError
                     typed.Range
@@ -4965,7 +4965,7 @@ and private spliceIntoGrammar
 /// Whether a spliced value of type `found` fits where `t` is expected,
 /// decided without binding anything: a type that is a production takes the
 /// values its alternatives take.
-and private spliceFitsType (registry: TraitRegistry) (visited: Set<string>) (t: HMType) (found: HMType) : bool =
+and private spliceFitsType (registry: TraitRegistry) (visited: Set<Name>) (t: HMType) (found: HMType) : bool =
     let rec matches pat conc =
         match prune registry pat, prune registry conc with
         | TMeta _, _
@@ -4995,7 +4995,7 @@ and private spliceFitsType (registry: TraitRegistry) (visited: Set<string>) (t: 
     | None, _ -> matches t found
 
 /// A constructor applied to its typed arguments, or alone when it takes none.
-and private applyConstructor (env: Env) (name: string) (args: TypedExpr list) (r: Range) : TypedExpr =
+and private applyConstructor (env: Env) (name: Name) (args: TypedExpr list) (r: Range) : TypedExpr =
     let fnTy, fnExpr = inferIdent env name r
 
     match args with
@@ -5014,7 +5014,7 @@ and private grammarBool (env: Env) (value: bool) (r: Range) : TypedExpr = snd (i
 /// A written literal where the production `p` is expected.
 and private matchProduction
     (env: Env)
-    (key: string)
+    (key: Name)
     (args: HMType list)
     (p: GrammarProduction)
     (expr: Expr)
@@ -5045,7 +5045,7 @@ and private matchProduction
     | GsAlias item ->
         match matchItem env inst p.Name item expr with
         | Some value -> value
-        | None -> failwithf $"internal: the alias production %s{p.Name} keeps nothing"
+        | None -> failwithf $"internal: the alias production %s{Name.text p.Name} keeps nothing"
     | GsNested item -> buildGrammarRecord env key args (matchListItem env inst p.Name item expr) r
     | GsSequence elements ->
         match expr with
@@ -5060,7 +5060,7 @@ and private matchProduction
             grammarError
                 r
                 p.Name
-                $"a literal of %s{p.Name} is checked by %s{check}, which this module declares. The compiler runs a check from a compiled module, so write the literal in a module that imports this one, or call %s{check} here."
+                $"a literal of %s{Name.text p.Name} is checked by %s{Name.text check}, which this module declares. The compiler runs a check from a compiled module, so write the literal in a module that imports this one, or call %s{Name.text check} here."
 
         match grammarAtomValue (prune env.Registry atom) expr with
         | None ->
@@ -5069,13 +5069,13 @@ and private matchProduction
                 p.Name
                 $"the compiler can not give %s{describeFound expr} to a check. A checked atom is a string, a symbol, a bool, an int, a long or a double."
         | Some value ->
-            match runGrammarCheck home (Naming.writtenName check) value with
+            match runGrammarCheck home (Naming.writtenName (Name.text check)) value with
             | Error message -> grammarError r p.Name message
             | Ok() ->
                 // The check passed. The program calls it again, and takes the
                 // value out of its Ok, which can not be an Err now.
                 let call = EApp(EIdent(check, r), [ expr ], r)
-                let t, typed = infer env (EApp(EResolved("grammar-checked", r), [ call ], r))
+                let t, typed = infer env (EApp(EResolved(Name.ofString "grammar-checked", r), [ call ], r))
                 unify env.Registry t pe
                 typed
 
@@ -5085,13 +5085,13 @@ and private chooseAlternative
     (env: Env)
     (inst: HMType -> HMType)
     (p: GrammarProduction)
-    (alternatives: (string * GrammarItem) list)
+    (alternatives: (Name * GrammarItem) list)
     (expr: Expr)
-    : string * GrammarItem =
+    : Name * GrammarItem =
     let r = exprRange expr
 
-    let ambiguous (many: (string * GrammarItem) list) =
-        let names = many |> List.map (fst >> Naming.showTypeName) |> orList
+    let ambiguous (many: (Name * GrammarItem) list) =
+        let names = many |> List.map (fst >> Name.text >> Naming.showTypeName) |> orList
         grammarError r p.Name $"%s{describeFound expr} can be %s{names}, and nothing here says which."
 
     match alternatives |> List.filter (fun (_, item) -> grammarClaims env.Registry inst item expr) with
@@ -5111,7 +5111,7 @@ and private chooseAlternative
 and private matchItem
     (env: Env)
     (inst: HMType -> HMType)
-    (context: string)
+    (context: Name)
     (item: GrammarItem)
     (expr: Expr)
     : TypedExpr option =
@@ -5144,7 +5144,7 @@ and private matchItem
         | _ -> failwithf "internal: a list item of a grammar keeps more than one value"
     | GrOpt inner ->
         match matchItem env inst context inner expr with
-        | Some value -> Some(applyConstructor env "Some" [ value ] r)
+        | Some value -> Some(applyConstructor env (Name.ofString "Some") [ value ] r)
         | None -> Some(grammarBool env true r)
     | GrOr _
     | GrEach _ -> failwithf "internal: an :or or :each item outside its own production"
@@ -5153,10 +5153,10 @@ and private matchItem
 and private matchListItem
     (env: Env)
     (inst: HMType -> HMType)
-    (context: string)
+    (context: Name)
     (item: GrammarItem)
     (expr: Expr)
-    : (string option * TypedExpr) list =
+    : (Name option * TypedExpr) list =
     let r = exprRange expr
 
     let expectedHere () =
@@ -5164,7 +5164,7 @@ and private matchListItem
 
     match item, expr with
     | GrList(Some kw, elements), EList(EQuotedSymbol(sym, _) :: rest, lr) when sym = kw ->
-        matchWholeSequence env inst $"(%s{kw} ...)" elements rest lr
+        matchWholeSequence env inst (Name.ofString $"(%s{Name.text kw} ...)") elements rest lr
     | GrList(None, elements), EList(items, lr) -> matchWholeSequence env inst context elements items lr
     | GrVec elements, EVec(items, vr) -> matchWholeSequence env inst context elements items vr
     | _ -> expectedHere ()
@@ -5173,11 +5173,11 @@ and private matchListItem
 and private matchWholeSequence
     (env: Env)
     (inst: HMType -> HMType)
-    (context: string)
+    (context: Name)
     (elements: GrammarElement list)
     (items: Expr list)
     (r: Range)
-    : (string option * TypedExpr) list =
+    : (Name option * TypedExpr) list =
     let kept, left, could = matchSequence env inst context elements items r
 
     match left with
@@ -5199,11 +5199,11 @@ and private matchWholeSequence
 and private matchSequence
     (env: Env)
     (inst: HMType -> HMType)
-    (context: string)
+    (context: Name)
     (elements: GrammarElement list)
     (items: Expr list)
     (r: Range)
-    : (string option * TypedExpr) list * Expr list * string list =
+    : (Name option * TypedExpr) list * Expr list * string list =
     let describe item = describeGrammarItem env.Registry inst item
     let fits item expr = grammarFits env.Registry inst Set.empty item expr
 
@@ -5225,7 +5225,7 @@ and private matchSequence
         match item with
         | GrOpt inner ->
             match matchItem env inst context inner expr with
-            | Some value -> applyConstructor env "Some" [ value ] (exprRange expr)
+            | Some value -> applyConstructor env (Name.ofString "Some") [ value ] (exprRange expr)
             | None -> grammarBool env true (exprRange expr)
         | _ ->
             match matchItem env inst context item expr with
@@ -5234,7 +5234,7 @@ and private matchSequence
 
     let absent (inner: GrammarItem) : TypedExpr =
         if grammarKeeps inner then
-            applyConstructor env "None" [] r
+            applyConstructor env (Name.ofString "None") [] r
         else
             grammarBool env false r
 
@@ -5244,7 +5244,7 @@ and private matchSequence
         | e :: rest ->
             match e.Item, e.Rep with
             | GrEach fields, GOne ->
-                let mutable given: Map<string, TypedExpr> = Map.empty
+                let mutable given: Map<Name, TypedExpr> = Map.empty
                 let mutable left = items
 
                 let pick (next: Expr) =
@@ -5344,7 +5344,7 @@ and private matchSequence
 
                     grammarError at context $"expected at least one %s{describe item}."
 
-                let listTy = TCon("List", [ elemTy ])
+                let listTy = TCon(Name.ofString "List", [ elemTy ])
 
                 let run (values: TypedExpr list) : TypedExpr =
                     { Type = listTy
@@ -5365,7 +5365,7 @@ and private matchSequence
                     match pieces taken [] [] with
                     | [] -> run []
                     | [ one ] -> one
-                    | several -> snd (assembleSplicedLiteral "List" elemTy several r)
+                    | several -> snd (assembleSplicedLiteral (Name.ofString "List") elemTy several r)
 
                 go rest left ((e.Label, value) :: kept) [ describe item ]
 
@@ -5377,9 +5377,9 @@ and private spliceIntoRepeat (env: Env) (listTy: HMType) (inner: Expr) (sr: Rang
     let innerType, typedInner = infer env inner
 
     match prune env.Registry innerType, prune env.Registry listTy with
-    | TCon("Vec", [ elem ]), TCon("List", [ wanted ]) ->
+    | TCon((Name.Is "Vec"), [ elem ]), TCon((Name.Is "List"), [ wanted ]) ->
         unifyExpecting env.Registry wanted elem "an element of this ,@"
-        let fnTy, fnExpr = infer env (EResolved("vec->list", sr))
+        let fnTy, fnExpr = infer env (EResolved(Name.ofString "vec->list", sr))
         unify env.Registry fnTy (tfun [ innerType ] listTy)
 
         { Type = listTy
@@ -5399,15 +5399,15 @@ and private spliceIntoRepeat (env: Env) (listTy: HMType) (inner: Expr) (sr: Rang
 /// The record a production declares, from the values read for its fields.
 and private buildGrammarRecord
     (env: Env)
-    (key: string)
+    (key: Name)
     (args: HMType list)
-    (kept: (string option * TypedExpr) list)
+    (kept: (Name option * TypedExpr) list)
     (r: Range)
     : TypedExpr =
     let pe = TCon(key, args)
 
     match Map.tryFind key env.Registry.Records with
-    | None -> failwithf $"internal: the grammar record %s{key} is not registered"
+    | None -> failwithf $"internal: the grammar record %s{Name.text key} is not registered"
     | Some(typeParams, fields) ->
         let subst =
             if typeParams.Length = args.Length then
@@ -5422,7 +5422,7 @@ and private buildGrammarRecord
                 | Some(_, value) ->
                     unify env.Registry (substTypeVars subst fieldTy) value.Type
                     name, value
-                | None -> failwithf $"internal: no value was read for the field %s{name} of %s{key}")
+                | None -> failwithf $"internal: no value was read for the field %s{Name.text name} of %s{Name.text key}")
 
         { Type = pe
           Range = r
@@ -5441,8 +5441,8 @@ let checkGrammar (env: Env) (g: Grammar) : unit =
 
     let show (s: GrammarStart) =
         match s with
-        | StartKeyword kw -> $"the symbol %s{kw}"
-        | StartKeywordList kw -> $"(%s{kw} ...)"
+        | StartKeyword kw -> $"the symbol %s{Name.text kw}"
+        | StartKeywordList kw -> $"(%s{Name.text kw} ...)"
         | StartList -> "a list"
         | StartVec -> "a vec"
         | StartArray -> "an array"
@@ -5454,15 +5454,15 @@ let checkGrammar (env: Env) (g: Grammar) : unit =
         Set.intersect a b |> Set.remove StartAny |> Set.toList |> List.tryHead
 
     for production in g.Productions do
-        let key = Naming.typeKey env.CurrentModule production.Name
+        let key = Name.ofString(Naming.typeKey env.CurrentModule (Name.text production.Name))
         let p = registry.Grammars[key]
         let inst = id
         let starts item = grammarStarts registry inst (Set.singleton key) item
-        let fail (message: string) = failwithf $"Grammar Error at %s{Lexer.formatPos p.Range}: in %s{p.Name}, %s{message}"
+        let fail (message: string) = failwithf $"Grammar Error at %s{Lexer.formatPos p.Range}: in %s{Name.text p.Name}, %s{message}"
         let describe item = describeGrammarItem registry inst item
 
-        let checkPairs (what: string) (named: (string * GrammarItem) list) =
-            let rec go (items: (string * GrammarItem) list) =
+        let checkPairs (what: string) (named: (Name * GrammarItem) list) =
+            let rec go (items: (Name * GrammarItem) list) =
                 match items with
                 | [] -> ()
                 | (a, ai) :: rest ->
@@ -5470,7 +5470,7 @@ let checkGrammar (env: Env) (g: Grammar) : unit =
                         match conflict (starts ai) (starts bi) with
                         | Some s ->
                             fail
-                                $"the %s{what} %s{Naming.bareTypeName env.CurrentModule a} and %s{Naming.bareTypeName env.CurrentModule b} can both start with %s{show s}, so a literal can not say which it is. Make them start differently, for example with a keyword."
+                                $"the %s{what} %s{Naming.bareTypeName env.CurrentModule (Name.text a)} and %s{Naming.bareTypeName env.CurrentModule (Name.text b)} can both start with %s{show s}, so a literal can not say which it is. Make them start differently, for example with a keyword."
                         | None -> ()
 
                     go rest
@@ -5519,7 +5519,7 @@ let checkGrammar (env: Env) (g: Grammar) : unit =
                 | GrType t when (match grammarOf registry t with
                                  | Some(k, _, _) -> k = key
                                  | None -> false) ->
-                    fail $"the alternative %s{Naming.bareTypeName env.CurrentModule case} is %s{p.Name} itself, so reading it never ends."
+                    fail $"the alternative %s{Naming.bareTypeName env.CurrentModule (Name.text case)} is %s{Name.text p.Name} itself, so reading it never ends."
                 | _ -> ()
 
             // A spliced value goes to the alternative of its type, so two
@@ -5536,7 +5536,7 @@ let checkGrammar (env: Env) (g: Grammar) : unit =
                     | None, t -> Some t
                 | _ -> None
 
-            let rec pairs (items: (string * GrammarItem) list) =
+            let rec pairs (items: (Name * GrammarItem) list) =
                 match items with
                 | [] -> ()
                 | (a, ai) :: rest ->
@@ -5546,7 +5546,7 @@ let checkGrammar (env: Env) (g: Grammar) : unit =
                             match spliceType bi with
                             | Some tb when spliceFitsType registry Set.empty ta tb ->
                                 fail
-                                    $"the alternatives %s{Naming.bareTypeName env.CurrentModule a} and %s{Naming.bareTypeName env.CurrentModule b} can both take a spliced %s{DotNetInterop.showType ta}, so a value spliced in with , can not say which it is."
+                                    $"the alternatives %s{Naming.bareTypeName env.CurrentModule (Name.text a)} and %s{Naming.bareTypeName env.CurrentModule (Name.text b)} can both take a spliced %s{DotNetInterop.showType ta}, so a value spliced in with , can not say which it is."
                             | _ -> ()
                     | None -> ()
 

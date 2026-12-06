@@ -19,10 +19,10 @@ open Bjolang.TypedAST
 // Helper for function types
 let makeFunType args ret = tfun args ret
 
-let makeVecType a = TCon("Vec", [a])
-let makeVecBuilderType a = TCon("VecBuilder", [a])
-let makeListBuilderType a = TCon("ListBuilder", [a])
-let makeVecCursorType a = TCon("VecCursor", [a])
+let makeVecType a = TCon(Name.ofString "Vec", [a])
+let makeVecBuilderType a = TCon(Name.ofString "VecBuilder", [a])
+let makeListBuilderType a = TCon(Name.ofString "ListBuilder", [a])
+let makeVecCursorType a = TCon(Name.ofString "VecCursor", [a])
 
 /// A position in a string, and the reason there is no `string-ref`.
 ///
@@ -32,14 +32,14 @@ let makeVecCursorType a = TCon("VecCursor", [a])
 /// no cursor-to-int conversion, and the only way to make one is from a string —
 /// so the change is invisible to every Bjolang program. That is the whole
 /// point of the type, and why it is nominal rather than an alias for `int`.
-let stringCursorType = TCon("StringCursor", [])
+let stringCursorType = TCon(Name.ofString "StringCursor", [])
 
 /// The accumulator behind the `Stringing` collector. A `System.Text.StringBuilder`,
 /// named here because `std/prelude` has to write the type in an impl's
 /// `(type %acc ...)` clause.
-let stringBuilderType = TCon("StringBuilder", [])
-let makeListType a = TCon("List", [a])
-let makeSeqType a = TCon("Seq", [a])
+let stringBuilderType = TCon(Name.ofString "StringBuilder", [])
+let makeListType a = TCon(Name.ofString "List", [a])
+let makeSeqType a = TCon(Name.ofString "Seq", [a])
 
 /// A live position in a walk of a `Seq`, and the `Iterable` cursor for one.
 ///
@@ -47,14 +47,14 @@ let makeSeqType a = TCon("Seq", [a])
 /// the sequence. That is what distinguishes it from a `Cursor`, which is a
 /// value and may be held and compared — and why `Seq` implements `Iterable`
 /// and not `Cursor`.
-let makeSeqEnumeratorType a = TCon("SeqEnumerator", [a])
-let makeOptionType a = TCon("Option", [a])
-let makeResultType e a = TCon("Result", [e; a])
-let makeArrayType a = TCon("Array", [a])
+let makeSeqEnumeratorType a = TCon(Name.ofString "SeqEnumerator", [a])
+let makeOptionType a = TCon(Name.ofString "Option", [a])
+let makeResultType e a = TCon(Name.ofString "Result", [e; a])
+let makeArrayType a = TCon(Name.ofString "Array", [a])
 
 /// A dynamic parameter, holding an `a`. Opaque: the only things that may look
 /// inside are `parameter-ref` and `parameterize`.
-let makeParamType a = TCon("Param", [a])
+let makeParamType a = TCon(Name.ofString "Param", [a])
 
 /// A promise: the handle `(bjo ...)` hands back, and Bjolang's future.
 ///
@@ -62,7 +62,7 @@ let makeParamType a = TCon("Param", [a])
 /// runtime `FiberCore<T> : Promise<T>`, so the fiber's own core *is* the
 /// promise: a spawn costs one object rather than a fiber plus a handle. The
 /// fiber is a compiler artifact and never appears in a Bjolang type.
-let makePromiseType a = TCon("Promise", [a])
+let makePromiseType a = TCon(Name.ofString "Promise", [a])
 
 /// A first-class, withdrawable description of a synchronisation that has not
 /// happened yet.
@@ -72,12 +72,12 @@ let makePromiseType a = TCon("Promise", [a])
 /// possible at all — a composite event can be offered and then withdrawn — and
 /// it is why `promise-join` is an ordinary function while `sync` is the one
 /// suspending builtin.
-let makeEventType a = TCon("Event", [a])
+let makeEventType a = TCon(Name.ofString "Event", [a])
 
 /// A synchronous, unbuffered channel. A send and a receive rendezvous, so
 /// backpressure falls out rather than being arranged: a sender waits in the
 /// rendezvous until a receiver takes the item.
-let makeChanType a = TCon("Chan", [a])
+let makeChanType a = TCon(Name.ofString "Chan", [a])
 
 /// A .NET `IAsyncEnumerable<T>`, which is the one thing in the interop surface
 /// that is a stream rather than a value or a task.
@@ -85,7 +85,7 @@ let makeChanType a = TCon("Chan", [a])
 /// Opaque, and there is nothing to do with one but hand it to
 /// `async-seq->chan`: it is not `choose`-able, not withdrawable and not a CML
 /// event, which is exactly what turning it into a channel fixes.
-let makeAsyncSeqType a = TCon("AsyncSeq", [a])
+let makeAsyncSeqType a = TCon(Name.ofString "AsyncSeq", [a])
 
 /// A cancellation token: a persistent event that fires at most once.
 ///
@@ -101,7 +101,7 @@ let makeAsyncSeqType a = TCon("AsyncSeq", [a])
 /// cannot happen, and `detach` on one would arm an unhandled-exception report
 /// for a promise nothing ever fails. A distinct `TCon` costs nothing at runtime
 /// and keeps both out of reach.
-let cancelTokenType = TCon("CancelToken", [])
+let cancelTokenType = TCon(Name.ofString "CancelToken", [])
 
 /// Why a scope was cancelled — the payload every token carries.
 ///
@@ -114,7 +114,7 @@ let cancelTokenType = TCon("CancelToken", [])
 /// parameter for the whole program, so its payload type is fixed program-wide; a
 /// parameter would either infect every signature that touches cancellation or
 /// collapse to a single instantiation anyway.
-let cancelReasonType = TCon("CancelReason", [])
+let cancelReasonType = TCon(Name.ofString "CancelReason", [])
 
 /// A cancellation scope: a token, plus the fibers started under it.
 ///
@@ -122,7 +122,7 @@ let cancelReasonType = TCon("CancelReason", [])
 /// `with-cancel`, `with-deadline` and `with-shield` expand into. It is a type
 /// rather than a hidden runtime detail because those macros have to name it in
 /// a `def`, and a macro is ordinary Bjolang.
-let scopeType = TCon("Scope", [])
+let scopeType = TCon(Name.ofString "Scope", [])
 
 /// One resource a scope owns, as handed back by `own!`.
 ///
@@ -131,17 +131,17 @@ let scopeType = TCon("Scope", [])
 /// A handle returned out of the block that owns it is dangling, and there is no
 /// static check for that — what stops it being useful is that there is nothing
 /// to read off it.
-let ownedType = TCon("Owned", [])
+let ownedType = TCon(Name.ofString "Owned", [])
 
 /// A saved dynamic environment. Produced by `parameter-push!` and consumed by
 /// `dyn-restore!`, both of which only ever appear in a `parameterize` desugar.
-let dynEnvType = TCon("DynEnv", [])
+let dynEnvType = TCon(Name.ofString "DynEnv", [])
 
 /// The port types, as `std/prelude` publishes them (`InputPort` and
 /// `OutputPort`). Named here because the three standard ports are builtin
 /// bindings and have to be typed before `prelude.bjo` exists to say it.
-let inputPortType = TCon("Bjolang.Runtime.BjoInputPort", [])
-let textOutputPortType = TCon("Bjolang.Runtime.BjoOutputPort", [])
+let inputPortType = TCon(Name.ofString "Bjolang.Runtime.BjoInputPort", [])
+let textOutputPortType = TCon(Name.ofString "Bjolang.Runtime.BjoOutputPort", [])
 
 /// A piece of syntax: what a macro transformer takes and returns.
 ///
@@ -150,12 +150,12 @@ let textOutputPortType = TCon("Bjolang.Runtime.BjoOutputPort", [])
 /// the compiler has to construct and read values of it — here, on both sides of
 /// a reflection call into a loaded macro module — and there is no source file it
 /// could hang a `def/type` on that would already exist when that happens.
-let syntaxType = TCon("Syntax", [])
+let syntaxType = TCon(Name.ofString "Syntax", [])
 
 
 /// Computes dyn-safety verdict from trait definition itself, matching `DTrait`
 /// calculation so bootstrap trait infos agree with source definitions.
-let private withDynSafety (traitName: string) (info: TraitInfo) : TraitInfo =
+let private withDynSafety (traitName: Name) (info: TraitInfo) : TraitInfo =
     { info with
         DynSafe = dynSafety traitName info.ImplementorVar info.Kind info.ClrConstraint info.Signatures info.MemberWheres }
 
@@ -176,8 +176,8 @@ let private withDynSafety (traitName: string) (info: TraitInfo) : TraitInfo =
 /// number can be compared with `<`. Both declarations say so.
 let private bootstrapNum : TraitInfo =
     withDynSafety
-        "Num"
-        { ImplementorVar = "a"
+        (Name.ofString "Num")
+        { ImplementorVar = Name.ofString "a"
           AssociatedTypes = []
           Signatures = Map.empty
           Kind = InterfaceTrait
@@ -187,10 +187,10 @@ let private bootstrapNum : TraitInfo =
           ClrConstraint =
             Some
                 { InterfaceName = "System.Numerics.INumber"
-                  Args = [ TVar "'a" ]
+                  Args = [ TVar(Name.ofString "'a") ]
                   Members = Map.empty }
           MemberWheres = Map.empty
-          Superclasses = [ { TraitName = "Ordered"; TargetType = TVar "'a"; Pins = [] } ]
+          Superclasses = [ { TraitName = (Name.ofString "Ordered"); TargetType = TVar(Name.ofString "'a"); Pins = [] } ]
           DynSafe = Ok() }
 
 /// `Ordered`, which is what `<` asks of its operands.
@@ -205,14 +205,14 @@ let private bootstrapNum : TraitInfo =
 /// Every numeric type has it: `INumber` extends `IComparisonOperators`.
 let private bootstrapOrdered : TraitInfo =
     withDynSafety
-        "Ordered"
+        (Name.ofString "Ordered")
         { bootstrapNum with
             ClrConstraint =
                 Some
                     { InterfaceName = "System.Numerics.IComparisonOperators"
                       // The result is `bool` and not the implementor, which is why
                       // the arguments are written out rather than assumed.
-                      Args = [ TVar "'a"; TVar "'a"; TypeConstants.boolType ]
+                      Args = [ TVar(Name.ofString "'a"); TVar(Name.ofString "'a"); TypeConstants.boolType ]
                       Members = Map.empty }
             Superclasses = [] }
 
@@ -224,30 +224,30 @@ let private bootstrapOrdered : TraitInfo =
 /// extends `INumber`: an integer is a number.
 let private bootstrapIntegral : TraitInfo =
     withDynSafety
-        "Integral"
+        (Name.ofString "Integral")
         { bootstrapNum with
             ClrConstraint =
                 Some
                     { InterfaceName = "System.Numerics.IBinaryInteger"
-                      Args = [ TVar "'a" ]
+                      Args = [ TVar(Name.ofString "'a") ]
                       Members = Map.empty }
-            Superclasses = [ { TraitName = "Num"; TargetType = TVar "'a"; Pins = [] } ] }
+            Superclasses = [ { TraitName = (Name.ofString "Num"); TargetType = TVar(Name.ofString "'a"); Pins = [] } ] }
 
 /// What the arithmetic and comparison builtins ask of their operand type.
 ///
-/// `TVar "a"` and not `"'a"`: it has to align positionally with the scheme's
+/// `TVar(Name.ofString "a")` and not `"'a"`: it has to align positionally with the scheme's
 /// own variable list, which is how `Lowering` and `collectTraitConstraints`
 /// both read a constraint back out.
-let private numeric = [ { TraitName = "Num"; TargetType = TVar "a"; Pins = [] } ]
+let private numeric = [ { TraitName = (Name.ofString "Num"); TargetType = TVar(Name.ofString "a"); Pins = [] } ]
 
 /// A unit variable of a builtin's scheme.
 let private unitVar (name: string) : Units.UnitTerm = Units.ofAtom (Units.UVar name)
 
 /// The carrier `%a` at a unit: what the arithmetic builtins take and give.
-let private quantityOf (unit: Units.UnitTerm) : HMType = TNum(TVar "a", unit)
+let private quantityOf (unit: Units.UnitTerm) : HMType = TNum(TVar(Name.ofString "a"), unit)
 let private quantity (name: string) : HMType = quantityOf (unitVar name)
-let private ordered = [ { TraitName = "Ordered"; TargetType = TVar "a"; Pins = [] } ]
-let private integral = [ { TraitName = "Integral"; TargetType = TVar "a"; Pins = [] } ]
+let private ordered = [ { TraitName = (Name.ofString "Ordered"); TargetType = TVar(Name.ofString "a"); Pins = [] } ]
+let private integral = [ { TraitName = (Name.ofString "Integral"); TargetType = TVar(Name.ofString "a"); Pins = [] } ]
 
 /// The builtins that park the thread they are called on.
 ///
@@ -268,8 +268,9 @@ let private integral = [ { TraitName = "Integral"; TargetType = TVar "a"; Pins =
 ///   writer is a memory copy; the syscall is in the flush, and that is the
 ///   operation with a suspending twin.
 /// - **`sync`.** It suspends, which is the opposite of this.
-let blockingBuiltins : Set<string> =
-    Set.ofList
+let blockingBuiltins : Set<Name> =
+    Set.map Name.ofString
+    <| Set.ofList
         [
           // Parks the calling thread on a monitor until the event commits.
           // The runtime's own docstring says not to call it from a bjoroutine;
@@ -287,7 +288,7 @@ let blockingBuiltins : Set<string> =
 /// The builtins that wait for another thread or fiber: a subset of
 /// `blockingBuiltins`. The port reads are not in it, because they wait for
 /// input, not for a thread of this program.
-let waitingBuiltins : Set<string> = Set.ofList [ "sync/blocking"; "scope-close!/blocking" ]
+let waitingBuiltins : Set<Name> = Set.ofList [ Name.ofString "sync/blocking"; Name.ofString "scope-close!/blocking" ]
 
 /// Builtins that run the function they are given somewhere else.
 ///
@@ -300,19 +301,19 @@ let waitingBuiltins : Set<string> = Set.ofList [ "sync/blocking"; "scope-close!/
 /// wrong in the other direction reports `(sync (blocking (fun () ...)))` —
 /// which is the *recommended* way to call blocking code from a bjoroutine — and
 /// a lint that fires on the fix it is recommending is one nobody leaves on.
-let elsewhereBuiltins : Set<string> = Set.ofList [ "blocking"; "spawn-thunk" ]
+let elsewhereBuiltins : Set<Name> = Set.ofList [ Name.ofString "blocking"; Name.ofString "spawn-thunk" ]
 
 let emptyRegistry : TraitRegistry =
     { PinnedAssocs = []
       // The types with no declaring module, which is exactly what `typeKey`
       // leaves unkeyed. One list, in `Naming`, so the registry that holds them
       // and the rule that exempts them cannot drift apart.
-      LocalTypes = Naming.builtinTypeNames
+      LocalTypes = Naming.builtinTypeNames |> Set.map Name.ofString
       Traits =
         Map.ofList
-            [ "Num", bootstrapNum
-              "Ordered", bootstrapOrdered
-              "Integral", bootstrapIntegral ]
+            [ (Name.ofString "Num"), bootstrapNum
+              (Name.ofString "Ordered"), bootstrapOrdered
+              (Name.ofString "Integral"), bootstrapIntegral ]
       TraitMethods = Map.empty
       Implementations = Map.empty
       ImplTargets = Map.empty
@@ -381,7 +382,7 @@ let prelude : Env =
         /// whose entire meaning is "no effect, no value". `(Tuple)` is not it —
         /// that is the empty *tuple*, a different type with a different C#
         /// spelling. See §8.2.
-        "unit", {Scheme = Scheme([], [], unitType); IsMutable = false }
+        Name.ofString "unit", {Scheme = Scheme([], [], unitType); IsMutable = false }
 
         // Math Operators.
         //
@@ -399,11 +400,11 @@ let prelude : Env =
         // unit rides beside it. `+ - %` keep one unit; `*` and `/` multiply and
         // divide them. With no unit anywhere, `%u` and `%v` are 1 and each of
         // these is `(-> %a %a %a)`.
-        "+", {Scheme = Scheme(["a"; "u"], numeric, makeFunType [quantity "u"; quantity "u"] (quantity "u")); IsMutable = false }
-        "-", {Scheme = Scheme(["a"; "u"], numeric, makeFunType [quantity "u"; quantity "u"] (quantity "u")); IsMutable = false }
-        "*", {Scheme = Scheme(["a"; "u"; "v"], numeric, makeFunType [quantity "u"; quantity "v"] (quantityOf (Units.mul (unitVar "u") (unitVar "v")))); IsMutable = false }
-        "/", {Scheme = Scheme(["a"; "u"; "v"], numeric, makeFunType [quantity "u"; quantity "v"] (quantityOf (Units.div (unitVar "u") (unitVar "v")))); IsMutable = false }
-        "%", {Scheme = Scheme(["a"; "u"], numeric, makeFunType [quantity "u"; quantity "u"] (quantity "u")); IsMutable = false }
+        Name.ofString "+", {Scheme = Scheme([Name.ofString "a"; Name.ofString "u"], numeric, makeFunType [quantity "u"; quantity "u"] (quantity "u")); IsMutable = false }
+        Name.ofString "-", {Scheme = Scheme([Name.ofString "a"; Name.ofString "u"], numeric, makeFunType [quantity "u"; quantity "u"] (quantity "u")); IsMutable = false }
+        Name.ofString "*", {Scheme = Scheme([Name.ofString "a"; Name.ofString "u"; Name.ofString "v"], numeric, makeFunType [quantity "u"; quantity "v"] (quantityOf (Units.mul (unitVar "u") (unitVar "v")))); IsMutable = false }
+        Name.ofString "/", {Scheme = Scheme([Name.ofString "a"; Name.ofString "u"; Name.ofString "v"], numeric, makeFunType [quantity "u"; quantity "v"] (quantityOf (Units.div (unitVar "u") (unitVar "v")))); IsMutable = false }
+        Name.ofString "%", {Scheme = Scheme([Name.ofString "a"; Name.ofString "u"], numeric, makeFunType [quantity "u"; quantity "u"] (quantity "u")); IsMutable = false }
 
         // Unary arithmetic, which `(- x)` and `(/ x)` desugar to.
         //
@@ -411,16 +412,16 @@ let prelude : Env =
         // as `(- 0 x)` unifies the literal's `int` with `x`, so negating a
         // double is a type error. A primitive keeps the operand's own type,
         // and codegen emits C#'s unary minus rather than a subtraction.
-        "negate", {Scheme = Scheme(["a"; "u"], numeric, makeFunType [quantity "u"] (quantity "u")); IsMutable = false }
-        "recip",  {Scheme = Scheme(["a"; "u"], numeric, makeFunType [quantity "u"] (quantityOf (Units.inv (unitVar "u")))); IsMutable = false }
+        Name.ofString "negate", {Scheme = Scheme([Name.ofString "a"; Name.ofString "u"], numeric, makeFunType [quantity "u"] (quantity "u")); IsMutable = false }
+        Name.ofString "recip",  {Scheme = Scheme([Name.ofString "a"; Name.ofString "u"], numeric, makeFunType [quantity "u"] (quantityOf (Units.inv (unitVar "u")))); IsMutable = false }
 
         // Bitwise operators, typed and emitted exactly as the arithmetic ones
         // are: C# resolves each from the operand type, so they work on every
         // `Integral` type, the unsigned ones included.
-        "bitwise-and", {Scheme = Scheme(["a"], integral, makeFunType [TVar "a"; TVar "a"] (TVar "a")); IsMutable = false }
-        "bitwise-ior", {Scheme = Scheme(["a"], integral, makeFunType [TVar "a"; TVar "a"] (TVar "a")); IsMutable = false }
-        "bitwise-xor", {Scheme = Scheme(["a"], integral, makeFunType [TVar "a"; TVar "a"] (TVar "a")); IsMutable = false }
-        "bitwise-not", {Scheme = Scheme(["a"], integral, makeFunType [TVar "a"] (TVar "a")); IsMutable = false }
+        Name.ofString "bitwise-and", {Scheme = Scheme([Name.ofString "a"], integral, makeFunType [TVar(Name.ofString "a"); TVar(Name.ofString "a")] (TVar(Name.ofString "a"))); IsMutable = false }
+        Name.ofString "bitwise-ior", {Scheme = Scheme([Name.ofString "a"], integral, makeFunType [TVar(Name.ofString "a"); TVar(Name.ofString "a")] (TVar(Name.ofString "a"))); IsMutable = false }
+        Name.ofString "bitwise-xor", {Scheme = Scheme([Name.ofString "a"], integral, makeFunType [TVar(Name.ofString "a"); TVar(Name.ofString "a")] (TVar(Name.ofString "a"))); IsMutable = false }
+        Name.ofString "bitwise-not", {Scheme = Scheme([Name.ofString "a"], integral, makeFunType [TVar(Name.ofString "a")] (TVar(Name.ofString "a"))); IsMutable = false }
 
         // Shifts. The count is an `int` whatever is being shifted, and C# masks
         // it to the operand's width, so `(shift-left 1 32)` is 1 and not 0.
@@ -428,9 +429,9 @@ let prelude : Env =
         // `shift-right` is C#'s `>>`: arithmetic on a signed type, logical on an
         // unsigned one. `shift-right-logical` is `>>>`, which shifts zeroes in
         // whatever the operand's sign.
-        "shift-left", {Scheme = Scheme(["a"], integral, makeFunType [TVar "a"; intType] (TVar "a")); IsMutable = false }
-        "shift-right", {Scheme = Scheme(["a"], integral, makeFunType [TVar "a"; intType] (TVar "a")); IsMutable = false }
-        "shift-right-logical", {Scheme = Scheme(["a"], integral, makeFunType [TVar "a"; intType] (TVar "a")); IsMutable = false }
+        Name.ofString "shift-left", {Scheme = Scheme([Name.ofString "a"], integral, makeFunType [TVar(Name.ofString "a"); intType] (TVar(Name.ofString "a"))); IsMutable = false }
+        Name.ofString "shift-right", {Scheme = Scheme([Name.ofString "a"], integral, makeFunType [TVar(Name.ofString "a"); intType] (TVar(Name.ofString "a"))); IsMutable = false }
+        Name.ofString "shift-right-logical", {Scheme = Scheme([Name.ofString "a"], integral, makeFunType [TVar(Name.ofString "a"); intType] (TVar(Name.ofString "a"))); IsMutable = false }
 
         // Comparison Operators. `=` is not here: it is a method of the `Eq`
         // trait declared in `std/prelude`, so that one equality serves the
@@ -444,10 +445,10 @@ let prelude : Env =
         // `string`; these are the C# *operators*, which `string` does not have
         // and which order `NaN` as IEEE says rather than as a total order must.
         // `(< nan x)` is false and stays false.
-        "<", {Scheme = Scheme(["a"], ordered, makeFunType [TVar "a"; TVar "a"] boolType); IsMutable = false }
-        ">", {Scheme = Scheme(["a"], ordered, makeFunType [TVar "a"; TVar "a"] boolType); IsMutable = false }
-        "<=", {Scheme = Scheme(["a"], ordered, makeFunType [TVar "a"; TVar "a"] boolType); IsMutable = false }
-        ">=", {Scheme = Scheme(["a"], ordered, makeFunType [TVar "a"; TVar "a"] boolType); IsMutable = false }
+        Name.ofString "<", {Scheme = Scheme([Name.ofString "a"], ordered, makeFunType [TVar(Name.ofString "a"); TVar(Name.ofString "a")] boolType); IsMutable = false }
+        Name.ofString ">", {Scheme = Scheme([Name.ofString "a"], ordered, makeFunType [TVar(Name.ofString "a"); TVar(Name.ofString "a")] boolType); IsMutable = false }
+        Name.ofString "<=", {Scheme = Scheme([Name.ofString "a"], ordered, makeFunType [TVar(Name.ofString "a"); TVar(Name.ofString "a")] boolType); IsMutable = false }
+        Name.ofString ">=", {Scheme = Scheme([Name.ofString "a"], ordered, makeFunType [TVar(Name.ofString "a"); TVar(Name.ofString "a")] boolType); IsMutable = false }
 
         // --- The primitives `Eq` is built out of -----------------------------
         //
@@ -459,31 +460,31 @@ let prelude : Env =
         // C# `==`, which is what `=` used to be. Correct and free on the
         // primitive types the impls below use it for; meaningless at a type
         // variable, where it does not even compile.
-        "clr-eq", {Scheme = Scheme(["a"], [], makeFunType [TVar "a"; TVar "a"] boolType); IsMutable = false }
+        Name.ofString "clr-eq", {Scheme = Scheme([Name.ofString "a"], [], makeFunType [TVar(Name.ofString "a"); TVar(Name.ofString "a")] boolType); IsMutable = false }
         // `EqualityComparer<T>.Default.Equals`, which does compile at a type
         // variable — and which differs from `==` on `NaN`, deliberately. See
         // the `double` impl in `std/prelude`.
-        "clr-equals", {Scheme = Scheme(["a"], [], makeFunType [TVar "a"; TVar "a"] boolType); IsMutable = false }
-        "clr-hash", {Scheme = Scheme(["a"], [], makeFunType [TVar "a"] intType); IsMutable = false }
+        Name.ofString "clr-equals", {Scheme = Scheme([Name.ofString "a"], [], makeFunType [TVar(Name.ofString "a"); TVar(Name.ofString "a")] boolType); IsMutable = false }
+        Name.ofString "clr-hash", {Scheme = Scheme([Name.ofString "a"], [], makeFunType [TVar(Name.ofString "a")] intType); IsMutable = false }
 
         // What a collection compares with, so that it agrees with `=` and
         // `compare`: the type's own .NET members where they answer the same,
         // the evidence itself where they do not. `Lowering` passes the
         // dictionary, as to any constrained callee.
-        "eq-comparer",
+        Name.ofString "eq-comparer",
         { Scheme =
             Scheme(
-                [ "a" ],
-                [ { TraitName = "Eq"; TargetType = TVar "a"; Pins = [] } ],
-                makeFunType [] (TCon("System.Collections.Generic.IEqualityComparer", [ TVar "a" ]))
+                [ (Name.ofString "a") ],
+                [ { TraitName = (Name.ofString "Eq"); TargetType = TVar(Name.ofString "a"); Pins = [] } ],
+                makeFunType [] (TCon(Name.ofString "System.Collections.Generic.IEqualityComparer", [ TVar(Name.ofString "a") ]))
             )
           IsMutable = false }
-        "ord-comparer",
+        Name.ofString "ord-comparer",
         { Scheme =
             Scheme(
-                [ "a" ],
-                [ { TraitName = "Ord"; TargetType = TVar "a"; Pins = [] } ],
-                makeFunType [] (TCon("System.Collections.Generic.IComparer", [ TVar "a" ]))
+                [ (Name.ofString "a") ],
+                [ { TraitName = (Name.ofString "Ord"); TargetType = TVar(Name.ofString "a"); Pins = [] } ],
+                makeFunType [] (TCon(Name.ofString "System.Collections.Generic.IComparer", [ TVar(Name.ofString "a") ]))
             )
           IsMutable = false }
 
@@ -493,12 +494,12 @@ let prelude : Env =
         // receiver type's own `Equals`, so it is safe inside the very impl
         // that materializes into it — while each *field* still compares
         // through its own type's equality, so nested impls are reached.
-        "structural-equals", {Scheme = Scheme(["a"], [], makeFunType [TVar "a"; TVar "a"] boolType); IsMutable = false }
-        "structural-hash", {Scheme = Scheme(["a"], [], makeFunType [TVar "a"] intType); IsMutable = false }
+        Name.ofString "structural-equals", {Scheme = Scheme([Name.ofString "a"], [], makeFunType [TVar(Name.ofString "a"); TVar(Name.ofString "a")] boolType); IsMutable = false }
+        Name.ofString "structural-hash", {Scheme = Scheme([Name.ofString "a"], [], makeFunType [TVar(Name.ofString "a")] intType); IsMutable = false }
 
         /// What an `eq-hash` over several fields folds with. Public, unlike the
         /// three above: every derived and hand-written impl needs it.
-        "hash-combine", {Scheme = Scheme([], [], makeFunType [intType; intType] intType); IsMutable = false }
+        Name.ofString "hash-combine", {Scheme = Scheme([], [], makeFunType [intType; intType] intType); IsMutable = false }
 
         /// The `eq-hash` of a type that has none: it throws, naming the type.
         ///
@@ -507,7 +508,7 @@ let prelude : Env =
         /// fold. Public because a derived implementation lands in the module
         /// that wrote the `type/derive`, and honest as a thing to write by
         /// hand: it is how a type says it is not a key.
-        "unhashable", {Scheme = Scheme([], [], makeFunType [stringType] intType); IsMutable = false }
+        Name.ofString "unhashable", {Scheme = Scheme([], [], makeFunType [stringType] intType); IsMutable = false }
 
         // Object identity — for mutable cells, and for nothing else. On a value
         // type it is silently structural, there being no identity to ask about.
@@ -515,14 +516,14 @@ let prelude : Env =
         // `equal?` is gone: it *is* `=` now, and leaving the binding would let
         // a value use find the unconstrained primitive while an application
         // found the trait.
-        "eq?", {Scheme = Scheme(["a"], [], makeFunType [TVar "a"; TVar "a"] boolType); IsMutable = false }
+        Name.ofString "eq?", {Scheme = Scheme([Name.ofString "a"], [], makeFunType [TVar(Name.ofString "a"); TVar(Name.ofString "a")] boolType); IsMutable = false }
 
 
         // I/O
-        "display", {Scheme = Scheme([], [], makeFunType [stringType] unitType); IsMutable = false }
-        "displayln", {Scheme = Scheme([], [], makeFunType [stringType] unitType); IsMutable = false }
+        Name.ofString "display", {Scheme = Scheme([], [], makeFunType [stringType] unitType); IsMutable = false }
+        Name.ofString "displayln", {Scheme = Scheme([], [], makeFunType [stringType] unitType); IsMutable = false }
 
-        "newline", {Scheme = Scheme([], [], makeFunType [] unitType); IsMutable = false }
+        Name.ofString "newline", {Scheme = Scheme([], [], makeFunType [] unitType); IsMutable = false }
 
         // --- The dynamic environment ---
         //
@@ -536,7 +537,7 @@ let prelude : Env =
         // module-level values without tripping the open-type restriction — a
         // user's own `(def verbose? (make-parameter #f))` is closed too, and one
         // that is not gets the existing "give it a signature" error.
-        "make-parameter", {Scheme = Scheme(["a"], [], makeFunType [TVar "a"] (makeParamType (TVar "a"))); IsMutable = false }
+        Name.ofString "make-parameter", {Scheme = Scheme([Name.ofString "a"], [], makeFunType [TVar(Name.ofString "a")] (makeParamType (TVar(Name.ofString "a")))); IsMutable = false }
 
         // The same parameter, declining the cheap read. A parameter is filed in
         // the environment under an id that decides how deep it sits, and only
@@ -544,8 +545,8 @@ let prelude : Env =
         // for a parameter that is not read in a loop, so that the ones that are
         // keep theirs. Nothing else about it differs, which is why it shares
         // `Param` and every operation on one.
-        "make-cold-parameter", {Scheme = Scheme(["a"], [], makeFunType [TVar "a"] (makeParamType (TVar "a"))); IsMutable = false }
-        "parameter-ref", {Scheme = Scheme(["a"], [], makeFunType [makeParamType (TVar "a")] (TVar "a")); IsMutable = false }
+        Name.ofString "make-cold-parameter", {Scheme = Scheme([Name.ofString "a"], [], makeFunType [TVar(Name.ofString "a")] (makeParamType (TVar(Name.ofString "a")))); IsMutable = false }
+        Name.ofString "parameter-ref", {Scheme = Scheme([Name.ofString "a"], [], makeFunType [makeParamType (TVar(Name.ofString "a"))] (TVar(Name.ofString "a"))); IsMutable = false }
 
         // --- Concurrency -----------------------------------------------------
         //
@@ -556,60 +557,60 @@ let prelude : Env =
         /// makes `(sync ev)` a yield point: nothing else about it is special,
         /// and the emitter wraps the call in an `await` because of the type
         /// rather than because of the name.
-        "sync", {Scheme = Scheme(["a"], [], TFun([makeEventType (TVar "a")], TVar "a", EAsync)); IsMutable = false }
+        Name.ofString "sync", {Scheme = Scheme([Name.ofString "a"], [], TFun([makeEventType (TVar(Name.ofString "a"))], TVar(Name.ofString "a"), EAsync)); IsMutable = false }
         // The same wait from an ordinary function, parking the calling thread
         // instead of suspending a fiber. An ESync arrow deliberately: this is
         // what a `defun` reaches for, and a bjoroutine wants `sync` above.
-        "sync/blocking", {Scheme = Scheme(["a"], [], makeFunType [makeEventType (TVar "a")] (TVar "a")); IsMutable = false }
+        Name.ofString "sync/blocking", {Scheme = Scheme([Name.ofString "a"], [], makeFunType [makeEventType (TVar(Name.ofString "a"))] (TVar(Name.ofString "a"))); IsMutable = false }
 
         /// Pure — it builds an event and does not suspend. Failure is a value:
         /// "the fiber died" is a fact a supervisor needs, and an exception
         /// thrown inside an event continuation lands in a channel's matching
         /// loop rather than on the joining fiber's stack.
-        "promise-join", {Scheme = Scheme(["a"], [], makeFunType [makePromiseType (TVar "a")] (makeEventType (makeResultType (TCon("System.Exception", [])) (TVar "a")))); IsMutable = false }
+        Name.ofString "promise-join", {Scheme = Scheme([Name.ofString "a"], [], makeFunType [makePromiseType (TVar(Name.ofString "a"))] (makeEventType (makeResultType (TCon(Name.ofString "System.Exception", [])) (TVar(Name.ofString "a"))))); IsMutable = false }
 
         /// `bjo` for the higher-order case, since a special form is not a
         /// value. A `(-> %a)` cannot suspend, so this spawns work that runs to
         /// completion — concurrent, but never suspending.
-        "spawn-thunk", {Scheme = Scheme(["a"], [], makeFunType [makeFunType [] (TVar "a")] (makePromiseType (TVar "a"))); IsMutable = false }
+        Name.ofString "spawn-thunk", {Scheme = Scheme([Name.ofString "a"], [], makeFunType [makeFunType [] (TVar(Name.ofString "a"))] (makePromiseType (TVar(Name.ofString "a")))); IsMutable = false }
 
-        "promise-done?", {Scheme = Scheme(["a"], [], makeFunType [makePromiseType (TVar "a")] boolType); IsMutable = false }
+        Name.ofString "promise-done?", {Scheme = Scheme([Name.ofString "a"], [], makeFunType [makePromiseType (TVar(Name.ofString "a"))] boolType); IsMutable = false }
 
         // The CML surface. Every one of these is an ordinary arrow, and that is
         // the discipline rather than an oversight: building an event never
         // suspends, so it may be done anywhere — only `sync` is a yield point.
-        "make-chan", {Scheme = Scheme(["a"], [], makeFunType [] (makeChanType (TVar "a"))); IsMutable = false }
-        "chan-send", {Scheme = Scheme(["a"], [], makeFunType [makeChanType (TVar "a"); TVar "a"] (makeEventType unitType)); IsMutable = false }
-        "chan-recv", {Scheme = Scheme(["a"], [], makeFunType [makeChanType (TVar "a")] (makeEventType (TVar "a"))); IsMutable = false }
+        Name.ofString "make-chan", {Scheme = Scheme([Name.ofString "a"], [], makeFunType [] (makeChanType (TVar(Name.ofString "a")))); IsMutable = false }
+        Name.ofString "chan-send", {Scheme = Scheme([Name.ofString "a"], [], makeFunType [makeChanType (TVar(Name.ofString "a")); TVar(Name.ofString "a")] (makeEventType unitType)); IsMutable = false }
+        Name.ofString "chan-recv", {Scheme = Scheme([Name.ofString "a"], [], makeFunType [makeChanType (TVar(Name.ofString "a"))] (makeEventType (TVar(Name.ofString "a")))); IsMutable = false }
 
         // The send and the receive performed, as Guile's put-message and
         // get-message beside its put-operation and get-operation: what
         // `(sync (chan-send ch v))` and `(sync (chan-recv ch))` do, without an
         // event value in between. Yield points, so their arrows suspend.
-        "chan-put", {Scheme = Scheme(["a"], [], TFun([makeChanType (TVar "a"); TVar "a"], unitType, EAsync)); IsMutable = false }
-        "chan-get", {Scheme = Scheme(["a"], [], TFun([makeChanType (TVar "a")], TVar "a", EAsync)); IsMutable = false }
+        Name.ofString "chan-put", {Scheme = Scheme([Name.ofString "a"], [], TFun([makeChanType (TVar(Name.ofString "a")); TVar(Name.ofString "a")], unitType, EAsync)); IsMutable = false }
+        Name.ofString "chan-get", {Scheme = Scheme([Name.ofString "a"], [], TFun([makeChanType (TVar(Name.ofString "a"))], TVar(Name.ofString "a"), EAsync)); IsMutable = false }
 
         // Variadic, so its flat type takes the rest array and a `FunMeta` below
         // says how to fill it.
-        "choose", {Scheme = Scheme(["a"], [], makeFunType [makeArrayType (makeEventType (TVar "a"))] (makeEventType (TVar "a"))); IsMutable = false }
+        Name.ofString "choose", {Scheme = Scheme([Name.ofString "a"], [], makeFunType [makeArrayType (makeEventType (TVar(Name.ofString "a")))] (makeEventType (TVar(Name.ofString "a")))); IsMutable = false }
 
-        "wrap", {Scheme = Scheme(["a"; "b"], [], makeFunType [makeEventType (TVar "a"); makeFunType [TVar "a"] (TVar "b")] (makeEventType (TVar "b"))); IsMutable = false }
-        "guard", {Scheme = Scheme(["a"], [], makeFunType [makeFunType [] (makeEventType (TVar "a"))] (makeEventType (TVar "a"))); IsMutable = false }
-        "with-nack", {Scheme = Scheme(["a"], [], makeFunType [makeFunType [makeEventType unitType] (makeEventType (TVar "a"))] (makeEventType (TVar "a"))); IsMutable = false }
-        "always", {Scheme = Scheme(["a"], [], makeFunType [TVar "a"] (makeEventType (TVar "a"))); IsMutable = false }
-        "never", {Scheme = Scheme(["a"], [], makeFunType [] (makeEventType (TVar "a"))); IsMutable = false }
+        Name.ofString "wrap", {Scheme = Scheme([Name.ofString "a"; Name.ofString "b"], [], makeFunType [makeEventType (TVar(Name.ofString "a")); makeFunType [TVar(Name.ofString "a")] (TVar(Name.ofString "b"))] (makeEventType (TVar(Name.ofString "b")))); IsMutable = false }
+        Name.ofString "guard", {Scheme = Scheme([Name.ofString "a"], [], makeFunType [makeFunType [] (makeEventType (TVar(Name.ofString "a")))] (makeEventType (TVar(Name.ofString "a")))); IsMutable = false }
+        Name.ofString "with-nack", {Scheme = Scheme([Name.ofString "a"], [], makeFunType [makeFunType [makeEventType unitType] (makeEventType (TVar(Name.ofString "a")))] (makeEventType (TVar(Name.ofString "a")))); IsMutable = false }
+        Name.ofString "always", {Scheme = Scheme([Name.ofString "a"], [], makeFunType [TVar(Name.ofString "a")] (makeEventType (TVar(Name.ofString "a")))); IsMutable = false }
+        Name.ofString "never", {Scheme = Scheme([Name.ofString "a"], [], makeFunType [] (makeEventType (TVar(Name.ofString "a")))); IsMutable = false }
 
 
         // "I know this can fail, and I still do not want the result." Dropping
         // a promise instead loses the exception inside it silently. `(ignore p)`
         // is this, via `Discard`'s implementation for `Promise`.
-        "detach", {Scheme = Scheme(["a"], [], makeFunType [makePromiseType (TVar "a")] unitType); IsMutable = false }
+        Name.ofString "detach", {Scheme = Scheme([Name.ofString "a"], [], makeFunType [makePromiseType (TVar(Name.ofString "a"))] unitType); IsMutable = false }
 
         /// The last resort for synchronous .NET, and the only honest way to
         /// call it: the work is moved to a thread the pool can grow to replace,
         /// and the fiber suspends on the *result* rather than on the work.
         /// Failure is a value; cancellation is impossible. See §7.5.
-        "blocking", {Scheme = Scheme(["a"], [], makeFunType [makeFunType [] (TVar "a")] (makeEventType (makeResultType (TCon("System.Exception", [])) (TVar "a")))); IsMutable = false }
+        Name.ofString "blocking", {Scheme = Scheme([Name.ofString "a"], [], makeFunType [makeFunType [] (TVar(Name.ofString "a"))] (makeEventType (makeResultType (TCon(Name.ofString "System.Exception", [])) (TVar(Name.ofString "a"))))); IsMutable = false }
 
         /// Long CPU work, on a thread of its own rather than on the pool.
         ///
@@ -623,7 +624,7 @@ let prelude : Env =
         /// despite the name: `(sync (spawn/thread #(crunch data)))`. Those forms
         /// decide who owns a fiber; this decides where work runs, which is a
         /// different axis and composes with all four.
-        "spawn/thread", {Scheme = Scheme(["a"], [], makeFunType [makeFunType [] (TVar "a")] (makeEventType (makeResultType (TCon("System.Exception", [])) (TVar "a")))); IsMutable = false }
+        Name.ofString "spawn/thread", {Scheme = Scheme([Name.ofString "a"], [], makeFunType [makeFunType [] (TVar(Name.ofString "a"))] (makeEventType (makeResultType (TCon(Name.ofString "System.Exception", [])) (TVar(Name.ofString "a"))))); IsMutable = false }
 
         /// A .NET async stream, as a channel and a promise that it is over.
         ///
@@ -632,7 +633,7 @@ let prelude : Env =
         /// makes the pair exact rather than racy: the pump cannot finish until
         /// its last send was taken, so when the promise fires the channel is
         /// genuinely empty. See §7.6.
-        "async-seq->chan", {Scheme = Scheme(["a"], [], makeFunType [makeAsyncSeqType (TVar "a")] (TTuple [makeChanType (TVar "a"); makePromiseType unitType])); IsMutable = false }
+        Name.ofString "async-seq->chan", {Scheme = Scheme([Name.ofString "a"], [], makeFunType [makeAsyncSeqType (TVar(Name.ofString "a"))] (TTuple [makeChanType (TVar(Name.ofString "a")); makePromiseType unitType])); IsMutable = false }
 
         // The other half of `(spawn-evt (f x))`, which the parser desugars to a
         // call of this over a nullary lambda holding the spawn. Not surface
@@ -642,7 +643,7 @@ let prelude : Env =
         // The starter takes nothing because the token does not travel as an
         // argument — it is pushed onto the dynamic environment around the call,
         // so the `bjo` inside captures it the way it captures everything else.
-        "spawn-evt/start", {Scheme = Scheme(["a"], [], makeFunType [makeFunType [] (makePromiseType (TVar "a"))] (makeEventType (makeResultType (TCon("System.Exception", [])) (TVar "a")))); IsMutable = false }
+        Name.ofString "spawn-evt/start", {Scheme = Scheme([Name.ofString "a"], [], makeFunType [makeFunType [] (makePromiseType (TVar(Name.ofString "a")))] (makeEventType (makeResultType (TCon(Name.ofString "System.Exception", [])) (TVar(Name.ofString "a"))))); IsMutable = false }
 
         // --- Cancellation (§6.1) ---------------------------------------------
         //
@@ -659,14 +660,14 @@ let prelude : Env =
         ///
         /// The thunk takes the reason to raise. Cancelling twice is still a
         /// no-op, so the *first* reason is the one the token carries.
-        "make-cancel", {Scheme = Scheme([], [], makeFunType [] (TTuple [makeFunType [cancelReasonType] unitType; cancelTokenType])); IsMutable = false }
+        Name.ofString "make-cancel", {Scheme = Scheme([], [], makeFunType [] (TTuple [makeFunType [cancelReasonType] unitType; cancelTokenType])); IsMutable = false }
 
         /// Cancellation states are permanent. We do this so that if a task is
         /// cancelled, any new listener that attaches to it immediately knows it
         /// was cancelled, rather than waiting forever for an event that has
         /// already ended. The cost is §9's limitation 10 — a cancelled scope
         /// is finished, and resuming needs a fresh token rather than a reset.
-        "cancelled", {Scheme = Scheme([], [], makeFunType [cancelTokenType] (makeEventType cancelReasonType)); IsMutable = false }
+        Name.ofString "cancelled", {Scheme = Scheme([], [], makeFunType [cancelTokenType] (makeEventType cancelReasonType)); IsMutable = false }
 
         /// The poll, for the compute loop that has no `sync` to hang a `choose`
         /// on. Answering without suspending is the whole point, so this is the
@@ -674,7 +675,7 @@ let prelude : Env =
         ///
         /// `?`, so `bool`: a loop's exit test wants one bit and paying for an
         /// `Option` to get it would be a tax on the hot path this exists for.
-        "cancelled?", {Scheme = Scheme([], [], makeFunType [cancelTokenType] boolType); IsMutable = false }
+        Name.ofString "cancelled?", {Scheme = Scheme([], [], makeFunType [cancelTokenType] boolType); IsMutable = false }
 
         /// `ev`, or `None` if `token` fires first.
         ///
@@ -695,26 +696,26 @@ let prelude : Env =
         /// `None` rather than a raise, because a fired token is persistent: a
         /// loop that races one directly wins on it every iteration and spins.
         /// `None` makes leaving the natural spelling.
-        "until-cancelled", {Scheme = Scheme(["a"], [], makeFunType [cancelTokenType; makeEventType (TVar "a")] (makeEventType (makeOptionType (TVar "a")))); IsMutable = false }
+        Name.ofString "until-cancelled", {Scheme = Scheme([Name.ofString "a"], [], makeFunType [cancelTokenType; makeEventType (TVar(Name.ofString "a"))] (makeEventType (makeOptionType (TVar(Name.ofString "a"))))); IsMutable = false }
 
         /// The same poll, answering *why*. `None` is "not cancelled", which is
         /// the one case `cancelled?` collapses — so a loop tests with
         /// `cancelled?` and, having left, asks this what cleanup it owes.
-        "cancel-reason", {Scheme = Scheme([], [], makeFunType [cancelTokenType] (makeOptionType cancelReasonType)); IsMutable = false }
+        Name.ofString "cancel-reason", {Scheme = Scheme([], [], makeFunType [cancelTokenType] (makeOptionType cancelReasonType)); IsMutable = false }
 
         // The reasons themselves. A closed set: a library cannot add a case,
         // and `(Requested "...")` is the escape hatch for everything the four
         // do not name.
-        "Requested", {Scheme = Scheme([], [], makeFunType [stringType] cancelReasonType); IsMutable = false }
-        "Deadline", {Scheme = Scheme([], [], cancelReasonType); IsMutable = false }
-        "Scope-Ended", {Scheme = Scheme([], [], cancelReasonType); IsMutable = false }
-        "Failed", {Scheme = Scheme([], [], makeFunType [TCon("System.Exception", [])] cancelReasonType); IsMutable = false }
+        Name.ofString "Requested", {Scheme = Scheme([], [], makeFunType [stringType] cancelReasonType); IsMutable = false }
+        Name.ofString "Deadline", {Scheme = Scheme([], [], cancelReasonType); IsMutable = false }
+        Name.ofString "Scope-Ended", {Scheme = Scheme([], [], cancelReasonType); IsMutable = false }
+        Name.ofString "Failed", {Scheme = Scheme([], [], makeFunType [TCon(Name.ofString "System.Exception", [])] cancelReasonType); IsMutable = false }
 
         /// `Promise.Forward`: cancelling the parent cancels the child, and not
         /// the other way round. Safe as a bare callback in a way user code
         /// never is — it stores a pointer and returns, so the borrowed thread
         /// it runs on stays borrowed.
-        "link-cancel", {Scheme = Scheme([], [], makeFunType [cancelTokenType; cancelTokenType] unitType); IsMutable = false }
+        Name.ofString "link-cancel", {Scheme = Scheme([], [], makeFunType [cancelTokenType; cancelTokenType] unitType); IsMutable = false }
 
         /// The ambient token. `bjo` inherits the dynamic environment, so a
         /// `parameterize` around a spawn hands the token to every descendant —
@@ -722,15 +723,15 @@ let prelude : Env =
         /// signature. Snapshot-at-spawn is the right semantics here precisely
         /// because a token is an immutable handle: the child sees the same
         /// promise, not a copy of a value that has since moved on.
-        "current-cancel", {Scheme = Scheme([], [], makeParamType cancelTokenType); IsMutable = false }
+        Name.ofString "current-cancel", {Scheme = Scheme([], [], makeParamType cancelTokenType); IsMutable = false }
 
-        "current-output-port", {Scheme = Scheme([], [], makeParamType textOutputPortType); IsMutable = false }
-        "current-input-port", {Scheme = Scheme([], [], makeParamType inputPortType); IsMutable = false }
-        "current-error-port", {Scheme = Scheme([], [], makeParamType textOutputPortType); IsMutable = false }
+        Name.ofString "current-output-port", {Scheme = Scheme([], [], makeParamType textOutputPortType); IsMutable = false }
+        Name.ofString "current-input-port", {Scheme = Scheme([], [], makeParamType inputPortType); IsMutable = false }
+        Name.ofString "current-error-port", {Scheme = Scheme([], [], makeParamType textOutputPortType); IsMutable = false }
 
         /// True while a REPL is running the code, and false in a built program.
         /// Used in the repl.
-        "currently-in-repl", {Scheme = Scheme([], [], makeParamType boolType); IsMutable = false }
+        Name.ofString "currently-in-repl", {Scheme = Scheme([], [], makeParamType boolType); IsMutable = false }
 
         // --- Scopes ----------------------------------------------------------
         //
@@ -750,12 +751,12 @@ let prelude : Env =
         ///
         /// Linked one way only: cancelling the parent cancels this, and this
         /// cancelling itself says nothing about the parent.
-        "scope-open!", {Scheme = Scheme([], [], makeFunType [longType] scopeType); IsMutable = false }
+        Name.ofString "scope-open!", {Scheme = Scheme([], [], makeFunType [longType] scopeType); IsMutable = false }
 
         /// The same scope with a deadline that is always there: what
         /// `with-deadline` opens. Zero or less has passed already, so the
         /// token fires at once.
-        "deadline-open!", {Scheme = Scheme([], [], makeFunType [longType] scopeType); IsMutable = false }
+        Name.ofString "deadline-open!", {Scheme = Scheme([], [], makeFunType [longType] scopeType); IsMutable = false }
 
         /// The same scope with no link to the parent, which is the whole of
         /// what `with-shield` is: inside it the ambient token has not fired, so
@@ -763,21 +764,21 @@ let prelude : Env =
         ///
         /// The deadline is not optional. A shield nothing can reach into and
         /// which never times out is a program that cannot be killed.
-        "shield-open!", {Scheme = Scheme([], [], makeFunType [longType] scopeType); IsMutable = false }
+        Name.ofString "shield-open!", {Scheme = Scheme([], [], makeFunType [longType] scopeType); IsMutable = false }
 
         /// Install the scope, and hand back the environment it displaced.
         /// Binds the scope and `current-cancel` together, so a `spawn` and a
         /// `sync` inside it always mean the same cancellation.
-        "scope-push!", {Scheme = Scheme([], [], makeFunType [scopeType] dynEnvType); IsMutable = false }
+        Name.ofString "scope-push!", {Scheme = Scheme([], [], makeFunType [scopeType] dynEnvType); IsMutable = false }
 
         /// The thunk that fires the scope's token. Separate from the scope for
         /// the reason `make-cancel` hands back two values: the thunk is the
         /// capability to cancel, the token is only the ability to notice.
-        "scope-canceller", {Scheme = Scheme([], [], makeFunType [scopeType] (makeFunType [cancelReasonType] unitType)); IsMutable = false }
+        Name.ofString "scope-canceller", {Scheme = Scheme([], [], makeFunType [scopeType] (makeFunType [cancelReasonType] unitType)); IsMutable = false }
 
         /// The scope's token, for a child that would rather watch it explicitly
         /// — under `until-cancelled`, say — than let `sync` do it.
-        "scope-token", {Scheme = Scheme([], [], makeFunType [scopeType] cancelTokenType); IsMutable = false }
+        Name.ofString "scope-token", {Scheme = Scheme([], [], makeFunType [scopeType] cancelTokenType); IsMutable = false }
 
         /// End the scope: cancel the children if something went wrong, wait for
         /// every one of them to finish, and only then report. Suspending,
@@ -787,13 +788,13 @@ let prelude : Env =
         /// The argument is the failure the body was leaving with, or `None`.
         /// The scope needs it to decide whether to cancel before waiting, and
         /// to report it together with any the children raised.
-        "scope-close!", {Scheme = Scheme([], [], TFun([scopeType; makeOptionType (TCon("System.Exception", []))], unitType, EAsync)); IsMutable = false }
+        Name.ofString "scope-close!", {Scheme = Scheme([], [], TFun([scopeType; makeOptionType (TCon(Name.ofString "System.Exception", []))], unitType, EAsync)); IsMutable = false }
 
         /// The same close for code that cannot suspend: it parks the thread
         /// until the children have finished, as a `defun` `main` does at its
         /// end. What `scope-form`'s `#:sync` body calls, so that `with-scope`
         /// can be written in a `defun`.
-        "scope-close!/blocking", {Scheme = Scheme([], [], makeFunType [scopeType; makeOptionType (TCon("System.Exception", []))] unitType); IsMutable = false }
+        Name.ofString "scope-close!/blocking", {Scheme = Scheme([], [], makeFunType [scopeType; makeOptionType (TCon(Name.ofString "System.Exception", []))] unitType); IsMutable = false }
 
         // --- Owned resources --------------------------------------------------
         //
@@ -804,7 +805,7 @@ let prelude : Env =
         /// The ambient scope as a value, for `in-scope` and for a callback that
         /// has to capture one. Raises when there is none, which after the scope
         /// around `main` means module load time and a callback from .NET.
-        "current-scope", {Scheme = Scheme([], [], makeFunType [] scopeType); IsMutable = false }
+        Name.ofString "current-scope", {Scheme = Scheme([], [], makeFunType [] scopeType); IsMutable = false }
 
         /// `(own! thunk)` — register a release on the ambient scope, newest
         /// first, and hand back the handle that runs it early.
@@ -821,12 +822,12 @@ let prelude : Env =
         /// closing. The second is the asymmetry with `spawn`, which is silent
         /// in the same position: an unstarted fiber leaks nothing, an
         /// unregistered handle is a leak with nobody to release it.
-        "own!", {Scheme = Scheme([], [], makeFunType [makeFunType [] unitType] ownedType); IsMutable = false }
+        Name.ofString "own!", {Scheme = Scheme([], [], makeFunType [makeFunType [] unitType] ownedType); IsMutable = false }
 
         /// `(release! owned)` — run the release now and unlink. A second call
         /// is a no-op, and so is one that lost the race with the scope's
         /// closing pass, so the thunk runs exactly once either way.
-        "release!", {Scheme = Scheme([], [], makeFunType [ownedType] unitType); IsMutable = false }
+        Name.ofString "release!", {Scheme = Scheme([], [], makeFunType [ownedType] unitType); IsMutable = false }
 
         /// The exit of a `with-open`, and what `close-input-port` and
         /// `close-output-port` are written in terms of. Not surface API: the
@@ -836,18 +837,18 @@ let prelude : Env =
         /// `import/class` can produce. A port its scope owns is released
         /// through the owner handle; anything else is disposed; a standard port
         /// is flushed and left alone.
-        "close-owned-or-dispose", {Scheme = Scheme(["a"], [], makeFunType [TVar "a"] unitType); IsMutable = false }
+        Name.ofString "close-owned-or-dispose", {Scheme = Scheme([Name.ofString "a"], [], makeFunType [TVar(Name.ofString "a")] unitType); IsMutable = false }
 
         /// `(scope-cancel! s reason)` — what the cancel thunk does, on a scope
         /// held as a value.
-        "scope-cancel!", {Scheme = Scheme([], [], makeFunType [scopeType; cancelReasonType] unitType); IsMutable = false }
+        Name.ofString "scope-cancel!", {Scheme = Scheme([], [], makeFunType [scopeType; cancelReasonType] unitType); IsMutable = false }
 
         /// How many handles a scope is still holding. For `std/simpletest`,
         /// which fails a test that left one behind. Not exported by the
         /// prelude: counts, list length, token state and drain order are not
         /// part of the scope surface.
-        "scope-owned-count", {Scheme = Scheme([], [], makeFunType [scopeType] intType); IsMutable = false }
-        "fiber-trace", {Scheme = Scheme([], [], makeFunType [] stringType); IsMutable = false }
+        Name.ofString "scope-owned-count", {Scheme = Scheme([], [], makeFunType [scopeType] intType); IsMutable = false }
+        Name.ofString "fiber-trace", {Scheme = Scheme([], [], makeFunType [] stringType); IsMutable = false }
 
         /// `(raise e)` — the counterpart of `try`, which turns the failures it
         /// names into values. This is how one gets back out, and it keeps the
@@ -856,74 +857,74 @@ let prelude : Env =
         /// Generic in its return type because it never returns: typing it
         /// `void` would keep it out of the one position that needs it, a `match`
         /// arm whose siblings produce a value.
-        "raise", {Scheme = Scheme(["a"], [], makeFunType [TCon("System.Exception", [])] (TVar "a")); IsMutable = false }
+        Name.ofString "raise", {Scheme = Scheme([Name.ofString "a"], [], makeFunType [TCon(Name.ofString "System.Exception", [])] (TVar(Name.ofString "a"))); IsMutable = false }
         // The `:panic` failure part of a `def`: the parser writes these calls
         // (see `Ast.defPanicName`). A bare `%name` reads as a quoted symbol,
         // so a program reaches them only by the call form `(%def-panic ...)`,
         // which is how a published body spells them.
-        "%def-panic", {Scheme = Scheme(["v"; "a"], [], makeFunType [stringType; TVar "v"] (TVar "a")); IsMutable = false }
-        "%def-panic-with", {Scheme = Scheme(["a"], [], makeFunType [stringType] (TVar "a")); IsMutable = false }
+        Name.ofString "%def-panic", {Scheme = Scheme([Name.ofString "v"; Name.ofString "a"], [], makeFunType [stringType; TVar(Name.ofString "v")] (TVar(Name.ofString "a"))); IsMutable = false }
+        Name.ofString "%def-panic-with", {Scheme = Scheme([Name.ofString "a"], [], makeFunType [stringType] (TVar(Name.ofString "a"))); IsMutable = false }
         // `(include-bytes ...)`, as `Pipeline` rewrites it: the data in
         // base64 (see `Ast.includeBytesNames`). `Codegen` emits the data.
-        "%include-bytes-byte", {Scheme = Scheme([], [], makeFunType [stringType] (TCon("System.ReadOnlySpan", [byteType]))); IsMutable = false }
-        "%include-bytes-int", {Scheme = Scheme([], [], makeFunType [stringType] (TCon("System.ReadOnlySpan", [intType]))); IsMutable = false }
-        "%include-bytes-long", {Scheme = Scheme([], [], makeFunType [stringType] (TCon("System.ReadOnlySpan", [longType]))); IsMutable = false }
+        Name.ofString "%include-bytes-byte", {Scheme = Scheme([], [], makeFunType [stringType] (TCon(Name.ofString "System.ReadOnlySpan", [byteType]))); IsMutable = false }
+        Name.ofString "%include-bytes-int", {Scheme = Scheme([], [], makeFunType [stringType] (TCon(Name.ofString "System.ReadOnlySpan", [intType]))); IsMutable = false }
+        Name.ofString "%include-bytes-long", {Scheme = Scheme([], [], makeFunType [stringType] (TCon(Name.ofString "System.ReadOnlySpan", [longType]))); IsMutable = false }
 
         // The two halves of `parameterize`, which the parser desugars to. Not
         // surface API: called by hand they pair a push with a restore that no
         // `finally` is guarding.
-        "parameter-push!", {Scheme = Scheme(["a"], [], makeFunType [makeParamType (TVar "a"); TVar "a"] dynEnvType); IsMutable = false }
-        "dyn-restore!", {Scheme = Scheme([], [], makeFunType [dynEnvType] unitType); IsMutable = false }
+        Name.ofString "parameter-push!", {Scheme = Scheme([Name.ofString "a"], [], makeFunType [makeParamType (TVar(Name.ofString "a")); TVar(Name.ofString "a")] dynEnvType); IsMutable = false }
+        Name.ofString "dyn-restore!", {Scheme = Scheme([], [], makeFunType [dynEnvType] unitType); IsMutable = false }
 
         // `Path.GetDirectoryName` answers null for a root and for a bare
         // filename. Bjolang has no null to test against, so that sentinel
         // becomes `None` at the boundary — which is why this one is not in
         // `std/prelude` with the other path operations.
-        "path-directory", {Scheme = Scheme([], [], makeFunType [stringType] (makeOptionType stringType)); IsMutable = false }
+        Name.ofString "path-directory", {Scheme = Scheme([], [], makeFunType [stringType] (makeOptionType stringType)); IsMutable = false }
 
         // Raw port primitives. `std/prelude` is the documented surface — with
         // the reader-parameterised drains in `std/ports` — and these are the
         // pieces of it that cannot be written in Bjolang: a read that fails at
         // end of input, and the two drains, which want the collection builders
         // directly.
-        "reader-read-line!", {Scheme = Scheme([], [], makeFunType [inputPortType] stringType); IsMutable = false }
+        Name.ofString "reader-read-line!", {Scheme = Scheme([], [], makeFunType [inputPortType] stringType); IsMutable = false }
         // Char IO is a builtin pair rather than a `.Read` and a `.Write` at the
         // call site because a Bjolang `char` is a Unicode scalar and .NET's is a
         // UTF-16 code unit: both directions have to handle a surrogate pair, and
         // neither is something a caller should be reassembling by hand.
-        "reader-read-char!", {Scheme = Scheme([], [], makeFunType [inputPortType] charType); IsMutable = false }
-        "writer-write-char!", {Scheme = Scheme([], [], makeFunType [textOutputPortType; charType] unitType); IsMutable = false }
+        Name.ofString "reader-read-char!", {Scheme = Scheme([], [], makeFunType [inputPortType] charType); IsMutable = false }
+        Name.ofString "writer-write-char!", {Scheme = Scheme([], [], makeFunType [textOutputPortType; charType] unitType); IsMutable = false }
         // What `get-output-string` is built on. A builtin because the failure it
         // has to report — a port that is not a string port — is a value rather
         // than an exception on the .NET side.
-        "writer->string", {Scheme = Scheme([], [], makeFunType [textOutputPortType] stringType); IsMutable = false }
-        "reader->list", {Scheme = Scheme([], [], makeFunType [inputPortType] (makeListType stringType)); IsMutable = false }
-        "reader->vec", {Scheme = Scheme([], [], makeFunType [inputPortType] (makeVecType stringType)); IsMutable = false }
+        Name.ofString "writer->string", {Scheme = Scheme([], [], makeFunType [textOutputPortType] stringType); IsMutable = false }
+        Name.ofString "reader->list", {Scheme = Scheme([], [], makeFunType [inputPortType] (makeListType stringType)); IsMutable = false }
+        Name.ofString "reader->vec", {Scheme = Scheme([], [], makeFunType [inputPortType] (makeVecType stringType)); IsMutable = false }
 
         // Strings. `string-append` and `string-length` are `std/prelude`'s,
         // being ordinary .NET calls; this one is here to sit with the other
         // emptiness predicates rather than alone in the library.
-        "string-empty?", {Scheme = Scheme([], [], makeFunType [stringType] boolType); IsMutable = false }
+        Name.ofString "string-empty?", {Scheme = Scheme([], [], makeFunType [stringType] boolType); IsMutable = false }
         // A string from and to .NET's own, `System.String`. A .NET member
         // that takes or returns one directly is converted at the call; these
         // are for one nested in another type, such as a `(Seq System.String)`.
-        "string->clr-string", {Scheme = Scheme([], [], makeFunType [stringType] clrStringType); IsMutable = false }
-        "clr-string->string", {Scheme = Scheme([], [], makeFunType [clrStringType] stringType); IsMutable = false }
+        Name.ofString "string->clr-string", {Scheme = Scheme([], [], makeFunType [stringType] clrStringType); IsMutable = false }
+        Name.ofString "clr-string->string", {Scheme = Scheme([], [], makeFunType [clrStringType] stringType); IsMutable = false }
 
         // Keyword & Symbol conversions / predicates
-        "keyword->string", {Scheme = Scheme([], [], makeFunType [keywordType] stringType); IsMutable = false }
-        "string->keyword", {Scheme = Scheme([], [], makeFunType [stringType] keywordType); IsMutable = false }
-        "symbol->string", {Scheme = Scheme([], [], makeFunType [symbolType] stringType); IsMutable = false }
-        "string->symbol", {Scheme = Scheme([], [], makeFunType [stringType] symbolType); IsMutable = false }
+        Name.ofString "keyword->string", {Scheme = Scheme([], [], makeFunType [keywordType] stringType); IsMutable = false }
+        Name.ofString "string->keyword", {Scheme = Scheme([], [], makeFunType [stringType] keywordType); IsMutable = false }
+        Name.ofString "symbol->string", {Scheme = Scheme([], [], makeFunType [symbolType] stringType); IsMutable = false }
+        Name.ofString "string->symbol", {Scheme = Scheme([], [], makeFunType [stringType] symbolType); IsMutable = false }
         // Characters. A `char` is a Unicode scalar value, so `char->int` is a
         // codepoint rather than a UTF-16 code unit.
         //
         // No `string-ref`, and no other index-based accessor: indexing a
         // UTF-8 string by codepoint is O(n), so an innocent-looking loop over
         // indices is quadratic. String traversal belongs to a cursor.
-        "char->int", {Scheme = Scheme([], [], makeFunType [charType] intType); IsMutable = false }
-        "int->char", {Scheme = Scheme([], [], makeFunType [intType] charType); IsMutable = false }
-        "char->string", {Scheme = Scheme([], [], makeFunType [charType] stringType); IsMutable = false }
+        Name.ofString "char->int", {Scheme = Scheme([], [], makeFunType [charType] intType); IsMutable = false }
+        Name.ofString "int->char", {Scheme = Scheme([], [], makeFunType [intType] charType); IsMutable = false }
+        Name.ofString "char->string", {Scheme = Scheme([], [], makeFunType [charType] stringType); IsMutable = false }
 
         // Classification and case are (std unicode chars), which (std prelude)
         // re-exports: tables generated from the UCD, of the same Unicode version
@@ -943,69 +944,69 @@ let prelude : Env =
         // that exists sits on a character boundary, and the offset inside can
         // change meaning when the storage does. Cursor *comparison* comes from
         // the C# operators, exactly as for `char`.
-        "string-cursor-start", {Scheme = Scheme([], [], makeFunType [stringType] stringCursorType); IsMutable = false }
-        "string-cursor-end", {Scheme = Scheme([], [], makeFunType [stringType] stringCursorType); IsMutable = false }
-        "string-cursor-end?", {Scheme = Scheme([], [], makeFunType [stringType; stringCursorType] boolType); IsMutable = false }
-        "string-cursor-ref", {Scheme = Scheme([], [], makeFunType [stringType; stringCursorType] charType); IsMutable = false }
-        "string-cursor-next", {Scheme = Scheme([], [], makeFunType [stringType; stringCursorType] stringCursorType); IsMutable = false }
-        "string-cursor-prev", {Scheme = Scheme([], [], makeFunType [stringType; stringCursorType] stringCursorType); IsMutable = false }
+        Name.ofString "string-cursor-start", {Scheme = Scheme([], [], makeFunType [stringType] stringCursorType); IsMutable = false }
+        Name.ofString "string-cursor-end", {Scheme = Scheme([], [], makeFunType [stringType] stringCursorType); IsMutable = false }
+        Name.ofString "string-cursor-end?", {Scheme = Scheme([], [], makeFunType [stringType; stringCursorType] boolType); IsMutable = false }
+        Name.ofString "string-cursor-ref", {Scheme = Scheme([], [], makeFunType [stringType; stringCursorType] charType); IsMutable = false }
+        Name.ofString "string-cursor-next", {Scheme = Scheme([], [], makeFunType [stringType; stringCursorType] stringCursorType); IsMutable = false }
+        Name.ofString "string-cursor-prev", {Scheme = Scheme([], [], makeFunType [stringType; stringCursorType] stringCursorType); IsMutable = false }
         // The character and the cursor after it, in one call. The unit at the
         // cursor answers both questions, so a traversal that asks separately
         // reads and bounds-checks it twice. The tuple is a `ValueTuple` and
         // does not allocate, so this costs a destructuring and no more.
-        "string-cursor-ref+next", {Scheme = Scheme([], [], makeFunType [stringType; stringCursorType] (TTuple [charType; stringCursorType])); IsMutable = false }
-        "substring", {Scheme = Scheme([], [], makeFunType [stringType; stringCursorType; stringCursorType] stringType); IsMutable = false }
+        Name.ofString "string-cursor-ref+next", {Scheme = Scheme([], [], makeFunType [stringType; stringCursorType] (TTuple [charType; stringCursorType])); IsMutable = false }
+        Name.ofString "substring", {Scheme = Scheme([], [], makeFunType [stringType; stringCursorType; stringCursorType] stringType); IsMutable = false }
         // Where `needle` first, or last, starts. Positions are cursors, as
         // everywhere else; there is no byte index to get wrong.
-        "string-search", {Scheme = Scheme([], [], makeFunType [stringType; stringType] (makeOptionType stringCursorType)); IsMutable = false }
-        "string-search-backward", {Scheme = Scheme([], [], makeFunType [stringType; stringType] (makeOptionType stringCursorType)); IsMutable = false }
+        Name.ofString "string-search", {Scheme = Scheme([], [], makeFunType [stringType; stringType] (makeOptionType stringCursorType)); IsMutable = false }
+        Name.ofString "string-search-backward", {Scheme = Scheme([], [], makeFunType [stringType; stringType] (makeOptionType stringCursorType)); IsMutable = false }
         // The first character at or after a cursor that is one of a set,
         // given as a string. A set of ASCII characters is a vectorized byte
         // search.
-        "string-search-any", {Scheme = Scheme([], [], makeFunType [stringType; stringType; stringCursorType] (makeOptionType stringCursorType)); IsMutable = false }
+        Name.ofString "string-search-any", {Scheme = Scheme([], [], makeFunType [stringType; stringType; stringCursorType] (makeOptionType stringCursorType)); IsMutable = false }
         // The character count, as against `string-length`'s storage count. Two
         // names because they are two questions with two answers and two costs:
         // this one walks.
-        "string-count", {Scheme = Scheme([], [], makeFunType [stringType] intType); IsMutable = false }
+        Name.ofString "string-count", {Scheme = Scheme([], [], makeFunType [stringType] intType); IsMutable = false }
 
         // StringBuilder, the accumulator behind the `Stringing` collector. Same
         // shape as the other builders: `add!` mutates and answers `Unit`, and
         // the identity it hands back never changes (§8.1).
-        "stringbuilder-empty", {Scheme = Scheme([], [], makeFunType [] stringBuilderType); IsMutable = false }
-        "stringbuilder-add!", {Scheme = Scheme([], [], makeFunType [stringBuilderType; charType] unitType); IsMutable = false }
-        "stringbuilder-add-string!", {Scheme = Scheme([], [], makeFunType [stringBuilderType; stringType] unitType); IsMutable = false }
+        Name.ofString "stringbuilder-empty", {Scheme = Scheme([], [], makeFunType [] stringBuilderType); IsMutable = false }
+        Name.ofString "stringbuilder-add!", {Scheme = Scheme([], [], makeFunType [stringBuilderType; charType] unitType); IsMutable = false }
+        Name.ofString "stringbuilder-add-string!", {Scheme = Scheme([], [], makeFunType [stringBuilderType; stringType] unitType); IsMutable = false }
         // The text between two cursors, and a number, appended without the
         // string `substring` or `long->string` would make first.
-        "stringbuilder-add-substring!", {Scheme = Scheme([], [], makeFunType [stringBuilderType; stringType; stringCursorType; stringCursorType] unitType); IsMutable = false }
-        "stringbuilder-add-long!", {Scheme = Scheme([], [], makeFunType [stringBuilderType; longType] unitType); IsMutable = false }
-        "stringbuilder-add-double!", {Scheme = Scheme([], [], makeFunType [stringBuilderType; doubleType] unitType); IsMutable = false }
+        Name.ofString "stringbuilder-add-substring!", {Scheme = Scheme([], [], makeFunType [stringBuilderType; stringType; stringCursorType; stringCursorType] unitType); IsMutable = false }
+        Name.ofString "stringbuilder-add-long!", {Scheme = Scheme([], [], makeFunType [stringBuilderType; longType] unitType); IsMutable = false }
+        Name.ofString "stringbuilder-add-double!", {Scheme = Scheme([], [], makeFunType [stringBuilderType; doubleType] unitType); IsMutable = false }
         // Empties one for reuse. The identity is unchanged, as `add!` leaves it.
-        "stringbuilder-clear!", {Scheme = Scheme([], [], makeFunType [stringBuilderType] unitType); IsMutable = false }
+        Name.ofString "stringbuilder-clear!", {Scheme = Scheme([], [], makeFunType [stringBuilderType] unitType); IsMutable = false }
         // One UTF-8 byte rather than a scalar, for a reader that holds codes.
         // The bytes are checked when the builder becomes a string, which
         // fails if they do not form whole scalars.
-        "stringbuilder-add-byte!", {Scheme = Scheme([], [], makeFunType [stringBuilderType; intType] unitType); IsMutable = false }
+        Name.ofString "stringbuilder-add-byte!", {Scheme = Scheme([], [], makeFunType [stringBuilderType; intType] unitType); IsMutable = false }
         // Bytes `start` to `end` of an array, the second exclusive, checked
         // as `add-byte!`'s are: for a reader that copies a run of its input
         // in one piece.
-        "stringbuilder-add-bytes!", {Scheme = Scheme([], [], makeFunType [stringBuilderType; makeArrayType byteType; intType; intType] unitType); IsMutable = false }
+        Name.ofString "stringbuilder-add-bytes!", {Scheme = Scheme([], [], makeFunType [stringBuilderType; makeArrayType byteType; intType; intType] unitType); IsMutable = false }
         // One UTF-16 code unit, for a reader taking units from a text port. A
         // surrogate pair given in two calls becomes its scalar, and one left
         // unpaired fails when the builder becomes a string.
-        "stringbuilder-add-unit!", {Scheme = Scheme([], [], makeFunType [stringBuilderType; intType] unitType); IsMutable = false }
-        "stringbuilder-length", {Scheme = Scheme([], [], makeFunType [stringBuilderType] intType); IsMutable = false }
+        Name.ofString "stringbuilder-add-unit!", {Scheme = Scheme([], [], makeFunType [stringBuilderType; intType] unitType); IsMutable = false }
+        Name.ofString "stringbuilder-length", {Scheme = Scheme([], [], makeFunType [stringBuilderType] intType); IsMutable = false }
         // One UTF-8 byte back out, the counterpart of `add-byte!`, for a reader
         // that holds codes. Indices are bytes, not characters.
-        "stringbuilder-byte-ref", {Scheme = Scheme([], [], makeFunType [stringBuilderType; intType] intType); IsMutable = false }
+        Name.ofString "stringbuilder-byte-ref", {Scheme = Scheme([], [], makeFunType [stringBuilderType; intType] intType); IsMutable = false }
         // Does the builder hold exactly this text? What lets a name be compared
         // against one already interned without building the string to compare
         // with — the allocation is the cost of interning a name a document
         // repeats.
-        "stringbuilder=?", {Scheme = Scheme([], [], makeFunType [stringBuilderType; stringType] boolType); IsMutable = false }
-        "stringbuilder->string", {Scheme = Scheme([], [], makeFunType [stringBuilderType] stringType); IsMutable = false }
+        Name.ofString "stringbuilder=?", {Scheme = Scheme([], [], makeFunType [stringBuilderType; stringType] boolType); IsMutable = false }
+        Name.ofString "stringbuilder->string", {Scheme = Scheme([], [], makeFunType [stringBuilderType] stringType); IsMutable = false }
 
-        "keyword?", {Scheme = Scheme(["a"], [], makeFunType [TVar "a"] boolType); IsMutable = false }
-        "symbol?", {Scheme = Scheme(["a"], [], makeFunType [TVar "a"] boolType); IsMutable = false }
+        Name.ofString "keyword?", {Scheme = Scheme([Name.ofString "a"], [], makeFunType [TVar(Name.ofString "a")] boolType); IsMutable = false }
+        Name.ofString "symbol?", {Scheme = Scheme([Name.ofString "a"], [], makeFunType [TVar(Name.ofString "a")] boolType); IsMutable = false }
 
         // List constructors (builtins backed by SchemeList)
         //
@@ -1013,18 +1014,18 @@ let prelude : Env =
         // spreads like any other `#:rest` function. Its *type* is the unary
         // `(-> (Array %a) (List %a))` that `#:rest` always resolves to, which is
         // what it means as a value: `(def f list)` binds the array form.
-        "list", {Scheme = Scheme(["a"], [], makeFunType [makeArrayType (TVar "a")] (makeListType (TVar "a"))); IsMutable = false }
-        "Cons", {Scheme = Scheme(["a"], [], makeFunType [TVar "a"; makeListType (TVar "a")] (makeListType (TVar "a"))); IsMutable = false }
-        "Nil", {Scheme = Scheme(["a"], [], makeListType (TVar "a")); IsMutable = false }
-        "cons", {Scheme = Scheme(["a"], [], makeFunType [TVar "a"; makeListType (TVar "a")] (makeListType (TVar "a"))); IsMutable = false }
+        Name.ofString "list", {Scheme = Scheme([Name.ofString "a"], [], makeFunType [makeArrayType (TVar(Name.ofString "a"))] (makeListType (TVar(Name.ofString "a")))); IsMutable = false }
+        Name.ofString "Cons", {Scheme = Scheme([Name.ofString "a"], [], makeFunType [TVar(Name.ofString "a"); makeListType (TVar(Name.ofString "a"))] (makeListType (TVar(Name.ofString "a")))); IsMutable = false }
+        Name.ofString "Nil", {Scheme = Scheme([Name.ofString "a"], [], makeListType (TVar(Name.ofString "a"))); IsMutable = false }
+        Name.ofString "cons", {Scheme = Scheme([Name.ofString "a"], [], makeFunType [TVar(Name.ofString "a"); makeListType (TVar(Name.ofString "a"))] (makeListType (TVar(Name.ofString "a")))); IsMutable = false }
 
         // List operations
-        "list-empty", {Scheme = Scheme(["a"], [], makeFunType [] (makeListType (TVar "a"))); IsMutable = false }
-        "list-head", {Scheme = Scheme(["a"], [], makeFunType [makeListType (TVar "a")] (TVar "a")); IsMutable = false }
-        "list-tail", {Scheme = Scheme(["a"], [], makeFunType [makeListType (TVar "a")] (makeListType (TVar "a"))); IsMutable = false }
-        "list-empty?", {Scheme = Scheme(["a"], [], makeFunType [makeListType (TVar "a")] boolType); IsMutable = false }
-        "list-length", {Scheme = Scheme(["a"], [], makeFunType [makeListType (TVar "a")] intType); IsMutable = false }
-        "list-reverse", {Scheme = Scheme(["a"], [], makeFunType [makeListType (TVar "a")] (makeListType (TVar "a"))); IsMutable = false }
+        Name.ofString "list-empty", {Scheme = Scheme([Name.ofString "a"], [], makeFunType [] (makeListType (TVar(Name.ofString "a")))); IsMutable = false }
+        Name.ofString "list-head", {Scheme = Scheme([Name.ofString "a"], [], makeFunType [makeListType (TVar(Name.ofString "a"))] (TVar(Name.ofString "a"))); IsMutable = false }
+        Name.ofString "list-tail", {Scheme = Scheme([Name.ofString "a"], [], makeFunType [makeListType (TVar(Name.ofString "a"))] (makeListType (TVar(Name.ofString "a")))); IsMutable = false }
+        Name.ofString "list-empty?", {Scheme = Scheme([Name.ofString "a"], [], makeFunType [makeListType (TVar(Name.ofString "a"))] boolType); IsMutable = false }
+        Name.ofString "list-length", {Scheme = Scheme([Name.ofString "a"], [], makeFunType [makeListType (TVar(Name.ofString "a"))] intType); IsMutable = false }
+        Name.ofString "list-reverse", {Scheme = Scheme([Name.ofString "a"], [], makeFunType [makeListType (TVar(Name.ofString "a"))] (makeListType (TVar(Name.ofString "a")))); IsMutable = false }
 
         // `list-map`, `list-filter`, `list-foldl`, `list-foldr` and
         // `list-for-each` are *not* here. They take a procedure, and a
@@ -1040,22 +1041,22 @@ let prelude : Env =
         //
         // Everything left in this section takes no procedure, so there is
         // nothing about it a colour could describe.
-        "list-ref", {Scheme = Scheme(["a"], [], makeFunType [makeListType (TVar "a"); intType] (TVar "a")); IsMutable = false }
+        Name.ofString "list-ref", {Scheme = Scheme([Name.ofString "a"], [], makeFunType [makeListType (TVar(Name.ofString "a")); intType] (TVar(Name.ofString "a"))); IsMutable = false }
         // No `list-count`. It was the same O(n) walk as `list-length` under a
         // second name, inherited from `SchemeList.Count` being a C# alias for
         // `Length` — one operation should have one name, and `length` is the
         // one every collection here answers to.
 
         // Vec operations
-        "vec-empty", {Scheme = Scheme(["a"], [], makeFunType [] (makeVecType (TVar "a"))); IsMutable = false }
-        "vec-ref", {Scheme = Scheme(["a"], [], makeFunType [makeVecType (TVar "a"); intType] (TVar "a")); IsMutable = false }
-        "vec-set", {Scheme = Scheme(["a"], [], makeFunType [makeVecType (TVar "a"); intType; TVar "a"] (makeVecType (TVar "a"))); IsMutable = false }
-        "vec-add", {Scheme = Scheme(["a"], [], makeFunType [makeVecType (TVar "a"); TVar "a"] (makeVecType (TVar "a"))); IsMutable = false }
-        "vec-pop", {Scheme = Scheme(["a"], [], makeFunType [makeVecType (TVar "a")] (makeVecType (TVar "a"))); IsMutable = false }
-        "vec-pop-first", {Scheme = Scheme(["a"], [], makeFunType [makeVecType (TVar "a")] (makeVecType (TVar "a"))); IsMutable = false }
+        Name.ofString "vec-empty", {Scheme = Scheme([Name.ofString "a"], [], makeFunType [] (makeVecType (TVar(Name.ofString "a")))); IsMutable = false }
+        Name.ofString "vec-ref", {Scheme = Scheme([Name.ofString "a"], [], makeFunType [makeVecType (TVar(Name.ofString "a")); intType] (TVar(Name.ofString "a"))); IsMutable = false }
+        Name.ofString "vec-set", {Scheme = Scheme([Name.ofString "a"], [], makeFunType [makeVecType (TVar(Name.ofString "a")); intType; TVar(Name.ofString "a")] (makeVecType (TVar(Name.ofString "a")))); IsMutable = false }
+        Name.ofString "vec-add", {Scheme = Scheme([Name.ofString "a"], [], makeFunType [makeVecType (TVar(Name.ofString "a")); TVar(Name.ofString "a")] (makeVecType (TVar(Name.ofString "a")))); IsMutable = false }
+        Name.ofString "vec-pop", {Scheme = Scheme([Name.ofString "a"], [], makeFunType [makeVecType (TVar(Name.ofString "a"))] (makeVecType (TVar(Name.ofString "a")))); IsMutable = false }
+        Name.ofString "vec-pop-first", {Scheme = Scheme([Name.ofString "a"], [], makeFunType [makeVecType (TVar(Name.ofString "a"))] (makeVecType (TVar(Name.ofString "a")))); IsMutable = false }
         // Variadic past the first two, through its `FunMeta` below, so its flat
         // type takes the rest array.
-        "vec-append", {Scheme = Scheme(["a"], [], makeFunType [makeVecType (TVar "a"); makeVecType (TVar "a"); makeArrayType (makeVecType (TVar "a"))] (makeVecType (TVar "a"))); IsMutable = false }
+        Name.ofString "vec-append", {Scheme = Scheme([Name.ofString "a"], [], makeFunType [makeVecType (TVar(Name.ofString "a")); makeVecType (TVar(Name.ofString "a")); makeArrayType (makeVecType (TVar(Name.ofString "a")))] (makeVecType (TVar(Name.ofString "a")))); IsMutable = false }
         // The seven `vec-` operations that take a procedure are not here, for
         // the reason the `list-` ones are not: their callbacks are declared
         // `-?->` and a suspending copy is only generated from a Bjolang body.
@@ -1069,13 +1070,13 @@ let prelude : Env =
         // `Count`: the name a Bjolang program writes is the language's, not the
         // one the backing type happens to use, and `list-length`, `string-length`
         // and `array-length` had already settled which word that is.
-        "vec-length", {Scheme = Scheme(["a"], [], makeFunType [makeVecType (TVar "a")] intType); IsMutable = false }
+        Name.ofString "vec-length", {Scheme = Scheme([Name.ofString "a"], [], makeFunType [makeVecType (TVar(Name.ofString "a"))] intType); IsMutable = false }
         // Note the shape of the pair: `vec-empty` is the *constructor* and
         // `vec-empty?` the predicate, which reads badly but is the name the
         // `?` convention demands. The predicate is O(1), off the same stored
         // count `vec-length` reads.
-        "vec-empty?", {Scheme = Scheme(["a"], [], makeFunType [makeVecType (TVar "a")] boolType); IsMutable = false }
-        "vec-compact", {Scheme = Scheme(["a"], [], makeFunType [makeVecType (TVar "a")] (makeVecType (TVar "a"))); IsMutable = false }
+        Name.ofString "vec-empty?", {Scheme = Scheme([Name.ofString "a"], [], makeFunType [makeVecType (TVar(Name.ofString "a"))] boolType); IsMutable = false }
+        Name.ofString "vec-compact", {Scheme = Scheme([Name.ofString "a"], [], makeFunType [makeVecType (TVar(Name.ofString "a"))] (makeVecType (TVar(Name.ofString "a")))); IsMutable = false }
 
         // Array
         // Array operations
@@ -1083,27 +1084,27 @@ let prelude : Env =
         // The flat type has the keyword after the length, as a `defun`'s has;
         // `FunMetas` below says it is one. Without `#:fill` the call is the
         // runtime's one-argument overload, `new T[n]`, and costs what it did.
-        "make-array",   { Scheme = Scheme(["a"], [], makeFunType [intType; TVar "a"] (makeArrayType (TVar "a"))); IsMutable = false }
-        "array-ref",    { Scheme = Scheme(["a"], [], makeFunType [makeArrayType (TVar "a"); intType] (TVar "a")); IsMutable = false }
-        "array-set!",   { Scheme = Scheme(["a"], [], makeFunType [makeArrayType (TVar "a"); intType; TVar "a"] unitType); IsMutable = false }
-        "array-length", { Scheme = Scheme(["a"], [], makeFunType [makeArrayType (TVar "a")] intType); IsMutable = false }
+        Name.ofString "make-array",   { Scheme = Scheme([Name.ofString "a"], [], makeFunType [intType; TVar(Name.ofString "a")] (makeArrayType (TVar(Name.ofString "a")))); IsMutable = false }
+        Name.ofString "array-ref",    { Scheme = Scheme([Name.ofString "a"], [], makeFunType [makeArrayType (TVar(Name.ofString "a")); intType] (TVar(Name.ofString "a"))); IsMutable = false }
+        Name.ofString "array-set!",   { Scheme = Scheme([Name.ofString "a"], [], makeFunType [makeArrayType (TVar(Name.ofString "a")); intType; TVar(Name.ofString "a")] unitType); IsMutable = false }
+        Name.ofString "array-length", { Scheme = Scheme([Name.ofString "a"], [], makeFunType [makeArrayType (TVar(Name.ofString "a"))] intType); IsMutable = false }
         // What a growable array is written over: `make-array`, and this when it
         // fills up. Shrinks too.
-        "array-resize", { Scheme = Scheme(["a"], [], makeFunType [makeArrayType (TVar "a"); intType] (makeArrayType (TVar "a"))); IsMutable = false }
+        Name.ofString "array-resize", { Scheme = Scheme([Name.ofString "a"], [], makeFunType [makeArrayType (TVar(Name.ofString "a")); intType] (makeArrayType (TVar(Name.ofString "a")))); IsMutable = false }
         // An array is the cheapest thing to build a `Vec` out of. `vecbuilder`
         // is sized for a vec of a million; these are for a great many small
         // ones. The slice is `start` and `count`, as `vec-slice` takes them.
-        "array->vec",   { Scheme = Scheme(["a"], [], makeFunType [makeArrayType (TVar "a")] (makeVecType (TVar "a"))); IsMutable = false }
-        "subarray->vec", { Scheme = Scheme(["a"], [], makeFunType [makeArrayType (TVar "a"); intType; intType] (makeVecType (TVar "a"))); IsMutable = false }
+        Name.ofString "array->vec",   { Scheme = Scheme([Name.ofString "a"], [], makeFunType [makeArrayType (TVar(Name.ofString "a"))] (makeVecType (TVar(Name.ofString "a")))); IsMutable = false }
+        Name.ofString "subarray->vec", { Scheme = Scheme([Name.ofString "a"], [], makeFunType [makeArrayType (TVar(Name.ofString "a")); intType; intType] (makeVecType (TVar(Name.ofString "a")))); IsMutable = false }
 
 
         // Option
-        "Some", {Scheme = Scheme(["a"], [], makeFunType [TVar "a"] (makeOptionType (TVar "a"))); IsMutable = false }
-        "None", {Scheme = Scheme(["a"], [], makeOptionType (TVar "a")); IsMutable = false }
-        "some?", {Scheme = Scheme(["a"], [], makeFunType [makeOptionType (TVar "a")] boolType); IsMutable = false }
-        "none?", {Scheme = Scheme(["a"], [], makeFunType [makeOptionType (TVar "a")] boolType); IsMutable = false }
-        "option-ref", {Scheme = Scheme(["a"], [], makeFunType [makeOptionType (TVar "a")] (TVar "a")); IsMutable = false }
-        "option-ref-or", {Scheme = Scheme(["a"], [], makeFunType [makeOptionType (TVar "a"); TVar "a"] (TVar "a")); IsMutable = false }
+        Name.ofString "Some", {Scheme = Scheme([Name.ofString "a"], [], makeFunType [TVar(Name.ofString "a")] (makeOptionType (TVar(Name.ofString "a")))); IsMutable = false }
+        Name.ofString "None", {Scheme = Scheme([Name.ofString "a"], [], makeOptionType (TVar(Name.ofString "a"))); IsMutable = false }
+        Name.ofString "some?", {Scheme = Scheme([Name.ofString "a"], [], makeFunType [makeOptionType (TVar(Name.ofString "a"))] boolType); IsMutable = false }
+        Name.ofString "none?", {Scheme = Scheme([Name.ofString "a"], [], makeFunType [makeOptionType (TVar(Name.ofString "a"))] boolType); IsMutable = false }
+        Name.ofString "option-ref", {Scheme = Scheme([Name.ofString "a"], [], makeFunType [makeOptionType (TVar(Name.ofString "a"))] (TVar(Name.ofString "a"))); IsMutable = false }
+        Name.ofString "option-ref-or", {Scheme = Scheme([Name.ofString "a"], [], makeFunType [makeOptionType (TVar(Name.ofString "a")); TVar(Name.ofString "a")] (TVar(Name.ofString "a"))); IsMutable = false }
 
         // Result. Built in for the same reason Option is: a `#:exceptions`
         // interop call returns one on every invocation, so it cannot be
@@ -1114,8 +1115,8 @@ let prelude : Env =
         // and code generation look at what the module declared before they look
         // here. Modules that predate this and carry their own Result keep
         // compiling to their own union, unchanged.
-        "Ok", {Scheme = Scheme(["e"; "a"], [], makeFunType [TVar "a"] (makeResultType (TVar "e") (TVar "a"))); IsMutable = false }
-        "Err", {Scheme = Scheme(["e"; "a"], [], makeFunType [TVar "e"] (makeResultType (TVar "e") (TVar "a"))); IsMutable = false }
+        Name.ofString "Ok", {Scheme = Scheme([Name.ofString "e"; Name.ofString "a"], [], makeFunType [TVar(Name.ofString "a")] (makeResultType (TVar(Name.ofString "e")) (TVar(Name.ofString "a")))); IsMutable = false }
+        Name.ofString "Err", {Scheme = Scheme([Name.ofString "e"; Name.ofString "a"], [], makeFunType [TVar(Name.ofString "e")] (makeResultType (TVar(Name.ofString "e")) (TVar(Name.ofString "a")))); IsMutable = false }
 
         // Syntax. The cases of `Bjolang.Runtime.Syntax`, monomorphic because
         // the type takes no argument: a form holds forms.
@@ -1124,71 +1125,71 @@ let prelude : Env =
         // data. They carry the same payload and mean opposite things to
         // hygiene: the first is renamed when a macro constructs it, the second
         // never is, because it is a value rather than a reference to a binding.
-        "SSym", {Scheme = Scheme([], [], makeFunType [symbolType] syntaxType); IsMutable = false }
-        "SDatum", {Scheme = Scheme([], [], makeFunType [symbolType] syntaxType); IsMutable = false }
-        "SInt", {Scheme = Scheme([], [], makeFunType [stringType] syntaxType); IsMutable = false }
-        "SStr", {Scheme = Scheme([], [], makeFunType [stringType] syntaxType); IsMutable = false }
-        "SChar", {Scheme = Scheme([], [], makeFunType [charType] syntaxType); IsMutable = false }
-        "SKey", {Scheme = Scheme([], [], makeFunType [keywordType] syntaxType); IsMutable = false }
-        "SList", {Scheme = Scheme([], [], makeFunType [makeListType syntaxType] syntaxType); IsMutable = false }
-        "SPunct", {Scheme = Scheme([], [], makeFunType [stringType] syntaxType); IsMutable = false }
+        Name.ofString "SSym", {Scheme = Scheme([], [], makeFunType [symbolType] syntaxType); IsMutable = false }
+        Name.ofString "SDatum", {Scheme = Scheme([], [], makeFunType [symbolType] syntaxType); IsMutable = false }
+        Name.ofString "SInt", {Scheme = Scheme([], [], makeFunType [stringType] syntaxType); IsMutable = false }
+        Name.ofString "SStr", {Scheme = Scheme([], [], makeFunType [stringType] syntaxType); IsMutable = false }
+        Name.ofString "SChar", {Scheme = Scheme([], [], makeFunType [charType] syntaxType); IsMutable = false }
+        Name.ofString "SKey", {Scheme = Scheme([], [], makeFunType [keywordType] syntaxType); IsMutable = false }
+        Name.ofString "SList", {Scheme = Scheme([], [], makeFunType [makeListType syntaxType] syntaxType); IsMutable = false }
+        Name.ofString "SPunct", {Scheme = Scheme([], [], makeFunType [stringType] syntaxType); IsMutable = false }
 
         // What the `str` and `->str` of a `#"..."` desugar to inside a `#'`
         // template: an `SSym` with the `Resolved` origin.
-        "syntax-resolved", {Scheme = Scheme([], [], makeFunType [symbolType] syntaxType); IsMutable = false }
+        Name.ofString "syntax-resolved", {Scheme = Scheme([], [], makeFunType [symbolType] syntaxType); IsMutable = false }
 
         // What `,@` desugars to. Deliberately not a general `list-append`:
         // `std/prelude` publishes one of those, and a builtin sharing its name
         // is ambiguous to C# wherever both are in scope.
-        "syntax-splice", {Scheme = Scheme([], [], makeFunType [makeListType syntaxType; makeListType syntaxType] (makeListType syntaxType)); IsMutable = false }
+        Name.ofString "syntax-splice", {Scheme = Scheme([], [], makeFunType [makeListType syntaxType; makeListType syntaxType] (makeListType syntaxType)); IsMutable = false }
 
         // How a transformer rejects its input. Types as a `Syntax` so it can
         // stand beside the arms that return one; it never returns.
-        "syntax-error", {Scheme = Scheme([], [], makeFunType [syntaxType; stringType] syntaxType); IsMutable = false }
+        Name.ofString "syntax-error", {Scheme = Scheme([], [], makeFunType [syntaxType; stringType] syntaxType); IsMutable = false }
 
         // The value-level `compare`: base-name equality on identifiers, which a
         // transformer gets as its third parameter and everything else has to
         // ask for. A `syntax-match` pattern's `'name` compiles to a call here.
-        "syntax-ident=?", {Scheme = Scheme([], [], makeFunType [syntaxType; syntaxType] boolType); IsMutable = false }
+        Name.ofString "syntax-ident=?", {Scheme = Scheme([], [], makeFunType [syntaxType; syntaxType] boolType); IsMutable = false }
 
-        "syntax->string", {Scheme = Scheme([], [], makeFunType [syntaxType] stringType); IsMutable = false }
-        "syntax-file", {Scheme = Scheme([], [], makeFunType [syntaxType] stringType); IsMutable = false }
-        "syntax-line", {Scheme = Scheme([], [], makeFunType [syntaxType] intType); IsMutable = false }
+        Name.ofString "syntax->string", {Scheme = Scheme([], [], makeFunType [syntaxType] stringType); IsMutable = false }
+        Name.ofString "syntax-file", {Scheme = Scheme([], [], makeFunType [syntaxType] stringType); IsMutable = false }
+        Name.ofString "syntax-line", {Scheme = Scheme([], [], makeFunType [syntaxType] intType); IsMutable = false }
         // `(syntax-at form source)`: `form` carrying `source`'s range, so a
         // diagnostic about the built form points at the input it came from.
-        "syntax-at", {Scheme = Scheme([], [], makeFunType [syntaxType; syntaxType] syntaxType); IsMutable = false }
+        Name.ofString "syntax-at", {Scheme = Scheme([], [], makeFunType [syntaxType; syntaxType] syntaxType); IsMutable = false }
 
         // Seq operations. A Seq is lazy: nothing below that returns one does any
         // work until the result is consumed.
-        "seq-empty", {Scheme = Scheme(["a"], [], makeFunType [] (makeSeqType (TVar "a"))); IsMutable = false }
-        "seq-empty?", {Scheme = Scheme(["a"], [], makeFunType [makeSeqType (TVar "a")] boolType); IsMutable = false }
+        Name.ofString "seq-empty", {Scheme = Scheme([Name.ofString "a"], [], makeFunType [] (makeSeqType (TVar(Name.ofString "a")))); IsMutable = false }
+        Name.ofString "seq-empty?", {Scheme = Scheme([Name.ofString "a"], [], makeFunType [makeSeqType (TVar(Name.ofString "a"))] boolType); IsMutable = false }
         // No `seq-tail`. `IEnumerable` has no cheap tail: the rest of a
         // sequence can only be described as the source minus a prefix, so
         // walking with one re-enumerates from the start per element and re-runs
         // whatever the generator does. `(seq-drop s 1)` says the same thing
         // without inviting the walk, and a walk is what `loop` is for.
-        "seq-head", {Scheme = Scheme(["a"], [], makeFunType [makeSeqType (TVar "a")] (TVar "a")); IsMutable = false }
-        "seq-map", {Scheme = Scheme(["a"; "b"], [], makeFunType [makeFunType [TVar "a"] (TVar "b"); makeSeqType (TVar "a")] (makeSeqType (TVar "b"))); IsMutable = false }
-        "seq-filter", {Scheme = Scheme(["a"], [], makeFunType [makeFunType [TVar "a"] boolType; makeSeqType (TVar "a")] (makeSeqType (TVar "a"))); IsMutable = false }
+        Name.ofString "seq-head", {Scheme = Scheme([Name.ofString "a"], [], makeFunType [makeSeqType (TVar(Name.ofString "a"))] (TVar(Name.ofString "a"))); IsMutable = false }
+        Name.ofString "seq-map", {Scheme = Scheme([Name.ofString "a"; Name.ofString "b"], [], makeFunType [makeFunType [TVar(Name.ofString "a")] (TVar(Name.ofString "b")); makeSeqType (TVar(Name.ofString "a"))] (makeSeqType (TVar(Name.ofString "b")))); IsMutable = false }
+        Name.ofString "seq-filter", {Scheme = Scheme([Name.ofString "a"], [], makeFunType [makeFunType [TVar(Name.ofString "a")] boolType; makeSeqType (TVar(Name.ofString "a"))] (makeSeqType (TVar(Name.ofString "a")))); IsMutable = false }
         // The generator maps a state to the next element and the state after
         // it, or to None to stop.
-        "seq-unfold", {Scheme = Scheme(["a"; "s"], [], makeFunType [makeFunType [TVar "s"] (makeOptionType (TTuple [TVar "a"; TVar "s"])); TVar "s"] (makeSeqType (TVar "a"))); IsMutable = false }
-        "seq-take", {Scheme = Scheme(["a"], [], makeFunType [makeSeqType (TVar "a"); intType] (makeSeqType (TVar "a"))); IsMutable = false }
-        "seq-drop", {Scheme = Scheme(["a"], [], makeFunType [makeSeqType (TVar "a"); intType] (makeSeqType (TVar "a"))); IsMutable = false }
-        "seq-append", {Scheme = Scheme(["a"], [], makeFunType [makeSeqType (TVar "a"); makeSeqType (TVar "a")] (makeSeqType (TVar "a"))); IsMutable = false }
+        Name.ofString "seq-unfold", {Scheme = Scheme([Name.ofString "a"; Name.ofString "s"], [], makeFunType [makeFunType [TVar(Name.ofString "s")] (makeOptionType (TTuple [TVar(Name.ofString "a"); TVar(Name.ofString "s")])); TVar(Name.ofString "s")] (makeSeqType (TVar(Name.ofString "a")))); IsMutable = false }
+        Name.ofString "seq-take", {Scheme = Scheme([Name.ofString "a"], [], makeFunType [makeSeqType (TVar(Name.ofString "a")); intType] (makeSeqType (TVar(Name.ofString "a")))); IsMutable = false }
+        Name.ofString "seq-drop", {Scheme = Scheme([Name.ofString "a"], [], makeFunType [makeSeqType (TVar(Name.ofString "a")); intType] (makeSeqType (TVar(Name.ofString "a")))); IsMutable = false }
+        Name.ofString "seq-append", {Scheme = Scheme([Name.ofString "a"], [], makeFunType [makeSeqType (TVar(Name.ofString "a")); makeSeqType (TVar(Name.ofString "a"))] (makeSeqType (TVar(Name.ofString "a")))); IsMutable = false }
         // `seq-length` walks the sequence, and a walk of a `Seq` over an
         // effectful source is a *consumption*: asking a `port->seq` its length
         // reads the port to the end. The name matches the rest of the library
         // rather than warning about that, because the hazard belongs to the
         // source — the same walk over a `list->seq` is merely O(n).
-        "seq-length", {Scheme = Scheme(["a"], [], makeFunType [makeSeqType (TVar "a")] intType); IsMutable = false }
-        "seq-range", {Scheme = Scheme([], [], makeFunType [intType; intType] (makeSeqType intType)); IsMutable = false }
+        Name.ofString "seq-length", {Scheme = Scheme([Name.ofString "a"], [], makeFunType [makeSeqType (TVar(Name.ofString "a"))] intType); IsMutable = false }
+        Name.ofString "seq-range", {Scheme = Scheme([], [], makeFunType [intType; intType] (makeSeqType intType)); IsMutable = false }
 
         // Seq conversions
-        "list->seq", {Scheme = Scheme(["a"], [], makeFunType [makeListType (TVar "a")] (makeSeqType (TVar "a"))); IsMutable = false }
-        "seq->list", {Scheme = Scheme(["a"], [], makeFunType [makeSeqType (TVar "a")] (makeListType (TVar "a"))); IsMutable = false }
-        "vec->seq", {Scheme = Scheme(["a"], [], makeFunType [makeVecType (TVar "a")] (makeSeqType (TVar "a"))); IsMutable = false }
-        "seq->vec", {Scheme = Scheme(["a"], [], makeFunType [makeSeqType (TVar "a")] (makeVecType (TVar "a"))); IsMutable = false }
+        Name.ofString "list->seq", {Scheme = Scheme([Name.ofString "a"], [], makeFunType [makeListType (TVar(Name.ofString "a"))] (makeSeqType (TVar(Name.ofString "a")))); IsMutable = false }
+        Name.ofString "seq->list", {Scheme = Scheme([Name.ofString "a"], [], makeFunType [makeSeqType (TVar(Name.ofString "a"))] (makeListType (TVar(Name.ofString "a")))); IsMutable = false }
+        Name.ofString "vec->seq", {Scheme = Scheme([Name.ofString "a"], [], makeFunType [makeVecType (TVar(Name.ofString "a"))] (makeSeqType (TVar(Name.ofString "a")))); IsMutable = false }
+        Name.ofString "seq->vec", {Scheme = Scheme([Name.ofString "a"], [], makeFunType [makeSeqType (TVar(Name.ofString "a"))] (makeVecType (TVar(Name.ofString "a")))); IsMutable = false }
 
         // The builders' mutators all answer `Unit` rather than the builder —
         // §8.1, and the precondition it asks for holds: all three are classes
@@ -1202,29 +1203,29 @@ let prelude : Env =
         // with the builder named, which reads better anyway.
 
         // VecBuilder operations
-        "vecbuilder-empty", {Scheme = Scheme(["a"], [], makeFunType [] (makeVecBuilderType (TVar "a"))); IsMutable = false }
-        "vecbuilder-empty/small", {Scheme = Scheme(["a"], [], makeFunType [] (makeVecBuilderType (TVar "a"))); IsMutable = false }
-        "vec->vecbuilder", {Scheme = Scheme(["a"], [], makeFunType [makeVecType (TVar "a")] (makeVecBuilderType (TVar "a"))); IsMutable = false }
-        "vecbuilder-add!", {Scheme = Scheme(["a"], [], makeFunType [makeVecBuilderType (TVar "a"); TVar "a"] unitType); IsMutable = false }
-        "vecbuilder-set!", {Scheme = Scheme(["a"], [], makeFunType [makeVecBuilderType (TVar "a"); intType; TVar "a"] unitType); IsMutable = false }
-        "vecbuilder-ref", {Scheme = Scheme(["a"], [], makeFunType [makeVecBuilderType (TVar "a"); intType] (TVar "a")); IsMutable = false }
-        "vecbuilder-length", {Scheme = Scheme(["a"], [], makeFunType [makeVecBuilderType (TVar "a")] intType); IsMutable = false }
-        "vecbuilder->vec", {Scheme = Scheme(["a"], [], makeFunType [makeVecBuilderType (TVar "a")] (makeVecType (TVar "a"))); IsMutable = false }
+        Name.ofString "vecbuilder-empty", {Scheme = Scheme([Name.ofString "a"], [], makeFunType [] (makeVecBuilderType (TVar(Name.ofString "a")))); IsMutable = false }
+        Name.ofString "vecbuilder-empty/small", {Scheme = Scheme([Name.ofString "a"], [], makeFunType [] (makeVecBuilderType (TVar(Name.ofString "a")))); IsMutable = false }
+        Name.ofString "vec->vecbuilder", {Scheme = Scheme([Name.ofString "a"], [], makeFunType [makeVecType (TVar(Name.ofString "a"))] (makeVecBuilderType (TVar(Name.ofString "a")))); IsMutable = false }
+        Name.ofString "vecbuilder-add!", {Scheme = Scheme([Name.ofString "a"], [], makeFunType [makeVecBuilderType (TVar(Name.ofString "a")); TVar(Name.ofString "a")] unitType); IsMutable = false }
+        Name.ofString "vecbuilder-set!", {Scheme = Scheme([Name.ofString "a"], [], makeFunType [makeVecBuilderType (TVar(Name.ofString "a")); intType; TVar(Name.ofString "a")] unitType); IsMutable = false }
+        Name.ofString "vecbuilder-ref", {Scheme = Scheme([Name.ofString "a"], [], makeFunType [makeVecBuilderType (TVar(Name.ofString "a")); intType] (TVar(Name.ofString "a"))); IsMutable = false }
+        Name.ofString "vecbuilder-length", {Scheme = Scheme([Name.ofString "a"], [], makeFunType [makeVecBuilderType (TVar(Name.ofString "a"))] intType); IsMutable = false }
+        Name.ofString "vecbuilder->vec", {Scheme = Scheme([Name.ofString "a"], [], makeFunType [makeVecBuilderType (TVar(Name.ofString "a"))] (makeVecType (TVar(Name.ofString "a")))); IsMutable = false }
 
         // SchemeListBuilder operations
-        "listbuilder-empty", {Scheme = Scheme(["a"], [], makeFunType [] (makeListBuilderType (TVar "a"))); IsMutable = false }
-        "list->builder", {Scheme = Scheme(["a"], [], makeFunType [makeListType (TVar "a")] (makeListBuilderType (TVar "a"))); IsMutable = false }
-        "list->listbuilder", {Scheme = Scheme(["a"], [], makeFunType [makeListType (TVar "a")] (makeListBuilderType (TVar "a"))); IsMutable = false }
-        "listbuilder-add!", {Scheme = Scheme(["a"], [], makeFunType [makeListBuilderType (TVar "a"); TVar "a"] unitType); IsMutable = false }
-        "listbuilder-add-range!", {Scheme = Scheme(["a"], [], makeFunType [makeListBuilderType (TVar "a"); makeSeqType (TVar "a")] unitType); IsMutable = false }
-        "listbuilder-length", {Scheme = Scheme(["a"], [], makeFunType [makeListBuilderType (TVar "a")] intType); IsMutable = false }
-        "listbuilder->list", {Scheme = Scheme(["a"], [], makeFunType [makeListBuilderType (TVar "a")] (makeListType (TVar "a"))); IsMutable = false }
+        Name.ofString "listbuilder-empty", {Scheme = Scheme([Name.ofString "a"], [], makeFunType [] (makeListBuilderType (TVar(Name.ofString "a")))); IsMutable = false }
+        Name.ofString "list->builder", {Scheme = Scheme([Name.ofString "a"], [], makeFunType [makeListType (TVar(Name.ofString "a"))] (makeListBuilderType (TVar(Name.ofString "a")))); IsMutable = false }
+        Name.ofString "list->listbuilder", {Scheme = Scheme([Name.ofString "a"], [], makeFunType [makeListType (TVar(Name.ofString "a"))] (makeListBuilderType (TVar(Name.ofString "a")))); IsMutable = false }
+        Name.ofString "listbuilder-add!", {Scheme = Scheme([Name.ofString "a"], [], makeFunType [makeListBuilderType (TVar(Name.ofString "a")); TVar(Name.ofString "a")] unitType); IsMutable = false }
+        Name.ofString "listbuilder-add-range!", {Scheme = Scheme([Name.ofString "a"], [], makeFunType [makeListBuilderType (TVar(Name.ofString "a")); makeSeqType (TVar(Name.ofString "a"))] unitType); IsMutable = false }
+        Name.ofString "listbuilder-length", {Scheme = Scheme([Name.ofString "a"], [], makeFunType [makeListBuilderType (TVar(Name.ofString "a"))] intType); IsMutable = false }
+        Name.ofString "listbuilder->list", {Scheme = Scheme([Name.ofString "a"], [], makeFunType [makeListBuilderType (TVar(Name.ofString "a"))] (makeListType (TVar(Name.ofString "a")))); IsMutable = false }
 
         // A cursor over a Vec: a struct that walks the leaf arrays, so a walk
         // allocates nothing. `done?` and `current` only read it, and
         // `vec-cursor-next` answers the cursor one element on.
-        "vec-cursor", {Scheme = Scheme(["a"], [], makeFunType [makeVecType (TVar "a")] (makeVecCursorType (TVar "a"))); IsMutable = false }
-        "vec-cursor-done?", {Scheme = Scheme(["a"], [], makeFunType [makeVecCursorType (TVar "a")] boolType); IsMutable = false }
+        Name.ofString "vec-cursor", {Scheme = Scheme([Name.ofString "a"], [], makeFunType [makeVecType (TVar(Name.ofString "a"))] (makeVecCursorType (TVar(Name.ofString "a")))); IsMutable = false }
+        Name.ofString "vec-cursor-done?", {Scheme = Scheme([Name.ofString "a"], [], makeFunType [makeVecCursorType (TVar(Name.ofString "a"))] boolType); IsMutable = false }
 
         // A walk of a `Seq`: its .NET enumerator, with .NET's protocol.
         // `next!` is `MoveNext` and answers whether the walk is on an element;
@@ -1234,24 +1235,24 @@ let prelude : Env =
         // Not a cursor: stepping it moves it for everyone who holds it, where a
         // cursor (`vec-cursor`) is a position that does not change. `(start s)`
         // makes a fresh one per walk, which is what keeps a `Seq` re-enumerable.
-        "seq-enumerator", {Scheme = Scheme(["a"], [], makeFunType [makeSeqType (TVar "a")] (makeSeqEnumeratorType (TVar "a"))); IsMutable = false }
-        "seq-enumerator-next!", {Scheme = Scheme(["a"], [], makeFunType [makeSeqEnumeratorType (TVar "a")] boolType); IsMutable = false }
-        "seq-enumerator-current", {Scheme = Scheme(["a"], [], makeFunType [makeSeqEnumeratorType (TVar "a")] (TVar "a")); IsMutable = false }
+        Name.ofString "seq-enumerator", {Scheme = Scheme([Name.ofString "a"], [], makeFunType [makeSeqType (TVar(Name.ofString "a"))] (makeSeqEnumeratorType (TVar(Name.ofString "a")))); IsMutable = false }
+        Name.ofString "seq-enumerator-next!", {Scheme = Scheme([Name.ofString "a"], [], makeFunType [makeSeqEnumeratorType (TVar(Name.ofString "a"))] boolType); IsMutable = false }
+        Name.ofString "seq-enumerator-current", {Scheme = Scheme([Name.ofString "a"], [], makeFunType [makeSeqEnumeratorType (TVar(Name.ofString "a"))] (TVar(Name.ofString "a"))); IsMutable = false }
         // Ends a walk that stops before the end: disposes the enumerator, so
         // that a file the sequence opened for the walk is closed now.
-        "seq-enumerator-end!", {Scheme = Scheme(["a"], [], makeFunType [makeSeqEnumeratorType (TVar "a")] unitType); IsMutable = false }
+        Name.ofString "seq-enumerator-end!", {Scheme = Scheme([Name.ofString "a"], [], makeFunType [makeSeqEnumeratorType (TVar(Name.ofString "a"))] unitType); IsMutable = false }
         // The same, for a walk that an exception leaves: the sequence's own
         // loops end their cursors with `iterable-cleanup` then.
-        "seq-enumerator-abort!", {Scheme = Scheme(["a"], [], makeFunType [makeSeqEnumeratorType (TVar "a")] unitType); IsMutable = false }
+        Name.ofString "seq-enumerator-abort!", {Scheme = Scheme([Name.ofString "a"], [], makeFunType [makeSeqEnumeratorType (TVar(Name.ofString "a"))] unitType); IsMutable = false }
         // A loop guard's test in a sequence: its yield flag is set, and no
         // abort disposes the sequence. See `LoopDesugar.guardLoop`.
-        "seq-stopped-at-yield?", {Scheme = Scheme([], [], makeFunType [boolType] boolType); IsMutable = false }
-        "vec-cursor-current", {Scheme = Scheme(["a"], [], makeFunType [makeVecCursorType (TVar "a")] (TVar "a")); IsMutable = false }
+        Name.ofString "seq-stopped-at-yield?", {Scheme = Scheme([], [], makeFunType [boolType] boolType); IsMutable = false }
+        Name.ofString "vec-cursor-current", {Scheme = Scheme([Name.ofString "a"], [], makeFunType [makeVecCursorType (TVar(Name.ofString "a"))] (TVar(Name.ofString "a"))); IsMutable = false }
         // A vec cursor is a value: `next` answers the cursor one element on,
         // and the cursor it was given still stands where it stood.
-        "vec-cursor-next", {Scheme = Scheme(["a"], [], makeFunType [makeVecCursorType (TVar "a")] (makeVecCursorType (TVar "a"))); IsMutable = false }
+        Name.ofString "vec-cursor-next", {Scheme = Scheme([Name.ofString "a"], [], makeFunType [makeVecCursorType (TVar(Name.ofString "a"))] (makeVecCursorType (TVar(Name.ofString "a")))); IsMutable = false }
         // The walk of `count` elements from `from`: what `in-vec` walks with.
-        "vec-cursor-slice", {Scheme = Scheme(["a"], [], makeFunType [makeVecType (TVar "a"); intType; intType] (makeVecCursorType (TVar "a"))); IsMutable = false }
+        Name.ofString "vec-cursor-slice", {Scheme = Scheme([Name.ofString "a"], [], makeFunType [makeVecType (TVar(Name.ofString "a")); intType; intType] (makeVecCursorType (TVar(Name.ofString "a")))); IsMutable = false }
       ]
       LocalBindings = Map.empty
       // Filled in by `checkDecl`, from `Bindings`, once per top-level
@@ -1260,7 +1261,7 @@ let prelude : Env =
       ResolvedFunMetas = Map.empty
       Unshadowed = Set.empty
       TraitMethodNames = Set.empty
-      DeprecatedNames = deprecatedBuiltins
+      DeprecatedNames = deprecatedBuiltins |> Map.toSeq |> Seq.map (fun (n, advice) -> Name.ofString n, advice) |> Map.ofSeq
       ImplMethod = None
       ImplSites = Map.empty
       Registry = emptyRegistry
@@ -1270,16 +1271,16 @@ let prelude : Env =
           // meta and lets the flat unification against the instantiated function
           // type supply the real one, so `FunMeta` is consulted only for the
           // call's shape. See the comment in `infer`'s structured-call branch.
-          ("list", { MandatoryCount = 0; KeywordParams = []; RestParam = Some (TVar "a") })
+          (Name.ofString "list", { MandatoryCount = 0; KeywordParams = []; RestParam = Some (TVar(Name.ofString "a")) })
           // `(choose e1 e2 e3)`. Without this the call site would have to pass
           // the array itself: the flat type takes one `(Array (Event %a))` and
           // would refuse the shorter argument list.
-          ("choose", { MandatoryCount = 0; KeywordParams = []; RestParam = Some (TCon("Event", [ TVar "a" ])) })
+          (Name.ofString "choose", { MandatoryCount = 0; KeywordParams = []; RestParam = Some (TCon(Name.ofString "Event", [ TVar(Name.ofString "a") ])) })
           // `(make-array n #:fill x)`. The runtime has an overload for each:
           // C# picks the filling one only when `__kw_fill:` is passed.
-          ("make-array", { MandatoryCount = 1; KeywordParams = [ ("fill", TVar "a") ]; RestParam = None })
+          (Name.ofString "make-array", { MandatoryCount = 1; KeywordParams = [ (Name.ofString "fill", TVar(Name.ofString "a")) ]; RestParam = None })
           // `(vec-append a b c ...)`: two vecs at least, and any more after.
-          ("vec-append", { MandatoryCount = 2; KeywordParams = []; RestParam = Some (TCon("Vec", [ TVar "a" ])) })
+          (Name.ofString "vec-append", { MandatoryCount = 2; KeywordParams = []; RestParam = Some (TCon(Name.ofString "Vec", [ TVar(Name.ofString "a") ])) })
       ]
       CurrentModule = ""
       // A `with-return` is the only thing that puts one of these in scope, and
@@ -1287,12 +1288,15 @@ let prelude : Env =
       Escapes = Map.empty }
 
 /// The names already bound by `using static BjolangRuntime`.
-let builtinNames: Set<string> =
+let builtinNames: Set<Name> =
     prelude.Bindings |> Map.toSeq |> Seq.map fst |> Set.ofSeq
+
+/// The builtins as Bjolang spells them, for comparing with C# member names.
+let private builtinTexts: Set<string> = builtinNames |> Set.map Name.text
 
 /// The builtins as C# spells them. `stringsubsearch` is a different Bjolang
 /// name from `string-search`, and the same C# one.
-let private spelledBuiltins: Set<string> = builtinNames |> Set.map Naming.sanitizeIdent
+let private spelledBuiltins: Set<string> = builtinTexts |> Set.map Naming.sanitizeIdent
 
 /// The C# name under which a module-level binding is emitted.
 ///
@@ -1313,7 +1317,7 @@ let private spelledBuiltins: Set<string> = builtinNames |> Set.map Naming.saniti
 let moduleMemberName (name: string) : string =
     let spelled = Naming.sanitizeIdent name
 
-    if Set.contains name builtinNames || Set.contains spelled spelledBuiltins || spelled = "Main" then
+    if Set.contains name builtinTexts || Set.contains spelled spelledBuiltins || spelled = "Main" then
         Naming.sanitizeIdent ("shadowed__" + name)
     else
         spelled

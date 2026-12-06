@@ -63,7 +63,7 @@ open Bjolang.Hygiene
 /// diagnostics, because every node this builds takes the range of the argument
 /// it came from.
 let private betaReduce
-    (parameters: string list)
+    (parameters: Name list)
     (body: Expr)
     (args: Expr list)
     (funRange: Lexer.Range)
@@ -95,7 +95,7 @@ let private betaReduce
     // it would read as a statement whose value the body drops, which
     // `MustUse` refuses, and the lambda left as written takes the argument
     // without a word.
-    let parameters = parameters |> List.map (fun p -> if p = "_" then Gensym.fresh "unused" else p)
+    let parameters = parameters |> List.map (fun p -> if Name.text p = "_" then Gensym.fresh "unused" else p)
 
     let boundNameLists, bodySubst =
         simultaneous (List.map2 (fun p arg -> [ p ], arg) parameters args)
@@ -276,13 +276,15 @@ let normalizeExpr (expr: Expr) : Expr =
 /// inference resolved `+` to. A parameter or a local of one of these names is
 /// renamed here, before inference, where it can still be told apart from the
 /// operator the compiler itself wrote. Keep in step with those arms.
-let private emittedBySpelling =
-    set [ "+"; "-"; "*"; "/"; "%"
-          "bitwise-and"; "bitwise-ior"; "bitwise-xor"
-          "shift-left"; "shift-right"; "shift-right-logical"
-          "negate"; "recip"; "bitwise-not"
-          "<"; ">"; "<="; ">="
-          "clr-eq" ]
+let private emittedBySpelling : Set<Name> =
+    [ "+"; "-"; "*"; "/"; "%"
+      "bitwise-and"; "bitwise-ior"; "bitwise-xor"
+      "shift-left"; "shift-right"; "shift-right-logical"
+      "negate"; "recip"; "bitwise-not"
+      "<"; ">"; "<="; ">="
+      "clr-eq" ]
+    |> List.map Name.ofString
+    |> Set.ofList
 
 /// The operators above, and every builtin. After inference a builtin and a
 /// local of its name are both `TIdent name`, so a local of a builtin's name
@@ -296,7 +298,7 @@ let private freshenOperators (args: DefunArg list) (body: Expr) : DefunArg list 
 let private freshenOperatorsIn (body: Expr) : Expr = snd (freshenOperators [] body)
 
 /// What `freshenOperators` renamed the parameters to, as a substitution.
-let private operatorParams (before: DefunArg list) (after: DefunArg list) : Map<string, string> =
+let private operatorParams (before: DefunArg list) (after: DefunArg list) : Map<Name, Name> =
     List.zip before after
     |> List.choose (function
         | MandatoryArg(a, _), MandatoryArg(b, _)
@@ -386,6 +388,6 @@ let rec normalizeDecl (decl: Decl) : Decl =
 and normalizeModule (decls: Decl list) : Decl list = List.map (keptPass normalized normalizeDecl) decls
 
 /// `normalizeModule`, renaming locals named like any of `builtins` as well.
-let normalizeModuleWith (builtins: Set<string>) (decls: Decl list) : Decl list =
+let normalizeModuleWith (builtins: Set<Name>) (decls: Decl list) : Decl list =
     spelledNames.Value <- Set.union emittedBySpelling builtins
     normalizeModule decls

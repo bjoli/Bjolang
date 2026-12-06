@@ -187,7 +187,7 @@ let rec private checkType (t: HMType) : string option =
     match t with
     | TCon(name, args) when not args.IsEmpty ->
         let own =
-            match constrainedDefinition name args.Length with
+            match constrainedDefinition (Name.text name) args.Length with
             | None -> None
             | Some def ->
                 let clr = args |> List.map DotNetInterop.tryClrTypeOf
@@ -216,7 +216,7 @@ let rec private checkType (t: HMType) : string option =
 let rec private hasConstrained (t: HMType) : bool =
     match t with
     | TCon(name, args) when not args.IsEmpty ->
-        (constrainedDefinition name args.Length).IsSome || List.exists hasConstrained args
+        (constrainedDefinition (Name.text name) args.Length).IsSome || List.exists hasConstrained args
     | TCon(_, args)
     | TTuple args -> List.exists hasConstrained args
     | TFun(ps, r, _) -> hasConstrained r || List.exists hasConstrained ps
@@ -250,7 +250,7 @@ type Bound =
 
 /// What `p` requires, with the generic parameters of its method and type
 /// replaced by `args`, in Bjolang types.
-let private boundsOf (p: Type) (args: Map<string, HMType>) : Bound list =
+let private boundsOf (p: Type) (args: Map<Name, HMType>) : Bound list =
     let attrs = p.GenericParameterAttributes
     let has (flag: GenericParameterAttributes) = attrs &&& flag = flag
 
@@ -271,8 +271,8 @@ let private boundsOf (p: Type) (args: Map<string, HMType>) : Bound list =
 
 /// The generic parameters of `p`'s method and type, by the name `mapClrType`
 /// gives them, mapped to the arguments given for them.
-let private argumentMap (parameters: Type[]) (args: HMType list) : Map<string, HMType> =
-    Seq.zip parameters args |> Seq.map (fun (p, a) -> "'" + p.Name, a) |> Map.ofSeq
+let private argumentMap (parameters: Type[]) (args: HMType list) : Map<Name, HMType> =
+    Seq.zip parameters args |> Seq.map (fun (p, a) -> Name.ofString("'" + p.Name), a) |> Map.ofSeq
 
 /// The bounds `t` puts on the type variables in `vars`, by variable: each
 /// constrained .NET generic in it whose argument is one of them.
@@ -280,7 +280,7 @@ let rec private typeBounds (vars: Set<string>) (t: HMType) : (string * Bound) li
     match t with
     | TCon(name, args) when not args.IsEmpty ->
         let own =
-            match constrainedDefinition name args.Length with
+            match constrainedDefinition (Name.text name) args.Length with
             | None -> []
             | Some def ->
                 let parameters = def.GetGenericArguments()
@@ -290,8 +290,8 @@ let rec private typeBounds (vars: Set<string>) (t: HMType) : (string * Bound) li
                 |> Seq.toList
                 |> List.collect (fun (p, a) ->
                     match a with
-                    | TVar v when vars.Contains(Naming.typeParamKey v) ->
-                        boundsOf p map |> List.map (fun b -> Naming.typeParamKey v, b)
+                    | TVar v when vars.Contains(Naming.typeParamKey (Name.text v)) ->
+                        boundsOf p map |> List.map (fun b -> Naming.typeParamKey (Name.text v), b)
                     | _ -> [])
 
         own @ List.collect (typeBounds vars) args
@@ -312,8 +312,8 @@ let private callBounds (vars: Set<string>) (declaringType: string) (name: string
         |> Seq.toList
         |> List.collect (fun (p, a) ->
             match a with
-            | TVar v when vars.Contains(Naming.typeParamKey v) ->
-                boundsOf p map |> List.map (fun b -> Naming.typeParamKey v, b)
+            | TVar v when vars.Contains(Naming.typeParamKey (Name.text v)) ->
+                boundsOf p map |> List.map (fun b -> Naming.typeParamKey (Name.text v), b)
             | _ -> [])
     | [] -> []
 
@@ -322,7 +322,7 @@ let private callBounds (vars: Set<string>) (declaringType: string) (name: string
 let rec private substituteKeys (m: Map<string, HMType>) (t: HMType) : HMType =
     match t with
     | TVar v ->
-        match Map.tryFind (Naming.typeParamKey v) m with
+        match Map.tryFind (Naming.typeParamKey (Name.text v)) m with
         | Some x -> x
         | None -> t
     | TCon(n, args) -> TCon(n, List.map (substituteKeys m) args)
@@ -338,12 +338,12 @@ let rec private substituteKeys (m: Map<string, HMType>) (t: HMType) : HMType =
 /// The trait's interface is generic in the implementor, and C# refuses it
 /// unless it says these bounds; so does each generic method that takes its
 /// dictionary. `(-> (Array %a) (PrimitiveArray %a))` needs `struct`.
-let rec traitBounds (registry: TraitRegistry) (traitName: string) : Bound list =
+let rec traitBounds (registry: TraitRegistry) (traitName: Name) : Bound list =
     match Map.tryFind traitName registry.Traits with
     // A trait that stands for a .NET interface says its bounds as that
     // interface. See `Codegen.clrWhereBounds`.
     | Some info when info.ClrConstraint.IsNone ->
-        let key = Naming.typeParamKey info.ImplementorVar
+        let key = Naming.typeParamKey (Name.text info.ImplementorVar)
 
         let own =
             info.Signatures
@@ -357,7 +357,7 @@ let rec traitBounds (registry: TraitRegistry) (traitName: string) : Bound list =
             |> List.collect (fun s ->
                 match Map.tryFind s.TraitName registry.Traits with
                 | Some sInfo ->
-                    let rename = Map.ofList [ Naming.typeParamKey sInfo.ImplementorVar, TVar("'" + key) ]
+                    let rename = Map.ofList [ Naming.typeParamKey (Name.text sInfo.ImplementorVar), TVar(Name.ofString("'" + key)) ]
 
                     traitBounds registry s.TraitName
                     |> List.map (fun b ->
@@ -375,13 +375,13 @@ type private Generic =
     { Params: string list
       Decl: TDecl }
 
-let rec private generics (decls: TDecl list) : Map<string, Generic> =
+let rec private generics (decls: TDecl list) : Map<Name, Generic> =
     decls
     |> List.collect (fun d ->
         match d with
         | TModule(_, inner, _) -> generics inner |> Map.toList
         | TDefun(name, tyArgs, _, _, _, _, _, _, _) when not tyArgs.IsEmpty ->
-            [ name, { Params = tyArgs |> List.map Naming.typeParamKey; Decl = d } ]
+            [ name, { Params = tyArgs |> List.map (Name.text >> Naming.typeParamKey); Decl = d } ]
         | _ -> [])
     |> Map.ofList
 
@@ -389,10 +389,10 @@ let rec private generics (decls: TDecl list) : Map<string, Generic> =
 /// functions it calls are counted: from its signature, the types in its body
 /// and the generic .NET methods it calls. And the generic functions of the
 /// module it calls, with their type arguments.
-let private direct (registry: TraitRegistry) (all: Map<string, Generic>) (g: Generic) =
+let private direct (registry: TraitRegistry) (all: Map<Name, Generic>) (g: Generic) =
     let vars = Set.ofList g.Params
     let bounds = ResizeArray<string * Bound>()
-    let calls = ResizeArray<string * HMType list>()
+    let calls = ResizeArray<Name * HMType list>()
 
     match g.Decl with
     | TDefun(_, _, args, kwArgs, restArg, retType, _, body, _) ->
@@ -420,13 +420,13 @@ let private direct (registry: TraitRegistry) (all: Map<string, Generic>) (g: Gen
 
 /// For each generic function of the module that has any: what its type
 /// parameters are required to be, by parameter key.
-let infer (registry: TraitRegistry) (decls: TDecl list) : Map<string, (string * Bound) list> =
+let infer (registry: TraitRegistry) (decls: TDecl list) : Map<Name, (string * Bound) list> =
     let all = generics decls
     let directs = all |> Map.map (fun _ g -> direct registry all g)
 
     // A call to `callee` at `tArgs` gives the caller each bound of the callee
     // whose parameter it passes one of its own type variables for.
-    let inherited (caller: Generic) (known: Map<string, (string * Bound) list>) (callee: string) (tArgs: HMType list) =
+    let inherited (caller: Generic) (known: Map<Name, (string * Bound) list>) (callee: Name) (tArgs: HMType list) =
         let calleeParams = all[callee].Params
         let vars = Set.ofList caller.Params
 
@@ -439,16 +439,16 @@ let infer (registry: TraitRegistry) (decls: TDecl list) : Map<string, (string * 
             |> Option.defaultValue []
             |> List.choose (fun (p, b) ->
                 match Map.tryFind p byKey with
-                | Some(TVar v) when vars.Contains(Naming.typeParamKey v) ->
+                | Some(TVar v) when vars.Contains(Naming.typeParamKey (Name.text v)) ->
                     let b =
                         match b with
                         | Implements t -> Implements(substituteKeys byKey t)
                         | other -> other
 
-                    Some(Naming.typeParamKey v, b)
+                    Some(Naming.typeParamKey (Name.text v), b)
                 | _ -> None)
 
-    let rec fixpoint (known: Map<string, (string * Bound) list>) =
+    let rec fixpoint (known: Map<Name, (string * Bound) list>) =
         let next =
             all
             |> Map.map (fun name g ->
@@ -486,9 +486,9 @@ let private meets (args: Map<string, HMType>) (arg: Type) (b: Bound) : bool =
 /// requires. None when it meets it or when that cannot be told.
 let private checkGenericCall
     (registry: TraitRegistry)
-    (inferred: Map<string, (string * Bound) list>)
-    (paramsOf: Map<string, string list>)
-    (name: string)
+    (inferred: Map<Name, (string * Bound) list>)
+    (paramsOf: Map<Name, string list>)
+    (name: Name)
     (tArgs: HMType list)
     : string option =
     match Map.tryFind name inferred, Map.tryFind name paramsOf with
@@ -503,7 +503,7 @@ let private checkGenericCall
             match DotNetInterop.tryClrTypeOf arg with
             | Some clr when not (meets byKey clr b) ->
                 Some
-                    $"'%s{name}' needs its type variable %%%s{p} to be %s{showBound b}, for the .NET generics it uses %%%s{p} with, and here %%%s{p} is %s{DotNetInterop.showType arg}."
+                    $"'%s{Name.text name}' needs its type variable %%%s{p} to be %s{showBound b}, for the .NET generics it uses %%%s{p} with, and here %%%s{p} is %s{DotNetInterop.showType arg}."
             | _ -> None)
     | _ -> None
 
@@ -527,8 +527,8 @@ let private refuse (r: Range) (message: string) : 'a =
 
 /// What the generic functions of the module require, for the calls of them.
 type private Known =
-    { Inferred: Map<string, (string * Bound) list>
-      Params: Map<string, string list> }
+    { Inferred: Map<Name, (string * Bound) list>
+      Params: Map<Name, string list> }
 
 /// Checks the constraints of every node in `expr`.
 ///
@@ -583,7 +583,7 @@ let rec private runIn (registry: TraitRegistry) (known: Known) (seen: HashSet<st
                     |> Option.iter (fun p ->
                         refuse
                             r
-                            $"'%s{name}' uses its type variable %%%s{p} with .NET generics that need it to be a value type (struct) and with ones that need it to be a reference type (class), and no type is both.")
+                            $"'%s{Name.text name}' uses its type variable %%%s{p} with .NET generics that need it to be a value type (struct) and with ones that need it to be a reference type (class), and no type is both.")
                 | _ -> ()
 
                 for (t, r) in declaredTypes d do
@@ -614,7 +614,7 @@ let run (registry: TraitRegistry) (decls: TDecl list) : unit =
 /// The keys of the variables of `vars` that `t` names.
 let rec private named (vars: Set<string>) (t: HMType) : string list =
     match t with
-    | TVar v when vars.Contains(Naming.typeParamKey v) -> [ Naming.typeParamKey v ]
+    | TVar v when vars.Contains(Naming.typeParamKey (Name.text v)) -> [ Naming.typeParamKey (Name.text v) ]
     | TCon(_, args)
     | TTuple args -> List.collect (named vars) args
     | TFun(ps, r, _) -> List.collect (named vars) (r :: ps)
@@ -649,20 +649,23 @@ let private runTimeTypes (e: TypedExpr) : HMType list =
 
 /// The type parameters of an imported generic function that it uses at run
 /// time, by their index, when the registry knows them.
-let private importedRunTime (registry: TraitRegistry) (name: string) : (int * string) list =
+let private importedRunTime (registry: TraitRegistry) (name: Name) : (int * string) list =
     match Map.tryFind name registry.ImportAliases with
-    | Some alias -> Map.tryFind (alias.OriginModule, alias.OriginalName) registry.RunTimeTypeParams |> Option.defaultValue []
+    | Some alias ->
+        Map.tryFind (alias.OriginModule, alias.OriginalName) registry.RunTimeTypeParams
+        |> Option.defaultValue []
+        |> List.map (fun (i, n) -> i, Name.text n)
     | None -> []
 
 /// For each generic function of the module: the keys of the type parameters
 /// it uses at run time, itself or through the functions it calls.
-let runTimeParams (registry: TraitRegistry) (decls: TDecl list) : Map<string, Set<string>> =
+let runTimeParams (registry: TraitRegistry) (decls: TDecl list) : Map<Name, Set<string>> =
     let all = generics decls
 
     let direct (g: Generic) =
         let vars = Set.ofList g.Params
         let own = ResizeArray<string>()
-        let calls = ResizeArray<string * HMType list>()
+        let calls = ResizeArray<Name * HMType list>()
 
         match g.Decl with
         | TDefun(_, _, _, _, _, _, _, body, _) ->
@@ -690,7 +693,7 @@ let runTimeParams (registry: TraitRegistry) (decls: TDecl list) : Map<string, Se
 
     let directs = all |> Map.map (fun _ g -> direct g)
 
-    let rec fixpoint (known: Map<string, Set<string>>) =
+    let rec fixpoint (known: Map<Name, Set<string>>) =
         let next =
             all
             |> Map.map (fun name g ->
@@ -722,9 +725,9 @@ let runTimeParams (registry: TraitRegistry) (decls: TDecl list) : Map<string, Se
 /// uses at run time: its name, or its number when the name is not known.
 let private undecidedRunTime
     (registry: TraitRegistry)
-    (own: Map<string, Set<string>>)
-    (paramsOf: Map<string, string list>)
-    (name: string)
+    (own: Map<Name, Set<string>>)
+    (paramsOf: Map<Name, string list>)
+    (name: Name)
     (tArgs: HMType list)
     : string option =
     let used =
@@ -754,7 +757,7 @@ let checkUndecided (registry: TraitRegistry) (decls: TDecl list) : unit =
         match e.Node with
         | TIdent(name, tArgs) when not tArgs.IsEmpty ->
             match undecidedRunTime registry own paramsOf name tArgs with
-            | Some p -> refuse e.Range $"The type %%%s{p} of this call of '%s{Naming.writtenName name}'"
+            | Some p -> refuse e.Range $"The type %%%s{p} of this call of '%s{Naming.writtenName (Name.text name)}'"
             | None -> ()
         | TForeignStaticCall(_, name, _, Some meta)
         | TDotMethodCall(_, name, _, Some meta) when meta.UsesType && meta.TypeArguments |> List.exists (undecided registry) ->

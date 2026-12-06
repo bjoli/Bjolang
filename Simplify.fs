@@ -59,13 +59,13 @@ let private kwDefaults (expr: TypedExpr) : TypedExpr list =
     | _ -> []
 
 /// Whether `fn` binds `name` as a parameter.
-let private funBinds (name: string) (fn: LocalFun) : bool =
+let private funBinds (name: Name) (fn: LocalFun) : bool =
     List.contains name fn.Params
     || fn.KeywordArgs |> List.exists (fun (n, _, _) -> n = name)
     || fn.RestArg |> Option.exists (fun (n, _) -> n = name)
 
 /// Whether `expr` binds `name` at its own node.
-let private bindsHere (name: string) (expr: TypedExpr) : bool =
+let private bindsHere (name: Name) (expr: TypedExpr) : bool =
     match expr.Node with
     | TLet(n, _, fn, _, _) -> n = name || funBinds name fn
     | TLetRec(bindings, _) -> bindings |> List.exists (fun (n, _, fn, _) -> n = name || funBinds name fn)
@@ -88,11 +88,11 @@ let private bindsHere (name: string) (expr: TypedExpr) : bool =
 ///
 /// Tests each node in place: building each node's binder list was 0.9% of
 /// what a compile allocated.
-let private rebinds (name: string) (expr: TypedExpr) : bool =
+let private rebinds (name: Name) (expr: TypedExpr) : bool =
     let rec go (e: TypedExpr) = bindsHere name e || TypeVisitor.existsChild go e
     go expr
 
-let rec private mentions (name: string) (expr: TypedExpr) : bool =
+let rec private mentions (name: Name) (expr: TypedExpr) : bool =
     match expr.Node with
     | TIdent(n, _)
     | TSet(n, _)
@@ -105,13 +105,13 @@ let rec private mentions (name: string) (expr: TypedExpr) : bool =
 // ---------------------------------------------------------------------------
 
 type private Ctx =
-    { Cases: Set<string>
+    { Cases: Set<Name>
       /// The names that a `set!` assigns or a `let-mutable` binds anywhere
       /// in the program. Names are not unique here, so this is by name.
-      Written: Set<string> }
+      Written: Set<Name> }
 
 /// `(K a ...)` or a bare nullary `K`, as the case and its arguments.
-let private asCase (ctx: Ctx) (expr: TypedExpr) : (string * TypedExpr list) option =
+let private asCase (ctx: Ctx) (expr: TypedExpr) : (Name * TypedExpr list) option =
     match expr.Node with
     | TIdent(k, _) when Set.contains k ctx.Cases -> Some(k, [])
     | TApply({ Node = TIdent(k, _) }, args, []) when Set.contains k ctx.Cases -> Some(k, args)
@@ -148,16 +148,16 @@ let rec private isPure (ctx: Ctx) (expr: TypedExpr) : bool =
 /// The comparisons and the arithmetic that cannot throw or do anything else
 /// at a primitive number type. Division is not here: an integer divided by 0
 /// throws.
-let private cheapComparisons = set [ "<"; ">"; "<="; ">="; "clr-eq" ]
-let private cheapArithmetic = set [ "+"; "-"; "*" ]
+let private cheapComparisons = set [ "<"; ">"; "<="; ">="; "clr-eq" ] |> Set.map Name.ofString
+let private cheapArithmetic = set [ "+"; "-"; "*" ] |> Set.map Name.ofString
 
 /// What `and` and `or` become, which `Codegen` writes as C#'s `&` and `|`.
-let strictAnd = "bool-and"
-let strictOr = "bool-or"
+let strictAnd = Name.ofString "bool-and"
+let strictOr = Name.ofString "bool-or"
 
 /// What `(if c #f #t)` becomes, which `Codegen` writes as C#'s `!`. It has no
 /// branch, and it is an expression where the `if` would be statements.
-let strictNot = "bool-not"
+let strictNot = Name.ofString "bool-not"
 
 let rec private settled (t: HMType) : HMType =
     match t with
@@ -169,12 +169,12 @@ let rec private settled (t: HMType) : HMType =
 /// addition throws on overflow.
 let private isPrimitiveNumber (t: HMType) : bool =
     match settled t with
-    | TCon((TypeConstants.Int32Name | TypeConstants.Int64Name | TypeConstants.DoubleName | TypeConstants.SingleName), []) -> true
+    | TCon(((Name.Is TypeConstants.Int32Name) | (Name.Is TypeConstants.Int64Name) | (Name.Is TypeConstants.DoubleName) | (Name.Is TypeConstants.SingleName)), []) -> true
     | _ -> false
 
 let private isBool (t: HMType) : bool =
     match settled t with
-    | TCon(TypeConstants.BooleanName, []) -> true
+    | TCon((Name.Is TypeConstants.BooleanName), []) -> true
     | _ -> false
 
 /// The most nodes a side of an `and` or `or` may have to be evaluated when
@@ -228,7 +228,7 @@ let private (|Not|_|) (expr: TypedExpr) : TypedExpr option =
     | _ -> None
 
 /// `a & b` or `a | b`, both sides evaluated, and no branch between them.
-let private strictly (op: string) (a: TypedExpr) (b: TypedExpr) (whole: TypedExpr) : TypedExpr =
+let private strictly (op: Name) (a: TypedExpr) (b: TypedExpr) (whole: TypedExpr) : TypedExpr =
     let callee: TypedExpr =
         { Type = TFun([ a.Type; b.Type ], whole.Type, ESync)
           Range = whole.Range
@@ -267,13 +267,13 @@ let private coversAll (clauses: TMatchClause list) : bool =
 
     plain |> List.exists (fun c -> isIrrefutable c.Pattern)
     || (let cases = plain |> List.choose caseOf |> Set.ofList
-        Set.contains "Some" cases && Set.contains "None" cases)
+        Set.contains (Name.ofString "Some") cases && Set.contains (Name.ofString "None") cases)
 
 /// The test of a loop guard's cleanup on its yield flag, `(seq-stopped-at-yield?
 /// flag)` (see `LoopDesugar.guardLoop`): the flag.
-let private (|YieldTest|_|) (expr: TypedExpr) : string option =
+let private (|YieldTest|_|) (expr: TypedExpr) : Name option =
     match expr.Node with
-    | TApply({ Node = TIdent("seq-stopped-at-yield?", _) }, [ { Node = TIdent(flag, _) } ], []) when
+    | TApply({ Node = TIdent((Name.Is "seq-stopped-at-yield?"), _) }, [ { Node = TIdent(flag, _) } ], []) when
         LoopDesugar.isYieldFlag flag
         ->
         Some flag
@@ -286,7 +286,7 @@ let rec private isNoop (ctx: Ctx) (expr: TypedExpr) : bool =
     match expr.Node with
     | TWhen({ Node = TBool false }, _, false) -> true
     | TTupleMake [] -> true
-    | TLet("_", false, fn, value, body) when fn = noParams -> isNoop ctx value && isNoop ctx body
+    | TLet((Name.Is "_"), false, fn, value, body) when fn = noParams -> isNoop ctx value && isNoop ctx body
     | TLet(_, false, fn, value, body) when fn = noParams -> isPure ctx value && isNoop ctx body
     | TLetTuple(_, value, body) -> isPure ctx value && isNoop ctx body
     | TMatch(scrutinee, clauses) ->
@@ -310,22 +310,22 @@ let private isGuardValue (ctx: Ctx) (expr: TypedExpr) : bool =
 
 /// `body` without the statements that write `cell`, or `None` if `cell`
 /// occurs in it in some other way.
-let private withoutStores (ctx: Ctx) (cell: string) (body: TypedExpr) : TypedExpr option =
+let private withoutStores (ctx: Ctx) (cell: Name) (body: TypedExpr) : TypedExpr option =
     let rec strip (e: TypedExpr) : TypedExpr =
         let e = TypeVisitor.mapChildren strip e
 
         match e.Node with
-        | TLet("_", false, fn, { Node = TSet(n, value) }, rest) when fn = noParams && n = cell && isGuardValue ctx value ->
+        | TLet((Name.Is "_"), false, fn, { Node = TSet(n, value) }, rest) when fn = noParams && n = cell && isGuardValue ctx value ->
             rest
         // A statement that did nothing but the store, as a consumer's call
         // of `loopends` is once inlined.
-        | TLet("_", false, fn, value, rest) when fn = noParams && (isPure ctx value || isNoop ctx value) -> rest
+        | TLet((Name.Is "_"), false, fn, value, rest) when fn = noParams && (isPure ctx value || isNoop ctx value) -> rest
         | _ -> e
 
     let stripped = strip body
     if mentions cell stripped then None else Some stripped
 
-let private letIn (name: string) (value: TypedExpr) (body: TypedExpr) : TypedExpr =
+let private letIn (name: Name) (value: TypedExpr) (body: TypedExpr) : TypedExpr =
     { Type = body.Type
       Range = value.Range
       Node = TLet(name, false, noParams, value, body) }
@@ -341,7 +341,7 @@ type private Pick =
 
 /// What clause `c` does with a value known to be `(k args ...)`, where `local`
 /// names that value.
-let private pick (ctx: Ctx) (local: TypedExpr) (k: string) (args: TypedExpr list) (c: TMatchClause) : Pick =
+let private pick (ctx: Ctx) (local: TypedExpr) (k: Name) (args: TypedExpr list) (c: TMatchClause) : Pick =
     match c.Pattern.Node with
     | TPConstruct(n, _) when n <> k && Set.contains n ctx.Cases -> Skip
     | _ when c.Guard.IsSome -> GiveUp
@@ -366,8 +366,8 @@ let private pick (ctx: Ctx) (local: TypedExpr) (k: string) (args: TypedExpr list
 let rec private decide
     (ctx: Ctx)
     (decided: int ref)
-    (name: string)
-    (k: string)
+    (name: Name)
+    (k: Name)
     (args: TypedExpr list)
     (expr: TypedExpr)
     : TypedExpr =
@@ -394,7 +394,7 @@ let rec private decide
 /// Binds each `(fresh, arg)` around `inner`, first outermost, so the arguments
 /// are evaluated in the order they were written. One nothing reads is dropped
 /// when it has no effect.
-let private wrapInOrder (ctx: Ctx) (named: (string * TypedExpr) list) (inner: TypedExpr) : TypedExpr =
+let private wrapInOrder (ctx: Ctx) (named: (Name * TypedExpr) list) (inner: TypedExpr) : TypedExpr =
     List.foldBack
         (fun (fresh, arg) (acc: TypedExpr) ->
             if not (mentions fresh acc) && isPure ctx arg then acc else letIn fresh arg acc)
@@ -409,7 +409,7 @@ let private wrapInOrder (ctx: Ctx) (named: (string * TypedExpr) list) (inner: Ty
 /// of its parameters, a tuple of its parameters and literals, or something
 /// with no effect and no value. A loop's `loopexit` is one once the
 /// collectors' `collector-finish` calls are spliced, as for `folding`.
-let private isForwarding (ctx: Ctx) (ps: string list) (body: TypedExpr) : bool =
+let private isForwarding (ctx: Ctx) (ps: Name list) (body: TypedExpr) : bool =
     let isParam (e: TypedExpr) =
         match e.Node with
         | TIdent(p, []) -> List.contains p ps
@@ -424,7 +424,7 @@ let private isForwarding (ctx: Ctx) (ps: string list) (body: TypedExpr) : bool =
 /// `arity` arguments, each of which has no effect and does not mention
 /// `name`. Then each call can be replaced by the body, and the arguments that
 /// the body does not use can be left out.
-let rec private onlyCalled (ctx: Ctx) (name: string) (arity: int) (expr: TypedExpr) : bool =
+let rec private onlyCalled (ctx: Ctx) (name: Name) (arity: int) (expr: TypedExpr) : bool =
     match expr.Node with
     | TApply({ Node = TIdent(n, _) }, args, kw) when n = name ->
         kw.IsEmpty
@@ -440,7 +440,7 @@ let rec private onlyCalled (ctx: Ctx) (name: string) (arity: int) (expr: TypedEx
 
 /// `expr` with each call of `name` replaced by `body`, its parameters `ps`
 /// replaced by the arguments of the call.
-let rec private inlineCalls (name: string) (ps: string list) (body: TypedExpr) (expr: TypedExpr) : TypedExpr =
+let rec private inlineCalls (name: Name) (ps: Name list) (body: TypedExpr) (expr: TypedExpr) : TypedExpr =
     let expr = TypeVisitor.mapChildren (inlineCalls name ps body) expr
 
     match expr.Node with
@@ -468,7 +468,7 @@ let rec private inlineCalls (name: string) (ps: string list) (body: TypedExpr) (
 /// Whether every occurrence of `name` in `expr` reads a field of it. Then the
 /// record is not passed on, compared, written or captured whole, and each
 /// field can be a local of its own.
-let rec private onlyFieldReads (name: string) (expr: TypedExpr) : bool =
+let rec private onlyFieldReads (name: Name) (expr: TypedExpr) : bool =
     match expr.Node with
     | TGetField({ Node = TIdent(n, _) }, _) when n = name -> true
     | TIdent(n, _)
@@ -481,7 +481,7 @@ let rec private onlyFieldReads (name: string) (expr: TypedExpr) : bool =
 
 /// `expr` with each read of a field of `name` replaced by the local of that
 /// field.
-let rec private readLocals (name: string) (locals: Map<string, TExprNode>) (expr: TypedExpr) : TypedExpr =
+let rec private readLocals (name: Name) (locals: Map<Name, TExprNode>) (expr: TypedExpr) : TypedExpr =
     match expr.Node with
     | TGetField({ Node = TIdent(n, _) }, field) when n = name && locals.ContainsKey field ->
         { expr with Node = locals[field] }
@@ -491,7 +491,7 @@ let rec private readLocals (name: string) (locals: Map<string, TExprNode>) (expr
 /// is left: `(let ((a 1)) (Range (lo a) (hi 9)))` is `[a, 1]` and the
 /// `Range`. Only locals that `scope` does not mention, so that each can be
 /// bound around the whole of `scope`.
-let rec private peelLocals (scope: TypedExpr) (value: TypedExpr) : (string * TypedExpr) list * TypedExpr =
+let rec private peelLocals (scope: TypedExpr) (value: TypedExpr) : (Name * TypedExpr) list * TypedExpr =
     match value.Node with
     | TLet(n, false, fn, v, inner) when fn = noParams && not (mentions n scope) ->
         let outer, core = peelLocals scope inner
@@ -513,7 +513,7 @@ let private isSteadyName (ctx: Ctx) (scope: TypedExpr) (e: TypedExpr) : bool =
     | _ -> false
 
 /// `expr` with each reference to `a` made a reference to `b`.
-let rec private renameRefs (a: string) (b: string) (expr: TypedExpr) : TypedExpr =
+let rec private renameRefs (a: Name) (b: Name) (expr: TypedExpr) : TypedExpr =
     match expr.Node with
     | TIdent(n, tys) when n = a -> { expr with Node = TIdent(b, tys) }
     | TRecordSet(n, fields) when n = a ->
@@ -544,7 +544,7 @@ and private simplifyNode (ctx: Ctx) (expr: TypedExpr) : TypedExpr =
 
     // A local that is the whole of its scope, as `(: value Type)` writes:
     // the value itself.
-    | TLet(name, false, fn, value, { Node = TIdent(read, []) }) when fn = noParams && read = name && name <> "_" ->
+    | TLet(name, false, fn, value, { Node = TIdent(read, []) }) when fn = noParams && read = name && Name.text name <> "_" ->
         value
 
     // A binding whose value is a binding, `(let ((a (let ((x e)) v))) body)`,
@@ -556,7 +556,7 @@ and private simplifyNode (ctx: Ctx) (expr: TypedExpr) : TypedExpr =
         fn = noParams
         && fnx = noParams
         && x <> a
-        && (x = "_" || (not (mentions x body) && not (rebinds x body)))
+        && (Name.text x = "_" || (not (mentions x body) && not (rebinds x body)))
         ->
         let inner = simplifyNode ctx { expr with Node = TLet(a, false, fn, rest, body) }
         simplifyNode ctx { expr with Node = TLet(x, false, fnx, xv, inner) }
@@ -571,7 +571,7 @@ and private simplifyNode (ctx: Ctx) (expr: TypedExpr) : TypedExpr =
     // of the accumulator again.
     | TLet(a, false, fn, ({ Node = TIdent(b, []) } as v), body) when
         fn = noParams
-        && a <> "_"
+        && Name.text a <> "_"
         && not (Set.contains b ctx.Cases)
         && not (Set.contains a ctx.Written)
         && not (Set.contains b ctx.Written)
@@ -585,7 +585,7 @@ and private simplifyNode (ctx: Ctx) (expr: TypedExpr) : TypedExpr =
 
     // A statement with no effect. `_` is never read, so a `_` bound again
     // inside `body` does not matter, as it does for the case below.
-    | TLet("_", false, fn, value, body) when fn = noParams && (isPure ctx value || isNoop ctx value) -> body
+    | TLet((Name.Is "_"), false, fn, value, body) when fn = noParams && (isPure ctx value || isNoop ctx value) -> body
 
     // A record made here and only read, as the `Range` of
     // `(:for i (range a b))` once `range` is inlined: each field is a local
@@ -595,7 +595,7 @@ and private simplifyNode (ctx: Ctx) (expr: TypedExpr) : TypedExpr =
     // less often by the JIT.
     | TLet(name, false, fn, value, body) when
         fn = noParams
-        && name <> "_"
+        && Name.text name <> "_"
         && not (rebinds name body)
         && onlyFieldReads name body
         && (match (snd (peelLocals body value)).Node with
@@ -611,7 +611,7 @@ and private simplifyNode (ctx: Ctx) (expr: TypedExpr) : TypedExpr =
             let named =
                 fields
                 |> List.map (fun (field, v) ->
-                    field, (if isLiteral v || isSteadyName ctx body v then None else Some(Gensym.fresh field)), v)
+                    field, (if isLiteral v || isSteadyName ctx body v then None else Some(Gensym.fresh (Name.text field))), v)
 
             let locals =
                 named
@@ -674,7 +674,7 @@ and private simplifyNode (ctx: Ctx) (expr: TypedExpr) : TypedExpr =
     // nothing is dropped. The case above has dropped the others. A loop guard
     // that ends one cursor for real then no longer reads the cells of the
     // others, and the case below removes them.
-    | TTryFinally(body, ({ Node = TLet("_", false, fn, value, last) } as cleanup)) when
+    | TTryFinally(body, ({ Node = TLet((Name.Is "_"), false, fn, value, last) } as cleanup)) when
         fn = noParams && isNoop ctx last
         ->
         { expr with Node = TTryFinally(body, { value with Range = cleanup.Range }) }
@@ -750,17 +750,17 @@ let rec private markYields (expr: TypedExpr) : TypedExpr =
 /// See `markYields`. The loop's members are still local functions here, and
 /// `LoopLowering` puts a member that yields in the sequence's own body: only
 /// such a lambda can hold a yield of this sequence.
-and private flagYields (flag: string) (expr: TypedExpr) : TypedExpr =
+and private flagYields (flag: Name) (expr: TypedExpr) : TypedExpr =
     let at (t: HMType) (node: TExprNode) : TypedExpr = { Type = t; Range = expr.Range; Node = node }
 
     let store (value: bool) (rest: TypedExpr) =
         let set = at TypeConstants.unitType (TSet(flag, at TypeConstants.boolType (TBool value)))
-        at rest.Type (TLet("_", false, noParams, set, rest))
+        at rest.Type (TLet(Name.ofString "_", false, noParams, set, rest))
 
     let flagged (yieldOf: TypedExpr -> TExprNode) (value: TypedExpr) =
         let around (v: TypedExpr) =
             let unset = at TypeConstants.unitType (TSet(flag, at TypeConstants.boolType (TBool false)))
-            store true (at expr.Type (TLet("_", false, noParams, at expr.Type (yieldOf v), unset)))
+            store true (at expr.Type (TLet(Name.ofString "_", false, noParams, at expr.Type (yieldOf v), unset)))
 
         match value.Node with
         | TIdent _ -> around value
@@ -782,7 +782,7 @@ let run (env: Env) (decls: TDecl list) : TDecl list =
         |> Set.ofSeq
 
     let written =
-        let acc = System.Collections.Generic.HashSet<string>()
+        let acc = System.Collections.Generic.HashSet<Name>()
 
         let collect (e: TypedExpr) =
             e
@@ -834,7 +834,7 @@ let propagateCopies (env: Env) (decls: TDecl list) : TDecl list =
         |> Set.ofSeq
 
     let written =
-        let acc = System.Collections.Generic.HashSet<string>()
+        let acc = System.Collections.Generic.HashSet<Name>()
 
         let collect (e: TypedExpr) =
             e
@@ -865,7 +865,7 @@ let propagateCopies (env: Env) (decls: TDecl list) : TDecl list =
         match expr.Node with
         | TLet(a, false, fn, ({ Node = TIdent(b, []) } as v), body) when
             fn = noParams
-            && a <> "_"
+            && Name.text a <> "_"
             && not (cases.Contains b)
             && not (written.Contains a)
             && not (written.Contains b)
@@ -876,7 +876,7 @@ let propagateCopies (env: Env) (decls: TDecl list) : TDecl list =
                 | _ -> true)
             ->
             { renameRefs a b body with Type = expr.Type }
-        | TLet(a, false, fn, value, { Node = TIdent(read, []) }) when fn = noParams && read = a && a <> "_" ->
+        | TLet(a, false, fn, value, { Node = TIdent(read, []) }) when fn = noParams && read = a && Name.text a <> "_" ->
             value
         | _ -> expr
 

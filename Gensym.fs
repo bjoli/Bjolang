@@ -26,10 +26,12 @@ let private counter = Compilation.Per(fun () -> 0)
 /// `x__1` is an identifier a program may write, so a fresh `x__1` would be a
 /// binder that captures the program's own variable of that name. The lexer
 /// reserves every such name it reads, and `fresh` passes over them.
-let private written = Compilation.PerSet<string>()
+let private written = Compilation.PerSet<Name>()
 
 /// Returns true if `name` has the shape produced by `fresh`: a prefix, `__`, and digits.
-let private isFreshShaped (name: string) : bool =
+let private isFreshShaped (name: Name) : bool =
+    let name = Name.text name
+
     match name.LastIndexOf("__", System.StringComparison.Ordinal) with
     | -1 -> false
     | i ->
@@ -47,15 +49,15 @@ let private isFreshShaped (name: string) : bool =
 /// What tells a program's own local from one the compiler invented, once both
 /// are C# locals in a PDB: `loopcur__75` and `__init__65` are names nobody
 /// writes, and `x__23` is the `x` somebody did (see `PdbNames`).
-let private sourceNames = Compilation.PerSet<string>()
+let private sourceNames = Compilation.PerSet<Name>()
 
 /// The list `reserve` adds each name to while `recording` runs, or null.
 /// Part of `State`, so a compilation that `Session.isolated` runs inside a
 /// recording does not add its names to it.
-let private recorder = Compilation.Per<ResizeArray<string>>(fun () -> null)
+let private recorder = Compilation.Per<ResizeArray<Name>>(fun () -> null)
 
 /// Reserves a name source has written, so that `fresh` never makes it.
-let reserve (name: string) : unit =
+let reserve (name: Name) : unit =
     sourceNames.Add name |> ignore
 
     if isFreshShaped name then
@@ -68,7 +70,7 @@ let reserve (name: string) : unit =
 /// The names one piece of work reserved, and whether it made a fresh name.
 /// See `recording`.
 type Recording =
-    { Reserved: string list
+    { Reserved: Name list
       MadeNames: bool }
 
 /// Starts to record the names `reserve` is given. Pass the result to
@@ -85,14 +87,14 @@ type Recording =
 /// - Use `recording` where the work is one function. If the work raises before
 ///   `stopRecording`, the recording stays on until `Session` restores the
 ///   state of the compilation, and only collects names nobody reads.
-let startRecording () : ResizeArray<string> * ResizeArray<string> * int =
+let startRecording () : ResizeArray<Name> * ResizeArray<Name> * int =
     let outer = recorder.Value
-    let names = ResizeArray<string>()
+    let names = ResizeArray<Name>()
     recorder.Value <- names
     outer, names, counter.Value
 
 /// Stops the recording `startRecording` returned, and returns what it saw.
-let stopRecording ((outer, names, counterBefore): ResizeArray<string> * ResizeArray<string> * int) : Recording =
+let stopRecording ((outer, names, counterBefore): ResizeArray<Name> * ResizeArray<Name> * int) : Recording =
     recorder.Value <- outer
 
     match outer with
@@ -119,20 +121,20 @@ let recording (f: unit -> 'a) : 'a * Recording =
 /// Identifiers read from real source files, as (file, name) pairs. Unlike
 /// `sourceNames`, this excludes text the compiler lexes for its own purposes,
 /// such as the metadata of imported modules, which contains generated names.
-let private userWritten = Compilation.PerSet<struct (string * string)>()
+let private userWritten = Compilation.PerSet<struct (string * Name)>()
 
 /// Records that the source file `file` contains the identifier `name`.
 /// Called by `Lexer.tokenizeSource`.
-let noteUserWritten (file: string) (name: string) : unit =
+let noteUserWritten (file: string) (name: Name) : unit =
     userWritten.Add(struct (file, name)) |> ignore
 
 /// Returns true if the lexer read the identifier `name` from the source file
 /// `file` during this compilation, i.e. the user typed it there.
-let isUserWritten (file: string) (name: string) : bool =
+let isUserWritten (file: string) (name: Name) : bool =
     userWritten.Contains(struct (file, name))
 
 /// Whether source this compilation read has written `name`.
-let isWritten (name: string) : bool = sourceNames.Contains name
+let isWritten (name: Name) : bool = sourceNames.Contains name
 
 /// Identifiers that the compiler itself puts into source text before lexing
 /// it: the bindings the REPL wraps around each entry (see `Repl`).
@@ -140,8 +142,8 @@ let isWritten (name: string) : bool = sourceNames.Contains name
 /// They go through the lexer like user code, so `isWritten` returns true for
 /// them. `Unused.rejectNames` uses this set to avoid rejecting them as
 /// user-written names containing `_`.
-let compilerWritten: Set<string> =
-    set [ "__bjo_value"; "__bjo_show"; "__bjo_anchor" ]
+let compilerWritten: Set<Name> =
+    set [ "__bjo_value"; "__bjo_show"; "__bjo_anchor" ] |> Set.map Name.ofString
 
 /// `prefix__N`, with `N` unique across the whole compilation, and not a name
 /// source has written (see `reserve`).
@@ -149,10 +151,10 @@ let compilerWritten: Set<string> =
 /// The `__N` suffix is not decoration. `Codegen.sanitizeIdent` is not
 /// injective — `a-b` and `asubb` both become `asubb` — so a renamed binder may
 /// not rely on its base name to distinguish it. The counter does.
-let fresh (prefix: string) : string =
+let fresh (prefix: string) : Name =
     let next () =
         counter.Value <- counter.Value + 1
-        $"%s{prefix}__%d{counter.Value}"
+        Name.ofString $"%s{prefix}__%d{counter.Value}"
 
     let mutable name = next ()
 
@@ -178,9 +180,9 @@ let fresh (prefix: string) : string =
 /// which names `fresh` passes over depends on what was read.
 type State =
     { Counter: int
-      Written: Set<string>
-      SourceNames: Set<string>
-      Recorder: ResizeArray<string> }
+      Written: Set<Name>
+      SourceNames: Set<Name>
+      Recorder: ResizeArray<Name> }
 
 let emptyState: State =
     { Counter = 0
@@ -202,7 +204,8 @@ let restore (state: State) : unit =
     sourceNames.Clear()
     sourceNames.UnionWith state.SourceNames
 
-/// The base name a `fresh` name was derived from, for diagnostics.
+/// The base name a `fresh` name was derived from, as text: `x__12` is `x`.
+/// For diagnostics, and as the prefix of another fresh name.
 let baseName (name: string) : string =
     match name.LastIndexOf("__", System.StringComparison.Ordinal) with
     | -1 -> name
@@ -215,3 +218,6 @@ let baseName (name: string) : string =
             while j < name.Length && System.Char.IsDigit name[j] do
                 j <- j + 1
             if j = name.Length then name.Substring(0, i) else name
+
+/// A fresh name with the same base name as `name`: `x__12` gives `x__N`.
+let freshLike (name: Name) : Name = fresh (baseName (Name.text name))

@@ -3,6 +3,39 @@
 
 What each change guarantees, and what it leaves open.
 
+* Every string in the compiler that is a name has the type ~Name~
+
+- *A name has its own type.* ~Name.fs~ defines ~Name~, with ~Name.ofString~
+  and ~Name.text~ to convert at the edges and the active pattern ~Name.Is~
+  to match a literal.
+  - Names are bindings, types, traits, fields, cases, labels and macros: in
+    the lexer's tokens, ~Ast~, the typed AST, ~Env~, ~TraitRegistry~ and the
+    signatures of every pass through ~Codegen~, ~Exports~ and ~Repl~.
+  - Text stays ~string~: module keys and paths, .NET names and exception
+    types, C# spellings, messages, and the records in ~ModuleMetadata~.
+  - ~Naming~ has ~Name~ versions of the key helpers that callers with names
+    need (~typeKeyOf~, ~traitMethodKeyOf~, ~qualifiedBindingOf~ and others).
+    ~Codegen~ has ~sanitizeName~, ~typeParamNameOf~ and ~freshBinding~.
+  - ~TypedAST.implClassName~ takes the trait's text, because ~Codegen~ passes
+    the sanitized spelling.
+- *Nothing changes in behaviour.* ~Name~ is ~string~, and both conversions
+  are the identity.
+  - The full suite passes.
+  - The C# emitted for ~lib/~ and ~bjo/~ is byte-identical to the C# that
+    the previous commit emits.
+- *A check build finds every place where a name and a string are mixed.*
+  With ~BJOLANG_NAME_CHECK=true~ in the environment, ~Name~ is an interned
+  ~int<name>~, and the build goes to ~bin/namecheck~ and ~obj/namecheck~.
+  The compiler builds in that mode with no errors.
+- Open: some output order comes from iterating a ~Map~ or ~Set~ keyed by
+  names. It is the order of the text today and would follow the ids once
+  ~Name~ is interned (Phase 2 of ~interned-names-plan.org~):
+  - ~TraitInline.spliceTypes~, ~Monomorphise~'s demand fold,
+    ~LoopLowering.escapingNames~ and ~RaiseGraph.publishedSets~ take fresh
+    names or emit in that order;
+  - ~Exports~ writes several metadata lists in that order;
+  - ~Repl~'s completions keep the first of two candidates with one name.
+
 * The staleness check of a compile's imports reads less from disk
 
 - *A build record is read once per process while it is unchanged.*

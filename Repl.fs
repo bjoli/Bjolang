@@ -46,7 +46,7 @@ type private Entry =
     { Index: int
       /// Every name a later entry might write that this one answers for — see
       /// `providedNames`. What a later entry looks itself up in.
-      Provides: Set<string>
+      Provides: Set<Name>
       /// Linked by every later entry regardless — see `isSticky`.
       Sticky: bool
       DllPath: string
@@ -122,7 +122,7 @@ type private State =
       /// So a signature waits for the entry that defines its name, is replayed
       /// into that entry's source, and is then forgotten. Which is what the
       /// same two lines in a file mean.
-      Pending: (string * string) list
+      Pending: (Name * string) list
       /// A signature without a name, typed as an entry of its own. It takes
       /// the name of the definition the next entry starts with, as it would
       /// in a file, so it is put in front of that entry's text.
@@ -188,7 +188,7 @@ let private readEntry (prompt: string) (continuation: string) : string option =
 /// Only what an importing entry can name. `Ast.boundNames` is the neighbour
 /// of this and answers a different question — it includes a `defun`'s
 /// parameters, because it exists to stop a macro's template capturing one.
-let private definedNames (decl: Ast.Decl) : string list =
+let private definedNames (decl: Ast.Decl) : Name list =
     match decl with
     | Ast.DDef(n, _, _)
     | Ast.DDefMutable(n, _, _)
@@ -204,7 +204,7 @@ let private definedNames (decl: Ast.Decl) : string list =
 ///
 /// A type publishes its declaration and a trait its methods, so neither has a
 /// signature to be missing. A binding does.
-let private bindingNames (decl: Ast.Decl) : string list =
+let private bindingNames (decl: Ast.Decl) : Name list =
     match decl with
     | Ast.DType _
     | Ast.DTypeRec _
@@ -219,7 +219,7 @@ let private bindingNames (decl: Ast.Decl) : string list =
 /// `(export ...)` list, which is why this is a second function rather than one:
 /// `(export Circle)` is refused, since a case has no signature and travels with
 /// the type that declares it.
-let private providedNames (decl: Ast.Decl) : string list =
+let private providedNames (decl: Ast.Decl) : Name list =
     match decl with
     | Ast.DType(defs, _)
     | Ast.DTypeRec(defs, _) ->
@@ -273,10 +273,10 @@ type private Shape =
     /// Every form is a declaration: what it defines, and what it only declared
     /// the type of.
     | Definitions of
-        defined: string list *
-        provided: string list *
-        bindings: string list *
-        signed: (string * SExpr) list *
+        defined: Name list *
+        provided: Name list *
+        bindings: Name list *
+        signed: (Name * SExpr) list *
         sticky: bool
     /// One form, and it is an expression. Its value is what the prompt shows.
     | Expression
@@ -309,7 +309,7 @@ let private shapeOf (forms: SExpr list) : Shape =
     let rec spliced (form: SExpr) : SExpr list =
         match form with
         // A `begin` a macro wrote arrives renamed.
-        | SList(SAtom { Token = Symbol head } :: inner, _) when Hygiene.headName head = "begin" ->
+        | SList(SAtom { Token = Symbol head } :: inner, _) when Name.text (Hygiene.headName head) = "begin" ->
             List.collect spliced inner
         | SList(SAtom { Token = Symbol _ } :: _, _) ->
             match (try Macro.expand form with _ -> None) with
@@ -413,7 +413,7 @@ let private absolutizeImports (text: string) (forms: SExpr list) : string =
     let relative =
         forms
         |> List.collect (function
-            | SList(SAtom { Token = Symbol "import" } :: rest, _) -> rest |> List.collect paths
+            | SList(SAtom { Token = Symbol (Name.Is "import") } :: rest, _) -> rest |> List.collect paths
             | _ -> [])
         |> List.choose (fun t ->
             match t.Token with
@@ -519,7 +519,7 @@ let private textOf (text: string) (form: SExpr) : string =
 /// Ascending, so that when two entries both define a name the later import
 /// wins — the same rule `loadModuleGraph` gives any two plain imports, and what
 /// makes an earlier entry's binding visible to a later one.
-let private neededEntries (state: State) (defined: string list) (sources: string list) : Entry list =
+let private neededEntries (state: State) (defined: Name list) (sources: string list) : Entry list =
     let symbolsIn (text: string) =
         try
             Lexer.tokenize "<repl>" text
@@ -571,7 +571,7 @@ let private entrySource
             // so. At a prompt there is no distinction to draw: the module is
             // one line long and its only importer is the next line.
             let anchor = if defined.IsEmpty then [ anchorName ] else []
-            let exported = String.concat " " (defined @ anchor)
+            let exported = (List.map Name.text defined @ anchor) |> String.concat " "
 
             [ if not anchor.IsEmpty then
                   yield $"(: %s{anchorName} int)"
@@ -603,14 +603,14 @@ let private entrySource
 /// Both are "this was done, not computed", and echoing a rendering of one is
 /// noise.
 let private producesAValue (env: TypedAST.Env) =
-    match Map.tryFind valueName env.Bindings with
+    match Map.tryFind (Name.ofString valueName) env.Bindings with
     | None -> false
     | Some binding ->
         let (TypedAST.Scheme(_, _, t)) = binding.Scheme
 
         match Unification.prune env.Registry t with
-        | TypedAST.TCon(TypedAST.TypeConstants.VoidName, [])
-        | TypedAST.TCon(TypedAST.TypeConstants.UnitName, []) -> false
+        | TypedAST.TCon((Name.Is TypedAST.TypeConstants.VoidName), [])
+        | TypedAST.TCon((Name.Is TypedAST.TypeConstants.UnitName), []) -> false
         | _ -> true
 
 /// Reads a field of an entry's module class, which is what runs the entry.
@@ -664,7 +664,7 @@ type private EntryOutcome =
     /// An expression whose value is `unit` or `void`. It ran.
     | EntryDone
     /// A group of definitions, and the names it defined.
-    | EntryDefined of names: string list
+    | EntryDefined of names: Name list
     /// It did not read or compile. `expression`: it was compiled as an
     /// expression entry, whose first line has the wrapper in front of it.
     | EntryFailed of expression: bool
@@ -680,12 +680,12 @@ type private EntryOutcome =
 /// it. Nothing can change that short of recompiling every entry that mentions
 /// `f`, which is a rebuild of the session on every keystroke. So the REPL says
 /// what it did rather than pretending.
-let private warnAboutShadowing (state: State) (names: string list) =
+let private warnAboutShadowing (state: State) (names: Name list) =
     for name in names do
         match state.Entries |> List.tryFind (fun e -> Set.contains name e.Provides) with
         | Some earlier ->
             eprintfn
-                $"  note: %s{name} shadows the one from entry %d{earlier.Index}. Anything already compiled against that one still calls it."
+                $"  note: %s{Name.text name} shadows the one from entry %d{earlier.Index}. Anything already compiled against that one still calls it."
         | None -> ()
 
 /// The module assemblies the session was compiled against that have been
@@ -873,7 +873,19 @@ let rec private evaluate (replaying: bool) (state: State) (text: string) : State
         let generated =
             try
                 Ok(
-                    Build.generateSource env typedAst dllDeps declaredMacros declaredPatternMacros declaredHashMacros declaredClauseMacros declaredAccMacros sourcePath true
+                    let texts = List.map Name.text
+
+                    Build.generateSource
+                        env
+                        typedAst
+                        dllDeps
+                        (texts declaredMacros)
+                        (texts declaredPatternMacros)
+                        (texts declaredHashMacros)
+                        (texts declaredClauseMacros)
+                        (texts declaredAccMacros)
+                        sourcePath
+                        true
                 )
             with ex ->
                 Error(Diagnostics.humanize ex.Message)
@@ -963,7 +975,7 @@ let rec private evaluate (replaying: bool) (state: State) (text: string) : State
                 warnAboutShadowing state defined
 
                 if not defined.IsEmpty then
-                    printfn "%s" (String.concat " " defined)
+                    printfn "%s" (defined |> List.map Name.text |> String.concat " ")
 
             ({ state with
                 Next = index + 1
@@ -972,7 +984,7 @@ let rec private evaluate (replaying: bool) (state: State) (text: string) : State
                     state.Imports
                     @ (forms
                        |> List.filter (function
-                           | SList(SAtom { Token = Symbol "import" } :: _, _) -> true
+                           | SList(SAtom { Token = Symbol (Name.Is "import") } :: _, _) -> true
                            | _ -> false)
                        |> List.map (textOf text))
                 // A signature typed for a name already waiting for its
@@ -1056,7 +1068,9 @@ let private visibleNames (state: State) : Visible list =
         let dllOf =
             dllDeps |> List.map (fun dll -> Naming.moduleKeyOfPath dll, dll) |> Map.ofList
 
-        let signatureOf (name: string) =
+        let signatureOf (text: string) =
+            let name = Name.ofString text
+
             match Map.tryFind name env.Bindings with
             | Some b ->
                 let (TypedAST.Scheme(_, _, t)) = b.Scheme
@@ -1086,11 +1100,11 @@ let private visibleNames (state: State) : Visible list =
                 match alias.Kind with
                 | AliasConstructor -> None
                 | AliasType ->
-                    imported alias.OriginModule (Naming.bareTypeName alias.OriginModule alias.OriginalName) name
+                    imported alias.OriginModule (Naming.bareTypeName alias.OriginModule (Name.text alias.OriginalName)) (Name.text name)
                 // A trait's and a method's original name is a key as well.
                 | AliasTrait
-                | AliasMethod -> imported alias.OriginModule (Naming.showTraitName alias.OriginalName) name
-                | _ -> imported alias.OriginModule alias.OriginalName name)
+                | AliasMethod -> imported alias.OriginModule (Naming.showTraitName (Name.text alias.OriginalName)) (Name.text name)
+                | _ -> imported alias.OriginModule (Name.text alias.OriginalName) (Name.text name))
 
         // A foreign import a module published is bound to the .NET member
         // rather than to a definition, so it has no alias; its doc is in the
@@ -1098,12 +1112,13 @@ let private visibleNames (state: State) : Visible list =
         let externs =
             env.Registry.ExternOrigins
             |> Map.toList
-            |> List.choose (fun (name, origin) -> imported origin name name)
+            |> List.choose (fun (name, origin) -> imported origin (Name.text name) (Name.text name))
 
         let macros =
-            (probeMacros.Bindings |> List.choose (fun (name, b) -> imported b.ModuleName b.Name name))
+            (probeMacros.Bindings
+             |> List.choose (fun (name, b) -> imported b.ModuleName (Name.text b.Name) (Name.text name)))
             @ (probeMacros.HashBindings
-               |> List.choose (fun (name, b) -> imported b.ModuleName ("#" + b.Name) ("#" + name)))
+               |> List.choose (fun (name, b) -> imported b.ModuleName ("#" + Name.text b.Name) ("#" + Name.text name)))
 
         let entries =
             state.Entries
@@ -1111,8 +1126,8 @@ let private visibleNames (state: State) : Visible list =
                 e.Provides
                 |> Set.toList
                 |> List.map (fun name ->
-                    { Name = name
-                      Original = name
+                    { Name = Name.text name
+                      Original = Name.text name
                       Module = $"entry %d{e.Index}"
                       Dll = Some e.DllPath
                       Signature = None }))
@@ -1123,10 +1138,10 @@ let private visibleNames (state: State) : Visible list =
         //
         // Under the bare name, which is what source writes and what the doc is
         // filed under; the trait and the method are bound under their keys.
-        let traitOf (traitName: string) (name: string) =
+        let traitOf (traitName: Name) (name: Name) =
             Map.tryFind traitName env.Registry.TraitOrigins
             |> Option.bind (fun origin ->
-                let bare = Naming.bareTraitName name
+                let bare = Naming.bareTraitName (Name.text name)
                 imported origin bare bare)
 
         let traits =
@@ -1144,11 +1159,11 @@ let private visibleNames (state: State) : Visible list =
             Prelude.builtinNames
             |> Set.toList
             |> List.map (fun name ->
-                { Name = name
-                  Original = name
+                { Name = Name.text name
+                  Original = Name.text name
                   Module = "builtin"
                   Dll = preludeDll
-                  Signature = signatureOf name })
+                  Signature = signatureOf (Name.text name) })
 
         // `__` marks a name the compiler made, such as the suspending copy
         // `read-line__bjo`, and `::` a qualified one. Neither is written.
@@ -1188,9 +1203,9 @@ let private docsOf (dll: string) : Map<string, SExpr> =
                     |> List.collect docForms
                     |> List.choose (fun form ->
                         match form with
-                        | SList(_ :: SAtom { Token = Symbol n } :: SAtom { Token = Keyword "reader" } :: _, _) ->
-                            Some("#" + n, form)
-                        | SList(_ :: SAtom { Token = Symbol n } :: _, _) -> Some(n, form)
+                        | SList(_ :: SAtom { Token = Symbol n } :: SAtom { Token = Keyword (Name.Is "reader") } :: _, _) ->
+                            Some("#" + Name.text n, form)
+                        | SList(_ :: SAtom { Token = Symbol n } :: _, _) -> Some(Name.text n, form)
                         | _ -> None)
                     |> Map.ofList
             with _ ->
@@ -1208,10 +1223,10 @@ let rec private sourceText (s: SExpr) : string =
         match t.Token with
         | Symbol n
         | ResolvedSymbol n
-        | NumberLit n
-        | TypeVar n -> n
-        | Keyword k -> "#:" + k
-        | QuotedSymbol a -> "%" + a
+        | TypeVar n -> Name.text n
+        | NumberLit n -> n
+        | Keyword k -> "#:" + Name.text k
+        | QuotedSymbol a -> "%" + Name.text a
         | StringLit text -> "\"" + text + "\""
         | BoolLit b -> if b then "#t" else "#f"
         | Spread -> "..."
@@ -1225,7 +1240,7 @@ let private clausesOf (form: SExpr) : (string * SExpr list) list =
     | SList(_ :: rest, _) ->
         rest
         |> List.choose (function
-            | SList(SAtom { Token = Symbol head } :: parts, _) -> Some(head, parts)
+            | SList(SAtom { Token = Symbol head } :: parts, _) -> Some(Name.text head, parts)
             | _ -> None)
     | _ -> []
 
@@ -1497,7 +1512,7 @@ let private contextAt (text: string) (start: int) : CompletionContext =
                             | (LParen | LBracket | LBrace), _ -> [] :: frames
                             | (RParen | RBracket | RBrace), _ :: parent :: rest -> (ElemOther :: parent) :: rest
                             | (RParen | RBracket | RBrace), _ -> []
-                            | Symbol n, top :: rest -> (ElemSymbol n :: top) :: rest
+                            | Symbol n, top :: rest -> (ElemSymbol(Name.text n) :: top) :: rest
                             | _, top :: rest -> (ElemOther :: top) :: rest
                             | _, [] -> [])
                         []
@@ -1507,7 +1522,7 @@ let private contextAt (text: string) (start: int) : CompletionContext =
                     tokens
                     |> List.choose (fun t ->
                         match t.Token with
-                        | Symbol n -> Some n
+                        | Symbol n -> Some(Name.text n)
                         | _ -> None)
                     |> List.distinct
 

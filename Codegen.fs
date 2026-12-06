@@ -19,7 +19,7 @@ open Bjolang.TypedAST
 open Bjolang.Ast
 
 type UnionCaseInfo = {
-    ParentTypeName: string
+    ParentTypeName: Name
     IsDataCase: bool
 }
 
@@ -81,16 +81,16 @@ type ReturnScope =
 type JoinPoint =
     /// Called from one tail site: emitted directly at that site with its
     /// parameters bound to the call arguments.
-    | InlineOnce of params_: (string * HMType) list * body: TypedExpr
+    | InlineOnce of params_: (Name * HMType) list * body: TypedExpr
     /// Called from several tail sites (or carrying an outer `TRecur`):
     /// `paramSlots` carries `Some` for parameters that vary across sites and
     /// `None` for invariant or unused parameters. When `breakLoopName` names
     /// the directly enclosing flat loop, exits at `NestedSwitches = 0` emit
     /// `break;` instead of `goto`.
     | JumpToLabel of
-        paramSlots: (string * HMType) option list *
+        paramSlots: (Name * HMType) option list *
         label: string *
-        breakLoopName: string option *
+        breakLoopName: Name option *
         gotoUsed: bool ref *
         breakUsed: bool ref
 
@@ -170,9 +170,9 @@ let literalHolderClass = "__Literals"
 /// `vectorLoopOf`.
 type VectorExpr =
     /// The elements of an array at a cursor.
-    | VLoad of array: TypedExpr * cursor: string
+    | VLoad of array: TypedExpr * cursor: Name
     /// The values of a `Contiguous` driver, by its index, at a cursor.
-    | VLoadSpan of driver: int * cursor: string
+    | VLoadSpan of driver: int * cursor: Name
     /// A value that the loop does not change, in all lanes.
     | VSplat of TypedExpr
     /// `+`, `-`, `*` or `/` of two vectors.
@@ -181,7 +181,7 @@ type VectorExpr =
     | VConvert of string * VectorExpr
     /// The values of a cursor, which are ints: the cursor in lane 0, the
     /// cursor plus 1 in lane 1, and so on.
-    | VIndex of cursor: string
+    | VIndex of cursor: Name
 
 /// A set of lanes: those of an Option value that are Some, or those for
 /// which a test is true.
@@ -215,7 +215,7 @@ type VectorLimit =
 /// A driver whose type implements `Contiguous`.
 type VectorDriver =
     { Seq: TypedExpr
-      Cursor: string
+      Cursor: Name
       /// The `Contiguous` dictionary of the driver's type.
       Dictionary: TypedExpr
       Value: HMType }
@@ -223,10 +223,10 @@ type VectorDriver =
 /// Where a vector loop puts its lanes.
 type VectorSink =
     /// `(array-set! out i x)`, with `i` a cursor.
-    | SinkArray of out: TypedExpr * cursor: string
+    | SinkArray of out: TypedExpr * cursor: Name
     /// The step of a `BlockCollector`: the collector, the accumulator slot,
     /// and the collector's `BlockCollector` dictionary.
-    | SinkBlock of collector: TypedExpr * acc: string * dictionary: TypedExpr
+    | SinkBlock of collector: TypedExpr * acc: Name * dictionary: TypedExpr
 
 /// The values that a vector loop puts in an array or a collector.
 type VectorStore =
@@ -242,19 +242,19 @@ type VectorStore =
 
 /// A loop that `Codegen` writes a vector part for. See `vectorLoopOf`.
 type VectorLoop =
-    { Cursors: (string * VectorLimit) list
+    { Cursors: (Name * VectorLimit) list
       Drivers: VectorDriver list
       /// The arrays read or written, each with the cursor it is indexed by.
-      Arrays: (TypedExpr * string) list
+      Arrays: (TypedExpr * Name) list
       /// Where the values go.
       Sink: VectorStore option
       /// The accumulator slots that lanes are added to, each with the lanes
       /// that it takes.
-      Reductions: (string * VectorReduction * VectorMask) list
+      Reductions: (Name * VectorReduction * VectorMask) list
       /// Arrays that must not be the array written: each read array, the
       /// written array, and the two cursors when the read array may be the
       /// written one if the cursors are equal when the loop starts.
-      AliasChecks: (TypedExpr * TypedExpr * (string * string) option) list
+      AliasChecks: (TypedExpr * TypedExpr * (Name * Name) option) list
       /// The type of a lane, which decides the number of lanes.
       Lane: HMType }
 
@@ -265,12 +265,12 @@ type CodegenContext = {
     /// The literals hoisted so far, shared by reference across copies.
     Literals: LiteralTable
     IndentLevel: int
-    UnionCases: Map<string, UnionCaseInfo>
+    UnionCases: Map<Name, UnionCaseInfo>
     /// Visible name -> the module class holding it and the member it is
     /// spelled as there. The two names differ for an alias and for an import
     /// brought in under a modifier; an empty module means a name with no class
     /// of its own, emitted bare.
-    GlobalBindings: Map<string, string * string>
+    GlobalBindings: Map<Name, string * Name>
     /// The names that stand for a module function, here or imported.
     ///
     /// A reference to one as a value writes its type arguments out, and that is
@@ -279,12 +279,12 @@ type CodegenContext = {
     /// that same list; a builtin's C# is hand-written and a local function's
     /// type parameters are collected from its type instead, so neither belongs
     /// here.
-    ModuleFunctions: Set<string>
+    ModuleFunctions: Set<Name>
     /// The names that are C# methods: the builtins, the module functions
     /// compiled here, and the imports whose metadata says so. Any other may be
     /// a `def` holding a function, and a reference to that has to read the
     /// field once, not on every call.
-    Methods: Set<string>
+    Methods: Set<Name>
     /// Where `generateExpr` may hoist statement-shaped operands to. `None` in
     /// the three contexts C# gives no statement position: optional-parameter
     /// defaults, `case ... when` guards, and switch-expression arms.
@@ -297,10 +297,10 @@ type CodegenContext = {
     /// with the same name, and after a macro's renaming they may be written
     /// with names that differ but mean the same escape. The label is the
     /// identity, and inference is what decided it.
-    Returns: Map<string, ReturnScope>
+    Returns: Map<Name, ReturnScope>
     /// Tail-only non-recursive local functions in scope, emitted inline or as
     /// post-scope labels instead of C# local functions.
-    Joins: Map<string, JoinPoint>
+    Joins: Map<Name, JoinPoint>
     /// True inside a `try` body (`TTryFinally` or `TTryCatch`), used to avoid
     /// writing a loop slot before subsequent bindings that might throw.
     InTry: bool
@@ -314,7 +314,7 @@ type CodegenContext = {
     ///   bound monomorphically, so the call records no type arguments.
     /// - Monomorphic recursion makes them the method's own parameters, which
     ///   the call writes out where C# cannot infer them.
-    SelfCall: (string * string list) option
+    SelfCall: (Name * string list) option
     /// True inside the iterator method a `seq` was emitted as. `yield` is a
     /// property of the *method* it appears in, not of the lexical form, so any
     /// construct that opens a new C# method — a lambda, a local function, a
@@ -335,12 +335,12 @@ type CodegenContext = {
     /// `Scheme` in the environment, and a `CodegenContext` holds the registry
     /// but not the bindings. We format the type string directly here, because
     /// keeping type-spelling logic centralized makes it easier to maintain.
-    ClrConstraints: Map<string, string>
+    ClrConstraints: Map<Name, string>
     /// Which parameters of a module function, this module's or an imported
     /// one's, are keyword and rest ones, by name. A call is written from it:
     /// the flat arrow alone cannot tell a rest array from a last parameter
     /// that is an array.
-    FunMetas: Map<string, FunMeta>
+    FunMetas: Map<Name, FunMeta>
     /// Does the enclosing C# method return `void`?
     ///
     /// Only a function whose *inferred* return type came from a statement-shaped
@@ -361,13 +361,13 @@ type CodegenContext = {
     OwnStatement: bool
     /// The loops that get a vector part, by the name of their loop member.
     /// Found before the code is written: see `findVectorLoops`.
-    VectorLoops: System.Collections.Generic.Dictionary<string, VectorLoop>
+    VectorLoops: System.Collections.Generic.Dictionary<Name, VectorLoop>
     /// Maps a loop member body (by reference) to hoisted `(localName, stringExpr)` pairs.
     /// Populated by `hoistStringBounds`.
     StringBounds: System.Collections.Generic.Dictionary<TypedExpr, (string * TypedExpr) list>
     /// The names that a `set!` assigns or a `let-mutable` or `def/mutable`
     /// binds anywhere in the module. Names are unique here.
-    Assigned: Set<string>
+    Assigned: Set<Name>
 }
 
 let inline append (ctx: CodegenContext) (s: string) =
@@ -463,7 +463,11 @@ let hiddenDirective (ctx: CodegenContext) =
 let codegenError (where: Lexer.Range) (message: string) : 'a =
     failwithf $"Codegen Error at %s{Lexer.formatPos where}: %s{message}"
 
-let private freshName (prefix: string) = Gensym.fresh prefix
+/// A fresh C# local name.
+let private freshName (prefix: string) = Name.text (Gensym.fresh prefix)
+
+/// A fresh binding name, for a node the generator builds itself.
+let private freshBinding (prefix: string) = Gensym.fresh prefix
 
 let mapPrimitiveType (name: string) =
     match name with
@@ -559,6 +563,9 @@ let private clrTypeSpelling (name: string) =
 // free variable came from.
 let sanitizeIdent = Naming.sanitizeIdent
 
+/// `sanitizeIdent` of a name's text.
+let sanitizeName (name: Name) = Naming.sanitizeIdent (Name.text name)
+
 /// The C# parameter a keyword argument arrives in. Spelled by the declaration
 /// and by every call site, so it has one definition.
 let keywordParamName = Naming.keywordParamName
@@ -596,10 +603,10 @@ let private reduceProjection = Compilation.Per<HMType -> HMType option>((fun () 
 
 /// The `(Newtype T)` types the file can see, by key: their parameters and
 /// what each is at run time. Set per file, from the registry.
-let private newtypes = Compilation.Per<Map<string, string list * HMType>>((fun () -> Map.empty))
+let private newtypes = Compilation.Per<Map<Name, Name list * HMType>>((fun () -> Map.empty))
 
 /// Whether `name` is a newtype's key.
-let private isNewtypeKey (name: string) = Map.containsKey name newtypes.Value
+let private isNewtypeKey (name: Name) = Map.containsKey name newtypes.Value
 
 /// What `t` is at run time: see `eraseNewtypesIn`. A newtype exists for the
 /// checker only, so every C# spelling of a type goes through this.
@@ -624,6 +631,9 @@ let private moduleClassReference (qualified: string) =
 
 /// The C# spelling of a Bjolang type parameter.
 let typeParamName = Naming.typeParamName
+
+/// `typeParamName` of a type variable's name.
+let typeParamNameOf (name: Name) = Naming.typeParamName (Name.text name)
 
 /// The field name a hoisted literal is given.
 ///
@@ -700,7 +710,7 @@ let private hoistIncludeBytes (ctx: CodegenContext) (name: string) (data: string
 /// writes it.
 let private (|IncludeBytes|_|) (expr: TypedExpr) : (string * string) option =
     match expr.Node with
-    | TApply({ Node = TIdent(name, _) }, [ { Node = TString data } ], []) when Ast.isIncludeBytesName name -> Some(name, data)
+    | TApply({ Node = TIdent(name, _) }, [ { Node = TString data } ], []) when Ast.isIncludeBytesName name -> Some(Name.text name, data)
     | _ -> None
 
 /// The literal types that are structs. A literal of one of these is held in a
@@ -777,9 +787,9 @@ let private isGroundType (t: HMType) =
 /// depends on the caller and is built where it is used, as before.
 let rec private isClosedEvidence (e: TypedExpr) =
     match e.Node with
-    | TIdent (name, tArgs) -> name.EndsWith "::Instance" && List.forall isGroundType tArgs
+    | TIdent (name, tArgs) -> (Name.text name).EndsWith "::Instance" && List.forall isGroundType tArgs
     | TApply ({ Node = TIdent (name, tArgs) }, args, []) ->
-        name.EndsWith "::Make"
+        (Name.text name).EndsWith "::Make"
         && not tArgs.IsEmpty
         && List.forall isGroundType tArgs
         && List.forall isClosedEvidence args
@@ -818,7 +828,7 @@ let clrHelperClassName (traitName: string) = Naming.sanitizeIdent traitName + "_
 
 /// The canonical key a type parameter is tracked under, independent of whether
 /// the source wrote it quoted.
-let typeParamKey = Naming.typeParamKey
+let typeParamKey (name: Name) = Naming.typeParamKey (Name.text name)
 
 
 
@@ -831,7 +841,9 @@ let typeParamKey = Naming.typeParamKey
 /// declaration is keyed by the module that wrote it, so it arrives as
 /// `main__Result` and the runtime type it shadows arrives as `Result`. They are
 /// two names because they are two types.
-let private conBaseName (name: string) =
+let private conBaseName (key: Name) =
+    let name = Name.text key
+
     // A trait object type emits the erased interface exposed by the box, e.g.
     // `ToStr_Dyn`. Because a dynamic type name contains spaces, it cannot be
     // sanitized directly as an identifier; it is reconstructed from the trait instead.
@@ -880,20 +892,20 @@ module private CSharpTuple =
 ///
 /// Returns the bare name of a type for use in its declaration.
 /// We don't need the full namespace here because the C# code will already be inside the correct `namespace` block.
-let private declaredTypeName (key: string) =
-    sanitizeIdent (Naming.emittedTypeName key)
+let private declaredTypeName (key: Name) =
+    sanitizeIdent (Naming.emittedTypeName (Name.text key))
 
 let rec typeToString (hm: HMType) : string =
     match hm with
     | TCon (name, _) when isNewtypeKey name -> typeToString (eraseNewtypes hm)
     // The implementor of an implementation for function types: the delegate.
-    | TCon (ProcedureCtor, [ functionType ]) -> typeToString functionType
-    | TCon ("Array", [elemType]) ->
+    | TCon ((Name.Is ProcedureCtor), [ functionType ]) -> typeToString functionType
+    | TCon ((Name.Is "Array"), [elemType]) ->
         $"{typeToString elemType}[]"
     // A nested .NET type: each level takes its own arguments, and the levels
     // are joined with `.` as C# writes them.
-    | TCon (name, args) when DotNetInterop.isNestedClrName name ->
-        DotNetInterop.nestedClrTypeSpelling name (args |> List.map elementTypeToString)
+    | TCon (name, args) when DotNetInterop.isNestedClrName (Name.text name) ->
+        DotNetInterop.nestedClrTypeSpelling (Name.text name) (args |> List.map elementTypeToString)
     | TCon (name, args) ->
         let baseName = conBaseName name
         if args.IsEmpty then baseName
@@ -901,7 +913,7 @@ let rec typeToString (hm: HMType) : string =
             let argsStr = args |> List.map elementTypeToString |> String.concat ", "
             $"%s{baseName}<%s{argsStr}>"
     | TNum (carrier, _) -> typeToString carrier
-    | TVar name -> typeParamName name
+    | TVar name -> typeParamNameOf name
     // A function *value*. `Action` only for the interop void — a Bjolang
     // `(-> %a void)` is `(-> %a Unit)` and comes out as `Func<T_a, Bjoml.Unit>`.
     //
@@ -951,7 +963,7 @@ let rec typeToString (hm: HMType) : string =
         | None -> "object /* unresolved meta */"
     // Projected out of a type variable, an associated type is spelled as the
     // synthesized type parameter that stands for it.
-    | TAssoc (_, assocName, TVar implVar) -> typeParamName (assocTypeVar implVar assocName)
+    | TAssoc (_, assocName, TVar implVar) -> typeParamNameOf (assocTypeVar implVar assocName)
     | TAssoc (traitName, assocName, TMeta { Value = Some inner }) ->
         typeToString (TAssoc(traitName, assocName, inner))
     | TAssoc _ as projection ->
@@ -1121,7 +1133,7 @@ let rec private elementTypeString (t: HMType) =
 /// Not built on `TypedAST.foldType`, which calls its leaf function on the `TVar`
 /// itself: the `TAssoc` case here has to be recognized one level *above* that
 /// `TVar`, because the name it yields is made from the projection.
-let rec collectTypeVars (t: HMType) : string list =
+let rec collectTypeVars (t: HMType) : Name list =
     match t with
     | TVar name -> [ name ]
     | TFun (args, ret, _) -> (args |> List.collect collectTypeVars) @ collectTypeVars ret
@@ -1160,7 +1172,9 @@ type BlockTarget =
 ///
 /// Intentionally the inverse of only part of `Annotations.typeNameMap`: an entry
 /// added here changes what every `.dll` already on disk reads back as.
-let private shortPrimitiveName (name: string) : string =
+let private shortPrimitiveName (key: Name) : string =
+    let name = Name.text key
+
     match name with
     | _ when name = TypeConstants.Int32Name -> "int"
     | _ when name = TypeConstants.StringName -> "string"
@@ -1173,17 +1187,17 @@ let rec serializeHMType (t: HMType) : string =
     // A trait object type is serialized as written in source syntax, e.g.
     // `(dyn Foldable #:item int)`, so `parseType` can read it back. The
     // internal name contains spaces and is not valid surface syntax.
-    | TCon (name, args) when Naming.isDynType name ->
+    | TCon (name, args) when Naming.isDynType (Name.text name) ->
         let assocs =
-            List.zip (Naming.dynAssocNamesOf name) args
+            List.zip (Naming.dynAssocNamesOf (Name.text name)) args
             |> List.collect (fun (assocName, t) -> [ "#:" + assocName; serializeHMType t ])
 
-        "(" + String.concat " " ("dyn" :: (Naming.dynTraitOf name).Value :: assocs) + ")"
+        "(" + String.concat " " ("dyn" :: (Naming.dynTraitOf (Name.text name)).Value :: assocs) + ")"
     | TCon (name, args) ->
         let baseName = shortPrimitiveName name
         if args.IsEmpty then baseName
         else $"(%s{baseName} " + String.concat " " (List.map serializeHMType args) + ")"
-    | TVar name -> name
+    | TVar name -> Name.text name
     // The arrow head carries the effect, so an `ESync` signature — every
     // signature that exists today — serializes exactly as it always did and
     // every `.dll` already on disk still reads back.
@@ -1202,7 +1216,7 @@ let rec serializeHMType (t: HMType) : string =
     // signature unusable: `fold`'s element type is `%item`, and `object` will
     // not unify with the `int` the caller actually has.
     | TAssoc (traitName, assocName, implType) ->
-        $"(assoc %s{traitName} %s{assocName} %s{serializeHMType implType})"
+        $"(assoc %s{Name.text traitName} %s{Name.text assocName} %s{serializeHMType implType})"
     // `(units double key^1 key^-2 'u^1/2)`: unit atoms by key, read back by
     // `Annotations.resolveWith`.
     | TNum (carrier, unit) ->
@@ -1224,7 +1238,7 @@ let rec serializeTplType (implementorVar: string) (t: TplType) : string =
 
         if args.IsEmpty then baseName
         else $"(%s{baseName} " + String.concat " " (List.map go args) + ")"
-    | TplVar name -> name
+    | TplVar name -> Name.text name
     | TplFun(args, ret, eff) ->
         let head = arrowHead eff
         if args.IsEmpty then $"(%s{head} %s{go ret})"
@@ -1235,7 +1249,7 @@ let rec serializeTplType (implementorVar: string) (t: TplType) : string =
 
 let rec serializeFType (ft: Ast.FType) : string =
     match ft with
-    | Ast.TName(n, _) -> n
+    | Ast.TName(n, _) -> Name.text n
     | Ast.TApp(n, args, _) -> $"({n} " + String.concat " " (List.map serializeFType args) + ")"
     | Ast.TArrow(mandatory, keywords, restOpt, ret, colour, _) ->
         let mandatoryStrs = mandatory |> List.map serializeFType
@@ -1272,7 +1286,7 @@ let private serializableParams (args: Ast.DefunArg list) : string list =
     if names.Length <> args.Length then
         failwith "an inline template body may not contain a local function with keyword or rest parameters"
 
-    names
+    names |> List.map Name.text
 
 /// A local `defun`'s parameters as it was written, with the types given to
 /// them. A type on a parameter is what ties the function to the enclosing
@@ -1281,8 +1295,8 @@ let private serializableParams (args: Ast.DefunArg list) : string list =
 let private serializableDefunParams (args: Ast.DefunArg list) : string list =
     args
     |> List.map (function
-        | Ast.MandatoryArg(n, Some t) -> $"(: %s{n} %s{serializeFType t})"
-        | Ast.MandatoryArg(n, None) -> n
+        | Ast.MandatoryArg(n, Some t) -> $"(: %s{Name.text n} %s{serializeFType t})"
+        | Ast.MandatoryArg(n, None) -> Name.text n
         | _ -> failwith "an inline template body may not contain a local function with keyword or rest parameters")
 
 /// A published body's code is marked with the module that wrote it where that
@@ -1309,10 +1323,10 @@ and private serializeExprNode (here: string) (e: Ast.Expr) : string =
     | Ast.EString(v, _) -> "\"" + escapeSexpr v + "\""
     | Ast.EChar(c, _) -> $"#\\x%X{c}"
     | Ast.EBool(b, _) -> if b then "#t" else "#f"
-    | Ast.EResolved(n, _) -> n
-    | Ast.EQuotedSymbol(s, _) -> "'" + s
-    | Ast.EKeyword(k, _) -> "#:" + k
-    | Ast.EIdent(n, _) -> n
+    | Ast.EResolved(n, _) -> Name.text n
+    | Ast.EQuotedSymbol(s, _) -> "'" + Name.text s
+    | Ast.EKeyword(k, _) -> "#:" + Name.text k
+    | Ast.EIdent(n, _) -> Name.text n
     | Ast.ETuple(items, _) -> list ("Tuple" :: List.map (serializeExprAt here) items)
     // Read back as the form it was written as, which the importer resolves for
     // the colour of wherever the body lands.
@@ -1323,12 +1337,12 @@ and private serializeExprNode (here: string) (e: Ast.Expr) : string =
               list [ "#:bjo"; serializeExprAt here bjoBody ] ]
     | Ast.EApp(target, args, _) -> list (serializeExprAt here target :: List.map (serializeExprAt here) args)
     | Ast.ECast(t, v, _) -> list [ "cast"; serializeFType t; serializeExprAt here v ]
-    | Ast.EDynPack(traitName, v, _) -> list [ "dyn"; traitName; serializeExprAt here v ]
+    | Ast.EDynPack(traitName, v, _) -> list [ "dyn"; Name.text traitName; serializeExprAt here v ]
 
     // Round-trips as its own form: re-importing it as a plain `let` would put
     // the generalization back, which is the whole thing it exists to prevent.
     | Ast.ELetMono(n, value, body, _) ->
-        list [ "let/mono"; n; serializeExprAt here value; serializeExprAt here body ]
+        list [ "let/mono"; Name.text n; serializeExprAt here value; serializeExprAt here body ]
 
     // A local function goes back out as the `defun` it was read from, in a body
     // block of its own. `SeqFusion` recognizes a loop's functions only in that
@@ -1361,7 +1375,7 @@ and private serializeExprNode (here: string) (e: Ast.Expr) : string =
         // if we grouped multiple bindings into a single `let`, the variables
         // would shadow each other incorrectly when parsed back, because a single
         // `let` evaluates all its bindings simultaneously.
-        list [ "let"; list [ list [ n; annotated ] ]; serializeExprAt here body ]
+        list [ "let"; list [ list [ Name.text n; annotated ] ]; serializeExprAt here body ]
 
     | Ast.ELetRec(bindings, body, _) ->
         // A body block: consecutive `def`/`defun` forms are collected back into
@@ -1374,28 +1388,28 @@ and private serializeExprNode (here: string) (e: Ast.Expr) : string =
                 else
                     let binder =
                         match ann with
-                        | Some t -> list [ ":"; n; serializeFType t ]
-                        | None -> n
+                        | Some t -> list [ ":"; Name.text n; serializeFType t ]
+                        | None -> Name.text n
 
                     list [ "def"; binder; serializeExprAt here value ])
 
         list ([ "let"; "()" ] @ defs @ [ serializeExprAt here body ])
 
     | Ast.ELetMutable(n, _, value, body, _) ->
-        list [ "let"; "()"; list [ "def/mutable"; n; serializeExprAt here value ]; serializeExprAt here body ]
+        list [ "let"; "()"; list [ "def/mutable"; Name.text n; serializeExprAt here value ]; serializeExprAt here body ]
 
-    | Ast.ESet(n, v, _) -> list [ "set!"; n; serializeExprAt here v ]
+    | Ast.ESet(n, v, _) -> list [ "set!"; Name.text n; serializeExprAt here v ]
     | Ast.EIf(c, t, f, _) -> list [ "if"; serializeExprAt here c; serializeExprAt here t; serializeExprAt here f ]
     | Ast.EWhen(c, b, negated, _) ->
         list [ (if negated then "unless" else "when"); serializeExprAt here c; serializeExprAt here b ]
     | Ast.EFun(args, body, colour, _) ->
         let head = match colour with Ast.Suspending -> "bjoroutine" | Ast.Ordinary -> "fun"
-        list [ head; list args; serializeExprAt here body ]
+        list [ head; list (List.map Name.text args); serializeExprAt here body ]
     | Ast.ERecordUpdate(n, fields, _) ->
-        list ("record-set" :: n :: (fields |> List.map (fun (k, v) -> list [ k; serializeExprAt here v ])))
+        list ("record-set" :: Name.text n :: (fields |> List.map (fun (k, v) -> list [ Name.text k; serializeExprAt here v ])))
     | Ast.ERecordSet(n, fields, _) ->
-        list ("record-set!" :: n :: (fields |> List.map (fun (k, v) -> list [ k; serializeExprAt here v ])))
-    | Ast.EGetField(target, f, _) -> list [ "record-ref"; serializeExprAt here target; f ]
+        list ("record-set!" :: Name.text n :: (fields |> List.map (fun (k, v) -> list [ Name.text k; serializeExprAt here v ])))
+    | Ast.EGetField(target, f, _) -> list [ "record-ref"; serializeExprAt here target; Name.text f ]
     | Ast.EVec(items, _) -> "[" + String.concat " " (List.map (serializeExprAt here) items) + "]"
     | Ast.EArray(items, _) -> "#[" + String.concat " " (List.map (serializeExprAt here) items) + "]"
 
@@ -1426,7 +1440,7 @@ and private serializeExprNode (here: string) (e: Ast.Expr) : string =
     | Ast.EYield(v, _) -> list [ "yield"; serializeExprAt here v ]
     | Ast.EYieldFrom(s, _) -> list [ "yield-from"; serializeExprAt here s ]
 
-    | Ast.EWithReturn(name, body, _) -> list [ "with-return"; name; serializeExprAt here body ]
+    | Ast.EWithReturn(name, body, _) -> list [ "with-return"; Name.text name; serializeExprAt here body ]
 
     // A `def` holds the rest of the body it was written in, and the reader
     // gives it that sequel back by position rather than from the form itself.
@@ -1456,7 +1470,7 @@ and private serializeExprNode (here: string) (e: Ast.Expr) : string =
     // `(def (a b) pair)`. Written with the `Tuple` head so that a first name
     // starting with a capital does not read back as a constructor pattern.
     | Ast.ELetTuple(names, value, body, _) ->
-        list [ "begin"; list [ "def"; list ("Tuple" :: names); serializeExprAt here value ]; serializeExprAt here body ]
+        list [ "begin"; list [ "def"; list ("Tuple" :: List.map Name.text names); serializeExprAt here value ]; serializeExprAt here body ]
 
     // No reader form produces these, so none can appear in a template body.
     | Ast.EList _ -> failwith "an inline template body may not contain a bare list literal"
@@ -1477,7 +1491,7 @@ and private serializeExprNode (here: string) (e: Ast.Expr) : string =
 /// its return type after `:`.
 and private serializeLocalDefun
     (here: string)
-    (name: string)
+    (name: Name)
     (args: Ast.DefunArg list)
     (ret: Ast.FType option)
     (value: Ast.Expr)
@@ -1490,7 +1504,7 @@ and private serializeLocalDefun
     "("
     + String.concat
         " "
-        ([ "defun"; "(" + String.concat " " (name :: serializableDefunParams args) + ")" ]
+        ([ "defun"; "(" + String.concat " " (Name.text name :: serializableDefunParams args) + ")" ]
          @ returns
          @ [ serializeExprAt here value ])
     + ")"
@@ -1507,26 +1521,26 @@ and private serializePatternAt (cur: string) (p: Ast.Pattern) : string =
 and private serializePatternNode (here: string) (p: Ast.Pattern) : string =
     match p with
     | Ast.PWildcard _ -> "_"
-    | Ast.PIdent(n, _) -> n
+    | Ast.PIdent(n, _) -> Name.text n
     | Ast.PInt(v, _) -> v
     | Ast.PString(v, _) -> "\"" + escapeSexpr v + "\""
     // Always the hex spelling: it round-trips through the lexer for every
     // codepoint, including ones with no name and ones that are not printable.
     | Ast.PChar(c, _) -> $"#\\x%X{c}"
     | Ast.PBool(b, _) -> if b then "#t" else "#f"
-    | Ast.PKeyword(k, _) -> "#:" + k
-    | Ast.PQuotedSymbol(s, _) -> "'" + s
+    | Ast.PKeyword(k, _) -> "#:" + Name.text k
+    | Ast.PQuotedSymbol(s, _) -> "'" + Name.text s
     // Always parenthesized, even with no arguments. A bare name reads back as a
     // constructor only when it happens to start with a capital, and that is not
     // something to rely on.
     | Ast.PConstruct(n, args, _) ->
-        "(" + String.concat " " (n :: List.map (serializePatternAt here) args) + ")"
+        "(" + String.concat " " (Name.text n :: List.map (serializePatternAt here) args) + ")"
     | Ast.PList(items, tailOpt, _) -> serializeSeqPattern here "List" items tailOpt
     | Ast.PVec(items, tailOpt, _) -> serializeSeqPattern here "Vec" items tailOpt
     | Ast.PArray(items, tailOpt, _) -> serializeSeqPattern here "Array" items tailOpt
     | Ast.PTuple(items, _) -> "(" + String.concat " " ("Tuple" :: List.map (serializePatternAt here) items) + ")"
     | Ast.PTypeTest(t, binder, _) ->
-        "(:is " + String.concat " " (t :: Option.toList binder) + ")"
+        "(:is " + String.concat " " (t :: (binder |> Option.map Name.text |> Option.toList)) + ")"
     | Ast.POr(alts, _) -> "(or " + String.concat " " (List.map (serializePatternAt here) alts) + ")"
     | Ast.PAnd(alts, _) -> "(and " + String.concat " " (List.map (serializePatternAt here) alts) + ")"
     // The step is written as the function it already is, so it reads back
@@ -1553,7 +1567,7 @@ and private serializePatternNode (here: string) (p: Ast.Pattern) : string =
             | Ok p -> serializePatternAt here p
             | Error message -> $"(%s{Ast.patternErrorMarker} \"%s{escapeSexpr message}\")"
 
-        $"(%s{Ast.fieldOrPatternMarker} (%s{label} %s{serializePatternAt here field}) %s{otherText})"
+        $"(%s{Ast.fieldOrPatternMarker} (%s{Name.text label} %s{serializePatternAt here field}) %s{otherText})"
 
 and private serializeSeqPattern (here: string) (head: string) items tailOpt =
     let itemStrs = items |> List.map (serializePatternAt here)
@@ -1587,7 +1601,7 @@ let isSerializableTemplate (e: Ast.Expr) : bool =
     with _ ->
         false
 
-let getUnionTypeString (hm: HMType) (parentName: string) : string =
+let getUnionTypeString (hm: HMType) (parentName: Name) : string =
     let rec findCon t =
         match t with
         | TCon(n, args) when n = parentName -> Some (n, args)
@@ -1605,7 +1619,7 @@ let getUnionTypeString (hm: HMType) (parentName: string) : string =
             let argsStr = args |> List.map elementTypeToString |> String.concat ", "
             $"%s{baseName}<%s{argsStr}>"
     | None ->
-        sanitizeIdent parentName
+        sanitizeName parentName
 
 /// Backslashes are doubled *first*: escaping only the quotes turns a `\` the
 /// source already had into the start of an escape sequence C# does not
@@ -1686,17 +1700,17 @@ let private impliedLastCase (registry: TraitRegistry) (clauses: TMatchClause lis
         // The built-in Option and Result are structs with a flag and a field
         // for each payload: a last case of either is read from those fields
         // (see `optionField`).
-        | TCon("Option", _) -> Some [ "Some"; "None" ]
-        | TCon("Result", _) -> Some [ "Ok"; "Err" ]
+        | TCon((Name.Is "Option"), _) -> Some [ Name.ofString "Some"; Name.ofString "None" ]
+        | TCon((Name.Is "Result"), _) -> Some [ Name.ofString "Ok"; Name.ofString "Err" ]
         | TCon(key, _) ->
-            Map.tryFind key registry.Unions |> Option.map (fun (_, cases) -> cases |> List.map (fun (n, _) -> n))
+            Map.tryFind key registry.Unions |> Option.map (fun (_, cases) -> cases |> List.map fst)
         | _ -> None
 
     match List.rev clauses with
     | last :: revEarlier when last.Guard.IsNone ->
         match last.Pattern.Node with
         // Cons and Nil are list classes, not cases of a declared union.
-        | TPConstruct(name, args) when args |> List.forall binderOnly && name <> "Cons" && name <> "Nil" ->
+        | TPConstruct(name, args) when args |> List.forall binderOnly && Name.text name <> "Cons" && Name.text name <> "Nil" ->
             match unionCasesOf (NumericLiteral.settled last.Pattern.Type) with
             | Some cases when List.contains name cases ->
                 let covered =
@@ -1723,14 +1737,14 @@ let private impliedLastCase (registry: TraitRegistry) (clauses: TMatchClause lis
 /// The field of the runtime's `Option` or `Result` struct that holds the
 /// payload of case `name`, or None for another case. A module that declares
 /// a case of the same name has its own union, which is matched as one.
-let private optionField (unionCases: Map<string, _>) (name: string) : string option =
+let private optionField (unionCases: Map<Name, _>) (name: Name) : string option =
     if Map.containsKey name unionCases then
         None
     else
         match name with
-        | "Some" -> Some "Value"
-        | "Ok" -> Some "OkValue"
-        | "Err" -> Some "ErrValue"
+        | Name.Is "Some" -> Some "Value"
+        | Name.Is "Ok" -> Some "OkValue"
+        | Name.Is "Err" -> Some "ErrValue"
         | _ -> None
 
 /// Do these clauses cover `bool` between them?
@@ -1868,7 +1882,7 @@ type private KeywordEntry =
 /// Only a default that is *not* a constant costs anything to leave out: a
 /// constant one is already carried in the signature, so the general entry is
 /// the fast one and a second copy of the body would buy nothing.
-let private needsKeywordFreeEntry (kwArgs: (string * HMType * TypedExpr) list) : bool =
+let private needsKeywordFreeEntry (kwArgs: (Name * HMType * TypedExpr) list) : bool =
     kwArgs |> List.exists (fun (_, kwType, kwDefault) -> (csharpConstantDefault kwType kwDefault).IsNone)
 
 // ---------------------------------------------------------------------------
@@ -1902,10 +1916,10 @@ let rec private funArgTypes (t: HMType) : HMType list option =
 /// A module function's `FunMeta` answers it outright, and is asked first: a
 /// function whose last mandatory parameter and last keyword parameter are
 /// both arrays looks, by its type, as if it had a rest parameter.
-let private calleeHasRest (funMetas: Map<string, FunMeta>) (target: TypedExpr) (args: TypedExpr list) : bool =
+let private calleeHasRest (funMetas: Map<Name, FunMeta>) (target: TypedExpr) (args: TypedExpr list) : bool =
     let isArray t =
         match t with
-        | TCon ("Array", _) -> true
+        | TCon ((Name.Is "Array"), _) -> true
         | _ -> false
 
     match target.Node with
@@ -2094,7 +2108,7 @@ let private staticCallTarget (clrType: string) (meta: DotNetMethodMetadata optio
 /// then emitted with each type test as a C# type pattern, which is legal there
 /// because the guard is not a label C# checks for subsumption.
 type ViewFragment =
-    { Name: string
+    { Name: Name
       Applied: TypedExpr
       Inner: TypedPattern
       TypeTests: bool }
@@ -2104,7 +2118,7 @@ type ViewFragment =
 /// A top-level destructuring is what needs it. The designations a pattern emits
 /// are C# locals, and one spelled like the module field it fills would hide
 /// that field from the assignment below it.
-let rec renamePatternBinders (locals: Map<string, string>) (pat: TypedPattern) : TypedPattern =
+let rec renamePatternBinders (locals: Map<Name, Name>) (pat: TypedPattern) : TypedPattern =
     let renamed name =
         Map.tryFind name locals |> Option.defaultValue name
 
@@ -2126,9 +2140,9 @@ let rec renamePatternBinders (locals: Map<string, string>) (pat: TypedPattern) :
 /// expression, so no local ever holds the span.
 let clrResultConversion (clrType: HMType) : (string * string) option =
     match clrType with
-    | TCon(TypeConstants.ClrStringName, []) -> Some("BjolangRuntime.StringFromClr(", ")")
-    | TCon("Array", [ TCon(TypeConstants.ClrStringName, []) ]) -> Some("BjolangRuntime.StringsFromClr(", ")")
-    | TCon(("System.ReadOnlySpan" | "System.Span"), [ _ ]) -> Some("(", ").ToArray()")
+    | TCon((Name.Is TypeConstants.ClrStringName), []) -> Some("BjolangRuntime.StringFromClr(", ")")
+    | TCon((Name.Is "Array"), [ TCon((Name.Is TypeConstants.ClrStringName), []) ]) -> Some("BjolangRuntime.StringsFromClr(", ")")
+    | TCon(((Name.Is "System.ReadOnlySpan") | (Name.Is "System.Span")), [ _ ]) -> Some("(", ").ToArray()")
     | _ -> None
 
 /// A pattern of one or more string literals: a `var` designation in the label,
@@ -2139,7 +2153,7 @@ let private generateStringTest
     (pat: TypedPattern)
     (values: string list)
     : unit =
-    let name = freshName "__str"
+    let name = freshBinding "__str"
     let at node t : TypedExpr = { Type = t; Range = pat.Range; Node = node }
     let bound = at (TIdent(name, [])) pat.Type
     let isLiteral value = at (TDotMethodCall(bound, "Equals", [ at (TString value) pat.Type ], None)) TypeConstants.boolType
@@ -2155,21 +2169,21 @@ let private generateStringTest
           Node = TPBool true }
 
     views.Add { Name = name; Applied = test; Inner = isTrue; TypeTests = false }
-    append ctx $"var %s{name}"
+    append ctx $"var %s{Name.text name}"
 
 /// Whether the case `name` of the union type `t` is `null` at run time.
-let private isNullCase (registry: TraitRegistry) (t: HMType) (name: string) : bool =
+let private isNullCase (registry: TraitRegistry) (t: HMType) (name: Name) : bool =
     match NumericLiteral.settled t with
     | TCon(key, _) -> nullCaseOf registry key = Some name
     | _ -> false
 
 /// The C# property that reads field `i` (from 0) of the case `caseName` of a
 /// struct union.
-let private structFieldName (caseName: string) (i: int) = $"%s{declaredTypeName caseName}_Item%d{i + 1}"
+let private structFieldName (caseName: Name) (i: int) = $"%s{declaredTypeName caseName}_Item%d{i + 1}"
 
 /// The tag of the case `name` of the union type `t`, if that union is a struct
 /// at run time.
-let private structCaseTag (registry: TraitRegistry) (t: HMType) (name: string) : int option =
+let private structCaseTag (registry: TraitRegistry) (t: HMType) (name: Name) : int option =
     match NumericLiteral.settled t with
     | TCon(key, _) ->
         structUnionLayout registry key
@@ -2180,10 +2194,10 @@ let private structCaseTag (registry: TraitRegistry) (t: HMType) (name: string) :
 ///
 /// Cons and Nil are builtins backed by SchemeList.Cons<T> and SchemeList.Nil<T>,
 /// not cases of a declared union, so they are spelled apart.
-let private caseTypeString (ctx: CodegenContext) (pat: TypedPattern) (name: string) : string =
+let private caseTypeString (ctx: CodegenContext) (pat: TypedPattern) (name: Name) : string =
     match name with
-    | "Cons" -> $"SchemeList.Cons<%s{elementTypeString pat.Type}>"
-    | "Nil" -> $"SchemeList.Nil<%s{elementTypeString pat.Type}>"
+    | Name.Is "Cons" -> $"SchemeList.Cons<%s{elementTypeString pat.Type}>"
+    | Name.Is "Nil" -> $"SchemeList.Nil<%s{elementTypeString pat.Type}>"
     | _ ->
         match Map.tryFind name ctx.UnionCases with
         | Some info -> $"{getUnionTypeString pat.Type info.ParentTypeName}.{declaredTypeName name}"
@@ -2227,7 +2241,7 @@ let rec private generatePatternIn
     let generatePattern ctx pat = generatePatternIn typeTests ctx views pat
 
     let toGuard () =
-        let name = freshName "__is"
+        let name = freshBinding "__is"
 
         let bound: TypedExpr =
             { Type = pat.Type
@@ -2235,13 +2249,13 @@ let rec private generatePatternIn
               Node = TIdent(name, []) }
 
         views.Add { Name = name; Applied = bound; Inner = pat; TypeTests = true }
-        append ctx $"var %s{name}"
+        append ctx $"var %s{Name.text name}"
 
     match pat.Node with
     | TPTypeTest _
     | TPOr _ when not typeTests && holdsTypeTest pat -> toGuard ()
     | TPWildcard -> append ctx "_"
-    | TPIdent name -> append ctx $"var {sanitizeIdent name}"
+    | TPIdent name -> append ctx $"var {sanitizeName name}"
     // A constant pattern, spelled for the scrutinee's type like any other
     // literal. `((byte)21)` is still a constant expression, which is all a
     // `case` label asks of it.
@@ -2297,7 +2311,7 @@ let rec private generatePatternIn
     // covering nothing.
     | TPCompare bounds when (NumericLiteral.integerRange pat.Type).IsNone
                             && NumericLiteral.settled pat.Type <> TypeConstants.charType ->
-        let name = freshName "__cmp"
+        let name = freshBinding "__cmp"
         let at node t : TypedExpr = { Type = t; Range = pat.Range; Node = node }
         let bool = TypeConstants.boolType
         let value = at (TIdent(name, [])) pat.Type
@@ -2308,7 +2322,7 @@ let rec private generatePatternIn
                 | TPInt digits -> at (TInt digits) b.Type
                 | _ -> failwith "Internal error: a comparison bound of a real number is not a number literal"
 
-            let operator = at (TIdent(op, [])) (TFun([ pat.Type; pat.Type ], bool, ESync))
+            let operator = at (TIdent(Name.ofString op, [])) (TFun([ pat.Type; pat.Type ], bool, ESync))
             at (TApply(operator, [ value; literal ], [])) bool
 
         let test =
@@ -2319,7 +2333,7 @@ let rec private generatePatternIn
         let isTrue: TypedPattern = { Type = bool; Range = pat.Range; Node = TPBool true }
 
         views.Add { Name = name; Applied = test; Inner = isTrue; TypeTests = false }
-        append ctx $"var %s{name}"
+        append ctx $"var %s{Name.text name}"
     | TPCompare bounds ->
         let isChar =
             bounds
@@ -2338,14 +2352,14 @@ let rec private generatePatternIn
 
         if isChar then append ctx $"Bjolang.Runtime.BjoChar {{ Value: %s{tests} }}"
         else append ctx $"(%s{tests})"
-    | TPKeyword k -> append ctx $"BjolangRuntime.Keyword {{ Name: \"{escapeStringLiteral k}\" }}"
-    | TPSymbol s -> append ctx $"BjolangRuntime.Symbol {{ Name: \"{escapeStringLiteral s}\" }}"
+    | TPKeyword k -> append ctx $"BjolangRuntime.Keyword {{ Name: \"{escapeStringLiteral (Name.text k)}\" }}"
+    | TPSymbol s -> append ctx $"BjolangRuntime.Symbol {{ Name: \"{escapeStringLiteral (Name.text s)}\" }}"
     // `Option` is the runtime's `Option<T>` struct — a flag and a value rather
     // than a pair of subclasses — so its constructors match as property
     // patterns. The type is left off: the scrutinee already has it, and a type
     // pattern naming a struct's own type reads as a tautology.
-    | TPConstruct ("None", _) -> append ctx "{ Tag: 0 }"
-    | TPConstruct ("Some", [ inner ]) ->
+    | TPConstruct ((Name.Is "None"), _) -> append ctx "{ Tag: 0 }"
+    | TPConstruct ((Name.Is "Some"), [ inner ]) ->
         append ctx "{ Tag: 1, Value: "
         generatePattern ctx inner
         append ctx " }"
@@ -2354,8 +2368,8 @@ let rec private generatePatternIn
     // constructors match as property patterns exactly as `Option`'s do. Guarded
     // on the case *not* being a declared one: a module with a `Result` union of
     // its own matches it as the ordinary union it is.
-    | TPConstruct (("Ok" | "Err") as name, args) when not (Map.containsKey name ctx.UnionCases) ->
-        let tag, field = if name = "Ok" then 1, "OkValue" else 0, "ErrValue"
+    | TPConstruct (((Name.Is "Ok") | (Name.Is "Err")) as name, args) when not (Map.containsKey name ctx.UnionCases) ->
+        let tag, field = if Name.text name = "Ok" then 1, "OkValue" else 0, "ErrValue"
 
         match args with
         | [ inner ] ->
@@ -2370,7 +2384,7 @@ let rec private generatePatternIn
         append ctx clrName
 
         match binder with
-        | Some n -> append ctx $" %s{sanitizeIdent n}"
+        | Some n -> append ctx $" %s{sanitizeName n}"
         | None -> ()
 
     // A property pattern over the fields that are matched. The type is left
@@ -2388,7 +2402,7 @@ let rec private generatePatternIn
         matched
         |> List.iteri (fun i (field, p) ->
             if i > 0 then append ctx ", "
-            append ctx $"%s{sanitizeIdent field}: "
+            append ctx $"%s{sanitizeName field}: "
             generatePattern ctx p)
 
         append ctx " }"
@@ -2469,7 +2483,7 @@ let rec private generatePatternIn
     // value and leaves a direct call where a closure would have been. That is
     // what makes the `&` form cost nothing.
     | TPApp(step, inner) ->
-        let name = freshName "__view"
+        let name = freshBinding "__view"
 
         let argument: TypedExpr =
             { Type = pat.Type
@@ -2485,7 +2499,7 @@ let rec private generatePatternIn
                   Node = TApply(step, [ argument ], []) }
 
         views.Add { Name = name; Applied = applied; Inner = inner; TypeTests = false }
-        append ctx $"var %s{name}"
+        append ctx $"var %s{Name.text name}"
 
 /// A pattern in a label, with its views and type tests left to the guard.
 let generatePattern (ctx: CodegenContext) (views: ResizeArray<ViewFragment>) (pat: TypedPattern) : unit =
@@ -2504,20 +2518,22 @@ let private generateViewInner (ctx: CodegenContext) (views: ResizeArray<ViewFrag
 /// The comparisons are not here: they yield `bool`, so `castPromoted` below has
 /// nothing to undo for them.
 let private infixOperators =
-    Map [ "+", "+"
-          "-", "-"
-          "*", "*"
-          "/", "/"
-          "%", "%"
-          "bitwise-and", "&"
-          "bitwise-ior", "|"
-          "bitwise-xor", "^"
-          // `and` and `or` of two cheap, pure booleans: see `Simplify`.
-          Simplify.strictAnd, "&"
-          Simplify.strictOr, "|"
-          "shift-left", "<<"
-          "shift-right", ">>"
-          "shift-right-logical", ">>>" ]
+    [ "+", "+"
+      "-", "-"
+      "*", "*"
+      "/", "/"
+      "%", "%"
+      "bitwise-and", "&"
+      "bitwise-ior", "|"
+      "bitwise-xor", "^"
+      // `and` and `or` of two cheap, pure booleans: see `Simplify`.
+      Name.text Simplify.strictAnd, "&"
+      Name.text Simplify.strictOr, "|"
+      "shift-left", "<<"
+      "shift-right", ">>"
+      "shift-right-logical", ">>>" ]
+    |> List.map (fun (name, op) -> Name.ofString name, op)
+    |> Map.ofList
 
 /// A piece of a builtin's inline C# form. See `inlineBuiltins`.
 type private InlinePart =
@@ -2597,11 +2613,11 @@ let private inlineBuiltins: Map<string, InlinePart list> =
 /// else. A module binding with the name of a builtin is in `GlobalBindings`
 /// under its module, and a local binding with the name of a builtin has been
 /// renamed by `AlphaRename`.
-let private builtinNamed (ctx: CodegenContext) (name: string) : string option =
+let private builtinNamed (ctx: CodegenContext) (name: Name) : string option =
     match Map.tryFind name ctx.GlobalBindings with
-    | Some("", member') -> Some member'
+    | Some("", member') -> Some(Name.text member')
     | Some _ -> None
-    | None -> if Set.contains name Prelude.builtinNames then Some name else None
+    | None -> if Set.contains name Prelude.builtinNames then Some(Name.text name) else None
 
 /// The branches of a `choose` call with two or three of them: its one
 /// argument is the rest array, written out.
@@ -2660,7 +2676,7 @@ let rec private isCsConstant (e: TypedExpr) =
     | TInt _ -> true
     | TCast(inner, _) -> isCsConstant inner
     | TApply({ Node = TIdent(name, _) }, args, []) ->
-        (Map.containsKey name infixOperators || name = "negate" || name = "bitwise-not")
+        (Map.containsKey name infixOperators || Name.text name = "negate" || Name.text name = "bitwise-not")
         && List.forall isCsConstant args
     | _ -> false
 
@@ -2680,13 +2696,13 @@ let private isZeroLiteral (e: TypedExpr) =
 /// the same number of lanes.
 let private laneWidth (t: HMType) : int option =
     match NumericLiteral.settled t with
-    | TCon((TypeConstants.DoubleName | TypeConstants.Int64Name), []) -> Some 8
-    | TCon((TypeConstants.SingleName | TypeConstants.Int32Name), []) -> Some 4
+    | TCon(((Name.Is TypeConstants.DoubleName) | (Name.Is TypeConstants.Int64Name)), []) -> Some 8
+    | TCon(((Name.Is TypeConstants.SingleName) | (Name.Is TypeConstants.Int32Name)), []) -> Some 4
     | _ -> None
 
 let private isFloating (t: HMType) =
     match NumericLiteral.settled t with
-    | TCon((TypeConstants.DoubleName | TypeConstants.SingleName), []) -> true
+    | TCon(((Name.Is TypeConstants.DoubleName) | (Name.Is TypeConstants.SingleName)), []) -> true
     | _ -> false
 
 let private sameType (a: HMType) (b: HMType) =
@@ -2695,23 +2711,23 @@ let private sameType (a: HMType) (b: HMType) =
 /// The element type of an array type.
 let private arrayElement (t: HMType) : HMType option =
     match NumericLiteral.settled t with
-    | TCon("Array", [ e ]) -> Some(NumericLiteral.settled e)
+    | TCon((Name.Is "Array"), [ e ]) -> Some(NumericLiteral.settled e)
     | _ -> None
 
 /// `a` in `(Option a)`.
 let private optionValue (t: HMType) : HMType option =
     match NumericLiteral.settled t with
-    | TCon("Option", [ e ]) -> Some(NumericLiteral.settled e)
+    | TCon((Name.Is "Option"), [ e ]) -> Some(NumericLiteral.settled e)
     | _ -> None
 
 /// The associated type `name` of the implementation of `traitName` for `t`,
 /// such as the `%value` of a `Contiguous` driver.
 let private associatedType (ctx: CodegenContext) (traitName: string) (name: string) (t: HMType) : HMType option =
     let t = Unification.prune ctx.Registry t
-    [ name; "%" + name ]
+    [ Name.ofString name; Name.ofString("%" + name) ]
     |> List.tryPick (fun n ->
         try
-            match Unification.associatedTypeAt ctx.Registry traitName n t with
+            match Unification.associatedTypeAt ctx.Registry (Name.ofString traitName) n t with
             | Unification.Resolved r -> Some(NumericLiteral.settled (Unification.prune ctx.Registry r))
             | _ -> None
         with _ ->
@@ -2738,7 +2754,7 @@ type private Lane =
     /// of a value. The values in the lanes that are None are unspecified.
     | Optional of VectorExpr * VectorMask * HMType
     /// A cursor, by its slot.
-    | Index of string
+    | Index of Name
 
 /// The vector loop that a flat loop member is, or None.
 ///
@@ -2782,12 +2798,12 @@ let private vectorLoopOf
         | _ -> false
 
     // The tests that end the loop: `cursor >= limit`, joined by `or`.
-    let rec tests (e: TypedExpr) : (string * TypedExpr) list option =
+    let rec tests (e: TypedExpr) : (Name * TypedExpr) list option =
         match e.Node with
         | TIf(a, { Node = TBool true }, b) -> Option.map2 (@) (tests a) (tests b)
         | TApply({ Node = TIdent(op, _) }, [ a; b ], []) when op = Simplify.strictOr ->
             Option.map2 (@) (tests a) (tests b)
-        | TApply({ Node = TIdent(">=", _) } as f, [ { Node = TIdent(cur, []) }; limit ], []) when
+        | TApply({ Node = TIdent((Name.Is ">="), _) } as f, [ { Node = TIdent(cur, []) }; limit ], []) when
             intSlot cur && builtin f ">="
             ->
             Some [ cur, limit ]
@@ -2804,8 +2820,8 @@ let private vectorLoopOf
     let isCursor n = Set.contains n cursorSet
 
     let drivers = ResizeArray<VectorDriver>()
-    let arrays = ResizeArray<TypedExpr * string>()
-    let reductions = ResizeArray<string * VectorReduction * VectorMask>()
+    let arrays = ResizeArray<TypedExpr * Name>()
+    let reductions = ResizeArray<Name * VectorReduction * VectorMask>()
     let mutable sink: VectorStore option = None
     let driverOf cur = drivers |> Seq.tryFindIndex (fun d -> d.Cursor = cur)
 
@@ -2814,15 +2830,15 @@ let private vectorLoopOf
     // The names that the body binds. A name the body binds has a value for
     // each element, also one that is not a lane, such as an accumulator's
     // new value.
-    let bound = System.Collections.Generic.HashSet<string>()
-    let invariant (env: Map<string, Lane>) (e: TypedExpr) =
+    let bound = System.Collections.Generic.HashSet<Name>()
+    let invariant (env: Map<Name, Lane>) (e: TypedExpr) =
         match e.Node with
         | TInt _ -> true
         | TIdent(n, []) ->
             not (isSlot n) && not (Map.containsKey n env) && not (bound.Contains n) && builtinNamed ctx n = None
         | _ -> false
 
-    let cursorOf (env: Map<string, Lane>) (e: TypedExpr) =
+    let cursorOf (env: Map<Name, Lane>) (e: TypedExpr) =
         match e.Node with
         | TIdent(n, []) when isCursor n -> Some n
         | TIdent(n, []) ->
@@ -2831,13 +2847,13 @@ let private vectorLoopOf
             | _ -> None
         | _ -> None
 
-    let somePattern (p: TypedPattern) : string option option =
+    let somePattern (p: TypedPattern) : Name option option =
         match p.Node with
-        | TPConstruct("Some", [ { Node = TPIdent x } ]) -> Some(Some x)
-        | TPConstruct("Some", [ { Node = TPWildcard } ]) -> Some None
+        | TPConstruct((Name.Is "Some"), [ { Node = TPIdent x } ]) -> Some(Some x)
+        | TPConstruct((Name.Is "Some"), [ { Node = TPWildcard } ]) -> Some None
         | _ -> None
 
-    let rec lane (env: Map<string, Lane>) (e: TypedExpr) : Lane option =
+    let rec lane (env: Map<Name, Lane>) (e: TypedExpr) : Lane option =
         let t = NumericLiteral.settled e.Type
         match e.Node with
         | TIdent(n, []) when Map.containsKey n env ->
@@ -2847,7 +2863,7 @@ let private vectorLoopOf
         // The cursor itself, read where `Simplify` has removed the local that
         // was a copy of it: the same lane as that local.
         | TIdent(n, []) when isCursor n -> Some(Plain(VIndex n, TypeConstants.intType))
-        | TIdent("None", _) ->
+        | TIdent((Name.Is "None"), _) ->
             optionValue t
             |> Option.map (fun v -> Optional(VSplat { e with Type = v; Node = TInt "0" }, MNone, v))
         | (TIdent _ | TInt _) when invariant env e && (laneWidth t).IsSome -> Some(Plain(VSplat e, t))
@@ -2857,17 +2873,17 @@ let private vectorLoopOf
                 arrays.Add(arr, cur)
                 Some(Plain(VLoad(arr, cur), element))
             | _ -> None
-        | TApply({ Node = TIdent("Some", _) }, [ x ], []) ->
+        | TApply({ Node = TIdent((Name.Is "Some"), _) }, [ x ], []) ->
             match lane env x with
             | Some(Plain(v, vt)) -> Some(Optional(v, MAll, vt))
             | _ -> None
         | TApply({ Node = TIdent(op, _) }, [ a; b ], []) when
-            (op = "+" || op = "-" || op = "*" || (op = "/" && isFloating t))
-            && builtinNamed ctx op = Some op
+            (Name.text op = "+" || Name.text op = "-" || Name.text op = "*" || (Name.text op = "/" && isFloating t))
+            && builtinNamed ctx op = Some(Name.text op)
             && sameType a.Type t && sameType b.Type t
             ->
             match lane env a, lane env b with
-            | Some(Plain(va, _)), Some(Plain(vb, _)) -> Some(Plain(VBinary(op, va, vb), t))
+            | Some(Plain(va, _)), Some(Plain(vb, _)) -> Some(Plain(VBinary(Name.text op, va, vb), t))
             | _ -> None
         | TCast(inner, target) ->
             let source = NumericLiteral.settled inner.Type
@@ -2899,16 +2915,16 @@ let private vectorLoopOf
     // `isOther` accepts: the names that the Some arm binds, the lanes that
     // are Some, and the body of the Some arm.
     and someArm
-        (env: Map<string, Lane>)
+        (env: Map<Name, Lane>)
         (scrutinee: TypedExpr)
         (clauses: TMatchClause list)
         (isOther: TMatchClause -> bool)
-        : (Map<string, Lane> * VectorMask list * TypedExpr) option =
+        : (Map<Name, Lane> * VectorMask list * TypedExpr) option =
         let other (c: TMatchClause) =
             c.Guard.IsNone
             && (match c.Pattern.Node with
                 | TPWildcard
-                | TPConstruct("None", []) -> true
+                | TPConstruct((Name.Is "None"), []) -> true
                 | _ -> false)
             && isOther c
         let scrutinees, patternsOf =
@@ -2932,7 +2948,7 @@ let private vectorLoopOf
             // A wildcard first would match each value, so only a None
             // pattern may come before the Some arm.
             | [ a; b ] when other a && (match a.Pattern.Node with
-                                        | TPConstruct("None", []) -> true
+                                        | TPConstruct((Name.Is "None"), []) -> true
                                         | _ -> false) -> Some b
             | _ -> None
         match arms with
@@ -2953,15 +2969,15 @@ let private vectorLoopOf
         | _ -> None
 
     // The lanes for which a test is true.
-    let rec mask (env: Map<string, Lane>) (e: TypedExpr) : VectorMask option =
+    let rec mask (env: Map<Name, Lane>) (e: TypedExpr) : VectorMask option =
         match e.Node with
         | TApply({ Node = TIdent(op, _) }, [ a; b ], []) when
-            (op = "<" || op = ">" || op = "<=" || op = ">=")
-            && builtinNamed ctx op = Some op
+            (Name.text op = "<" || Name.text op = ">" || Name.text op = "<=" || Name.text op = ">=")
+            && builtinNamed ctx op = Some(Name.text op)
             && sameType a.Type b.Type
             ->
             match lane env a, lane env b with
-            | Some(Plain(va, _)), Some(Plain(vb, _)) -> Some(MCompare(op, va, vb))
+            | Some(Plain(va, _)), Some(Plain(vb, _)) -> Some(MCompare(Name.text op, va, vb))
             | _ -> None
         | TApply({ Node = TIdent(op, _) }, [ a; b ], []) when op = Simplify.strictAnd ->
             Option.map2 (fun x y -> MAnd(x, y)) (mask env a) (mask env b)
@@ -2975,9 +2991,9 @@ let private vectorLoopOf
 
     // A jump back that leaves out the element: each cursor plus 1, and each
     // other slot as it was.
-    let isNext (slot: string) (arg: TypedExpr) =
+    let isNext (slot: Name) (arg: TypedExpr) =
         match arg.Node with
-        | TApply({ Node = TIdent("+", _) } as f, [ { Node = TIdent(c, []) }; { Node = TInt "1" } ], []) ->
+        | TApply({ Node = TIdent((Name.Is "+"), _) } as f, [ { Node = TIdent(c, []) }; { Node = TInt "1" } ], []) ->
             c = slot && builtin f "+"
         | _ -> false
     let isSkip (e: TypedExpr) =
@@ -2993,19 +3009,19 @@ let private vectorLoopOf
         | _ -> false
 
     // An accumulator slot that this path has not yet given a new value.
-    let freshAcc (updated: Map<string, string>) (e: TypedExpr) =
+    let freshAcc (updated: Map<Name, Name>) (e: TypedExpr) =
         match e.Node with
         | TIdent(a, []) when isSlot a && not (isCursor a) && not (Map.containsKey a updated) -> Some a
         | _ -> None
 
-    let rec walk (env: Map<string, Lane>) (guard: VectorMask) (updated: Map<string, string>) (e: TypedExpr) : bool =
+    let rec walk (env: Map<Name, Lane>) (guard: VectorMask) (updated: Map<Name, Name>) (e: TypedExpr) : bool =
         match e.Node with
         | TLet(n, false, p, ({ Node = TLet(n2, false, p2, v2, inner) }), rest) ->
             walk env guard updated { e with Node = TLet(n2, false, p2, v2, { e with Node = TLet(n, false, p, inner, rest) }) }
         | TLet(n, false, _, v, rest) ->
             bound.Add n |> ignore
             match v.Node with
-            | TApply({ Node = TIdent(VectorMarks.ElementMark, _) }, [ seq; { Node = TIdent(cur, []) }; _ ], []) when
+            | TApply({ Node = TIdent((Name.Is VectorMarks.ElementMark), _) }, [ seq; { Node = TIdent(cur, []) }; _ ], []) when
                 isCursor cur && invariant env seq && (driverOf cur).IsNone
                 ->
                 // The element is the value, or an Option of it whose None
@@ -3033,7 +3049,7 @@ let private vectorLoopOf
                 | _ -> false
             | TIdent(cur, []) when isCursor cur -> walk (Map.add n (Index cur) env) guard updated rest
             | TApply(f, [ out; index; value ], []) when
-                n = "_" && builtin f "array-set!" && invariant env out && sink.IsNone && isAllMask guard
+                n = (Name.ofString "_") && builtin f "array-set!" && invariant env out && sink.IsNone && isAllMask guard
                 ->
                 match cursorOf env index, lane env value, arrayElement out.Type with
                 | Some cur, Some(Plain(v, vt)), Some element when sameType vt element ->
@@ -3049,7 +3065,7 @@ let private vectorLoopOf
                 | _ -> false
             // A step under a mask keeps the lanes of the mask: they are put
             // next to each other before they go to the collector.
-            | TApply({ Node = TIdent(VectorMarks.StepMark, _) }, [ c; acc; x; _ ], []) when
+            | TApply({ Node = TIdent((Name.Is VectorMarks.StepMark), _) }, [ c; acc; x; _ ], []) when
                 sink.IsNone && invariant env c
                 ->
                 let store slot dictionary v present vt =
@@ -3073,7 +3089,7 @@ let private vectorLoopOf
             // `(+ acc x)`: a count when x is 1, and otherwise a sum of
             // integers. An integer sum wraps, so the order in which the lanes
             // are added does not change it.
-            | TApply({ Node = TIdent("+", _) } as f, [ a; b ], []) when
+            | TApply({ Node = TIdent((Name.Is "+"), _) } as f, [ a; b ], []) when
                 builtin f "+" && ((freshAcc updated a).IsSome || (freshAcc updated b).IsSome)
                 ->
                 let slot, x =
@@ -3126,7 +3142,7 @@ let private vectorLoopOf
 
     match rest with
     | Some rest when walk Map.empty MAll Map.empty rest ->
-        let limitOf (cur: string, limit: TypedExpr) =
+        let limitOf (cur: Name, limit: TypedExpr) =
             match driverOf cur with
             | Some k -> Some(cur, LimitDriver k)
             | None ->
@@ -3295,7 +3311,7 @@ let private vectorLoopOf
 /// us the correct answer anyway.
 let rec private promotesToInt (t: HMType) =
     match t with
-    | TCon((TypeConstants.ByteName | TypeConstants.Int16Name | TypeConstants.UInt16Name), []) -> true
+    | TCon(((Name.Is TypeConstants.ByteName) | (Name.Is TypeConstants.Int16Name) | (Name.Is TypeConstants.UInt16Name)), []) -> true
     | TMeta { Value = Some inner } -> promotesToInt inner
     | _ -> false
 
@@ -3306,8 +3322,8 @@ let rec private promotesToInt (t: HMType) =
 /// `0UL - x` stay in the type and wrap, as negation of an unsigned value does.
 let rec private unsignedZero (t: HMType) =
     match t with
-    | TCon(TypeConstants.UInt32Name, []) -> Some "0u"
-    | TCon(TypeConstants.UInt64Name, []) -> Some "0UL"
+    | TCon((Name.Is TypeConstants.UInt32Name), []) -> Some "0u"
+    | TCon((Name.Is TypeConstants.UInt64Name), []) -> Some "0UL"
     | TMeta { Value = Some inner } -> unsignedZero inner
     | _ -> None
 
@@ -3341,9 +3357,9 @@ let private castPromoted (ctx: CodegenContext) (t: HMType) (body: unit -> unit) 
 let private generateParameterList
     (ctx: CodegenContext)
     (ownerName: string)
-    (args: (string * HMType) list)
-    (kwArgs: (string * HMType * TypedExpr) list)
-    (restArg: (string * HMType) option)
+    (args: (Name * HMType) list)
+    (kwArgs: (Name * HMType * TypedExpr) list)
+    (restArg: (Name * HMType) option)
     (entry: KeywordEntry)
     : unit =
 
@@ -3353,7 +3369,7 @@ let private generateParameterList
         if paramIdx > 0 then append ctx ", "
         append ctx (typeToString argType)
         append ctx " "
-        append ctx (sanitizeIdent argName)
+        append ctx (sanitizeName argName)
         paramIdx <- paramIdx + 1
 
     // The keyword-free entry has none of these: that is what it is for.
@@ -3368,13 +3384,13 @@ let private generateParameterList
             // site has to know either.
             match csharpConstantDefault kwType kwDefault with
             | Some constant ->
-                emittedConstantDefaults.Value <- $"%s{ownerName} #:%s{kwName} = %s{constant}" :: emittedConstantDefaults.Value
+                emittedConstantDefaults.Value <- $"%s{ownerName} #:%s{Name.text kwName} = %s{constant}" :: emittedConstantDefaults.Value
                 append ctx $"%s{typeToString kwType} "
-                append ctx (keywordParamName kwName)
+                append ctx (keywordParamName (Name.text kwName))
                 append ctx $" = %s{constant}"
             | None ->
                 append ctx $"BjolangRuntime.Option<{typeToString kwType}> "
-                append ctx (keywordParamName kwName)
+                append ctx (keywordParamName (Name.text kwName))
                 append ctx " = default"
             paramIdx <- paramIdx + 1
 
@@ -3391,7 +3407,7 @@ let private generateParameterList
         // reached by the same call, written the same way, so it has to answer
         // to the same name for the array.
         let declaredName =
-            if kwArgs.IsEmpty then sanitizeIdent restName else restParamName
+            if kwArgs.IsEmpty then sanitizeName restName else restParamName
         append ctx $"params %s{typeToString restElemType}[] %s{declaredName}"
     | None -> ()
 
@@ -3419,8 +3435,8 @@ let rec private sameExpr (a: TypedExpr) (b: TypedExpr) : bool =
 /// - the names that the bindings bind.
 ///
 /// The bindings are `let` of a value, `let-mutable` and a tuple's `let`.
-let rec private splitTail (e: TypedExpr) : (TypedExpr -> TypedExpr) * TypedExpr * string list =
-    let along (rebuild: TypedExpr -> TExprNode) (names: string list) (body: TypedExpr) =
+let rec private splitTail (e: TypedExpr) : (TypedExpr -> TypedExpr) * TypedExpr * Name list =
+    let along (rebuild: TypedExpr -> TExprNode) (names: Name list) (body: TypedExpr) =
         let inner, last, bound = splitTail body
         (fun (x: TypedExpr) -> { e with Node = rebuild (inner x); Type = x.Type }), last, names @ bound
 
@@ -3431,7 +3447,7 @@ let rec private splitTail (e: TypedExpr) : (TypedExpr -> TypedExpr) * TypedExpr 
     | _ -> id, e, []
 
 /// Whether `name` occurs in `expr`.
-let private occursIn (name: string) (expr: TypedExpr) : bool =
+let private occursIn (name: Name) (expr: TypedExpr) : bool =
     TypeVisitor.foldExpr
         (fun found e ->
             found
@@ -3493,15 +3509,17 @@ let rec generateExpr (ctx: CodegenContext) (expr: TypedExpr) : unit =
     // it costs at a use site is a hash of the bytes and a dictionary probe. The
     // name is a `u8` literal, so it is interned by its UTF-8 bytes.
     | TKeyword k ->
+        let k = Name.text k
         append ctx (hoistLiteral ctx "Kw" k "BjolangRuntime.Keyword" $"BjolangRuntime.Keyword.Intern(\"{escapeStringLiteral k}\"u8)")
     | TSymbol s ->
+        let s = Name.text s
         append ctx (hoistLiteral ctx "Sym" s "BjolangRuntime.Symbol" $"BjolangRuntime.Symbol.Intern(\"{escapeStringLiteral s}\"u8)")
     // A dictionary singleton: "Foldable_Vec::Instance" with the impl class's own
     // type arguments. `Lowering` produces these when it passes a dictionary to a
     // constrained function, and the class is generic whenever the implemented
     // type is (`Foldable_Vec<T_a>`), so the arguments cannot be dropped.
-    | TIdent (name, tArgs) when name.Contains("::") && not tArgs.IsEmpty && not (isModuleQualified name) ->
-        let parts = name.Split("::")
+    | TIdent (key, tArgs) when (Name.text key).Contains("::") && not tArgs.IsEmpty && not (isModuleQualified (Name.text key)) ->
+        let parts = (Name.text key).Split("::")
         let tyArgsStr = tArgs |> List.map typeArgToString |> String.concat ", "
         append ctx (sanitizeIdent parts[0])
         append ctx $"<%s{tyArgsStr}>"
@@ -3528,15 +3546,15 @@ let rec generateExpr (ctx: CodegenContext) (expr: TypedExpr) : unit =
         // already what it makes.
         | _ when isNewtypeKey name -> append ctx (asDelegate "(arg0) => arg0")
         // The static itself, not the `Nil<T>()` wrapper. See `inlineBuiltins`.
-        | "Nil" ->
+        | (Name.Is "Nil") ->
             let elemTypeStr = elementTypeString expr.Type
             append ctx $"SchemeList.SchemeList<%s{elemTypeStr}>.Empty"
         // Like `Nil`, a nullary constructor rather than a bare name: written
         // plain it would be a method group.
-        | "None" ->
+        | (Name.Is "None") ->
             let elemTypeStr = elementTypeString expr.Type
             append ctx $"None<%s{elemTypeStr}>()"
-        | "Cons" ->
+        | (Name.Is "Cons") ->
             match exprType with
             | TFun (argTypes, _, _) ->
                 // First-class function value: emit a lambda.
@@ -3549,8 +3567,8 @@ let rec generateExpr (ctx: CodegenContext) (expr: TypedExpr) : unit =
         // A built-in `Result` constructor used as a value. The struct's
         // factories are static methods on a *closed* generic type, so there is
         // no method group to convert and the lambda has to name the type.
-        | "Ok"
-        | "Err" when not (Map.containsKey name ctx.UnionCases) ->
+        | (Name.Is "Ok")
+        | (Name.Is "Err") when not (Map.containsKey name ctx.UnionCases) ->
             match exprType with
             | TFun (_, retType, _) -> append ctx (asDelegate $"(arg0) => {typeToString retType}.{name}(arg0)")
             | _ -> append ctx $"{typeToString expr.Type}.{name}"
@@ -3633,7 +3651,7 @@ let rec generateExpr (ctx: CodegenContext) (expr: TypedExpr) : unit =
     // A conditional implementation's dictionary that is the same at every
     // evaluation, built once. Built where it is used, a loop that calls such a
     // collector or iterable made one at each step. See `isClosedEvidence`.
-    | TApply ({ Node = TIdent (name, _) } as target, args, []) when name.EndsWith "::Make" && isClosedEvidence expr ->
+    | TApply ({ Node = TIdent (name, _) } as target, args, []) when (Name.text name).EndsWith "::Make" && isClosedEvidence expr ->
         append ctx (hoistDictionary ctx expr target args)
 
     | TApply (target, args, kwArgs) ->
@@ -3747,7 +3765,7 @@ let rec generateExpr (ctx: CodegenContext) (expr: TypedExpr) : unit =
         // A generic type is written closed, as `System.ReadOnlyMemory<byte>`.
         let constructed =
             match expr.Type with
-            | TCon(name, _ :: _) when name = clrName -> typeToString expr.Type
+            | TCon(name, _ :: _) when Name.text name = clrName -> typeToString expr.Type
             | _ -> clrTypeSpelling clrName
 
         append ctx $"new %s{constructed}("
@@ -3843,7 +3861,7 @@ let rec generateExpr (ctx: CodegenContext) (expr: TypedExpr) : unit =
         let emitters = prepareOperands ctx (dict :: args)
         emitters.Head ctx
         append ctx "."
-        append ctx (sanitizeIdent mName)
+        append ctx (sanitizeName mName)
         append ctx "("
         for i, emit in List.indexed emitters.Tail do
             if i > 0 then append ctx ", "
@@ -3860,7 +3878,7 @@ let rec generateExpr (ctx: CodegenContext) (expr: TypedExpr) : unit =
         (if callSuspends expr.Type then append ctx "async ")
 
         append ctx "("
-        append ctx (args |> List.map sanitizeIdent |> String.concat ", ")
+        append ctx (args |> List.map sanitizeName |> String.concat ", ")
         append ctx ") => {\n"
         // A lambda is its own function scope: it has no access to the enclosing
         // loop's slots, a `continue` inside it would bind to nothing, and it
@@ -3941,7 +3959,7 @@ let rec generateExpr (ctx: CodegenContext) (expr: TypedExpr) : unit =
         append ctx " with { "
         for i, ((k, _), emit) in List.indexed (List.zip fields emitters) do
             if i > 0 then append ctx ", "
-            append ctx (sanitizeIdent k)
+            append ctx (sanitizeName k)
             append ctx " = "
             emit ctx
         append ctx " })"
@@ -3956,13 +3974,13 @@ let rec generateExpr (ctx: CodegenContext) (expr: TypedExpr) : unit =
     | TIsInstCase (target, t, caseName) ->
         append ctx "("
         generateExpr ctx target
-        append ctx $" is {typeToString t}.{sanitizeIdent caseName}"
+        append ctx $" is {typeToString t}.{sanitizeName caseName}"
         append ctx ")"
 
     | TGetField (target, field) ->
         generateExpr ctx target
         append ctx "."
-        append ctx (sanitizeIdent field)
+        append ctx (sanitizeName field)
 
     // A constant cast is checked by C# as constant arithmetic is: see
     // `isCsConstant`. `(cast System.Byte 300)` wraps, as the docs say.
@@ -3986,7 +4004,7 @@ let rec generateExpr (ctx: CodegenContext) (expr: TypedExpr) : unit =
 
     | TCaseCast (target, t, caseName) ->
         append ctx "(("
-        append ctx $"{typeToString t}.{sanitizeIdent caseName}"
+        append ctx $"{typeToString t}.{sanitizeName caseName}"
         append ctx ")("
         generateExpr ctx target
         append ctx "))"
@@ -4023,7 +4041,7 @@ let rec generateExpr (ctx: CodegenContext) (expr: TypedExpr) : unit =
     | TArrayMake items ->
         let elementTypeStr =
             match expr.Type with
-            | TCon ("Array", [ elemT ]) -> typeToString elemT
+            | TCon ((Name.Is "Array"), [ elemT ]) -> typeToString elemT
             | _ -> "object"
         if List.isEmpty items then
             append ctx $"System.Array.Empty<%s{elementTypeStr}>()"
@@ -4107,7 +4125,7 @@ let rec generateExpr (ctx: CodegenContext) (expr: TypedExpr) : unit =
                     match last.Pattern.Node with
                     | TPConstruct(_, args) when args |> List.forall (fun a -> a.Node = TPWildcard) -> Some(last, "_")
                     | TPConstruct(name, [ { Node = TPIdent n } ]) when (optionField ctx.UnionCases name).IsSome ->
-                        Some(last, $"{{ %s{(optionField ctx.UnionCases name).Value}: var %s{sanitizeIdent n} }}")
+                        Some(last, $"{{ %s{(optionField ctx.UnionCases name).Value}: var %s{sanitizeName n} }}")
                     | _ -> None
                 | None -> None
 
@@ -4468,11 +4486,13 @@ and private moduleClassOf (modName: string) =
         moduleClassName modName
 
 /// Fully qualifies a module-level binding.
-and private qualifiedName (ctx: CodegenContext) (name: string) =
-    match Map.tryFind name ctx.GlobalBindings with
+and private qualifiedName (ctx: CodegenContext) (key: Name) =
+    let name = Name.text key
+
+    match Map.tryFind key ctx.GlobalBindings with
     // If the binding is a standard built-in (from `BjolangRuntime`), we emit its name directly without any class qualification.
-    | Some("", member') -> sanitizeIdent (Naming.emittedTypeName member')
-    | Some(modName, member') -> $"%s{moduleClassOf modName}.%s{Prelude.moduleMemberName (Naming.emittedTypeName member')}"
+    | Some("", member') -> sanitizeIdent (Naming.emittedTypeName (Name.text member'))
+    | Some(modName, member') -> $"%s{moduleClassOf modName}.%s{Prelude.moduleMemberName (Naming.emittedTypeName (Name.text member'))}"
     | None ->
         // Handle inline macro expansions: if the name is formatted as `Class::name`, we split it and qualify the method call with the class name.
         match name.LastIndexOf "::" with
@@ -4484,9 +4504,9 @@ and private qualifiedName (ctx: CodegenContext) (name: string) =
             // no import names it, so it lives where the function it copies does.
             let copied = name.Substring(0, max 0 (name.Length - (Naming.suspendingCopy "").Length))
 
-            match Map.tryFind copied ctx.GlobalBindings with
+            match Map.tryFind (Name.ofString copied) ctx.GlobalBindings with
             | Some(modName, member') when Naming.isSuspendingCopy name && modName <> "" ->
-                $"%s{moduleClassOf modName}.%s{Prelude.moduleMemberName (Naming.emittedTypeName (Naming.suspendingCopy member'))}"
+                $"%s{moduleClassOf modName}.%s{Prelude.moduleMemberName (Naming.emittedTypeName (Naming.suspendingCopy (Name.text member')))}"
             | _ -> sanitizeIdent (Naming.emittedTypeName name)
 
 /// A closed dictionary as a field of the literal holder, and the name the use
@@ -4502,7 +4522,7 @@ and private qualifiedName (ctx: CodegenContext) (name: string) =
 and private hoistDictionary (ctx: CodegenContext) (expr: TypedExpr) (target: TypedExpr) (args: TypedExpr list) : string =
     let name, tArgs =
         match target.Node with
-        | TIdent (n, t) -> n, t
+        | TIdent (n, t) -> Name.text n, t
         | _ -> failwith "internal error: a dictionary factory is not named"
 
     let scratch = StringBuilder()
@@ -4767,7 +4787,7 @@ and private liftedOperands
 /// concrete element type, the call stays a wrapper call.
 and private inlineBuiltinFor
     (ctx: CodegenContext)
-    (name: string)
+    (name: Name)
     (expr: TypedExpr)
     (args: TypedExpr list)
     : (InlinePart list * string) option =
@@ -4799,7 +4819,7 @@ and private generateApply
     (expr: TypedExpr)
     (target: TypedExpr)
     (args: TypedExpr list)
-    (kwArgs: (string * TypedExpr) list)
+    (kwArgs: (Name * TypedExpr) list)
     : unit =
 
     match target.Node with
@@ -4839,12 +4859,12 @@ and private generateApply
     // Unary operators. `(- x)` and `(/ x)` desugar to `negate` and `recip` in
     // the parser, so by the time codegen runs an arithmetic operator is always
     // binary.
-    | TIdent (("negate" | "recip" | "bitwise-not") as name, _) when args.Length = 1 && kwArgs.IsEmpty ->
+    | TIdent (((Name.Is "negate") | (Name.Is "recip") | (Name.Is "bitwise-not")) as name, _) when args.Length = 1 && kwArgs.IsEmpty ->
         let operand = (prepareOperands ctx args).Head
         let constant = isCsConstant args.Head
 
         match name, unsignedZero expr.Type with
-        | "negate", Some zero ->
+        | (Name.Is "negate"), Some zero ->
             append ctx $"unchecked(%s{zero} - ("
             operand ctx
             append ctx "))"
@@ -4853,8 +4873,8 @@ and private generateApply
 
             castPromoted ctx expr.Type (fun () ->
                 match name with
-                | "negate" -> append ctx "(-("
-                | "recip" -> append ctx "(1 / ("
+                | (Name.Is "negate") -> append ctx "(-("
+                | (Name.Is "recip") -> append ctx "(1 / ("
                 | _ -> append ctx "(~("
 
                 operand ctx
@@ -4870,7 +4890,7 @@ and private generateApply
         append ctx "))"
 
     | TIdent (name, _) when Map.containsKey name infixOperators && args.Length = 2 && kwArgs.IsEmpty ->
-        if (name = "/" || name = "%") && isZeroLiteral args[1] && isCsConstant args[0]
+        if (Name.text name = "/" || Name.text name = "%") && isZeroLiteral args[1] && isCsConstant args[0]
            && NumericLiteral.settled expr.Type <> TypeConstants.doubleType then
             codegenError args[1].Range $"a constant integer divided by zero, which always throws."
 
@@ -4888,7 +4908,7 @@ and private generateApply
 
         if constant then append ctx ")"
 
-    | TIdent (name, _) when List.contains name ["<"; ">"; "<="; ">="] && args.Length = 2 && kwArgs.IsEmpty ->
+    | TIdent (name, _) when List.contains (Name.text name) [ "<"; ">"; "<="; ">=" ] && args.Length = 2 && kwArgs.IsEmpty ->
         let emitters = prepareOperands ctx args
         append ctx "("
         emitters[0] ctx
@@ -4899,10 +4919,10 @@ and private generateApply
     // A built-in `Result` constructor, applied. The struct has static factories
     // rather than nested case classes, so the closed generic type is named and
     // the case is a method on it.
-    | TIdent (("Ok" | "Err") as name, _) when
+    | TIdent (((Name.Is "Ok") | (Name.Is "Err")) as name, _) when
         not (Map.containsKey name ctx.UnionCases) && args.Length = 1 && kwArgs.IsEmpty
         ->
-        append ctx $"%s{typeToString expr.Type}.%s{name}("
+        append ctx $"%s{typeToString expr.Type}.%s{Name.text name}("
         (prepareOperands ctx args |> liftedOperands target args).Head ctx
         append ctx ")"
 
@@ -4971,7 +4991,7 @@ and private generateApply
     | TIdent (name, _) when
         kwArgs.IsEmpty
         && builtinNamed ctx name = Some "sync"
-        && builtinNamed ctx "chan-put" = Some "chan-put"
+        && builtinNamed ctx (Name.ofString "chan-put") = Some "chan-put"
         && (directSend ctx args).IsSome
         ->
         let sendTarget, ch, value = (directSend ctx args).Value
@@ -4980,7 +5000,7 @@ and private generateApply
             { sendTarget with
                 Node =
                     (match sendTarget.Node with
-                     | TIdent(_, tArgs) -> TIdent("chan-put", tArgs)
+                     | TIdent(_, tArgs) -> TIdent((Name.ofString "chan-put"), tArgs)
                      | other -> other)
                 Type = TFun([ ch.Type; value.Type ], expr.Type, EAsync) }
 
@@ -4990,7 +5010,7 @@ and private generateApply
     // identifier — it is a trait method — so this arm is what makes the `Eq`
     // implementation for a primitive type compile to the operator rather than
     // to a comparer call.
-    | TIdent ("clr-eq", _) when args.Length = 2 && kwArgs.IsEmpty ->
+    | TIdent ((Name.Is "clr-eq"), _) when args.Length = 2 && kwArgs.IsEmpty ->
         let emitters = prepareOperands ctx args
         append ctx "("
         emitters[0] ctx
@@ -5025,7 +5045,7 @@ and private generateApply
         // as `liftedOperands` casts one.
         let positionalEmitters =
             match target.Node with
-            | TIdent(name, tArgs) when name.Contains("::") && not tArgs.IsEmpty && not (isModuleQualified name) ->
+            | TIdent(name, tArgs) when (Name.text name).Contains("::") && not tArgs.IsEmpty && not (isModuleQualified (Name.text name)) ->
                 let paramTypes =
                     match target.Type with
                     | TFun(ps, _, _) -> ps
@@ -5083,10 +5103,10 @@ and private generateApply
 
         match target.Node with
         | TIdent (name, tArgs) ->
-            if name.Contains("::") && not tArgs.IsEmpty && not (isModuleQualified name) then
+            if (Name.text name).Contains("::") && not tArgs.IsEmpty && not (isModuleQualified (Name.text name)) then
                 // Trait instance method: "TraitName_Type.Instance::methodName"
                 // Split at "::" to insert type args on the class portion.
-                let parts = name.Split("::")
+                let parts = (Name.text name).Split("::")
                 let classPart = parts.[0]  // e.g. "Foldable_List.Instance"
                 let methodPart = parts.[1] // e.g. "fold"
                 let tyArgsStr = tArgs |> List.map elementTypeToString |> String.concat ", "
@@ -5246,7 +5266,7 @@ and private generateApply
                 // know which the callee chose — which is what lets the choice
                 // depend on the default *expression*, a thing no importer can
                 // see in a `.dll`.
-                append ctx $"%s{keywordParamName kwName}: "
+                append ctx $"%s{keywordParamName (Name.text kwName)}: "
                 emit ctx
                 argIdx <- argIdx + 1
 
@@ -5296,7 +5316,7 @@ and private hasFreeRecur (nestedLoops: int) (expr: TypedExpr) : bool =
 
 /// Checks whether `name` is referenced anywhere inside `expr`, including
 /// mutations and local function keyword defaults.
-and private mentionsName (name: string) (expr: TypedExpr) : bool =
+and private mentionsName (name: Name) (expr: TypedExpr) : bool =
     let inKw (fn: LocalFun) =
         fn.KeywordArgs |> List.exists (fun (_, _, d) -> mentionsName name d)
 
@@ -5328,7 +5348,7 @@ and private isPureUnusedArg (expr: TypedExpr) : bool =
 /// Returns the `LoopName` if `expr` is a straight-line sequence of bindings
 /// ending directly in a flat single-member `TLoop` (with no calls to `joinName`
 /// ahead of it), so exits from that loop can use `break;` to reach the join.
-and private flatTailLoopName (joinName: string) (expr: TypedExpr) : string option =
+and private flatTailLoopName (joinName: Name) (expr: TypedExpr) : Name option =
     match expr.Node with
     | TLet(_, false, fn, v, b) when fn = noParams && not (mentionsName joinName v) ->
         flatTailLoopName joinName b
@@ -5346,7 +5366,7 @@ and private flatTailLoopName (joinName: string) (expr: TypedExpr) : string optio
 /// with `arity` positional arguments and no keyword arguments.
 /// Returns `Some (argLists, crossedTryFinally)` when valid, or `None` if `name`
 /// escapes, is called non-tail-recursively, or crosses a method boundary.
-and private analyzeJoinCalls (name: string) (arity: int) (expr: TypedExpr) : (TypedExpr list list * bool) option =
+and private analyzeJoinCalls (name: Name) (arity: int) (expr: TypedExpr) : (TypedExpr list list * bool) option =
     let combine a b =
         match a, b with
         | Some(a1, t1), Some(a2, t2) -> Some(a1 @ a2, t1 || t2)
@@ -5421,7 +5441,7 @@ and private analyzeJoinCalls (name: string) (arity: int) (expr: TypedExpr) : (Ty
 
 /// Checks whether every tail path of `expr` leaves without falling through
 /// (via a jump to `joinName`, an outer `JumpToLabel`, `TRecur`, `TThrow`, or `TReturn`).
-and private alwaysExitsViaJoin (joins: Map<string, JoinPoint>) (joinName: string) (expr: TypedExpr) : bool =
+and private alwaysExitsViaJoin (joins: Map<Name, JoinPoint>) (joinName: Name) (expr: TypedExpr) : bool =
     let rec check (e: TypedExpr) =
         match e.Node with
         | TApply({ Node = TIdent(n, _) }, _, []) when n = joinName -> true
@@ -5454,7 +5474,7 @@ and private alwaysExitsViaJoin (joins: Map<string, JoinPoint>) (joinName: string
 and private generateJoinCall
     (ctx: CodegenContext)
     (target: BlockTarget)
-    (name: string)
+    (name: Name)
     (args: TypedExpr list)
     (join: JoinPoint)
     : unit =
@@ -5466,7 +5486,7 @@ and private generateJoinCall
         // only for its effects.
         for (pName, pType), arg in List.zip ps args do
             if mentionsName pName lambdaBody then
-                generateBindingValue ctx (DeclareAndAssign(typeToString pType, sanitizeIdent pName)) arg
+                generateBindingValue ctx (DeclareAndAssign(typeToString pType, sanitizeName pName)) arg
             elif not (isPureUnusedArg arg) then
                 generateBindingValue ctx Effect arg
 
@@ -5475,7 +5495,7 @@ and private generateJoinCall
     | JumpToLabel(paramSlots, label, breakLoopName, gotoUsed, breakUsed) ->
         for slotOpt, arg in List.zip paramSlots args do
             match slotOpt with
-            | Some(pName, _) -> generateBindingValue ctx (Assign(sanitizeIdent pName)) arg
+            | Some(pName, _) -> generateBindingValue ctx (Assign(sanitizeName pName)) arg
             | None -> ()
 
         let canBreak =
@@ -5549,7 +5569,7 @@ and generateBlock (ctx: CodegenContext) (target: BlockTarget) (expr: TypedExpr) 
                 for (slotName, slotType), arg in List.zip member_.Slots initArgs do
                     emitStatement ctx (fun c ->
                         indent c
-                        append c $"{typeToString slotType} {sanitizeIdent slotName} = "
+                        append c $"{typeToString slotType} {sanitizeName slotName} = "
                         generateExpr c arg
                         appendLine c ";")
 
@@ -5630,7 +5650,7 @@ and generateBlock (ctx: CodegenContext) (target: BlockTarget) (expr: TypedExpr) 
                     if typeToString m.RetType <> retStr then
                         codegenError
                             m.Body.Range
-                            $"'%s{entry.LoopName}' and '%s{m.LoopName}' tail-call each other but return %s{retStr} and %s{typeToString m.RetType}; a merged loop has one return type, so split the group so that they do not tail-call each other"
+                            $"'%s{Name.text entry.LoopName}' and '%s{Name.text m.LoopName}' tail-call each other but return %s{retStr} and %s{typeToString m.RetType}; a merged loop has one return type, so split the group so that they do not tail-call each other"
 
                 // `default!` is not cosmetic. Only the entry member's slots are
                 // assigned before the loop; the rest are written by whatever
@@ -5640,14 +5660,14 @@ and generateBlock (ctx: CodegenContext) (target: BlockTarget) (expr: TypedExpr) 
                 for m in members do
                     for (slotName, slotType) in m.Slots do
                         indent ctx
-                        appendLine ctx $"%s{typeToString slotType} %s{sanitizeIdent slotName} = default!;"
+                        appendLine ctx $"%s{typeToString slotType} %s{sanitizeName slotName} = default!;"
 
                 // A start value is an expression outside the loop's members, so
                 // it cannot read a slot: each is assigned directly, in order.
                 for (slotName, _), arg in List.zip entry.Slots initArgs do
                     emitStatement ctx (fun c ->
                         indent c
-                        append c $"%s{sanitizeIdent slotName} = "
+                        append c $"%s{sanitizeName slotName} = "
                         generateExpr c arg
                         appendLine c ";")
 
@@ -5752,7 +5772,7 @@ and generateBlock (ctx: CodegenContext) (target: BlockTarget) (expr: TypedExpr) 
                     let stripped = Gensym.baseName n
                     if stripped = n then n else root stripped
 
-                root name = "loopexit"
+                root (Name.text name) = "loopexit"
 
             let isGenericLocal =
                 collectTypeVars value.Type
@@ -5796,7 +5816,7 @@ and generateBlock (ctx: CodegenContext) (target: BlockTarget) (expr: TypedExpr) 
                     match slotOpt with
                     | Some(pName, pType) ->
                         indent ctx
-                        appendLine ctx $"%s{typeToString pType} %s{sanitizeIdent pName} = default!;"
+                        appendLine ctx $"%s{typeToString pType} %s{sanitizeName pName} = default!;"
                     | None -> ()
 
                 let sharedTarget =
@@ -5864,7 +5884,7 @@ and generateBlock (ctx: CodegenContext) (target: BlockTarget) (expr: TypedExpr) 
                 generateLocalFunction ctx name fn argTypes retType lambdaBody value.Type
                 generateBlock ctx target body
         | None ->
-            if isVoidType value.Type || name = "_" then
+            if isVoidType value.Type || Name.text name = "_" then
                 // `(begin a b)` is `TLet ("_", …, a, b)`: `a` runs, then `b`. The
                 // block is not over, so this is an `Effect`, not a `Discard`.
                 generateBlock ctx Effect value
@@ -5916,17 +5936,17 @@ and generateBlock (ctx: CodegenContext) (target: BlockTarget) (expr: TypedExpr) 
                 | Some(slotOrig, newBody) ->
                     let isSelfCopy =
                         match value.Node with
-                        | TIdent(v, []) -> sanitizeIdent v = sanitizeIdent slotOrig
+                        | TIdent(v, []) -> sanitizeName v = sanitizeName slotOrig
                         | _ -> false
 
                     if not isSelfCopy then
-                        generateBindingValue ctx (Assign(sanitizeIdent slotOrig)) value
+                        generateBindingValue ctx (Assign(sanitizeName slotOrig)) value
 
                     generateBlock ctx target newBody
                 | None ->
                     // The body below *is* terminal, and is generated with the loop
                     // still in scope so that a tail call in it still becomes a jump.
-                    generateBindingValue ctx (DeclareAndAssign(typeToString value.Type, sanitizeIdent name)) value
+                    generateBindingValue ctx (DeclareAndAssign(typeToString value.Type, sanitizeName name)) value
                     generateBlock ctx target body
 
     | TLetRec (bindings, body) ->
@@ -5952,7 +5972,7 @@ and generateBlock (ctx: CodegenContext) (target: BlockTarget) (expr: TypedExpr) 
 
         for (name, _, _, value) in values do
             indent ctx
-            appendLine ctx $"{typeToString value.Type} {sanitizeIdent name} = default!;"
+            appendLine ctx $"{typeToString value.Type} {sanitizeName name} = default!;"
 
         for (name, _, fn, value) in bindings |> List.filter isLocalFunction do
             match value.Node, value.Type with
@@ -5961,11 +5981,11 @@ and generateBlock (ctx: CodegenContext) (target: BlockTarget) (expr: TypedExpr) 
             | _ -> ()
 
         for (name, _, _, value) in values do
-            generateBlock { ctx with Loop = None } (Assign(sanitizeIdent name)) value
+            generateBlock { ctx with Loop = None } (Assign(sanitizeName name)) value
         generateBlock ctx target body
 
     | TLetMutable (name, value, body) ->
-        generateBindingValue ctx (DeclareAndAssign(typeToString value.Type, sanitizeIdent name)) value
+        generateBindingValue ctx (DeclareAndAssign(typeToString value.Type, sanitizeName name)) value
         generateBlock ctx target body
 
     // Qualified, not bare: `set!` through an alias has to write the original's
@@ -5987,7 +6007,7 @@ and generateBlock (ctx: CodegenContext) (target: BlockTarget) (expr: TypedExpr) 
         // One field cannot be reordered against anything, so it is written
         // where it is evaluated.
         | [ (field, value) ] ->
-            generateBindingValue ctx (Assign $"%s{lhs}.%s{sanitizeIdent field}") value
+            generateBindingValue ctx (Assign $"%s{lhs}.%s{sanitizeName field}") value
 
         // Every value is evaluated, left to right, before any of them is
         // written. A value that reads the record therefore sees the state
@@ -6003,7 +6023,7 @@ and generateBlock (ctx: CodegenContext) (target: BlockTarget) (expr: TypedExpr) 
 
             for (field, tmp) in temporaries do
                 indent ctx
-                appendLine ctx $"%s{lhs}.%s{sanitizeIdent field} = %s{tmp};"
+                appendLine ctx $"%s{lhs}.%s{sanitizeName field} = %s{tmp};"
 
         dischargeVoid ctx target
 
@@ -6107,8 +6127,8 @@ and generateBlock (ctx: CodegenContext) (target: BlockTarget) (expr: TypedExpr) 
     // ordinary emitter.
     | TBjo(call, kind) ->
         let bindOperand (operand: TypedExpr) : TypedExpr =
-            let tmp = freshName "__bjo"
-            generateBindingValue ctx (DeclareAndAssign(typeToString operand.Type, tmp)) operand
+            let tmp = freshBinding "__bjo"
+            generateBindingValue ctx (DeclareAndAssign(typeToString operand.Type, Name.text tmp)) operand
             { operand with Node = TIdent(tmp, []) }
 
         // `Fiber<void>` is not a type. A call that yields nothing yields the
@@ -6328,9 +6348,9 @@ and generateBlock (ctx: CodegenContext) (target: BlockTarget) (expr: TypedExpr) 
             // A `_` binds nothing. Emitted, it would be a C# local named `_`:
             // two of them collide, and one turns every later `_ = ...` discard
             // in the method into an assignment to it.
-            if name <> "_" then
+            if Name.text name <> "_" then
                 indent ctx
-                appendLine ctx $"var %s{sanitizeIdent name} = %s{tmp}.%s{CSharpTuple.itemName i};"
+                appendLine ctx $"var %s{sanitizeName name} = %s{tmp}.%s{CSharpTuple.itemName i};"
         generateBlock ctx target body
 
     | TTryFinally (body, cleanup) ->
@@ -6973,7 +6993,7 @@ and private generateMatch
                 withIndent c (fun cb ->
                     match clause.Pattern.Node, scrutinee with
                     | TPIdent name, Some tmp ->
-                        indent cb; appendLine cb $"var %s{sanitizeIdent name} = %s{tmp};"
+                        indent cb; appendLine cb $"var %s{sanitizeName name} = %s{tmp};"
                     | _ -> ()
                     generateBlock cb armTarget clause.Body
                     emitBreak cb)
@@ -6988,20 +7008,20 @@ and private generateMatch
                     match clause.Pattern.Node, scrutinee with
                     | TPConstruct(name, [ { Node = TPIdent n } ]), Some tmp when (optionField cb.UnionCases name).IsSome ->
                         indent cb
-                        appendLine cb $"var %s{sanitizeIdent n} = %s{tmp}.%s{(optionField cb.UnionCases name).Value};"
+                        appendLine cb $"var %s{sanitizeName n} = %s{tmp}.%s{(optionField cb.UnionCases name).Value};"
                     | TPConstruct(name, args), Some tmp when (structCaseTag cb.Registry clause.Pattern.Type name).IsSome ->
                         for i, a in List.indexed args do
                             match a.Node with
                             | TPIdent n ->
                                 indent cb
-                                appendLine cb $"var %s{sanitizeIdent n} = %s{tmp}.%s{structFieldName name i};"
+                                appendLine cb $"var %s{sanitizeName n} = %s{tmp}.%s{structFieldName name i};"
                             | _ -> ()
                     | TPConstruct(name, args), Some tmp ->
                         let outs =
                             args
                             |> List.map (fun a ->
                                 match a.Node with
-                                | TPIdent n -> $"out var %s{sanitizeIdent n}"
+                                | TPIdent n -> $"out var %s{sanitizeName n}"
                                 | _ -> "out _")
                             |> String.concat ", "
 
@@ -7048,12 +7068,12 @@ and private tryOutwardLoop (scope: LoopScope option) (steps: int) : LoopScope op
 /// Emits parallel assignments into loop slots, skipping self-assignments and
 /// allocating `__next` temporaries only when a later argument reads an earlier
 /// updated slot.
-and private emitSlotMoves (ctx: CodegenContext) (slotPairs: (string * TypedExpr) list) : unit =
+and private emitSlotMoves (ctx: CodegenContext) (slotPairs: (Name * TypedExpr) list) : unit =
     let moves =
         slotPairs
         |> List.filter (fun (slotOrig, arg) ->
             match arg.Node with
-            | TIdent(n, []) -> sanitizeIdent n <> sanitizeIdent slotOrig
+            | TIdent(n, []) -> sanitizeName n <> sanitizeName slotOrig
             | _ -> true)
 
     let direct =
@@ -7064,7 +7084,7 @@ and private emitSlotMoves (ctx: CodegenContext) (slotPairs: (string * TypedExpr)
     let temps = moves |> List.map (fun _ -> freshName "__next")
 
     for ((slotOrig, arg), tmp), isDirect in List.zip (List.zip moves temps) direct do
-        let slot = sanitizeIdent slotOrig
+        let slot = sanitizeName slotOrig
         let declared = localDeclarationType arg.Type
 
         emitStatement ctx (fun c ->
@@ -7075,7 +7095,7 @@ and private emitSlotMoves (ctx: CodegenContext) (slotPairs: (string * TypedExpr)
 
     for ((slotOrig, _), tmp), isDirect in List.zip (List.zip moves temps) direct do
         if not isDirect then
-            indent ctx; appendLine ctx $"%s{sanitizeIdent slotOrig} = %s{tmp};"
+            indent ctx; appendLine ctx $"%s{sanitizeName slotOrig} = %s{tmp};"
 
 and private generateRecur
     (ctx: CodegenContext)
@@ -7101,7 +7121,7 @@ and private generateRecur
     if member_.Slots.Length <> args.Length then
         codegenError
             expr.Range
-            $"internal error: jump to '%s{member_.LoopName}' carries %d{args.Length} arguments for %d{member_.Slots.Length} slots"
+            $"internal error: jump to '%s{Name.text member_.LoopName}' carries %d{args.Length} arguments for %d{member_.Slots.Length} slots"
 
     emitSlotMoves ctx (List.zip (member_.Slots |> List.map fst) args)
 
@@ -7152,7 +7172,7 @@ and private emitVectorLoop (ctx: CodegenContext) (v: VectorLoop) : unit =
     let marshal = "System.Runtime.InteropServices.MemoryMarshal"
     let count = $"{vector}<{typeToString v.Lane}>.Count"
     let full = $"((1 << {count}) - 1)"
-    let cursor (slot: string) = sanitizeIdent slot
+    let cursor (slot: Name) = sanitizeName slot
     let call (dictionary: TypedExpr) (methodName: string) (args: string list) =
         let args = String.concat ", " args
         $"{text dictionary}.{sanitizeIdent methodName}({args})"
@@ -7204,7 +7224,7 @@ and private emitVectorLoop (ctx: CodegenContext) (v: VectorLoop) : unit =
                     indent c
                     appendLine c $"""System.ReadOnlySpan<byte> {valid[i]} = {call d.Dictionary "contiguous-valid" [ text d.Seq ]};""")
             indent c; appendLine c $"int {n} = int.MaxValue;"
-            let bound (limit: string) (slot: string) =
+            let bound (limit: string) (slot: Name) =
                 indent c; appendLine c $"{n} = System.Math.Min({n}, {limit} - {cursor slot});"
             for slot, limit in v.Cursors do
                 match limit with
@@ -7286,7 +7306,7 @@ and private emitVectorLoop (ctx: CodegenContext) (v: VectorLoop) : unit =
                     let present = maskOf store.Present
                     let start = freshName "__vstart"
                     let span = freshName "__vspan"
-                    let acc = sanitizeIdent acc
+                    let acc = sanitizeName acc
                     let collector = text collector
                     indent c; appendLine c $"""int {start} = {call dictionary "block-count" [ collector; acc ]};"""
                     indent c; appendLine c $"""{acc} = {call dictionary "block-grow" [ collector; acc; finished ]};"""
@@ -7322,7 +7342,7 @@ and private emitVectorLoop (ctx: CodegenContext) (v: VectorLoop) : unit =
                     let lane = freshName "__vlane"
                     let start = freshName "__vstart"
                     let i = freshName "__vi"
-                    let acc = sanitizeIdent acc
+                    let acc = sanitizeName acc
                     let collector = text collector
                     let present = maskOf store.Present
                     let keepText = maskText store.Keep
@@ -7371,7 +7391,7 @@ and private emitVectorLoop (ctx: CodegenContext) (v: VectorLoop) : unit =
                         after.Add(line $"System.Buffers.ArrayPool<bool>.Shared.Return({none});")
                 | None -> ()
                 for slot, sum, m in reductions do
-                    let acc = sanitizeIdent slot
+                    let acc = sanitizeName slot
                     match sum, m with
                     | None, None -> body.Add(line $"{acc} += {count};")
                     | None, Some m -> body.Add(line $"{acc} += System.Numerics.BitOperations.PopCount((uint)({m}));")
@@ -7398,7 +7418,7 @@ and private emitIterationCopies (ctx: CodegenContext) (member_: TLoopMember) : u
     for (slot, _), local in List.zip member_.Slots member_.Locals do
         if local <> slot then
             indent ctx
-            appendLine ctx $"var %s{sanitizeIdent local} = %s{sanitizeIdent slot};"
+            appendLine ctx $"var %s{sanitizeName local} = %s{sanitizeName slot};"
 
 /// Emits `StringBounds.Of(...)` locals before a loop's `while` and top label so
 /// loop iterations reuse the hoisted backing array and byte length.
@@ -7446,7 +7466,7 @@ and private generateLoopGroup (ctx: CodegenContext) (members: TLoopMember list) 
     let called =
         let allNames = members |> List.map (fun m -> m.LoopName)
 
-        let rec fix (live: Set<string>) =
+        let rec fix (live: Set<Name>) =
             let referenced =
                 members
                 |> List.filter (fun m -> Set.contains m.LoopName live)
@@ -7501,13 +7521,13 @@ and private generateSingleLoop
     if effect = EAsync then append ctx "async "
     append ctx (returnTypeString effect member_.RetType)
     append ctx " "
-    append ctx (sanitizeIdent member_.LoopName)
+    append ctx (sanitizeName member_.LoopName)
     append ctx "("
     for i, ((_, slotType), paramName) in List.indexed (List.zip member_.Slots paramNames) do
         if i > 0 then append ctx ", "
         append ctx (typeToString slotType)
         append ctx " "
-        append ctx (sanitizeIdent paramName)
+        append ctx (sanitizeName paramName)
     appendLine ctx ") {"
 
     withIndent ctx (fun c ->
@@ -7544,7 +7564,7 @@ and private generateSingleLoop
 /// Switch sections are the right jump target: C# forbids jumping *into* a
 /// lexical block, so plain labels would force every member's body into one flat
 /// scope and require alpha-renaming all their locals to avoid collisions.
-and private generateMergedLoop (ctx: CodegenContext) (members: TLoopMember list) (called: Set<string>) : unit =
+and private generateMergedLoop (ctx: CodegenContext) (members: TLoopMember list) (called: Set<Name>) : unit =
     let first = List.head members
     // One colour for the group, which a merged loop needs more than a split one
     // does: this is a single C# method, so there is only one signature to put a
@@ -7565,7 +7585,7 @@ and private generateMergedLoop (ctx: CodegenContext) (members: TLoopMember list)
         if typeToString m.RetType <> typeToString first.RetType then
             codegenError
                 m.Body.Range
-                $"'%s{first.LoopName}' and '%s{m.LoopName}' tail-call each other but return %s{typeToString first.RetType} and %s{typeToString m.RetType}; a merged loop has one return type, so split the group so that they do not tail-call each other"
+                $"'%s{Name.text first.LoopName}' and '%s{Name.text m.LoopName}' tail-call each other but return %s{typeToString first.RetType} and %s{typeToString m.RetType}; a merged loop has one return type, so split the group so that they do not tail-call each other"
 
     let groupName = freshName "__group"
     let stateVar = freshName "__state"
@@ -7579,7 +7599,7 @@ and private generateMergedLoop (ctx: CodegenContext) (members: TLoopMember list)
         append ctx ", "
         append ctx (typeToString slotType)
         append ctx " "
-        append ctx (sanitizeIdent slotName)
+        append ctx (sanitizeName slotName)
     appendLine ctx ") {"
 
     let topLabel = topLabelFor members
@@ -7619,12 +7639,12 @@ and private generateMergedLoop (ctx: CodegenContext) (members: TLoopMember list)
             indent ctx
             append ctx asyncStr
             append ctx retStr
-            append ctx $" %s{sanitizeIdent member_.LoopName}("
+            append ctx $" %s{sanitizeName member_.LoopName}("
             for j, (slotName, slotType) in List.indexed member_.Slots do
                 if j > 0 then append ctx ", "
                 append ctx (typeToString slotType)
                 append ctx " "
-                append ctx (sanitizeIdent slotName)
+                append ctx (sanitizeName slotName)
             // The wrapper awaits the group and hands the result back, so its own
             // state machine is one `await` deep. An expression-bodied async
             // local function is legal C#, so the shape does not change.
@@ -7632,7 +7652,7 @@ and private generateMergedLoop (ctx: CodegenContext) (members: TLoopMember list)
             append ctx $") => %s{awaitStr}%s{groupName}(%d{i}"
             for (slotName, _) in allSlots do
                 append ctx ", "
-                append ctx (if owned.Contains slotName then sanitizeIdent slotName else "default!")
+                append ctx (if owned.Contains slotName then sanitizeName slotName else "default!")
             appendLine ctx ");"
 
 /// The keyword parameters whose local cannot have the parameter's own name.
@@ -7641,7 +7661,7 @@ and private generateMergedLoop (ctx: CodegenContext) (members: TLoopMember list)
 /// bound, so a name of one of those in it means the module-level binding —
 /// `#:inc inc` defaults to the module's `inc`. C# scopes a local over its
 /// whole block, so a local of that name would capture the reference.
-and private renamedKeywordLocals (kwArgs: (string * HMType * TypedExpr) list) : Set<string> =
+and private renamedKeywordLocals (kwArgs: (Name * HMType * TypedExpr) list) : Set<Name> =
     let mentioned (e: TypedExpr) =
         e
         |> TypeVisitor.foldExpr
@@ -7662,8 +7682,8 @@ and private renamedKeywordLocals (kwArgs: (string * HMType * TypedExpr) list) : 
     |> snd
 
 /// The C# local a keyword parameter is bound to in the body.
-and private keywordLocalName (renamed: Set<string>) (kwName: string) =
-    if Set.contains kwName renamed then sanitizeIdent ("__kwl_" + kwName) else sanitizeIdent kwName
+and private keywordLocalName (renamed: Set<Name>) (kwName: Name) =
+    if Set.contains kwName renamed then sanitizeIdent ("__kwl_" + Name.text kwName) else sanitizeName kwName
 
 /// The context with the first `count` of these keyword parameters as locals,
 /// which is what the default of the next one is evaluated in; all of them for
@@ -7673,7 +7693,7 @@ and private keywordLocalName (renamed: Set<string>) (kwName: string) =
 /// but leaves a keyword parameter alone, because its spelling is the calling
 /// convention. Without this, `(defun (f #:circle ...) (circle r))` in a module
 /// that also defines `circle` would call the module's function.
-and private keywordScope (ctx: CodegenContext) (kwArgs: (string * HMType * TypedExpr) list) (count: int) : CodegenContext =
+and private keywordScope (ctx: CodegenContext) (kwArgs: (Name * HMType * TypedExpr) list) (count: int) : CodegenContext =
     if kwArgs.IsEmpty then
         ctx
     else
@@ -7685,11 +7705,11 @@ and private keywordScope (ctx: CodegenContext) (kwArgs: (string * HMType * Typed
                 bound
                 |> List.fold
                     (fun acc n ->
-                        if Set.contains n renamed then Map.add n ("", "__kwl_" + n) acc else Map.remove n acc)
+                        if Set.contains n renamed then Map.add n ("", Name.ofString("__kwl_" + Name.text n)) acc else Map.remove n acc)
                     ctx.GlobalBindings
             Methods = bound |> List.fold (fun acc n -> Set.remove n acc) ctx.Methods }
 
-and private withKeywordLocals (ctx: CodegenContext) (kwArgs: (string * HMType * TypedExpr) list) : CodegenContext =
+and private withKeywordLocals (ctx: CodegenContext) (kwArgs: (Name * HMType * TypedExpr) list) : CodegenContext =
     keywordScope ctx kwArgs kwArgs.Length
 
 /// Emits the prologue that turns keyword parameters back into ordinary locals.
@@ -7721,8 +7741,8 @@ and private withKeywordLocals (ctx: CodegenContext) (kwArgs: (string * HMType * 
 /// way because they are written the same way.
 and private generateArgumentPrologue
     (ctx: CodegenContext)
-    (kwArgs: (string * HMType * TypedExpr) list)
-    (restArg: (string * HMType) option)
+    (kwArgs: (Name * HMType * TypedExpr) list)
+    (restArg: (Name * HMType) option)
     (entry: KeywordEntry)
     : unit =
 
@@ -7731,7 +7751,7 @@ and private generateArgumentPrologue
     for i, (kwName, kwType, kwDefault) in List.indexed kwArgs do
         let cType = typeToString kwType
         let sName = keywordLocalName renamed kwName
-        let pName = keywordParamName kwName
+        let pName = keywordParamName (Name.text kwName)
         let defaultCtx = keywordScope ctx kwArgs i
         match entry, csharpConstantDefault kwType kwDefault with
         | KeywordDefaultsOnly, Some constant ->
@@ -7762,7 +7782,7 @@ and private generateArgumentPrologue
     match restArg with
     | Some (restName, restElemType) when not kwArgs.IsEmpty ->
         indent ctx
-        appendLine ctx $"{typeToString restElemType}[] {sanitizeIdent restName} = {restParamName};"
+        appendLine ctx $"{typeToString restElemType}[] {sanitizeName restName} = {restParamName};"
     | _ -> ()
 
 /// Emits a non-recursive local function.
@@ -7772,7 +7792,7 @@ and private generateArgumentPrologue
 /// a top-level one gets and the same emitter builds the parameter list.
 and private generateLocalFunction
     (ctx: CodegenContext)
-    (name: string)
+    (name: Name)
     (fn: LocalFun)
     (argTypes: HMType list)
     (retType: HMType)
@@ -7798,7 +7818,7 @@ and private generateLocalFunction
 
     let tyParamsStr =
         if typeParams.IsEmpty then ""
-        else "<" + (typeParams |> List.map typeParamName |> String.concat ", ") + ">"
+        else "<" + (typeParams |> List.map typeParamNameOf |> String.concat ", ") + ">"
 
     // The colour `EffectGraph` decided for this function, which is emitted here
     // exactly as a method's is. C# has had async local functions since 7.0, and
@@ -7813,14 +7833,14 @@ and private generateLocalFunction
     if effect = EAsync then append ctx "async "
     append ctx (returnTypeString effect retType)
     append ctx " "
-    append ctx (sanitizeIdent name)
+    append ctx (sanitizeName name)
     append ctx tyParamsStr
     append ctx "("
     // A local function gets no keyword-free twin: C# has no overloading for
     // local functions, two in one scope are a duplicate-name error, and a
     // distinct name would be one the call site has no way to know it should
     // write. It keeps the general entry, which is what it always had.
-    generateParameterList ctx name mandatory fn.KeywordArgs fn.RestArg KeywordParameters
+    generateParameterList ctx (Name.text name) mandatory fn.KeywordArgs fn.RestArg KeywordParameters
     appendLine ctx ") {"
     // A local function is a new function scope: it cannot jump into the
     // enclosing loop, nor yield into the enclosing sequence. Its own type
@@ -7865,9 +7885,9 @@ let private generateMethod
     (genericParams: string)
     (constraintClause: string)
     (name: string)
-    (args: (string * HMType) list)
-    (kwArgs: (string * HMType * TypedExpr) list)
-    (restArg: (string * HMType) option)
+    (args: (Name * HMType) list)
+    (kwArgs: (Name * HMType * TypedExpr) list)
+    (restArg: (Name * HMType) option)
     (retType: HMType)
     (effect: Effect)
     (body: TypedExpr)
@@ -7955,7 +7975,7 @@ and private clrWhereBounds (registry: TraitRegistry) (constraints: TraitConstrai
         |> List.collect (fun c ->
             match c.TargetType, Map.tryFind c.TraitName registry.Traits with
             | (TVar _ as target), Some info ->
-                let rename = Map.ofList [ "'" + typeParamKey info.ImplementorVar, target ]
+                let rename = Map.ofList [ Name.ofString("'" + typeParamKey info.ImplementorVar), target ]
 
                 ClrConstraints.traitBounds registry c.TraitName
                 |> List.map (fun b -> typeToString target, clrBoundText (substTypeVars rename) b)
@@ -7974,7 +7994,7 @@ and private clrWhereBounds (registry: TraitRegistry) (constraints: TraitConstrai
                         // The interface is written over the trait's own
                         // implementor variable; the constraint says which
                         // of *this* declaration's variables stands in for it.
-                        let subst = Map.ofList [ "'" + info.ImplementorVar, target ]
+                        let subst = Map.ofList [ Name.ofString("'" + Name.text info.ImplementorVar), target ]
                         let args = clr.Args |> List.map (substTypeVars subst)
 
                         let applied =
@@ -8027,7 +8047,7 @@ and private formatWhere (bounds: (string * string) list) : string =
 
 /// The traits a materialized implementation's `(where ...)` may ask for: the
 /// ones `standInClass` can build a dictionary for from inside the type.
-let private standInTraits = set [ "Eq"; "Ord" ]
+let private standInTraits = set [ Name.ofString "Eq"; Name.ofString "Ord" ]
 
 /// The implementation of `traitName` for `typeKey` that can be materialized, if
 /// there is one. `typeArity` is the number of type parameters the emitted type
@@ -8050,8 +8070,8 @@ let private standInTraits = set [ "Eq"; "Ord" ]
 /// `Eq` or `Ord` whose `(where ...)` asks for any other trait.
 let private materializableImpl
     (registry: TraitRegistry)
-    (traitName: string)
-    (typeKey: string)
+    (traitName: Name)
+    (typeKey: Name)
     (typeArity: int)
     : bool =
     match Map.tryFind (traitName, genericImplKey typeKey) registry.ImplTargets with
@@ -8076,11 +8096,11 @@ let private materializableImpl
 
 /// The static field a conditional implementation's dictionary is kept in, on
 /// the type it is materialized into.
-let private materializedFieldName (traitName: string) = $"__%s{sanitizeIdent traitName}_impl"
+let private materializedFieldName (traitName: Name) = $"__%s{sanitizeName traitName}_impl"
 
 /// The stand-in dictionary class for `traitName`, nested in the type that
 /// builds an implementation from it.
-let private standInName (traitName: string) = $"__Clr%s{sanitizeIdent traitName}"
+let private standInName (traitName: Name) = $"__Clr%s{sanitizeName traitName}"
 
 /// A dictionary for `(Eq %a)` or `(Ord %a)` that answers through `%a`'s own
 /// .NET members, for the `(where ...)` of a materialized conditional
@@ -8099,10 +8119,10 @@ let private standInName (traitName: string) = $"__Clr%s{sanitizeIdent traitName}
 /// Nested and private in the type that uses it, because the `lib/std` modules
 /// share one namespace: a class there under a fixed name would be one more name
 /// two modules could both declare.
-let private standInClass (traitName: string) : string =
+let private standInClass (traitName: Name) : string =
     let name = standInName traitName
 
-    match traitName with
+    match Name.text traitName with
     | "Eq" ->
         let eqHash = sanitizeIdent "eq-hash"
         let comparer = "System.Collections.Generic.EqualityComparer<X>.Default"
@@ -8117,14 +8137,14 @@ let private standInClass (traitName: string) : string =
 /// `t`, and the members that make it one, if the trait is `std/eq`'s `Eq` or
 /// `Ord`. A collection is handed the dictionary itself where the type's own
 /// members would answer differently; see `agreementWithClr`.
-let private comparerInterface (registry: TraitRegistry) (traitName: string) (t: string) : (string * string list) option =
+let private comparerInterface (registry: TraitRegistry) (traitName: Name) (t: string) : (string * string list) option =
     let members =
         match Map.tryFind traitName registry.Traits with
         | Some info -> info.Signatures |> Map.toList |> List.map fst |> Set.ofList
         | None -> Set.empty
 
-    match traitName with
-    | "Eq" when members = set [ "="; "eq-hash" ] ->
+    match Name.text traitName with
+    | "Eq" when members = set [ Name.ofString "="; Name.ofString "eq-hash" ] ->
         let iface = $"System.Collections.Generic.IEqualityComparer<%s{t}>"
         let eq = sanitizeIdent "="
         let hash = sanitizeIdent "eq-hash"
@@ -8134,7 +8154,7 @@ let private comparerInterface (registry: TraitRegistry) (traitName: string) (t: 
             [ $"bool %s{iface}.Equals(%s{t} x, %s{t} y) => %s{eq}(x, y);"
               $"int %s{iface}.GetHashCode(%s{t} x) => %s{hash}(x);" ]
         )
-    | "Ord" when members = set [ "compare" ] ->
+    | "Ord" when members = set [ Name.ofString "compare" ] ->
         let iface = $"System.Collections.Generic.IComparer<%s{t}>"
         let compare = sanitizeIdent "compare"
         Some(iface, [ $"int %s{iface}.Compare(%s{t} x, %s{t} y) => %s{compare}(x, y);" ])
@@ -8154,9 +8174,9 @@ let private comparerInterface (registry: TraitRegistry) (traitName: string) (t: 
 /// dictionaries it stands on do: `(List Money)`'s .NET `Equals` asks `Money`'s.
 let private agreementWithClr
     (registry: TraitRegistry)
-    (traitName: string)
+    (traitName: Name)
     (targetType: HMType)
-    (dictFields: (string * HMType) list)
+    (dictFields: (Name * HMType) list)
     : string option =
     let fromDicts () =
         let parts =
@@ -8164,7 +8184,7 @@ let private agreementWithClr
             |> List.map (fun (name, t) ->
                 match t with
                 | TCon(dictTrait, _) when (comparerInterface registry dictTrait "_").IsSome ->
-                    Some $"((BjolangRuntime.IEvidence)this.%s{sanitizeIdent name}).AgreesWithClr"
+                    Some $"((BjolangRuntime.IEvidence)this.%s{sanitizeName name}).AgreesWithClr"
                 | _ -> None)
 
         if parts |> List.forall Option.isSome then
@@ -8181,7 +8201,7 @@ let private agreementWithClr
     // type's and has no class here; one written by hand may differ.
     | TCon(key, _) when isNewtypeKey key -> None
     | TCon(key, args) when
-        not (Set.contains key Naming.builtinTypeNames)
+        not (Set.contains (Name.text key) Naming.builtinTypeNames)
         && (Map.containsKey key registry.Records || Map.containsKey key registry.Unions)
         ->
         // .NET's comparers settle a `null` themselves and never ask the
@@ -8201,15 +8221,15 @@ let private agreementWithClr
 /// `materializedSupport` declares.
 let private materializedReceiver
     (registry: TraitRegistry)
-    (traitName: string)
-    (typeKey: string)
+    (traitName: Name)
+    (typeKey: Name)
     (tyArgs: string)
     : string =
     let implKey = genericImplKey typeKey
 
     match Map.tryFind (traitName, implKey) registry.ImplTargets with
     | Some target when not target.Constraints.IsEmpty -> materializedFieldName traitName
-    | _ -> $"%s{implClassName (sanitizeIdent traitName) implKey}%s{tyArgs}.Instance"
+    | _ -> $"%s{implClassName (sanitizeName traitName) implKey}%s{tyArgs}.Instance"
 
 /// What a materialized member is being written into. The three differ in what
 /// C# would have synthesized in its place, which is what the replacement has to
@@ -8245,7 +8265,7 @@ type private MaterializeTarget =
 /// cases. A union's cases are nested in the generic base, so its parameters and
 /// its private static fields are in scope there too.
 let private materializedMembers
-    (traitName: string)
+    (traitName: Name)
     (instance: string)
     (selfType: string)
     (target: MaterializeTarget)
@@ -8254,15 +8274,15 @@ let private materializedMembers
     match traitName, target with
     // A union with a materialized `Eq` is `ClassUnionBase`, so these two
     // never have an `Eq`. A case writes nothing: the base has every member.
-    | "Eq", UnionBase _ -> []
+    | (Name.Is "Eq"), UnionBase _ -> []
     | _, (SealedCase | ClassCase) -> []
-    | "Eq", ClassUnionBase _ ->
+    | (Name.Is "Eq"), ClassUnionBase _ ->
         let hashMember = sanitizeIdent "eq-hash"
 
         [ $"public bool Equals(%s{selfType}? other) => other is not null && %s{instance}.eq(this, other);"
           $"public override bool Equals(object? obj) => obj is %s{selfType} other && Equals(other);"
           $"public override int GetHashCode() => %s{instance}.%s{hashMember}(this);" ]
-    | "Eq", _ ->
+    | (Name.Is "Eq"), _ ->
         // A reference type's `Equals` is handed `null` by .NET, which the
         // implementation — an ordinary Bjolang function over two values — has
         // no case for.
@@ -8277,14 +8297,14 @@ let private materializedMembers
     // `Shape` for `IComparable<Shape>`, which a member on `Circle` could not
     // give. A record never writes `CompareTo`, so the base's is reached from
     // every case.
-    | "Ord", ValueRecord ->
+    | (Name.Is "Ord"), ValueRecord ->
         let compareMember = sanitizeIdent "compare"
         [ $"public int CompareTo(%s{selfType} other) => %s{instance}.%s{compareMember}(this, other);" ]
     // `null` is a case of the union here, which the implementation orders.
-    | "Ord", (UnionBase true | ClassUnionBase true) ->
+    | (Name.Is "Ord"), (UnionBase true | ClassUnionBase true) ->
         let compareMember = sanitizeIdent "compare"
         [ $"public int CompareTo(%s{selfType}? other) => %s{instance}.%s{compareMember}(this, other!);" ]
-    | "Ord", (OpenRecord | UnionBase false | ClassUnionBase false) ->
+    | (Name.Is "Ord"), (OpenRecord | UnionBase false | ClassUnionBase false) ->
         // Null sorts first, which is `Comparer<T>.Default`'s own convention;
         // the implementation — an ordinary Bjolang function — never sees it.
         let compareMember = sanitizeIdent "compare"
@@ -8294,7 +8314,7 @@ let private materializedMembers
 /// The trait implementations materialized into a type, in the order their
 /// members are emitted. One list so that `Ord` is an entry rather than a second
 /// pass.
-let private materializedTraits = [ "Eq"; "Ord" ]
+let private materializedTraits = [ Name.ofString "Eq"; Name.ofString "Ord" ]
 
 /// The interfaces a declared type carries because of the implementations
 /// written for it, ready for its base clause.
@@ -8307,18 +8327,18 @@ let private materializedTraits = [ "Eq"; "Ord" ]
 /// at the first comparison" to working.
 let private materializedInterfaces
     (registry: TraitRegistry)
-    (typeKey: string)
+    (typeKey: Name)
     (typeArity: int)
     (selfType: string)
     : string list =
-    [ if materializableImpl registry "Ord" typeKey typeArity then
+    [ if materializableImpl registry (Name.ofString "Ord") typeKey typeArity then
           $"System.IComparable<%s{selfType}>" ]
 
 /// The body a declared type carries because of the implementations written for
 /// it, or `[]` if it carries none.
 let private materializedBody
     (registry: TraitRegistry)
-    (typeKey: string)
+    (typeKey: Name)
     (typeArity: int)
     (selfType: string)
     (tyArgs: string)
@@ -8345,14 +8365,14 @@ let private materializedBody
 /// where the case classes nested in it can read a private member.
 let private materializedSupport
     (registry: TraitRegistry)
-    (typeKey: string)
-    (typeArgs: string list)
+    (typeKey: Name)
+    (typeArgs: Name list)
     : string list =
     let implKey = genericImplKey typeKey
 
     let tyArgs =
         if typeArgs.IsEmpty then ""
-        else "<" + (typeArgs |> List.map typeParamName |> String.concat ", ") + ">"
+        else "<" + (typeArgs |> List.map typeParamNameOf |> String.concat ", ") + ">"
 
     let conditional =
         materializedTraits
@@ -8362,12 +8382,12 @@ let private materializedSupport
             | Some target when not target.Constraints.IsEmpty -> Some(t, target)
             | _ -> None)
 
-    let field (traitName: string, target: ImplTarget) =
-        let cls = $"%s{implClassName (sanitizeIdent traitName) implKey}%s{tyArgs}"
+    let field (traitName: Name, target: ImplTarget) =
+        let cls = $"%s{implClassName (sanitizeName traitName) implKey}%s{tyArgs}"
 
         let standIn (c: TraitConstraint) =
             let position = target.FixedPrefix |> List.findIndex ((=) c.TargetType)
-            $"new %s{standInName c.TraitName}<%s{typeParamName typeArgs[position]}>()"
+            $"new %s{standInName c.TraitName}<%s{typeParamNameOf typeArgs[position]}>()"
 
         let args = target.Constraints |> List.map standIn |> String.concat ", "
         $"private static readonly %s{cls} %s{materializedFieldName traitName} = %s{cls}.Make(%s{args});"
@@ -8394,7 +8414,9 @@ let private appendTypeBody (ctx: CodegenContext) (members: string list) : unit =
         appendLine ctx "}"
 
 /// How a union case that carries nothing prints: its name without the module.
-let private shownCaseName (n: string) =
+let private shownCaseName (name: Name) =
+    let n = Name.text name
+
     match Naming.typeKeyParts n with
     | Some(_, bare) -> bare
     | None -> n
@@ -8415,7 +8437,7 @@ let private shownCaseName (n: string) =
 /// the case's own fields, because a slot that the case does not use is zero
 /// and an equal `double` can have different bits.
 let private structUnionMembers
-    (unionKey: string)
+    (unionKey: Name)
     (layout: StructUnionLayout)
     (materialized: string list)
     : string list =
@@ -8575,25 +8597,27 @@ let private structUnionMembers
 /// that the implementor appears exactly once as a direct parameter.
 let private generateDynTrio
     (ctx: CodegenContext)
-    (traitName: string)
-    (implementorVar: string)
-    (assocTypes: string list)
-    (signatures: Map<string, HMType>)
+    (traitName: Name)
+    (implementorVar: Name)
+    (assocTypes: Name list)
+    (signatures: Map<Name, HMType>)
     : unit =
 
-    let implVar = "'" + implementorVar
-    let iface = sanitizeIdent traitName
-    let dynIface = sanitizeIdent (Naming.dynInterfaceName traitName)
-    let box = sanitizeIdent (Naming.dynBoxName traitName)
-    let dynImpl = sanitizeIdent (Naming.dynImplName traitName)
+    let quoted (v: Name) = Name.ofString("'" + Name.text v)
+    let implVar = quoted implementorVar
+    let assocTexts = assocTypes |> List.map Name.text
+    let iface = sanitizeName traitName
+    let dynIface = sanitizeIdent (Naming.dynInterfaceName (Name.text traitName))
+    let box = sanitizeIdent (Naming.dynBoxName (Name.text traitName))
+    let dynImpl = sanitizeIdent (Naming.dynImplName (Name.text traitName))
 
     /// `<A, B>`, or empty string if empty (since `<>` is invalid C# syntax for type parameters).
     let angled (vars: string list) =
         if vars.IsEmpty then ""
         else "<" + String.concat ", " vars + ">"
 
-    let assocParams = assocTypes |> List.map (fun a -> typeParamName ("'" + a))
-    let implParam = typeParamName implVar
+    let assocParams = assocTypes |> List.map (fun a -> typeParamNameOf (quoted a))
+    let implParam = typeParamNameOf implVar
 
     // `Foldable<T_col, T_item>` — the dictionary the box dispatches through;
     // the trait applied to the implementor and every associated type in
@@ -8604,10 +8628,10 @@ let private generateDynTrio
     // Class type parameters are in scope for each method body, just like for a
     // normal impl. The indented context is passed through so members stay inside
     // the class.
-    let classCtx (c: CodegenContext) (vars: string list) =
+    let classCtx (c: CodegenContext) (vars: Name list) =
         { c with TypeParams = vars |> List.map typeParamKey |> Set.ofList }
 
-    let classTyVarNames = implVar :: (assocTypes |> List.map (fun a -> "'" + a))
+    let classTyVarNames = implVar :: (assocTypes |> List.map quoted)
 
     /// Deconstructs a trait method into the information needed across the three dynamic classes.
     let methods =
@@ -8642,8 +8666,8 @@ let private generateDynTrio
     /// A superclass's methods in the box's variables: its implementor is the
     /// boxed value's type, and a method generic with the name of one of the
     /// box's class type parameters is renamed apart from it.
-    let superMethods (superName: string) (info: TraitInfo) =
-        let own = "'" + info.ImplementorVar
+    let superMethods (superName: Name) (info: TraitInfo) =
+        let own = Name.ofString("'" + Name.text info.ImplementorVar)
 
         info.Signatures
         |> Map.toList
@@ -8654,7 +8678,7 @@ let private generateDynTrio
                 |> List.filter (fun v -> v <> own && List.contains v classTyVarNames)
 
             let subst =
-                (own, TVar implVar) :: (clashing |> List.map (fun v -> v, TVar(v + "_" + sanitizeIdent superName)))
+                (own, TVar implVar) :: (clashing |> List.map (fun v -> v, TVar(Name.ofString(Name.text v + "_" + sanitizeName superName))))
                 |> Map.ofList
 
             match substTypeVars subst mType with
@@ -8677,29 +8701,29 @@ let private generateDynTrio
     let members =
         (methods
          |> List.map (fun (mName, args, ret, eff, receiver, methodVars) ->
-             sanitizeIdent mName, sanitizeIdent mName, "dict", args, ret, eff, receiver, methodVars))
+             sanitizeName mName, sanitizeName mName, "dict", args, ret, eff, receiver, methodVars))
         @ (superclasses
            |> List.collect (fun (s, si, field) ->
                superMethods s si
                |> List.map (fun (mName, args, ret, eff, receiver, methodVars) ->
-                   $"%s{sanitizeIdent s}_%s{sanitizeIdent mName}", sanitizeIdent mName, field, args, ret, eff, receiver, methodVars)))
+                   $"%s{sanitizeName s}_%s{sanitizeName mName}", sanitizeName mName, field, args, ret, eff, receiver, methodVars)))
 
     /// Parameters remaining after removing the receiver parameter, in original order.
     let withoutReceiver (args: HMType list) (receiver: int) =
         args |> List.indexed |> List.filter (fun (i, _) -> i <> receiver)
 
     /// A method's C# signature under `name`, which is an identifier already.
-    let signature (name: string) (ret: HMType) (eff: Effect) (methodVars: string list) (parameters: (int * HMType) list) =
+    let signature (name: string) (ret: HMType) (eff: Effect) (methodVars: Name list) (parameters: (int * HMType) list) =
         let ps =
             parameters
             |> List.map (fun (i, t) -> $"%s{typeToString t} arg%d{i}")
             |> String.concat ", "
 
-        $"%s{returnTypeString eff ret} %s{name}%s{angled (methodVars |> List.map typeParamName)}(%s{ps})"
+        $"%s{returnTypeString eff ret} %s{name}%s{angled (methodVars |> List.map typeParamNameOf)}(%s{ps})"
 
     /// Forwarding call to `target`'s `dictMethod`, an identifier already,
     /// re-inserting the receiver argument at its original index.
-    let forward (target: string) (dictMethod: string) (methodVars: string list) (args: HMType list) (receiver: int) (receiverArg: string) =
+    let forward (target: string) (dictMethod: string) (methodVars: Name list) (args: HMType list) (receiver: int) (receiverArg: string) =
         let arguments =
             args
             |> List.mapi (fun i _ -> if i = receiver then receiverArg else $"arg%d{i}")
@@ -8708,14 +8732,14 @@ let private generateDynTrio
         // Explicit type arguments. C# usually infers them, but not when a
         // variable appears only in the return type; explicitly emitting them
         // is simpler than detecting inference edge cases.
-        $"%s{target}.%s{dictMethod}%s{angled (methodVars |> List.map typeParamName)}(%s{arguments})"
+        $"%s{target}.%s{dictMethod}%s{angled (methodVars |> List.map typeParamNameOf)}(%s{arguments})"
 
     // --- Interface exposed by a dynamic box ---------------------------------
     indent ctx
     appendLine ctx $"public interface %s{dynIface}%s{angled assocParams} {{"
 
     withIndent ctx (fun c ->
-        let c = classCtx c (assocTypes |> List.map (fun a -> "'" + a))
+        let c = classCtx c (assocTypes |> List.map quoted)
 
         for (name, _, _, args, ret, eff, receiver, methodVars) in members do
             indent c
@@ -8734,7 +8758,7 @@ let private generateDynTrio
         // The boxed value's dictionary for each superclass, `Named<T_a>`.
         // A superclass has no associated types (`superclassesBoxable`).
         let superDicts =
-            superclasses |> List.map (fun (s, _, field) -> $"%s{sanitizeIdent s}<%s{implParam}>", field)
+            superclasses |> List.map (fun (s, _, field) -> $"%s{sanitizeName s}<%s{implParam}>", field)
 
         indent c
         appendLine c $"private readonly %s{implParam} value;"
@@ -8781,7 +8805,7 @@ let private generateDynTrio
     appendLine ctx $"public sealed class %s{dynImpl}%s{angled assocParams} : %s{iface}<%s{dynImplBase}> {{"
 
     withIndent ctx (fun c ->
-        let c = classCtx c (assocTypes |> List.map (fun a -> "'" + a))
+        let c = classCtx c (assocTypes |> List.map quoted)
 
         indent c
         appendLine c $"public static readonly %s{dynImpl}%s{angled assocParams} Instance = new();"
@@ -8792,7 +8816,7 @@ let private generateDynTrio
             let parameters =
                 args
                 |> List.indexed
-                |> List.map (fun (i, t) -> if i = receiver then i, TCon(Naming.dynTypeName traitName assocTypes, assocTypes |> List.map (fun a -> TVar("'" + a))) else i, t)
+                |> List.map (fun (i, t) -> if i = receiver then i, TCon(Name.ofString(Naming.dynTypeName (Name.text traitName) assocTexts), assocTypes |> List.map (fun a -> TVar(quoted a))) else i, t)
 
             let dropped = parameters |> List.filter (fun (i, _) -> i <> receiver)
 
@@ -8802,7 +8826,7 @@ let private generateDynTrio
             indent c
 
             appendLine c
-                $"public %s{signature (sanitizeIdent mName) ret eff methodVars parameters} => arg%d{receiver}.%s{sanitizeIdent mName}%s{angled (methodVars |> List.map typeParamName)}(%s{arguments});")
+                $"public %s{signature (sanitizeName mName) ret eff methodVars parameters} => arg%d{receiver}.%s{sanitizeName mName}%s{angled (methodVars |> List.map typeParamNameOf)}(%s{arguments});")
 
     indent ctx
     appendLine ctx "}"
@@ -8812,17 +8836,17 @@ let private generateDynTrio
     // `Named<Greet_Dyn>`, forwarding to the box, which forwards to the boxed
     // value's own: what `registerDynImpl` registers, named as
     // `buildEvidence` names it (`implClassName`).
-    let dynTypeKey = Naming.dynTypeName traitName assocTypes
-    let dynTypeHM = TCon(dynTypeKey, assocTypes |> List.map (fun a -> TVar("'" + a)))
+    let dynTypeKey = Name.ofString(Naming.dynTypeName (Name.text traitName) assocTexts)
+    let dynTypeHM = TCon(dynTypeKey, assocTypes |> List.map (fun a -> TVar(quoted a)))
 
     for (s, si, _) in superclasses do
-        let className = implClassName (sanitizeIdent s) (implKey dynTypeHM).Value
+        let className = implClassName (sanitizeName s) (implKey dynTypeHM).Value
 
         indent ctx
-        appendLine ctx $"public sealed class %s{className}%s{angled assocParams} : %s{sanitizeIdent s}<%s{dynType}> {{"
+        appendLine ctx $"public sealed class %s{className}%s{angled assocParams} : %s{sanitizeName s}<%s{dynType}> {{"
 
         withIndent ctx (fun c ->
-            let c = classCtx c (assocTypes |> List.map (fun a -> "'" + a))
+            let c = classCtx c (assocTypes |> List.map quoted)
 
             indent c
             appendLine c $"public static readonly %s{className}%s{angled assocParams} Instance = new();"
@@ -8840,10 +8864,10 @@ let private generateDynTrio
                     |> String.concat ", "
 
                 let call =
-                    $"arg%d{receiver}.%s{sanitizeIdent s}_%s{sanitizeIdent mName}%s{angled (methodVars |> List.map typeParamName)}(%s{arguments})"
+                    $"arg%d{receiver}.%s{sanitizeName s}_%s{sanitizeName mName}%s{angled (methodVars |> List.map typeParamNameOf)}(%s{arguments})"
 
                 indent c
-                appendLine c $"public %s{signature (sanitizeIdent mName) ret eff methodVars parameters} => %s{call};")
+                appendLine c $"public %s{signature (sanitizeName mName) ret eff methodVars parameters} => %s{call};")
 
         indent ctx
         appendLine ctx "}"
@@ -8854,12 +8878,12 @@ let rec generateDecl (ctx: CodegenContext) (decl: TDecl) : unit =
         let ctx =
             { ctx with
                 TypeParams = tyArgs |> List.map typeParamKey |> Set.ofList
-                SelfCall = Some(name, tyArgs |> List.map typeParamName) }
+                SelfCall = Some(name, tyArgs |> List.map typeParamNameOf) }
 
         let genericParams =
             if tyArgs.IsEmpty then ""
             else
-                let tyArgsStr = tyArgs |> List.map typeParamName |> String.concat ", "
+                let tyArgsStr = tyArgs |> List.map typeParamNameOf |> String.concat ", "
                 $"<%s{tyArgsStr}>"
 
         // Both entries below carry it: the keyword-free twin is a second
@@ -8869,7 +8893,7 @@ let rec generateDecl (ctx: CodegenContext) (decl: TDecl) : unit =
             Map.tryFind name ctx.ClrConstraints |> Option.defaultValue ""
 
         // Determine the C# method name for this binding. If the user defined a variable that shadows a built-in function, this assigns it a unique name so it doesn't cause a C# naming collision.
-        let emittedName = Prelude.moduleMemberName name
+        let emittedName = Prelude.moduleMemberName (Name.text name)
 
         // `#:no-inline` keeps the calls calls in .NET too: the JIT does not
         // copy the method into its callers.
@@ -8899,7 +8923,7 @@ let rec generateDecl (ctx: CodegenContext) (decl: TDecl) : unit =
 
             let tyArgsStr = 
                 if td.TypeArgs.IsEmpty then "" 
-                else "<" + (td.TypeArgs |> List.map typeParamName |> String.concat ", ") + ">"
+                else "<" + (td.TypeArgs |> List.map typeParamNameOf |> String.concat ", ") + ">"
             // A parameterized type materializes too; see `materializableImpl`.
             let materialized selfType target =
                 materializedBody ctx.Registry td.Name td.TypeArgs.Length selfType tyArgsStr target
@@ -8951,17 +8975,17 @@ let rec generateDecl (ctx: CodegenContext) (decl: TDecl) : unit =
                             // `init` rather than a positional parameter for the
                             // immutable ones, so that `record-set`'s `with`
                             // still has something to assign.
-                            if f.Mutable then $"public %s{fieldType f} %s{sanitizeIdent f.Name};"
-                            else $"public %s{fieldType f} %s{sanitizeIdent f.Name} {{ get; init; }}")
+                            if f.Mutable then $"public %s{fieldType f} %s{sanitizeName f.Name};"
+                            else $"public %s{fieldType f} %s{sanitizeName f.Name} {{ get; init; }}")
 
                     let parameters =
                         fields
-                        |> List.map (fun f -> $"%s{fieldType f} %s{sanitizeIdent f.Name}")
+                        |> List.map (fun f -> $"%s{fieldType f} %s{sanitizeName f.Name}")
                         |> String.concat ", "
 
                     let assignments =
                         fields
-                        |> List.map (fun f -> $"this.%s{sanitizeIdent f.Name} = %s{sanitizeIdent f.Name};")
+                        |> List.map (fun f -> $"this.%s{sanitizeName f.Name} = %s{sanitizeName f.Name};")
                         |> String.concat " "
 
                     let constructor =
@@ -8988,7 +9012,7 @@ let rec generateDecl (ctx: CodegenContext) (decl: TDecl) : unit =
                         if members |> List.exists (fun m -> m.Contains "GetHashCode") then
                             []
                         else
-                            let shown = escapeStringLiteral (Naming.showTypeName td.Name)
+                            let shown = escapeStringLiteral (Naming.showTypeName (Name.text td.Name))
 
                             [ $"public override int GetHashCode() => throw new System.InvalidOperationException(\"%s{shown} has a mutable field, so it has no stable hash: it cannot be a Map or Set key. Compare it with = instead, or write an Eq implementation whose eq-hash reads only the immutable fields.\");" ]
 
@@ -9003,7 +9027,7 @@ let rec generateDecl (ctx: CodegenContext) (decl: TDecl) : unit =
                         if i > 0 then append ctx ", "
                         append ctx (fieldType f)
                         append ctx " "
-                        append ctx (sanitizeIdent f.Name)
+                        append ctx (sanitizeName f.Name)
                     append ctx ")"
                     append ctx (baseClause selfRef)
                     appendTypeBody ctx (support @ members)
@@ -9036,7 +9060,7 @@ let rec generateDecl (ctx: CodegenContext) (decl: TDecl) : unit =
                 // every case. A case record writes its own `Equals`, which
                 // returns false for a value of another case before the
                 // implementation runs, and C# rejects one written in its place.
-                let ownsEquality = materializableImpl ctx.Registry "Eq" td.Name td.TypeArgs.Length
+                let ownsEquality = materializableImpl ctx.Registry (Name.ofString "Eq") td.Name td.TypeArgs.Length
 
                 let baseTarget, caseTarget =
                     if ownsEquality then ClassUnionBase nullCase.IsSome, ClassCase
@@ -9167,8 +9191,8 @@ let rec generateDecl (ctx: CodegenContext) (decl: TDecl) : unit =
         let info = ctx.Registry.Traits[name]
         let clr = info.ClrConstraint.Value
 
-        let implVar = "'" + targetVar
-        let implParam = typeParamName implVar
+        let implVar = Name.ofString("'" + Name.text targetVar)
+        let implParam = typeParamNameOf implVar
 
         // The signatures are written over the implementor variable, so naming
         // the helper's type parameter after it makes them render as they stand.
@@ -9180,7 +9204,7 @@ let rec generateDecl (ctx: CodegenContext) (decl: TDecl) : unit =
                 $"%s{clr.InterfaceName}<%s{argsStr}>"
 
         indent ctx
-        appendLine ctx $"public static class %s{clrHelperClassName name} {{"
+        appendLine ctx $"public static class %s{clrHelperClassName (Name.text name)} {{"
 
         withIndent ctx (fun ctx ->
             for KeyValue(mName, mType) in signatures do
@@ -9195,7 +9219,7 @@ let rec generateDecl (ctx: CodegenContext) (decl: TDecl) : unit =
                         |> List.filter (fun v -> typeParamKey v <> typeParamKey implVar)
 
                     let tyParams =
-                        (implParam :: (extraVars |> List.map typeParamName)) |> String.concat ", "
+                        (implParam :: (extraVars |> List.map typeParamNameOf)) |> String.concat ", "
 
                     let ctx = { ctx with TypeParams = (implVar :: extraVars) |> List.map typeParamKey |> Set.ofList }
 
@@ -9220,11 +9244,11 @@ let rec generateDecl (ctx: CodegenContext) (decl: TDecl) : unit =
                                 $"%s{receiver}.%s{binding.MemberName}(%s{restArgs})"
                             | [] ->
                                 failwithf
-                                    $"Type Error: '%s{mName}' is an instance member of '%s{clr.InterfaceName}', so it needs a receiver — it must take at least one argument."
+                                    $"Type Error: '%s{Name.text mName}' is an instance member of '%s{clr.InterfaceName}', so it needs a receiver — it must take at least one argument."
 
                     indent ctx
                     appendLine ctx
-                        $"public static %s{typeToString retType} %s{sanitizeIdent mName}<%s{tyParams}>(%s{parameters}) where %s{implParam} : %s{applied} => %s{call};"
+                        $"public static %s{typeToString retType} %s{sanitizeName mName}<%s{tyParams}>(%s{parameters}) where %s{implParam} : %s{applied} => %s{call};"
                 | _ -> ())
 
         indent ctx
@@ -9245,8 +9269,8 @@ let rec generateDecl (ctx: CodegenContext) (decl: TDecl) : unit =
         indent ctx
         // Class-level type params: the implementor var + associated types
         let classTyParamsList = targetVar :: assocTypes
-        let tyParams = classTyParamsList |> List.map typeParamName |> String.concat ", "
-        let asComparer = comparerInterface ctx.Registry name (typeParamName targetVar)
+        let tyParams = classTyParamsList |> List.map typeParamNameOf |> String.concat ", "
+        let asComparer = comparerInterface ctx.Registry name (typeParamNameOf targetVar)
 
         let bases =
             match asComparer with
@@ -9256,17 +9280,17 @@ let rec generateDecl (ctx: CodegenContext) (decl: TDecl) : unit =
         // What the methods' signatures require of the implementor, as C#
         // refuses the interface without it.
         let implementorWhere =
-            let target = TVar("'" + typeParamKey targetVar)
+            let target = TVar(Name.ofString("'" + typeParamKey targetVar))
 
             ClrConstraints.traitBounds ctx.Registry name
             |> List.map (fun b -> typeToString target, clrBoundText id b)
             |> formatWhere
 
-        appendLine ctx $"public interface %s{sanitizeIdent name}<%s{tyParams}>%s{bases}%s{implementorWhere} {{"
+        appendLine ctx $"public interface %s{sanitizeName name}<%s{tyParams}>%s{bases}%s{implementorWhere} {{"
         withIndent ctx (fun ctx ->
             // The raw trait signature uses unprimed names (e.g. "col"),
             // but the TVars in the resolved HMType are primed (e.g. "'col").
-            let classTyVarNames = classTyParamsList |> List.map (fun v -> "'" + v)
+            let classTyVarNames = classTyParamsList |> List.map (fun v -> Name.ofString("'" + Name.text v))
 
             // Each member's own `(where ...)`, if the trait gave it one: the
             // slot takes one dictionary ahead of the ordinary arguments, and
@@ -9327,15 +9351,15 @@ let rec generateDecl (ctx: CodegenContext) (decl: TDecl) : unit =
                         mType, dictParamTypes, methodVars
                     else
                         let renameSubst =
-                            methodVars |> List.map (fun v -> v, TVar(v + "__w")) |> Map.ofList
+                            methodVars |> List.map (fun v -> v, TVar(v + (Name.ofString "__w"))) |> Map.ofList
 
                         substTypeVars renameSubst mType,
                         dictParamTypes |> List.map (substTypeVars renameSubst),
-                        methodVars |> List.map (fun v -> v + "__w")
+                        methodVars |> List.map (fun v -> v + (Name.ofString "__w"))
 
                 let methodTyParamsStr =
                     if methodVars.IsEmpty then ""
-                    else "<" + (methodVars |> List.map typeParamName |> String.concat ", ") + ">"
+                    else "<" + (methodVars |> List.map typeParamNameOf |> String.concat ", ") + ">"
 
                 match mType with
                 | TFun (args, ret, eff) ->
@@ -9348,7 +9372,7 @@ let rec generateDecl (ctx: CodegenContext) (decl: TDecl) : unit =
                     // implementation answers it.
                     append ctx (returnTypeString eff ret)
                     append ctx " "
-                    append ctx (sanitizeIdent mName)
+                    append ctx (sanitizeName mName)
                     append ctx methodTyParamsStr
                     append ctx "("
 
@@ -9393,7 +9417,7 @@ let rec generateDecl (ctx: CodegenContext) (decl: TDecl) : unit =
         // class's one type parameter: `Discard_Blanket<T_a> : Discard<T_a>`.
         let key = implKey targetType |> Option.defaultValue "Unknown"
 
-        let sanitizedTraitName = sanitizeIdent traitName
+        let sanitizedTraitName = sanitizeName traitName
         let className = implClassName sanitizedTraitName key
 
         // The class's type parameters are the impl's *fixed prefix*. For an
@@ -9425,7 +9449,7 @@ let rec generateDecl (ctx: CodegenContext) (decl: TDecl) : unit =
 
         let tyParamsStr =
             if typeParamVars.IsEmpty then ""
-            else "<" + (typeParamVars |> List.map typeParamName |> String.concat ", ") + ">"
+            else "<" + (typeParamVars |> List.map typeParamNameOf |> String.concat ", ") + ">"
 
         // The class's own type parameters are in scope in every method body.
         let ctx = { ctx with TypeParams = typeParamVars |> List.map typeParamKey |> Set.ofList }
@@ -9480,7 +9504,7 @@ let rec generateDecl (ctx: CodegenContext) (decl: TDecl) : unit =
 
                 for (name, t) in dictFields do
                     indent ctx
-                    appendLine ctx $"private readonly %s{typeToString t} %s{sanitizeIdent name};"
+                    appendLine ctx $"private readonly %s{typeToString t} %s{sanitizeName name};"
 
                 indent ctx
                 appendLine ctx $"public %s{className}(%s{parameters}) {{"
@@ -9488,7 +9512,7 @@ let rec generateDecl (ctx: CodegenContext) (decl: TDecl) : unit =
                 withIndent ctx (fun ctx ->
                     for i, (name, _) in List.indexed dictFields do
                         indent ctx
-                        appendLine ctx $"this.%s{sanitizeIdent name} = d%d{i};")
+                        appendLine ctx $"this.%s{sanitizeName name} = d%d{i};")
 
                 indent ctx
                 appendLine ctx "}"
@@ -9504,7 +9528,7 @@ let rec generateDecl (ctx: CodegenContext) (decl: TDecl) : unit =
                 // recursing at its own target type needs: `this`, under the
                 // name `Lowering` refers to it by. A property rather than a
                 // field, so it costs nothing to hold.
-                let selfName = sanitizeIdent (Lowering.selfDictName traitName)
+                let selfName = sanitizeName (Lowering.selfDictName traitName)
                 let interfaceStr = baseClause.Substring(3)
 
                 indent ctx
@@ -9537,14 +9561,14 @@ let rec generateDecl (ctx: CodegenContext) (decl: TDecl) : unit =
                         tyArgs |> List.filter (fun v -> not (Set.contains (typeParamKey v) classKeys))
                     let methodTyArgsStr =
                         if methodOnlyTyArgs.IsEmpty then ""
-                        else "<" + (methodOnlyTyArgs |> List.map typeParamName |> String.concat ", ") + ">"
+                        else "<" + (methodOnlyTyArgs |> List.map typeParamNameOf |> String.concat ", ") + ">"
                     // Include method-level type params in scope
                     let methodCtx =
                         { ctx with TypeParams = Set.union ctx.TypeParams (methodOnlyTyArgs |> List.map typeParamKey |> Set.ofList) }
                     // No twin for a trait-`impl` method: a keyword parameter on
                     // one is rejected before it reaches here, and an overload
                     // would in any case have no interface declaration to match.
-                    generateMethod methodCtx mr modifier methodTyArgsStr "" n args kwArgs restArg retType effect body KeywordParameters
+                    generateMethod methodCtx mr modifier methodTyArgsStr "" (Name.text n) args kwArgs restArg retType effect body KeywordParameters
                 | _ -> ()
         )
         indent ctx
@@ -9579,7 +9603,7 @@ let rec generateDecl (ctx: CodegenContext) (decl: TDecl) : unit =
                 | TDefPattern(pattern, v, binders, r) -> Some(Choice4Of4(pattern, v, binders, r))
                 | _ -> None)
 
-        let className = moduleClassName name
+        let className = moduleClassName (Name.text name)
 
         indent ctx
         appendLine ctx $"public static class %s{className} {{"
@@ -9603,7 +9627,7 @@ let rec generateDecl (ctx: CodegenContext) (decl: TDecl) : unit =
                 |> List.map fst
                 |> Set.ofList
 
-            let factoryName (unionKey: string) (caseKey: string) =
+            let factoryName (unionKey: Name) (caseKey: Name) =
                 if Set.contains (declaredTypeName caseKey) sharedCaseNames then
                     declaredTypeName unionKey + "_" + declaredTypeName caseKey
                 else
@@ -9615,7 +9639,7 @@ let rec generateDecl (ctx: CodegenContext) (decl: TDecl) : unit =
                     for td in defs do
                         let tyArgsStr = 
                             if td.TypeArgs.IsEmpty then "" 
-                            else "<" + (td.TypeArgs |> List.map typeParamName |> String.concat ", ") + ">"
+                            else "<" + (td.TypeArgs |> List.map typeParamNameOf |> String.concat ", ") + ">"
                         match td.Kind with
                         | Union cases ->
                             let isStruct = (structUnionLayout ctx.Registry td.Name).IsSome
@@ -9668,23 +9692,23 @@ let rec generateDecl (ctx: CodegenContext) (decl: TDecl) : unit =
                 // be a field, and the data needs no initializer.
                 | Choice1Of4(defName, (IncludeBytes(builtin, data)), defType) ->
                     indent ctx
-                    appendLine ctx $"public static %s{typeToString defType} %s{Prelude.moduleMemberName defName} => %s{hoistIncludeBytes ctx builtin data};"
+                    appendLine ctx $"public static %s{typeToString defType} %s{Prelude.moduleMemberName (Name.text defName)} => %s{hoistIncludeBytes ctx builtin data};"
                 | Choice1Of4(defName, _, defType) ->
                     indent ctx
-                    appendLine ctx $"public static readonly %s{typeToString defType} %s{Prelude.moduleMemberName defName};"
+                    appendLine ctx $"public static readonly %s{typeToString defType} %s{Prelude.moduleMemberName (Name.text defName)};"
                 | Choice2Of4(defName, _, defType) ->
                     indent ctx
-                    appendLine ctx $"public static %s{typeToString defType} %s{Prelude.moduleMemberName defName};"
+                    appendLine ctx $"public static %s{typeToString defType} %s{Prelude.moduleMemberName (Name.text defName)};"
                 | Choice3Of4(names, _, tupleType) ->
                     for name, elemType in List.zip names (tupleElemTypes tupleType) do
                         // A `_` binds nothing, so it has no field.
-                        if name <> "_" then
+                        if Name.text name <> "_" then
                             indent ctx
-                            appendLine ctx $"public static readonly %s{typeToString elemType} %s{Prelude.moduleMemberName name};"
+                            appendLine ctx $"public static readonly %s{typeToString elemType} %s{Prelude.moduleMemberName (Name.text name)};"
                 | Choice4Of4(_, _, binders, _) ->
                     for name, bindType in binders do
                         indent ctx
-                        appendLine ctx $"public static readonly %s{typeToString bindType} %s{Prelude.moduleMemberName name};"
+                        appendLine ctx $"public static readonly %s{typeToString bindType} %s{Prelude.moduleMemberName (Name.text name)};"
 
             for d in innerDecls do
                 match d with
@@ -9734,16 +9758,16 @@ let rec generateDecl (ctx: CodegenContext) (decl: TDecl) : unit =
                         match d with
                         | Choice1Of4(defName, defValue, _)
                         | Choice2Of4(defName, defValue, _) ->
-                            generateBlock c (Assign(Prelude.moduleMemberName defName)) defValue
+                            generateBlock c (Assign(Prelude.moduleMemberName (Name.text defName))) defValue
                         | Choice3Of4(names, defValue, _) ->
                             let tmp = freshName "__tuple"
                             generateBindingValue c (DeclareAndAssign(typeToString defValue.Type, tmp)) defValue
 
                             for i, name in List.indexed names do
                                 // A `_` binds nothing, as in `TLetTuple`.
-                                if name <> "_" then
+                                if Name.text name <> "_" then
                                     indent c
-                                    appendLine c $"%s{Prelude.moduleMemberName name} = %s{tmp}.%s{CSharpTuple.itemName i};"
+                                    appendLine c $"%s{Prelude.moduleMemberName (Name.text name)} = %s{tmp}.%s{CSharpTuple.itemName i};"
                         | Choice4Of4(pattern, defValue, binders, r) ->
                             let tmp = freshName "__bound"
                             generateBindingValue c (DeclareAndAssign(typeToString defValue.Type, tmp)) defValue
@@ -9752,7 +9776,7 @@ let rec generateDecl (ctx: CodegenContext) (decl: TDecl) : unit =
                             // local spelled like the field it fills would hide
                             // it. Renamed here, where both spellings are known.
                             let locals =
-                                binders |> List.map (fun (n, _) -> n, freshName "__part") |> Map.ofList
+                                binders |> List.map (fun (n, _) -> n, freshBinding "__part") |> Map.ofList
 
                             let views = ResizeArray<ViewFragment>()
                             indent c
@@ -9764,7 +9788,7 @@ let rec generateDecl (ctx: CodegenContext) (decl: TDecl) : unit =
                             withIndent c (fun inner ->
                                 for name, _ in binders do
                                     indent inner
-                                    appendLine inner $"%s{Prelude.moduleMemberName name} = %s{locals[name]};")
+                                    appendLine inner $"%s{Prelude.moduleMemberName (Name.text name)} = %s{Name.text locals[name]};")
 
                             indent c
                             appendLine c "}"
@@ -9831,7 +9855,7 @@ let private boundsSteps: Map<string, string> =
           "string-cursor-ref+next", "StringBoundsRefNext" ]
 
 /// The names that `expr` binds at its own node.
-let private bindersAt (expr: TypedExpr) : string list =
+let private bindersAt (expr: TypedExpr) : Name list =
     let ofFun (fn: LocalFun) =
         fn.Params
         @ (fn.KeywordArgs |> List.map (fun (n, _, _) -> n))
@@ -9853,7 +9877,7 @@ let private bindersAt (expr: TypedExpr) : string list =
     | _ -> []
 
 /// Whether `name` is bound anywhere in `expr`.
-let private bindsAnywhere (name: string) (expr: TypedExpr) : bool =
+let private bindsAnywhere (name: Name) (expr: TypedExpr) : bool =
     TypeVisitor.foldExpr (fun found e -> found || List.contains name (bindersAt e)) false expr
 
 /// Rewrites the parts of a loop member's body that run in the member's own
@@ -9913,8 +9937,9 @@ let private hoistStringBounds (ctx: CodegenContext) (decl: TDecl) : TDecl =
             Set.empty
             decl
 
-    let isStep (name: string) =
-        boundsSteps.ContainsKey name && builtinNamed ctx name = Some name
+    let isStep (name: Name) =
+        let text = Name.text name
+        boundsSteps.ContainsKey text && builtinNamed ctx name = Some text
 
     let withWhile (members: TLoopMember list) (bodyOpt: TypedExpr option) : Set<int> =
         match bodyOpt with
@@ -9941,7 +9966,7 @@ let private hoistStringBounds (ctx: CodegenContext) (decl: TDecl) : TDecl =
 
     let hoistMember (index: int) (m: TLoopMember) : TLoopMember =
         // The strings that the member's own steps take, in the order found.
-        let named = ResizeArray<string * TypedExpr>()
+        let named = ResizeArray<Name * TypedExpr>()
 
         mapAtLevel
             (fun e ->
@@ -9959,7 +9984,7 @@ let private hoistStringBounds (ctx: CodegenContext) (decl: TDecl) : TDecl =
 
         // The string to get the bounds of before the `while`, if `s` does not
         // change in the loop.
-        let sourceOf (s: string) (str: TypedExpr) : TypedExpr option =
+        let sourceOf (s: Name) (str: TypedExpr) : TypedExpr option =
             if mutated.Contains s || bindsAnywhere s m.Body then
                 None
             else
@@ -10006,15 +10031,15 @@ let private hoistStringBounds (ctx: CodegenContext) (decl: TDecl) : TDecl =
                     let bounds =
                         { str with
                             Node = TIdent(boundsOf[s], [])
-                            Type = TCon("StringBounds", []) }
+                            Type = TCon((Name.ofString "StringBounds"), []) }
 
                     Some
                         { e with
-                            Node = TForeignStaticCall("BjolangRuntime", boundsSteps[step], [ bounds; mapAtLevel rewrite cursor ], None) }
+                            Node = TForeignStaticCall("BjolangRuntime", boundsSteps[Name.text step], [ bounds; mapAtLevel rewrite cursor ], None) }
                 | _ -> None
 
             let body = mapAtLevel rewrite m.Body
-            ctx.StringBounds[body] <- hoists |> List.map (fun (_, b, source) -> b, source)
+            ctx.StringBounds[body] <- hoists |> List.map (fun (_, b, source) -> Name.text b, source)
             { m with Body = body }
 
     let hoistLoop (e: TypedExpr) : TypedExpr =
@@ -10043,7 +10068,7 @@ let private hoistStringBounds (ctx: CodegenContext) (decl: TDecl) : TDecl =
 let private findVectorLoops (ctx: CodegenContext) (env: Env) (decl: TDecl) : TDecl =
     let evidence (traitName: string) (e: TypedExpr) =
         try
-            Some(Lowering.buildEvidence env Lowering.Scope.Empty traitName e.Type e.Range "for a vector loop")
+            Some(Lowering.buildEvidence env Lowering.Scope.Empty (Name.ofString traitName) e.Type e.Range "for a vector loop")
         with _ ->
             None
 
@@ -10063,15 +10088,15 @@ let private findVectorLoops (ctx: CodegenContext) (env: Env) (decl: TDecl) : TDe
 
     let unmark (e: TypedExpr) =
         match e.Node with
-        | TApply({ Node = TIdent((VectorMarks.ElementMark | VectorMarks.StepMark), _) }, args, []) -> List.last args
+        | TApply({ Node = TIdent(((Name.Is VectorMarks.ElementMark) | (Name.Is VectorMarks.StepMark)), _) }, args, []) -> List.last args
         | _ -> e
 
     TypeVisitor.mapDecl (TypeVisitor.mapExpr unmark) decl
 
-let builtinUnionCases: Map<string, UnionCaseInfo> =
+let builtinUnionCases: Map<Name, UnionCaseInfo> =
     let syntaxCases =
         [ "SSym"; "SDatum"; "SInt"; "SStr"; "SChar"; "SKey"; "SList"; "SPunct" ]
-        |> List.map (fun name -> name, { ParentTypeName = "Syntax"; IsDataCase = true })
+        |> List.map (fun name -> Name.ofString name, { ParentTypeName = Name.ofString "Syntax"; IsDataCase = true })
 
     // `Deadline` and `Scope-Ended` carry nothing, so they are *values* rather
     // than calls and take the nullary path — which is what `IsDataCase = false`
@@ -10079,7 +10104,7 @@ let builtinUnionCases: Map<string, UnionCaseInfo> =
     let cancelReasonCases =
         [ "Requested", true; "Deadline", false; "Scope-Ended", false; "Failed", true ]
         |> List.map (fun (name, isData) ->
-            name, { ParentTypeName = "CancelReason"; IsDataCase = isData })
+            Name.ofString name, { ParentTypeName = Name.ofString "CancelReason"; IsDataCase = isData })
 
     syntaxCases @ cancelReasonCases |> Map.ofList
 
@@ -10090,14 +10115,14 @@ let builtinUnionCases: Map<string, UnionCaseInfo> =
 /// which. Read off `Prelude` rather than listed here: the builtins are what
 /// that environment *is*, and a second copy would go stale the first time one
 /// was added.
-let private builtinBindings: Set<string> = Prelude.builtinNames
+let private builtinBindings: Set<Name> = Prelude.builtinNames
 
 /// The C# `where` clauses a function's CLR constraints amount to.
 ///
 /// `""` when it has none, which is every function in a program that never
 /// writes one — so this is also what keeps the emitted C# byte-identical for
 /// everything that came before.
-let private clrConstraintClauses (env: Env) (decls: TDecl list) : Map<string, string> =
+let private clrConstraintClauses (env: Env) (decls: TDecl list) : Map<Name, string> =
     let fromTraits =
         env.Bindings
         |> Map.map (fun _ binding ->
@@ -10211,13 +10236,13 @@ let generateProgram
                 | TDefPattern (_, _, binders, r) -> binders |> List.map (fun (n, _) -> (n, r))
                 | _ -> [])
             |> List.distinctBy fst
-            |> List.groupBy (fun (n, _) -> Prelude.moduleMemberName n)
+            |> List.groupBy (fun (n, _) -> Prelude.moduleMemberName (Name.text n))
             |> List.iter (fun (spelled, named) ->
                 match named with
                 | (first, _) :: (second, r) :: _ ->
                     codegenError
                         r
-                        $"'%s{first}' and '%s{second}' are both '%s{spelled.TrimStart '@'}' in the C# this module is compiled to, which cannot declare one name twice. Rename one of them."
+                        $"'%s{Name.text first}' and '%s{Name.text second}' are both '%s{spelled.TrimStart '@'}' in the C# this module is compiled to, which cannot declare one name twice. Rename one of them."
                 | _ -> ())
 
             // The same for types: `Some-clash` and `Somesubclash` are one C#
@@ -10225,12 +10250,12 @@ let generateProgram
             // nothing. A newtype has no class, but its impls do, named after
             // it. The cases of a union are checked within it, since each
             // union's cases are its own.
-            let bare (key: string) =
-                match Naming.typeKeyParts key with
+            let bare (key: Name) =
+                match Naming.typeKeyParts (Name.text key) with
                 | Some (_, name) -> name
-                | None -> key
+                | None -> Name.text key
 
-            let reportClashes (named: (string * Lexer.Range) list) =
+            let reportClashes (named: (Name * Lexer.Range) list) =
                 named
                 |> List.distinctBy fst
                 |> List.groupBy (fun (n, _) -> declaredTypeName n)
@@ -10281,7 +10306,9 @@ let generateProgram
     let definitions =
         decls
         |> collectDecls (function
-            | TModule (modName, innerDecls, _) ->
+            | TModule (moduleName, innerDecls, _) ->
+                let modName = Name.text moduleName
+
                 innerDecls |> List.collect (function
                     | TDef (n, _, _, _) -> [ (n, (modName, n)) ]
                     | TDefMutable (n, _, _, _) -> [ (n, (modName, n)) ]
@@ -10376,7 +10403,7 @@ let generateProgram
           VectorLoops = System.Collections.Generic.Dictionary()
           StringBounds = System.Collections.Generic.Dictionary(HashIdentity.Reference)
           Assigned =
-            let acc = System.Collections.Generic.HashSet<string>()
+            let acc = System.Collections.Generic.HashSet<Name>()
 
             let collect (e: TypedExpr) =
                 e

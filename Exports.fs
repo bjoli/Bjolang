@@ -38,7 +38,7 @@ open Bjolang
 /// publish one without, and at a prompt there is no author to have written one.
 /// The REPL writes back exactly what was inferred, which is what makes an entry
 /// mean what the same lines in a file would.
-let signatureText (env: TypedAST.Env) (name: string) (t: TypedAST.HMType) : string =
+let signatureText (env: TypedAST.Env) (name: Name) (t: TypedAST.HMType) : string =
     match Map.tryFind name env.FunMetas, t with
     | Some meta, TypedAST.TFun(argTypes, ret, eff) when
         not meta.KeywordParams.IsEmpty || meta.RestParam.IsSome
@@ -73,14 +73,14 @@ let signatureText (env: TypedAST.Env) (name: string) (t: TypedAST.HMType) : stri
 let private constraintText (c: TypedAST.TraitConstraint) : string =
     let pins =
         c.Pins
-        |> List.map (fun (pn, t) -> $" #:%s{pn} %s{Codegen.serializeHMType t}")
+        |> List.map (fun (pn, t) -> $" #:%s{Name.text pn} %s{Codegen.serializeHMType t}")
         |> String.concat ""
 
-    $"(%s{c.TraitName} %s{Codegen.serializeHMType c.TargetType}%s{pins})"
+    $"(%s{Name.text c.TraitName} %s{Codegen.serializeHMType c.TargetType}%s{pins})"
 
 /// The whole `(: name type (where ...))` form for a checked binding, or nothing
 /// if there is no binding of that name to read a type off.
-let signatureForm (env: TypedAST.Env) (name: string) : string option =
+let signatureForm (env: TypedAST.Env) (name: Name) : string option =
     Map.tryFind name env.Bindings
     |> Option.map (fun b ->
         let (TypedAST.Scheme(_, constraints, t)) = b.Scheme
@@ -93,7 +93,7 @@ let signatureForm (env: TypedAST.Env) (name: string) : string option =
 
                 " (where " + String.concat " " parts + ")"
 
-        $"(: %s{name} %s{signatureText env name t}%s{constraintsText})")
+        $"(: %s{Name.text name} %s{signatureText env name t}%s{constraintsText})")
 
 /// Everything but `Deps`, which is the driver's to fill in: it knows what was
 /// linked, and this knows what was declared.
@@ -195,7 +195,7 @@ let metadata
     let rec typeDeclarations (moduleName: string) (ds: TypedAST.TDecl list) =
         ds
         |> List.collect (function
-            | TypedAST.TModule(name, inner, _) -> typeDeclarations name inner
+            | TypedAST.TModule(name, inner, _) -> typeDeclarations (Name.text name) inner
             | TypedAST.TType(defs, _) -> defs |> List.map (fun d -> moduleName, d, false)
             | TypedAST.TTypeRec(defs, _) -> defs |> List.map (fun d -> moduleName, d, true)
             | _ -> [])
@@ -216,13 +216,13 @@ let metadata
 
         typedAst
         |> List.collect (function
-            | TypedAST.TModule(name, inner, _) -> if name = ownName then inner else []
+            | TypedAST.TModule(name, inner, _) -> if Name.text name = ownName then inner else []
             | other -> [ other ])
 
     /// A declaration's key back to the name source wrote, which is the name an
     /// `(export ...)` list holds: `registerTypeDefs` re-keyed every declaration
     /// in this module before it reached here.
-    let bare = Naming.bareTypeName (Naming.moduleKeyOfPath inputFilePath)
+    let bare = Naming.bareTypeNameOf (Naming.moduleKeyOfPath inputFilePath)
 
     /// Every type this module declares, exported or not, under its source name.
     /// The gate below needs the whole set to tell "not exported" from "not
@@ -248,12 +248,12 @@ let metadata
     /// because a literal of one production is read through the others.
     /// By grammar name, each with its productions by key, the first one the
     /// grammar's own.
-    let grammarsToExport: (string * (string * TypedAST.GrammarProduction) list) list =
+    let grammarsToExport: (Name * (Name * TypedAST.GrammarProduction) list) list =
         let own = Naming.moduleKeyOfPath inputFilePath
 
         env.Registry.Grammars
         |> Map.toList
-        |> List.filter (fun (key, p) -> Naming.typeKey own p.Name = key)
+        |> List.filter (fun (key, p) -> Naming.typeKeyOf own p.Name = key)
         |> List.groupBy (fun (_, p) -> p.Grammar)
         |> List.filter (fun (_, productions) -> productions |> List.exists (fun (_, p) -> List.contains p.Name exports))
         |> List.map (fun (grammar, productions) ->
@@ -285,7 +285,7 @@ let metadata
     let withheld =
         Set.difference ownTypeNames exportedTypeNames
         |> Set.toList
-        |> List.map (fun n -> Naming.typeKey (Naming.moduleKeyOfPath inputFilePath) n, n)
+        |> List.map (fun n -> Naming.typeKeyOf (Naming.moduleKeyOfPath inputFilePath) n, n)
 
     let isDelimiter (c: char) =
         System.Char.IsWhiteSpace c || c = '(' || c = ')' || c = '"'
@@ -328,14 +328,14 @@ let metadata
 
     /// The first withheld type that `text` names. A key is one token, so a hit
     /// with a delimiter at both ends is a reference and nothing else.
-    let withheldIn (text: string) : string option =
-        withheld |> List.tryPick (fun (key, name) -> if mentionsToken text key then Some name else None)
+    let withheldIn (text: string) : Name option =
+        withheld |> List.tryPick (fun (key, name) -> if mentionsToken text (Name.text key) then Some name else None)
 
     /// Can a published body name `n`? Not when `n` is a binding of this module
     /// whose type names a withheld type: `n` would be exported with the body,
     /// and an importer could not resolve its type. Such a body is not
     /// published, because an importer that does not have it makes a call.
-    let reachableFromBody (n: string) =
+    let reachableFromBody (n: Name) =
         List.contains n exports
         || match Map.tryFind n env.Bindings with
            | Some b ->
@@ -361,7 +361,7 @@ let metadata
         && parts
            |> List.forall (fun part ->
                let text = Codegen.serializeExpr part
-               withheldSpellings |> List.forall (fun s -> not (mentionsToken text s)))
+               withheldSpellings |> List.forall (fun s -> not (mentionsToken text (Name.text s))))
 
     
     /// The traits declared *in this module*, exported or not.
@@ -389,7 +389,7 @@ let metadata
         |> TypedAST.collectDecls (function
             | TypedAST.TImpl(traitName, _, _, targetType, _, _, _, _) ->
                 match TypedAST.implCtorKey targetType, TypedAST.implKey targetType with
-                | Some ctor, Some key when ctor <> TypedAST.BlanketCtor -> [ traitName, key ]
+                | Some ctor, Some key when Name.text ctor <> TypedAST.BlanketCtor -> [ traitName, key ]
                 | _ -> []
             | _ -> [])
         |> Set.ofList
@@ -427,14 +427,14 @@ let metadata
     //
     // A method is bound under its key, and the export list holds the name
     // source wrote, which is the bare one.
-    let stillTheMethod (traitName: string) (m: string) =
-        Set.contains (Naming.traitMethodKey traitName m) env.TraitMethodNames
+    let stillTheMethod (traitName: Name) (m: Name) =
+        Set.contains (Naming.traitMethodKeyOf traitName m) env.TraitMethodNames
 
     let exportedTraits =
         env.Registry.Traits
         |> Map.filter (fun traitName info ->
             List.contains traitName exports
-            || List.contains (Naming.bareTraitName traitName) exports
+            || List.contains (Naming.bareTraitNameOf traitName) exports
             || traitMethodNames info
                |> List.exists (fun m -> List.contains m exports && stillTheMethod traitName m))
 
@@ -446,7 +446,7 @@ let metadata
         |> List.collect (fun (traitName, info) ->
             traitMethodNames info
             |> List.filter (stillTheMethod traitName)
-            |> List.collect (fun m -> [ m; Naming.traitMethodKey traitName m ]))
+            |> List.collect (fun m -> [ m; Naming.traitMethodKeyOf traitName m ]))
         |> Set.ofList
 
     // Every inline template belonging to a trait this module publishes.
@@ -501,7 +501,7 @@ let metadata
         let exported =
             publishable |> Map.filter (fun name _ -> List.contains name exports)
 
-        let unconstrainedHere (name: string) =
+        let unconstrainedHere (name: Name) =
             match Map.tryFind name env.Bindings with
             | Some { Scheme = TypedAST.Scheme(_, [], _) } -> true
             | _ -> false
@@ -509,7 +509,7 @@ let metadata
         let namedBy (tpls: TypedAST.InlineTemplate list) =
             tpls |> List.collect (fun tpl -> tpl.Qualification |> Map.toList |> List.map fst) |> List.distinct
 
-        let rec grow (published: Map<string, TypedAST.InlineTemplate>) (frontier: TypedAST.InlineTemplate list) =
+        let rec grow (published: Map<Name, TypedAST.InlineTemplate>) (frontier: TypedAST.InlineTemplate list) =
             let found =
                 namedBy frontier
                 |> List.choose (fun name ->
@@ -551,7 +551,8 @@ let metadata
         else
             ModuleMetadata.reExportedMacroScope.Value
             |> List.choose (fun (home, original) ->
-                let qualified = Naming.qualifiedBinding home original
+                let original = Name.ofString original
+                let qualified = Naming.qualifiedBindingOf home original
 
                 if Map.containsKey qualified env.Bindings then
                     Some(original, qualified)
@@ -566,7 +567,7 @@ let metadata
          |> List.collect (fun (_, (tpl: TypedAST.InlineTemplate)) -> Map.toList tpl.Qualification))
         @ (constrainedBodiesToExport
            |> List.collect (fun (_, (tpl: TypedAST.InlineTemplate)) -> Map.toList tpl.Qualification))
-        @ (macroScope |> List.map (fun (visible, home, original) -> visible, Naming.qualifiedBinding home original))
+        @ (macroScope |> List.map (fun (visible, home, original) -> visible, Naming.qualifiedBindingOf home original))
         @ reExportScope
         |> List.filter (fun (n, _) ->
             not (List.contains n exports) && not (Set.contains n exportedTraitMethods))
@@ -592,7 +593,7 @@ let metadata
             sprintf
                 "Auto-exporting %d name(s) reachable only through an exported body: %s"
                 autoExports.Length
-                (String.concat ", " autoExports))
+                (autoExports |> List.map Name.text |> String.concat ", "))
 
     // The `import/extern` aliases this module has to publish.
     //
@@ -621,36 +622,39 @@ let metadata
     // to where it was written, whatever the importer calls things.
     let publishedAliasPrefix = "clr_import__"
 
-    let publishedAliasOf (alias: string) =
-        if alias.StartsWith publishedAliasPrefix then
+    let publishedAliasOf (alias: Name) : Name =
+        if (Name.text alias).StartsWith publishedAliasPrefix then
             alias
         else
             let modTag = Naming.moduleNameOfPath inputFilePath
 
-            $"%s{publishedAliasPrefix}%s{modTag}__%s{alias}"
+            Name.ofString $"%s{publishedAliasPrefix}%s{modTag}__%s{Name.text alias}"
 
     /// The `import/class` alias whose constructor `n` names, as `MutableHeap`
     /// for `MutableHeap.`.
-    let constructedClass (n: string) =
+    let constructedClass (name: Name) =
+        let n = Name.text name
+
         if n.Length > 1 && n.EndsWith "." then
-            Map.tryFind (n.Substring(0, n.Length - 1)) env.Registry.ClrClasses
+            Map.tryFind (Name.ofString(n.Substring(0, n.Length - 1))) env.Registry.ClrClasses
         else
             None
 
     /// The aliases a body names, and what each is published as. A constructor
     /// of an `import/class` alias, `(MutableHeap. ...)`, is published as an
     /// `import/class` of its own under the same kind of name.
-    let bodyExternSubst (bound: Set<string>) (body: Ast.Expr) =
+    let bodyExternSubst (bound: Set<Name>) (body: Ast.Expr) =
         AlphaRename.freeNames bound body
         |> Set.toList
         |> List.choose (fun n ->
             if Map.containsKey n env.Registry.ClrExterns then
                 Some(n, publishedAliasOf n)
             else
-                constructedClass n |> Option.map (fun info -> n, publishedAliasOf info.Alias + "."))
+                constructedClass n
+                |> Option.map (fun info -> n, Name.ofString(Name.text (publishedAliasOf info.Alias) + ".")))
         |> Map.ofList
 
-    let caseOfSeveral (n: string) =
+    let caseOfSeveral (n: Name) =
         match Map.tryFind n env.Registry.CaseSpellings with
         | Some(_ :: _ :: _) -> true
         | _ -> false
@@ -659,14 +663,14 @@ let metadata
     ///
     /// And of a trait method: a default body calls the trait's methods, and an
     /// importer that prefixed the trait's module has no bare name for them.
-    let valueKeyOf (n: string) =
+    let valueKeyOf (n: Name) =
         match Map.tryFind n env.Registry.ImportAliases with
         // A name cases of several unions have is a spelling of none of them:
         // each use was keyed by `keyChosenCases`, and one inference chose
         // nothing for is left as written.
         | Some a when a.Kind = Ast.AliasConstructor && caseOfSeveral n -> None
-        | Some a when a.Kind = Ast.AliasConstructor && a.OriginalName.Contains "." -> Some a.OriginalName
-        | Some a when a.Kind = Ast.AliasMethod && Naming.bareTraitName a.OriginalName <> a.OriginalName ->
+        | Some a when a.Kind = Ast.AliasConstructor && (Name.text a.OriginalName).Contains "." -> Some a.OriginalName
+        | Some a when a.Kind = Ast.AliasMethod && Naming.bareTraitNameOf a.OriginalName <> a.OriginalName ->
             Some a.OriginalName
         | _ -> None
 
@@ -677,32 +681,33 @@ let metadata
     /// the one the alias resolves to, so a nested type such as
     /// ``PriorityQueue`2+UnorderedItemsCollection`` is keyed as the
     /// signatures of the published externs spell it.
-    let typeKeyOf (n: string) =
+    let typeKeyOf (n: Name) =
         match Map.tryFind n env.Registry.TypeSpellings with
-        | Some a when a.OriginalName.Contains "." -> Some a.OriginalName
+        | Some a when (Name.text a.OriginalName).Contains "." -> Some a.OriginalName
         | Some _ -> None
         | None ->
-            let variable (p: string) = TypedAST.TVar(if p.StartsWith "'" then p else "'" + p)
+            let variable (p: Name) =
+                TypedAST.TVar(if (Name.text p).StartsWith "'" then p else Name.ofString("'" + Name.text p))
 
             match Map.tryFind n env.Registry.ClrClasses, Map.tryFind n env.Registry.Aliases with
             | Some _, Some(parameters, TypedAST.TCon(clrName, args)) when
-                clrName.Contains "." && args = List.map variable parameters
+                (Name.text clrName).Contains "." && args = List.map variable parameters
                 ->
                 Some clrName
             | _ -> None
 
     /// The key a spelling of a trait stands for here.
-    let traitKeyOf (n: string) =
+    let traitKeyOf (n: Name) =
         match Map.tryFind n env.Registry.TraitSpellings with
-        | Some a when Naming.bareTraitName a.OriginalName <> a.OriginalName -> Some a.OriginalName
+        | Some a when Naming.bareTraitNameOf a.OriginalName <> a.OriginalName -> Some a.OriginalName
         | _ -> None
 
     /// A body as it is published: the foreign aliases it names under the
     /// names they are published as, and its types and constructors as their
     /// keys (see `AlphaRename.keyTypeSpellings`), so that where it is spliced
     /// it does not depend on what the importer calls them.
-    let publishBody (parameters: string list) (body: Ast.Expr) =
-        let chosen (r: Lexer.Range) (n: string) =
+    let publishBody (parameters: Name list) (body: Ast.Expr) =
+        let chosen (r: Lexer.Range) (n: Name) =
             match TypeEnv.chosenCases.TryGetValue((r, n)) with
             | true, key -> Some key
             | _ -> None
@@ -758,7 +763,9 @@ let metadata
         externsNamedByBodies
         |> List.choose (fun (written, published) ->
             constructedClass written
-            |> Option.map (fun info -> { info with Alias = published.Substring(0, published.Length - 1) }))
+            |> Option.map (fun info ->
+                let published = Name.text published
+                { info with Alias = Name.ofString(published.Substring(0, published.Length - 1)) }))
         |> List.distinctBy (fun info -> info.Alias)
 
     let exportedExternAliases =
@@ -793,21 +800,21 @@ let metadata
         // importer had never been offered.
         |> List.filter (fun info -> List.contains info.Alias exports)
         |> List.map (fun info ->
-            let quotedArgs = info.TypeParams |> List.map (fun p -> "'" + p.TrimStart('\''))
+            let quotedArgs = info.TypeParams |> List.map (fun p -> "'" + (Name.text p).TrimStart('\''))
 
             if quotedArgs.IsEmpty then
-                $"(type (: %s{info.Alias} %s{info.ClrName}))"
+                $"(type (: %s{Name.text info.Alias} %s{info.ClrName}))"
             else
                 let args = String.concat " " quotedArgs
-                $"(type (: (%s{info.Alias} %s{args}) (%s{info.ClrName} %s{args})))")
+                $"(type (: (%s{Name.text info.Alias} %s{args}) (%s{info.ClrName} %s{args})))")
 
     /// A class that a published body constructs, as an `import/class` under
     /// its published name. The importer has a constructor to call.
     let serializeClassImport (info: TypedAST.ClrClassInfo) =
         let head =
             match info.TypeParams with
-            | [] -> info.Alias
-            | ps -> "(" + String.concat " " (info.Alias :: (ps |> List.map (fun p -> "'" + p.TrimStart '\''))) + ")"
+            | [] -> Name.text info.Alias
+            | ps -> "(" + String.concat " " (Name.text info.Alias :: (ps |> List.map (fun p -> "'" + (Name.text p).TrimStart '\''))) + ")"
 
         let ctor =
             match info.CtorType with
@@ -828,13 +835,15 @@ let metadata
             sprintf
                 "Publishing %d foreign import(s) named by an exported body: %s"
                 externsNamedByBodies.Length
-                (externsNamedByBodies |> List.map fst |> String.concat ", "))
+                (externsNamedByBodies |> List.map (fst >> Name.text) |> String.concat ", "))
 
     let declMetadata =
         if isLibrary && (not exports.IsEmpty || not typesToExport.IsEmpty || not autoExports.IsEmpty) then
-            let quoted (name: string) = if name.StartsWith("'") then name else "'" + name
+            let quoted (name: Name) =
+                let text = Name.text name
+                if text.StartsWith("'") then text else "'" + text
 
-            let serializeTrait (traitName: string) (info: TypedAST.TraitInfo) =
+            let serializeTrait (traitName: Name) (info: TypedAST.TraitInfo) =
                 let assocStrs =
                     info.AssociatedTypes |> List.map (fun a -> $"(type %s{quoted a})")
 
@@ -855,17 +864,17 @@ let metadata
                 // be the same claim written twice — and an inline trait's twin
                 // cannot be spelled at all: its own arrow is `-bjo->`, which
                 // `resolveTemplate` refuses for a method someone wrote.
-                let published (methods: Map<string, 'a>) =
+                let published (methods: Map<Name, 'a>) =
                     methods
                     |> Map.toList
-                    |> List.filter (fun (mName, _) -> not (Naming.isSuspendingCopy mName))
+                    |> List.filter (fun (mName, _) -> not (Naming.isSuspendingCopy (Name.text mName)))
 
                 let methodStrs =
                     match info.Kind with
                     | TypedAST.InlineTrait ->
                         published info.Templates
                         |> List.map (fun (mName, tpl) ->
-                            $"(: %s{mName} %s{Codegen.serializeTplType info.ImplementorVar tpl})")
+                            $"(: %s{Name.text mName} %s{Codegen.serializeTplType (Name.text info.ImplementorVar) tpl})")
                     | TypedAST.InterfaceTrait ->
                         published info.Signatures
                         |> List.map (fun (mName, mType) ->
@@ -894,16 +903,16 @@ let metadata
                                             let pins =
                                                 c.Pins
                                                 |> List.map (fun (pn, t) ->
-                                                    $"#:%s{pn} %s{Codegen.serializeHMType t}")
+                                                    $"#:%s{Name.text pn} %s{Codegen.serializeHMType t}")
                                                 |> String.concat " "
 
-                                            $"(%s{c.TraitName} %s{Codegen.serializeHMType c.TargetType} %s{pins})")
+                                            $"(%s{Name.text c.TraitName} %s{Codegen.serializeHMType c.TargetType} %s{pins})")
                                         |> String.concat " "
 
                                     $" (where %s{parts})"
                                 | _ -> ""
 
-                            $"(: %s{mName} %s{Codegen.serializeHMType mType}%s{clrMember}%s{whereStr})")
+                            $"(: %s{Name.text mName} %s{Codegen.serializeHMType mType}%s{clrMember}%s{whereStr})")
 
                 // Default bodies travel with the trait, so that an
                 // importing module can write an implementation of it and
@@ -929,7 +938,7 @@ let metadata
                             if paramNames.Length <> args.Length then
                                 None
                             else
-                                let paramsStr = String.concat " " paramNames
+                                let paramsStr = paramNames |> List.map Name.text |> String.concat " "
 
                                 let body = publishBody paramNames body
 
@@ -939,7 +948,7 @@ let metadata
                                 let home = Naming.moduleKeyOfPath inputFilePath
 
                                 Some
-                                    $"(defun (%s{mName} %s{paramsStr}) %s{Codegen.serializeExprFrom home body})"
+                                    $"(defun (%s{Name.text mName} %s{paramsStr}) %s{Codegen.serializeExprFrom home body})"
                         | _ -> None)
 
                 // The .NET interface the trait stands for, if it does. It has
@@ -966,7 +975,7 @@ let metadata
                     | supers -> [ "(where " + (supers |> List.map constraintText |> String.concat " ") + ")" ]
 
                 let parts = superStrs @ clrStrs @ assocStrs @ methodStrs @ defaultStrs |> String.concat " "
-                $"(def/trait (%s{traitName} %s{implementorStr}) %s{parts})"
+                $"(def/trait (%s{Name.text traitName} %s{implementorStr}) %s{parts})"
 
             // The `(where ...)` travels with the impl, and it is not
             // decoration: the importing module is where the dictionary
@@ -974,10 +983,10 @@ let metadata
             // without knowing that a `(->str int)` goes inside. The
             // order is the constructor's, so it is preserved as read.
             let serializeImpl
-                (traitName: string)
+                (traitName: Name)
                 (implKey: string)
                 (targetType: TypedAST.HMType)
-                (assocMap: Map<string, TypedAST.HMType>)
+                (assocMap: Map<Name, TypedAST.HMType>)
                 =
                 let assocStrs =
                     assocMap
@@ -998,10 +1007,10 @@ let metadata
                 // Everything else about one is the via type's, and is worked
                 // out again where it is read.
                 | Some { Via = Some via } ->
-                    $"(impl/extern (%s{traitName} %s{Codegen.serializeHMType targetType}) #:via %s{Codegen.serializeHMType via})"
-                | _ -> $"(impl/extern (%s{traitName} %s{Codegen.serializeHMType targetType}) %s{assocStrs}%s{whereStr})"
+                    $"(impl/extern (%s{Name.text traitName} %s{Codegen.serializeHMType targetType}) #:via %s{Codegen.serializeHMType via})"
+                | _ -> $"(impl/extern (%s{Name.text traitName} %s{Codegen.serializeHMType targetType}) %s{assocStrs}%s{whereStr})"
 
-            let serializeSignature (name: string) (t: TypedAST.HMType) = signatureText env name t
+            let serializeSignature (name: Name) (t: TypedAST.HMType) = signatureText env name t
 
             // `(import/extern (alias (: System.Math.Abs)))`, the same
             // form the source was written in — the reader on the far
@@ -1090,14 +1099,14 @@ let metadata
                 // member raises through this alias.
                 let raisesStr = raisesText info.Raises
 
-                $"(import/extern (%s{info.Alias} (: %s{info.ClrType}.%s{info.MemberName}%s{typeStr}%s{exceptionStr}%s{asyncStr}%s{blockingStr}%s{usesTypeStr}%s{copyStr}%s{uncancellableStr}%s{cancellableStr}%s{accessorStr}%s{raisesStr})))"
+                $"(import/extern (%s{Name.text info.Alias} (: %s{info.ClrType}.%s{info.MemberName}%s{typeStr}%s{exceptionStr}%s{asyncStr}%s{blockingStr}%s{usesTypeStr}%s{copyStr}%s{uncancellableStr}%s{cancellableStr}%s{accessorStr}%s{raisesStr})))"
 
             /// The module and the name of each qualified reference this
             /// module binds (`CheckDecl` binds each module's definitions
             /// under one): an import's, and this module's own. A body that
             /// a macro expansion wrote names a binding so, and the importer
             /// declares it under the same reference only with this origin.
-            let qualifiedOrigins: Map<string, string * string> =
+            let qualifiedOrigins: Map<Name, string * Name> =
                 let own = Naming.moduleKeyOfPath inputFilePath
 
                 let imported =
@@ -1106,14 +1115,14 @@ let metadata
                     |> Seq.filter (fun (_, alias) -> alias.Kind = Ast.AliasDef)
                     |> Seq.map (fun (_, alias) ->
                         let m = if alias.OriginModule = "" then own else alias.OriginModule
-                        Naming.qualifiedBinding m alias.OriginalName, (m, alias.OriginalName))
+                        Naming.qualifiedBindingOf m alias.OriginalName, (m, alias.OriginalName))
 
                 let defined =
                     ownModuleDecls
                     |> Seq.choose (function
                         | TypedAST.TDefun(n, _, _, _, _, _, _, _, _)
                         | TypedAST.TDef(n, _, _, _)
-                        | TypedAST.TDefMutable(n, _, _, _) -> Some(Naming.qualifiedBinding own n, (own, n))
+                        | TypedAST.TDefMutable(n, _, _, _) -> Some(Naming.qualifiedBindingOf own n, (own, n))
                         | _ -> None)
 
                 Seq.append imported defined |> Map.ofSeq
@@ -1129,7 +1138,7 @@ let metadata
             /// a facade, was flattened when this module read its own imports.
             /// So a chain of any length costs the consumer one qualified
             /// reference and no forwarding method anywhere along it.
-            let originOf (name: string) : (string * string) option =
+            let originOf (name: Name) : (string * Name) option =
                 match Map.tryFind name env.Registry.ImportAliases with
                 | Some alias ->
                     // An alias of one of this module's own definitions has no
@@ -1145,7 +1154,7 @@ let metadata
                         None
                     else
                         Some(originModule, alias.OriginalName)
-                | None when Naming.isQualifiedBinding name -> Map.tryFind name qualifiedOrigins
+                | None when Naming.isQualifiedBinding (Name.text name) -> Map.tryFind name qualifiedOrigins
                 | None -> None
 
             let ownDefuns =
@@ -1157,7 +1166,7 @@ let metadata
 
             // Read where `originOf` reads, so that the flag describes the
             // member the published origin names.
-            let isMethod (name: string) =
+            let isMethod (name: Name) =
                 match Map.tryFind name env.Registry.ImportAliases with
                 | Some alias when alias.OriginModule <> "" && alias.OriginModule <> Naming.moduleKeyOfPath inputFilePath ->
                     alias.IsMethod
@@ -1174,7 +1183,7 @@ let metadata
                 | _ when Set.contains name implicitTwins -> exportedDefAs name name true
                 | _ -> exportedDefAs name name false
 
-            and exportedDefAs (name: string) (key: string) (implicit: bool) : ModuleMetadata.ExportedDef<string> option =
+            and exportedDefAs (name: Name) (key: Name) (implicit: bool) : ModuleMetadata.ExportedDef<string> option =
                 Map.tryFind key env.Bindings
                 |> Option.map (fun b ->
                     let (TypedAST.Scheme(_, constraints, t)) = b.Scheme
@@ -1187,9 +1196,9 @@ let metadata
 
                             "(where " + String.concat " " constraintStrs + ")"
 
-                    ({ Name = name
-                       Signature = ModuleMetadata.signatureText name (serializeSignature key t) constraintsText
-                       Origin = originOf key
+                    ({ Name = Name.text name
+                       Signature = ModuleMetadata.signatureText (Name.text name) (serializeSignature key t) constraintsText
+                       Origin = originOf key |> Option.map (fun (m, n) -> m, Name.text n)
                        IsMethod = isMethod key
                        // This module's own `def/mutable`. An imported one is
                        // bound immutable outside a REPL entry, and a facade
@@ -1211,9 +1220,9 @@ let metadata
                     Codegen.serializeFType ft
 
             let serializeTypeDef (td: Ast.TypeDef, isRec: bool) : string =
-                let quotedArgs = td.TypeArgs |> List.map (fun a -> if a.StartsWith("'") then a else "'" + a)
+                let quotedArgs = td.TypeArgs |> List.map quoted
                 let typeArgsStr = if td.TypeArgs.IsEmpty then "" else " " + String.concat " " quotedArgs
-                let headStr = if td.TypeArgs.IsEmpty then td.Name else $"({td.Name}{typeArgsStr})"
+                let headStr = if td.TypeArgs.IsEmpty then Name.text td.Name else $"({Name.text td.Name}{typeArgsStr})"
                 let head = if isRec then "type-rec" else "type"
                 // An alias cannot be opaque, so only the others write it.
                 let opaqueStr = if td.IsOpaque then " #:opaque" else ""
@@ -1231,9 +1240,9 @@ let metadata
                 | Ast.Union(cases) ->
                     let serializeCase c =
                         match c with
-                        | Ast.SimpleCase(n, _) -> n
+                        | Ast.SimpleCase(n, _) -> Name.text n
                         | Ast.DataCase(n, args, _) ->
-                            $"(: {n} " + String.concat " " (List.map serializeFType args) + ")"
+                            $"(: {Name.text n} " + String.concat " " (List.map serializeFType args) + ")"
                     $"({head} (: {headStr}{opaqueStr} (Union\n  " + String.concat "\n  " (List.map serializeCase cases) + ")))"
                 // A record's *fields* are the part worth publishing.
                 // Without them an importer knows the name and nothing
@@ -1296,8 +1305,8 @@ let metadata
 
                     match allTypeDeclarations |> List.tryFind (fun (_, (td: Ast.TypeDef), _) -> td.Name = key) with
                     | Some(originModule, td, isRec) ->
-                        ({ Name = n
-                           Key = key
+                        ({ Name = Name.text n
+                           Key = Name.text key
                            OriginModule = originModule
                            Decl = serializeTypeDef (td, isRec) }
                         : ModuleMetadata.ReExportedType<string>)
@@ -1309,7 +1318,7 @@ let metadata
                         // published, so that the failure is in the module doing
                         // the re-exporting instead of in somebody else's build.
                         failwith
-                            $"Export Error: '%s{n}' is re-exported as a type, and the declaration it names did not cross into this module. A type is published as its declaration, so there has to be one here to pass on.")
+                            $"Export Error: '%s{Name.text n}' is re-exported as a type, and the declaration it names did not cross into this module. A type is published as its declaration, so there has to be one here to pass on.")
 
             // A trait method is published by its `def/trait`, which
             // gives it the associated types a bare signature cannot
@@ -1370,7 +1379,7 @@ let metadata
             // A grammar's rules, after its types. Written with every name as a
             // key and every type as it resolved, as a type declaration is, and
             // marked `#:rules-only`: the types travel as their own declarations.
-            let serializeGrammar (grammar: string, productions: (string * TypedAST.GrammarProduction) list) =
+            let serializeGrammar (grammar: Name, productions: (Name * TypedAST.GrammarProduction) list) =
                 let rep (r: Ast.GRep) =
                     match r with
                     | Ast.GOne -> ""
@@ -1381,21 +1390,21 @@ let metadata
                     match i with
                     | TypedAST.GrType t -> Codegen.serializeHMType t
                     | TypedAST.GrSpliceOnly t -> ", " + Codegen.serializeHMType t
-                    | TypedAST.GrKeyword kw -> $"(:keyword %s{kw})"
-                    | TypedAST.GrList(Some kw, elements) -> $"(:keyword-list %s{kw}%s{elementsText elements})"
+                    | TypedAST.GrKeyword kw -> $"(:keyword %s{Name.text kw})"
+                    | TypedAST.GrList(Some kw, elements) -> $"(:keyword-list %s{Name.text kw}%s{elementsText elements})"
                     | TypedAST.GrList(None, elements) -> $"(:list%s{elementsText elements})"
                     | TypedAST.GrVec elements -> $"[%s{(elementsText elements).TrimStart()}]"
                     | TypedAST.GrOpt inner -> $"(:? %s{item inner})"
                     | TypedAST.GrOr alternatives ->
-                        let alts = alternatives |> List.map (fun (case, i) -> $"(: %s{case} %s{item i})")
+                        let alts = alternatives |> List.map (fun (case, i) -> $"(: %s{Name.text case} %s{item i})")
                         "(:or " + String.concat " " alts + ")"
                     | TypedAST.GrEach fields ->
-                        let fs = fields |> List.map (fun (name, i) -> $"(: %s{name} %s{item i})")
+                        let fs = fields |> List.map (fun (name, i) -> $"(: %s{Name.text name} %s{item i})")
                         "(:each " + String.concat " " fs + ")"
 
                 and element (e: TypedAST.GrammarElement) : string =
                     match e.Label with
-                    | Some label -> $"(: %s{label} %s{item e.Item}%s{rep e.Rep})"
+                    | Some label -> $"(: %s{Name.text label} %s{item e.Item}%s{rep e.Rep})"
                     | None -> item e.Item + rep e.Rep
 
                 and elementsText (elements: TypedAST.GrammarElement list) =
@@ -1408,16 +1417,19 @@ let metadata
                     | TypedAST.GsNested i -> " " + item i
                     | TypedAST.GsSequence elements -> elementsText elements
                     | TypedAST.GsChecked(t, check, home) ->
-                        $" (%s{Codegen.serializeHMType t} #:check %s{check} #:module %s{home})"
+                        $" (%s{Codegen.serializeHMType t} #:check %s{Name.text check} #:module %s{home})"
 
                 let own = Naming.moduleKeyOfPath inputFilePath
                 let typeParams = (snd productions.Head).TypeParams
-                let grammarKey = Naming.typeKey own grammar
+                let grammarKey = Naming.typeKey own (Name.text grammar)
 
                 let head =
-                    if typeParams.IsEmpty then grammarKey else $"""(%s{grammarKey} %s{String.concat " " typeParams})"""
+                    if typeParams.IsEmpty then
+                        grammarKey
+                    else
+                        $"""(%s{grammarKey} %s{typeParams |> List.map Name.text |> String.concat " "})"""
 
-                let rules = productions |> List.map (fun (key, p) -> $"(%s{key}%s{body p})")
+                let rules = productions |> List.map (fun (key, p) -> $"(%s{Name.text key}%s{body p})")
                 $"(def/grammar #:rules-only %s{head}\n  " + String.concat "\n  " rules + ")"
 
             // The class aliases first: an extern's declared signature may
@@ -1471,15 +1483,15 @@ let metadata
                 // `(:deprecated ...)` comes after what it names: a method is
                 // published by its trait and not as a definition, so this is
                 // the only place its deprecation can go.
-                let deprecations (traitName: string) (info: TypedAST.TraitInfo) =
+                let deprecations (traitName: Name) (info: TypedAST.TraitInfo) =
                     traitMethodNames info
                     |> List.choose (fun m ->
-                        let key = Naming.traitMethodKey traitName m
+                        let key = Naming.traitMethodKeyOf traitName m
 
                         Map.tryFind key env.DeprecatedNames
                         |> Option.map (fun instead ->
                             let quotedText = instead.Replace("\\", "\\\\").Replace("\"", "\\\"")
-                            $" (:deprecated %s{key} \"%s{quotedText}\")"))
+                            $" (:deprecated %s{Name.text key} \"%s{quotedText}\")"))
                     |> String.concat ""
 
                 order (exportedTraits |> Map.toList) Set.empty []
@@ -1516,7 +1528,7 @@ let metadata
                 // them automatically when reading back the trait.
                 |> List.filter (fun ((traitName, implKey), _) ->
                     match Map.tryFind (traitName, implKey) env.Registry.ImplTargets with
-                    | Some target -> not (Naming.isDynType target.Ctor)
+                    | Some target -> not (Naming.isDynType (Name.text target.Ctor))
                     | None -> true)
                 |> List.filter (fun ((traitName, _) as key, _) ->
                     Map.containsKey traitName exportedTraits
@@ -1575,6 +1587,8 @@ let metadata
                 let check (what: string) (text: string) =
                     match withheldIn text with
                     | Some name ->
+                        let name = Name.text name
+
                         failwithf
                             "Export Error: %s names the type '%s', which this module declares and does not export. A type crosses a module boundary only when it is named in an (export ...), so an importer has no way to resolve this. Write (export %s), or (export %s) with the declaration marked #:opaque to keep its representation to this module's code."
                             what
@@ -1591,10 +1605,10 @@ let metadata
                 // in metadata is a key, which resolves to itself.
                 for (td: Ast.TypeDef), _ in typesToExport do
                     if not td.IsOpaque then
-                        check $"the exported type '%s{bare td.Name}'" (serializeTypeDef (td, false))
+                        check $"the exported type '%s{Name.text (bare td.Name)}'" (serializeTypeDef (td, false))
 
                 for info in externsToExport do
-                    check $"the exported foreign import '%s{info.Alias}'" (serializeExtern info)
+                    check $"the exported foreign import '%s{Name.text info.Alias}'" (serializeExtern info)
 
                 for text in traitDecls do
                     check "an exported trait" text
@@ -1608,7 +1622,7 @@ let metadata
                     | other -> other
 
                 for (traitName, targetType), text in implEntries do
-                    check $"the implementation of '%s{traitName}' for '%s{DotNetInterop.showType (ownBare targetType)}'" text
+                    check $"the implementation of '%s{Name.text traitName}' for '%s{DotNetInterop.showType (ownBare targetType)}'" text
 
             // Other modules' types that what crosses names, with their own
             // declarations, until nothing new is named. Read off the text for
@@ -1619,7 +1633,7 @@ let metadata
 
                 let foreign =
                     allTypeDeclarations
-                    |> List.filter (fun (m, (td: Ast.TypeDef), _) -> m <> own && not (reExportedKeys.Contains td.Name))
+                    |> List.filter (fun (m, (td: Ast.TypeDef), _) -> m <> own && not (reExportedKeys.Contains(Name.text td.Name)))
                     |> List.distinctBy (fun (_, td, _) -> td.Name)
 
                 let tokens (texts: string list) =
@@ -1632,7 +1646,7 @@ let metadata
                 let rec grow (named: Set<string>) (carried: Set<string>) (acc: ModuleMetadata.ReExportedType<string> list) =
                     let found =
                         foreign
-                        |> List.filter (fun (_, td, _) -> named.Contains td.Name && not (carried.Contains td.Name))
+                        |> List.filter (fun (_, td, _) -> named.Contains(Name.text td.Name) && not (carried.Contains(Name.text td.Name)))
 
                     if found.IsEmpty then
                         List.rev acc
@@ -1641,7 +1655,7 @@ let metadata
                             found
                             |> List.map (fun (m, td, isRec) ->
                                 ({ Name = ""
-                                   Key = td.Name
+                                   Key = Name.text td.Name
                                    OriginModule = m
                                    Decl = serializeTypeDef (td, isRec) }
                                 : ModuleMetadata.ReExportedType<string>))
@@ -1664,6 +1678,10 @@ let metadata
             typeDecls, reExportedTypes, carriedTypes, externDecls, traitDecls, implDecls, defs
         else [], [], [], [], [], [], []
 
+    /// A template's qualification, as the text the metadata holds.
+    let qualificationText (tpl: TypedAST.InlineTemplate) =
+        tpl.Qualification |> Map.toList |> List.map (fun (n, q) -> Name.text n, Name.text q)
+
     let inlineTemplates =
         if isLibrary then
             inlineTemplatesToExport
@@ -1674,13 +1692,13 @@ let metadata
                 // wherever it lands.
                 let body = publishBody tpl.Params tpl.Body.Value
 
-                ({ TraitName = traitName
-                   MethodName = methodName
+                ({ TraitName = Name.text traitName
+                   MethodName = Name.text methodName
                    ImplKey = implKey
                    OriginModule = tpl.OriginModule
-                   Params = tpl.Params
+                   Params = List.map Name.text tpl.Params
                    Body = Codegen.serializeExprFrom tpl.OriginModule body
-                   Qualification = tpl.Qualification |> Map.toList }
+                   Qualification = qualificationText tpl }
                 : ModuleMetadata.InlineTemplateEntry<string>))
         else []
 
@@ -1696,14 +1714,14 @@ let metadata
                     List.zip tpl.Keywords tpl.Defaults.Value
                     |> List.mapi (fun i (k, d) ->
                         let bound = tpl.Params @ List.truncate i tpl.Keywords
-                        k, Codegen.serializeExprFrom tpl.OriginModule (publishBody bound d))
+                        Name.text k, Codegen.serializeExprFrom tpl.OriginModule (publishBody bound d))
 
-                ({ Name = name
+                ({ Name = Name.text name
                    OriginModule = tpl.OriginModule
-                   Params = tpl.Params
+                   Params = List.map Name.text tpl.Params
                    Keywords = keywords
                    Body = Codegen.serializeExprFrom tpl.OriginModule body
-                   Qualification = tpl.Qualification |> Map.toList
+                   Qualification = qualificationText tpl
                    Inline = tpl.Inline }
                 : ModuleMetadata.ConstrainedBodyEntry<string>))
         else []
@@ -1791,19 +1809,20 @@ let metadata
     // business — nothing outside can call it, so nothing outside can be told
     // about it — and the names here are read back as a claim about a *binding*
     // the importer will have.
-    let exportedNames = defs |> List.map (fun d -> d.Name) |> Set.ofList
+    let exportedNames = defs |> List.map (fun d -> Name.ofString d.Name) |> Set.ofList
 
     let blockingDefs =
         EffectGraph.blockingDefinitions env.Registry typedAst
         |> Set.filter (fun n -> Set.contains n exportedNames)
         |> Set.toList
+        |> List.map Name.text
 
     // The conditions each exported name can raise, for the importer's sets.
     let raisingDefs =
         RaiseGraph.publishedSets env.Registry RaiseGraph.checkedDecls.Value exportedNames
         |> List.map (fun (n, types) ->
             let types = String.concat "," types
-            $"%s{n}|%s{types}")
+            $"%s{Name.text n}|%s{types}")
 
     // The exported names whose call waits for another thread, for the check of
     // an importer's initialisers.
@@ -1811,6 +1830,7 @@ let metadata
         EffectGraph.waitingDefinitions env.Registry typedAst
         |> Set.filter (fun n -> Set.contains n exportedNames)
         |> Set.toList
+        |> List.map Name.text
 
     // The type parameters each exported generic function uses at run time,
     // for the importer's check of calls that leave them undecided.
@@ -1821,7 +1841,7 @@ let metadata
             decls
             |> List.collect (function
                 | TypedAST.TModule(_, inner, _) -> tyArgsOf inner
-                | TypedAST.TDefun(n, tyArgs, _, _, _, _, _, _, _) -> [ n, tyArgs |> List.map Naming.typeParamKey ]
+                | TypedAST.TDefun(n, tyArgs, _, _, _, _, _, _, _) -> [ n, tyArgs |> List.map (Name.text >> Naming.typeParamKey) ]
                 | _ -> [])
 
         tyArgsOf typedAst
@@ -1834,7 +1854,7 @@ let metadata
                     |> List.filter (fun (_, k) -> ks.Contains k)
                     |> List.map (fun (i, k) -> $"%d{i}=%s{k}")
 
-                if entries.IsEmpty then None else Some(n + "|" + String.concat "," entries)
+                if entries.IsEmpty then None else Some(Name.text n + "|" + String.concat "," entries)
             | _ -> None)
 
     // The parameters that each exported function runs on another thread,
@@ -1844,7 +1864,7 @@ let metadata
         |> Map.toList
         |> List.choose (fun ((origin, n), positions) ->
             if origin = "" && Set.contains n exportedNames then
-                Some(n + "|" + (positions |> List.map string |> String.concat ","))
+                Some(Name.text n + "|" + (positions |> List.map string |> String.concat ","))
             else
                 None)
 
@@ -1856,6 +1876,7 @@ let metadata
         |> Map.toList
         |> List.map fst
         |> List.filter (fun n -> Set.contains n exportedNames)
+        |> List.map Name.text
 
     // The exception types this module marks `#:defect`, whether or not their
     // aliases are exported: an exported function can raise one.
@@ -1886,7 +1907,7 @@ let metadata
             |> Map.toList
             |> List.choose (fun (traitName, _) ->
                 match Map.tryFind traitName env.Registry.TraitOrigins with
-                | Some origin when origin <> own -> Some(traitName, origin)
+                | Some origin when origin <> own -> Some(Name.text traitName, origin)
                 | _ -> None)
       ImplDecls = implDecls
       Defs = defs
@@ -1905,8 +1926,8 @@ let metadata
             |> Set.toList
             |> List.collect (fun m ->
                 match TypedAST.traitMethodOf env.Registry m with
-                | Some(_, bare) when bare <> m -> [ m; bare ]
-                | _ -> [ m ])
+                | Some(_, bare) when bare <> m -> [ Name.text m; Name.text bare ]
+                | _ -> [ Name.text m ])
       BlockingDefs = blockingDefs
       WaitingDefs = waitingDefs
       RunTimeTypeParams = runTimeTypeParams

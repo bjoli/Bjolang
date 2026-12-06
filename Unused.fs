@@ -26,7 +26,8 @@ open Bjolang.Ast
 /// Returns true for names the unused-binding warnings should ignore: the
 /// wildcard `_` and compiler-generated names (`x__3`, `f__bjo`, and the
 /// `#name` transformer of a hash macro).
-let private exempt (name: string) =
+let private exempt (name: Name) =
+    let name = Name.text name
     name = "_" || name.Contains "__" || name.StartsWith "#" || name.StartsWith "%"
 
 /// Every expression a declaration holds, keyword defaults included.
@@ -46,7 +47,7 @@ let private exprsOf (d: Decl) : Expr list =
 /// whether its scope reads it. `Read` is lazy: it traverses the scope, and most
 /// bindings are filtered out first.
 type private Local =
-    { Name: string
+    { Name: Name
       Form: Range
       Value: Range
       Read: Lazy<bool> }
@@ -96,10 +97,10 @@ let private warnLocals (written: Range -> bool) (exprs: Expr list) : unit =
     |> List.iter (fun ((name, value), bindings) ->
         if bindings |> List.forall (fun l -> not l.Read.Value) then
             Diagnostics.warn
-                $"'%s{name}' is bound to the value at %s{formatPos value} and nothing reads it. Remove it, or write _ in place of the name.")
+                $"'%s{Name.text name}' is bound to the value at %s{formatPos value} and nothing reads it. Remove it, or write _ in place of the name.")
 
 /// The names a top-level declaration defines, each with where.
-let private defines (d: Decl) : (string * Range) list =
+let private defines (d: Decl) : (Name * Range) list =
     match d with
     | DDef(name, _, r)
     | DDefMutable(name, _, r)
@@ -125,14 +126,14 @@ let private defines (d: Decl) : (string * Range) list =
 ///   count.
 /// - The REPL's wrapper names in `Gensym.compilerWritten`. The REPL writes
 ///   them into the entry's source file, so they look user-written.
-let private illegal (file: string) (name: string) =
-    name <> "_"
-    && name.Contains "_"
+let private illegal (file: string) (name: Name) =
+    name <> (Name.ofString "_")
+    && (Name.text name).Contains "_"
     && Gensym.isUserWritten file name
     && not (Gensym.compilerWritten.Contains name)
 
 /// Returns the names of all parameters in `args`: positional, keyword and rest.
-let private parameters (args: DefunArg list) : string list =
+let private parameters (args: DefunArg list) : Name list =
     args
     |> List.map (function
         | MandatoryArg(n, _)
@@ -142,7 +143,7 @@ let private parameters (args: DefunArg list) : string list =
 /// Collects every identifier bound anywhere inside `e` (let bindings, lambda
 /// and local-function parameters, pattern variables), paired with the source
 /// range of the binding form.
-let rec private binders (e: Expr) : (string * Range) list =
+let rec private binders (e: Expr) : (Name * Range) list =
     let here =
         match e with
         | ELet(name, _, args, _, _, _, r) -> (name :: parameters args) |> List.map (fun n -> n, r)
@@ -178,7 +179,7 @@ let rejectNames (decls: Decl list) : unit =
     let sites = Macro.expansionSites ()
     let written (r: Range) = not (Set.contains (r.File, r.Start, r.End) sites)
 
-    let rec bound (d: Decl) : (string * Range) list =
+    let rec bound (d: Decl) : (Name * Range) list =
         match d with
         | DModule(_, inner, _) -> inner |> List.collect bound
         | DDerived _
@@ -199,7 +200,7 @@ let rejectNames (decls: Decl list) : unit =
         |> List.filter (fun (name, r) -> illegal r.File name && written r)
         |> List.distinct
         |> List.sortBy (fun (_, r) -> r.File, r.Start)
-        |> List.map (fun (name, r) -> $"Syntax Error at %s{formatPos r}: '%s{name}' is an illegal name.")
+        |> List.map (fun (name, r) -> $"Syntax Error at %s{formatPos r}: '%s{Name.text name}' is an illegal name.")
 
     if not errors.IsEmpty then
         Diagnostics.failWithAll "names" errors
@@ -231,7 +232,7 @@ let rec warn (topLevel: bool) (decls: Decl list) : unit =
 
     // Every name some declaration reads at the top level, other than the names
     // it defines itself: a recursive call does not keep a definition.
-    let readElsewhere = System.Collections.Generic.HashSet<string>()
+    let readElsewhere = System.Collections.Generic.HashSet<Name>()
 
     for d in decls do
         let own = defines d |> List.map fst
@@ -245,20 +246,20 @@ let rec warn (topLevel: bool) (decls: Decl list) : unit =
                 Set.empty
                 e
 
-    let usedElsewhere (name: string) = readElsewhere.Contains name
+    let usedElsewhere (name: Name) = readElsewhere.Contains name
 
     for d in decls do
         for (name, r) in defines d do
             if
                 topLevel
-                && name <> "main"
+                && Name.text name <> "main"
                 && not (exempt name)
                 && not (Set.contains name kept)
                 && written r
                 && not (usedElsewhere name)
             then
                 Diagnostics.warn
-                    $"'%s{name}' is defined at %s{formatPos r} and nothing uses it: this module does not export it, and none of its code reads it. Remove it, or export it."
+                    $"'%s{Name.text name}' is defined at %s{formatPos r} and nothing uses it: this module does not export it, and none of its code reads it. Remove it, or export it."
 
         match d with
         | DModule(_, inner, _) -> warn topLevel inner

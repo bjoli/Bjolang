@@ -56,15 +56,15 @@ let mutable accExpandHook: SExpr -> Expansion option = fun _ -> None
 /// Whether a head symbol names a clause macro, or a collector macro. Asked
 /// where the other kind is expanded, so that one written in the wrong clause
 /// says so rather than reading as a call to its transformer.
-let mutable isClauseMacroName: string -> bool = fun _ -> false
-let mutable isAccMacroName: string -> bool = fun _ -> false
+let mutable isClauseMacroName: Name -> bool = fun _ -> false
+let mutable isAccMacroName: Name -> bool = fun _ -> false
 
 /// Whether a head symbol names a macro, without running the transformer.
 ///
 /// `parseBody` needs to know before it decides how to read a form, because a
 /// macro may expand to a `def` — and running the transformer twice to find out
 /// would run user code twice.
-let mutable isMacroName: string -> bool = fun _ -> false
+let mutable isMacroName: Name -> bool = fun _ -> false
 
 /// Names the expander has introduced.
 ///
@@ -75,9 +75,9 @@ let mutable isMacroName: string -> bool = fun _ -> false
 ///
 /// Never pruned. Every entry is unique by construction, so it can only ever
 /// answer for the expansion that created it.
-let private introducedNames = Compilation.Per<Set<string>>((fun () -> Set.empty))
+let private introducedNames = Compilation.Per<Set<Name>>((fun () -> Set.empty))
 
-let noteIntroduced (names: string seq) =
+let noteIntroduced (names: Name seq) =
     introducedNames.Value <- names |> Seq.fold (fun acc n -> Set.add n acc) introducedNames.Value
 
 /// The set, and a way to put it back.
@@ -87,9 +87,9 @@ let noteIntroduced (names: string seq) =
 /// answers for an expansion that has already been parsed, so `Session` drops
 /// them at the boundary rather than carrying a REPL session's worth of marks
 /// into every subsequent `headName`.
-let snapshotIntroduced () : Set<string> = introducedNames.Value
+let snapshotIntroduced () : Set<Name> = introducedNames.Value
 
-let restoreIntroduced (names: Set<string>) : unit = introducedNames.Value <- names
+let restoreIntroduced (names: Set<Name>) : unit = introducedNames.Value <- names
 
 /// The name to dispatch a head symbol on: the third renaming rule, "strip the
 /// rename and dispatch as a special form".
@@ -100,8 +100,11 @@ let restoreIntroduced (names: Set<string>) : unit = introducedNames.Value <- nam
 /// Only the dispatch uses this. The identifier itself keeps its mark, so a
 /// template's reference to a binding of its own module is still resolvable by
 /// rule two.
-let headName (sym: string) =
-    if Set.contains sym introducedNames.Value then Gensym.baseName sym else sym
+let headName (sym: Name) : Name =
+    if Set.contains sym introducedNames.Value then
+        Name.ofString (Gensym.baseName (Name.text sym))
+    else
+        sym
 
 /// The third renaming rule, at a head that is dispatched on rather than bound.
 /// Unconditional, unlike in `parseExpr`: a declaration's head is either one of
@@ -135,7 +138,7 @@ let (|StrippedSymbol|_|) (s: SExpr) =
 /// is exactly what should apply to them.
 let stripMethodName (s: SExpr) : SExpr =
     match s with
-    | SList((SAtom { Token = Symbol("defun" | "defbjo") } as definer)
+    | SList((SAtom { Token = Symbol(Name.Is "defun" | Name.Is "defbjo") } as definer)
             :: SList(SAtom({ Token = Symbol name } as nameAtom) :: args, hr)
             :: rest,
             lr) when name <> headName name ->
@@ -189,21 +192,21 @@ type private EscapeBarrier =
 /// Shadowing stops the walk: a binding of the same name means the escape is
 /// simply not what `name` names any more, which is the rule every other binding
 /// already follows.
-let checkEscapeUses (name: string) (body: Expr) : unit =
+let checkEscapeUses (name: Name) (body: Expr) : unit =
     let refuse (r: Range) (message: string) =
         failwithf $"Syntax error at %s{Lexer.formatPos r}: %s{message}"
 
     let crossed (barrier: EscapeBarrier) (r: Range) =
         match barrier with
         | BarrierLambda ->
-            refuse r $"`%s{name}` cannot leave the lambda here. Use a loop, or a function returning a Result."
+            refuse r $"`%s{Name.text name}` cannot leave the lambda here. Use a loop, or a function returning a Result."
         | BarrierSeq ->
-            refuse r $"`%s{name}` cannot leave a `seq` block: generated iterators may not be jumped out of."
+            refuse r $"`%s{Name.text name}` cannot leave a `seq` block: generated iterators may not be jumped out of."
         | BarrierSpawn ->
             refuse
                 r
-                $"`%s{name}` cannot leave the fiber here: a spawned call runs on its own, and the block it would return from may already have finished."
-        | BarrierFinally -> refuse r $"`%s{name}` cannot leave a cleanup body."
+                $"`%s{Name.text name}` cannot leave the fiber here: a spawned call runs on its own, and the block it would return from may already have finished."
+        | BarrierFinally -> refuse r $"`%s{Name.text name}` cannot leave a cleanup body."
 
     // `barrier` is the innermost function boundary crossed so far, and `tail`
     // says whether an escape applied *here* would stand in statement or tail
@@ -220,7 +223,7 @@ let checkEscapeUses (name: string) (body: Expr) : unit =
         | EIdent(n, r) when n = name ->
             refuse
                 r
-                $"`%s{name}` is an escape, not a value: it can only be applied inside its own `with-return`."
+                $"`%s{Name.text name}` is an escape, not a value: it can only be applied inside its own `with-return`."
 
         | EApp(EIdent(n, _), args, r) when n = name ->
             match barrier with
@@ -228,7 +231,7 @@ let checkEscapeUses (name: string) (body: Expr) : unit =
             | None -> ()
 
             if not tail then
-                refuse r $"`%s{name}` may only appear as a statement or in tail position."
+                refuse r $"`%s{Name.text name}` may only appear as a statement or in tail position."
 
             List.iter sub args
 
@@ -256,7 +259,7 @@ let checkEscapeUses (name: string) (body: Expr) : unit =
             // `_` binding `parseBody` writes for a bare form in a body is one.
             if isFun then
                 (if not (shadowed (allArgNames args)) then go (Some BarrierLambda) true value)
-            elif n = "_" then
+            elif Name.text n = "_" then
                 stmt value
             else
                 sub value
@@ -390,8 +393,9 @@ let checkEscapeUses (name: string) (body: Expr) : unit =
 ///     binder, and rewriting one would point it somewhere else entirely.
 ///   * `_` is the binder a body uses for a value nothing reads. Nothing can
 ///     reference it, so nothing can capture it either.
-let isRenamable (name: string) : bool =
-    not (name.Contains "::") && name <> "_"
+let isRenamable (name: Name) : bool =
+    let text = Name.text name
+    not (text.Contains "::") && text <> "_"
 
 /// Renames a pattern's binders, and its view steps with `renameStep`.
 ///
@@ -400,7 +404,7 @@ let isRenamable (name: string) : bool =
 /// sits in — where the names the clause binds do not exist yet.
 let rec private renamePattern
     (renameStep: Expr -> Expr)
-    (subst: Map<string, string>)
+    (subst: Map<Name, Name>)
     (pat: Pattern)
     : Pattern =
     let go = renamePattern renameStep subst
@@ -433,15 +437,15 @@ let rec private renamePattern
 /// which is why the choice is made here and not in a pass of its own: a name the
 /// expression binds for itself is not the one being resolved.
 let private renameWith
-    (resolved: Set<string>)
-    (renameBinder: string -> string)
-    (rootSubst: Map<string, string>)
+    (resolved: Set<Name>)
+    (renameBinder: Name -> Name)
+    (rootSubst: Map<Name, Name>)
     (expr: Expr)
     : Expr =
 
     /// Extends `subst` with a new name for each binder, returning the new names
     /// in the order given.
-    let bind (names: string list) (subst: Map<string, string>) =
+    let bind (names: Name list) (subst: Map<Name, Name>) =
         let renamed = names |> List.map renameBinder
 
         let subst' =
@@ -457,7 +461,7 @@ let private renameWith
     /// site — so renaming the parameter would rename only one end of it. It
     /// still shadows an outer name of the same spelling, which is what dropping
     /// it from the substitution does.
-    let rec bindArgs (args: DefunArg list) (subst: Map<string, string>) =
+    let rec bindArgs (args: DefunArg list) (subst: Map<Name, Name>) =
         let renamable =
             args
             |> List.choose (function
@@ -487,7 +491,7 @@ let private renameWith
 
         args', subst'
 
-    and go (subst: Map<string, string>) (e: Expr) : Expr =
+    and go (subst: Map<Name, Name>) (e: Expr) : Expr =
         let sub = go subst
         let reference n = Map.tryFind n subst |> Option.defaultValue n
 
@@ -626,14 +630,14 @@ let private renameWith
 /// parameters — which are free in `expr` but still have to be renamed apart so
 /// that the arguments can be substituted for names nothing else can mention.
 /// The returned map covers exactly those.
-let freshen (roots: string list) (expr: Expr) : Expr * Map<string, string> =
+let freshen (roots: Name list) (expr: Expr) : Expr * Map<Name, Name> =
     let rootSubst =
         roots
         |> List.filter isRenamable
-        |> List.map (fun r -> r, Gensym.fresh r)
+        |> List.map (fun r -> r, Gensym.fresh (Name.text r))
         |> Map.ofList
 
-    renameWith Set.empty (fun n -> if isRenamable n then Gensym.fresh n else n) rootSubst expr, rootSubst
+    renameWith Set.empty (fun n -> if isRenamable n then Gensym.fresh (Name.text n) else n) rootSubst expr, rootSubst
 
 /// Freshens the parameters and the local binders of a function or value body
 /// whose names are in `names`, and every reference to them. An `EResolved`
@@ -643,8 +647,8 @@ let freshen (roots: string list) (expr: Expr) : Expr * Map<string, string> =
 /// For the names `Codegen` emits by their spelling: after inference a local
 /// `+` and the builtin are both `TIdent "+"`, and only here, before inference,
 /// are they still told apart.
-let freshenNamed (names: Set<string>) (args: DefunArg list) (body: Expr) : DefunArg list * Expr =
-    let fresh n = if Set.contains n names then Gensym.fresh n else n
+let freshenNamed (names: Set<Name>) (args: DefunArg list) (body: Expr) : DefunArg list * Expr =
+    let fresh n = if Set.contains n names then Gensym.fresh (Name.text n) else n
 
     let renamedParams =
         args
@@ -672,7 +676,7 @@ let freshenNamed (names: Set<string>) (args: DefunArg list) (body: Expr) : Defun
 /// A name the expression binds itself keeps its meaning: the substitution is
 /// dropped for the extent of that binder, so this cannot reach inside a scope
 /// where the name means something else.
-let renameFree (subst: Map<string, string>) (expr: Expr) : Expr =
+let renameFree (subst: Map<Name, Name>) (expr: Expr) : Expr =
     if Map.isEmpty subst then expr else renameWith Set.empty id subst expr
 
 /// The same, except that a name in `resolved` becomes an `EResolved` wherever it
@@ -681,7 +685,7 @@ let renameFree (subst: Map<string, string>) (expr: Expr) : Expr =
 /// What a macro expansion needs for a trait method its template wrote: the
 /// method has to dispatch as the macro's author meant it, which is not what a
 /// binding of that name at the call site would do.
-let renameFreeResolving (resolved: Set<string>) (subst: Map<string, string>) (expr: Expr) : Expr =
+let renameFreeResolving (resolved: Set<Name>) (subst: Map<Name, Name>) (expr: Expr) : Expr =
     if Map.isEmpty subst then expr else renameWith resolved id subst expr
 
 /// A group of bindings that all take effect at once, expressed as bindings that
@@ -710,12 +714,12 @@ let renameFreeResolving (resolved: Set<string>) (subst: Map<string, string>) (ex
 /// The caller keeps its own nesting and its own node types: what comes back is
 /// the binder names to use, in source order, and the substitution to apply to
 /// the body.
-let simultaneous (bindings: (string list * Expr) list) : string list list * Map<string, string> =
+let simultaneous (bindings: (Name list * Expr) list) : Name list list * Map<Name, Name> =
     // `laterFree[i]` is everything the inits after `i` read. One element longer
     // than the group, so the last binding reads the empty set.
     let laterFree =
         List.foldBack
-            (fun (_, init) (acc: Set<string> list) -> Set.union (freeNames Set.empty init) (List.head acc) :: acc)
+            (fun (_, init) (acc: Set<Name> list) -> Set.union (freeNames Set.empty init) (List.head acc) :: acc)
             bindings
             [ Set.empty ]
 
@@ -728,7 +732,7 @@ let simultaneous (bindings: (string list * Expr) list) : string list list * Map<
                     // `baseName` first: freshening a name that is already a
                     // gensym would otherwise stack suffixes, `x__3__11`, and
                     // the C# local would carry both.
-                    Some(n, Gensym.fresh (Gensym.baseName n))
+                    Some(n, Gensym.freshLike n)
                 else
                     None))
         |> List.concat

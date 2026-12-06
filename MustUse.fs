@@ -55,8 +55,8 @@ open Bjolang.TypedAST
 /// an empty body produce.
 let private carriesNothing (registry: TraitRegistry) (t: HMType) =
     match Unification.prune registry t with
-    | TCon(TypeConstants.UnitName, [])
-    | TCon(TypeConstants.VoidName, [])
+    | TCon((Name.Is TypeConstants.UnitName), [])
+    | TCon((Name.Is TypeConstants.VoidName), [])
     | TTuple [] -> true
     | _ -> false
 
@@ -137,7 +137,7 @@ let rec private checkExpr (registry: TraitRegistry) (expr: TypedExpr) : unit =
     // A *user-written* `_` reaches the same node and is treated the same way,
     // which is right: `(def _ (f x))` is a discard spelled unusually, and the
     // rule is that a discard is spelled `ignore`.
-    | TLet("_", false, _, value, body) ->
+    | TLet((Name.Is "_"), false, _, value, body) ->
         warnFailureDiscarded registry "the body it stands in" value
         checkDiscard registry "It is a form in the middle of a body, so its value is dropped." value
         descend value

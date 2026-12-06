@@ -39,7 +39,7 @@ let wrapForeignExceptions (exceptions: string list) (retType: HMType) : HMType =
         let okType =
             if retType = TypeConstants.voidType then TTuple [] else retType
 
-        TCon("Result", [ TCon("System.Exception", []); okType ])
+        TCon(Name.ofString "Result", [ TCon(Name.ofString "System.Exception", []); okType ])
 
 /// Checks that everything named by `#:exceptions` is in fact an exception type.
 ///
@@ -123,18 +123,18 @@ let internal classInfoOfSpec (spec: ClassImportSpec) : ClrClassInfo =
         let written = List.init arity (fun i -> "%" + string (char (int 'a' + i))) |> String.concat " "
 
         failwithf
-            $"Type Error at %s{where}: '%s{spec.ClrClass}' is a generic type taking %d{arity} argument(s), so it is a type constructor rather than a type. Import it applied to its parameters: ((%s{spec.Alias} %s{written}) (: %s{spec.ClrClass}))."
+            $"Type Error at %s{where}: '%s{spec.ClrClass}' is a generic type taking %d{arity} argument(s), so it is a type constructor rather than a type. Import it applied to its parameters: ((%s{Name.text spec.Alias} %s{written}) (: %s{spec.ClrClass}))."
 
     if not clrType.IsGenericTypeDefinition && not spec.TypeParams.IsEmpty then
         failwithf
-            $"Type Error at %s{where}: '%s{spec.ClrClass}' is not a generic type, so '%s{spec.Alias}' takes no type parameters. Write the alias bare."
+            $"Type Error at %s{where}: '%s{spec.ClrClass}' is not a generic type, so '%s{Name.text spec.Alias}' takes no type parameters. Write the alias bare."
 
     if clrType.IsGenericTypeDefinition
        && clrType.GetGenericArguments().Length <> spec.TypeParams.Length then
         let arity = clrType.GetGenericArguments().Length
 
         failwithf
-            $"Type Error at %s{where}: '%s{spec.ClrClass}' takes %d{arity} type argument(s), but '%s{spec.Alias}' was declared with %d{spec.TypeParams.Length}."
+            $"Type Error at %s{where}: '%s{spec.ClrClass}' takes %d{arity} type argument(s), but '%s{Name.text spec.Alias}' was declared with %d{spec.TypeParams.Length}."
 
     if clrType.IsGenericTypeDefinition && not spec.Exceptions.IsEmpty then
         failwithf
@@ -170,7 +170,7 @@ let internal classInfoOfSpec (spec: ClassImportSpec) : ClrClassInfo =
 /// into `Stack<int>` the same way a hand-written `(type (: (Pair %a) ...))`
 /// does. The bare alias of an ordinary class is the arity-zero case of it.
 let internal classAliasTarget (info: ClrClassInfo) : HMType =
-    TCon(info.ClrName, info.TypeParams |> List.map (fun p -> TVar("'" + p)))
+    TCon(Name.ofString info.ClrName, info.TypeParams |> List.map (fun p -> TVar(Name.ofString("'" + Name.text p))))
 
 /// The same signature, with every `-?->` parameter fixed at the suspending
 /// colour — what the suspending half of a pair is checked and emitted against.
@@ -187,7 +187,7 @@ let internal classAliasTarget (info: ClrClassInfo) : HMType =
 let suspendingSignature (ftype: FType) : FType =
     let repaint (t: FType) =
         match t with
-        | TApp("-?->", args, r) -> TApp("-bjo->", args, r)
+        | TApp((Name.Is "-?->"), args, r) -> TApp(Name.ofString "-bjo->", args, r)
         | other -> other
 
     match ftype with
@@ -274,16 +274,16 @@ let private conversion (helper: string) (arg: TypedExpr) (result: HMType) : Type
 /// A Bjolang string, or array of them, as the .NET type `clrType`.
 let internal toClrString (arg: TypedExpr) (clrType: HMType) : TypedExpr =
     match clrType with
-    | TCon("Array", _) -> conversion "StringsToClr" arg clrType
+    | TCon((Name.Is "Array"), _) -> conversion "StringsToClr" arg clrType
     | _ -> conversion "StringToClr" arg clrType
 
 /// A property or field read as Bjolang sees it: a `System.String`, or an array
 /// of them, converted to Bjolang strings, and anything else as it is.
 let internal marshalResult (expr: TypedExpr) : TypedExpr =
     match expr.Type with
-    | TCon(TypeConstants.ClrStringName, []) -> conversion "StringFromClr" expr TypeConstants.stringType
-    | TCon("Array", [ TCon(TypeConstants.ClrStringName, []) ]) ->
-        conversion "StringsFromClr" expr (TCon("Array", [ TypeConstants.stringType ]))
+    | TCon((Name.Is TypeConstants.ClrStringName), []) -> conversion "StringFromClr" expr TypeConstants.stringType
+    | TCon((Name.Is "Array"), [ TCon((Name.Is TypeConstants.ClrStringName), []) ]) ->
+        conversion "StringsFromClr" expr (TCon(Name.ofString "Array", [ TypeConstants.stringType ]))
     | _ -> expr
 
 /// Resolves a member on a dot form's target, and for a Bjolang string falls
@@ -446,7 +446,7 @@ let internal externTarget (info: ClrExternInfo) (r: Range) : string * System.Typ
     // member of a generic type gets its receiver from the signature instead.
     let receiverType =
         if clrType.IsGenericTypeDefinition then
-            TCon(info.ClrType, [])
+            TCon(Name.ofString info.ClrType, [])
         else
             DotNetInterop.mapClrType clrType
 
@@ -486,7 +486,7 @@ let internal genericExternMeta
         match outs, retType, info.StringResult with
         | Some o, _, _ -> o.MethodReturn
         | None, _, Some clrString -> clrString
-        | None, TCon("Array", [ elem ]), None when info.IsCopy -> TCon("System.ReadOnlySpan", [ elem ])
+        | None, TCon((Name.Is "Array"), [ elem ]), None when info.IsCopy -> TCon(Name.ofString "System.ReadOnlySpan", [ elem ])
         | None, _, None -> retType
 
     // The parameters the arguments are converted to, as the method takes them.
@@ -639,7 +639,7 @@ let internal instantiateGenericExtern (registry: TraitRegistry) (where: string) 
         | Some t -> t
         | None ->
             failwithf
-                $"Type Error at %s{where}: '%s{info.Alias}' names the generic method '%s{info.ClrType}.%s{info.MemberName}' and has no declared signature. A generic method's type arguments come from the signature, so it is the one kind of import that cannot do without one."
+                $"Type Error at %s{where}: '%s{Name.text info.Alias}' names the generic method '%s{info.ClrType}.%s{info.MemberName}' and has no declared signature. A generic method's type arguments come from the signature, so it is the one kind of import that cannot do without one."
 
     let typeArgs = Option.defaultValue [] info.GenericTypeArgs
 
@@ -674,7 +674,7 @@ let internal instantiateGenericExtern (registry: TraitRegistry) (where: string) 
         [], memberType, instantiatedArgs, instantiatedOwnerArgs, None
     | _ ->
         failwithf
-            $"Type Error at %s{where}: the declared signature of '%s{info.Alias}' is not a function type, so it cannot name a method."
+            $"Type Error at %s{where}: the declared signature of '%s{Name.text info.Alias}' is not a function type, so it cannot name a method."
 
 /// What an `#:async` import's call resolves to.
 ///

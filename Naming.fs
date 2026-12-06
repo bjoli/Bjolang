@@ -161,6 +161,9 @@ let suspendingCopy (name: string) = name + "__bjo"
 /// definition from a written one.
 let isSuspendingCopy (name: string) = name.EndsWith("__bjo", StringComparison.Ordinal)
 
+/// `suspendingCopy` of a name.
+let suspendingCopyOf (name: Name) : Name = Name.ofString (suspendingCopy (Name.text name))
+
 /// The copy of a constrained function that `Monomorphise` made for one
 /// instantiation, `key` being a spelling of the type arguments it was made at.
 ///
@@ -201,6 +204,9 @@ let writtenName (name: string) =
     match splitModuleQualified name with
     | Some(_, bare) -> bare
     | None -> name
+
+/// `writtenName` of a name.
+let writtenNameOf (name: Name) : Name = Name.ofString (writtenName (Name.text name))
 
 /// Whether a set of binding names holds `name`, as it is or as written.
 ///
@@ -705,3 +711,25 @@ let typeParamName (name: string) = "T_" + name.TrimStart('\'')
 /// The canonical key a type parameter is tracked under, independent of whether
 /// the source wrote it quoted.
 let typeParamKey (name: string) = name.TrimStart('\'')
+
+// The key helpers above, for callers that hold names. Each converts at the
+// edge and returns a name.
+
+/// `typeKey` of a type name.
+let typeKeyOf (moduleKey: string) (typeName: Name) : Name =
+    Name.ofString (typeKey moduleKey (Name.text typeName))
+
+/// `bareTypeName` of a type key.
+let bareTypeNameOf (moduleName: string) (key: Name) : Name =
+    Name.ofString (bareTypeName moduleName (Name.text key))
+
+/// `traitMethodKey` of a trait key and a method name.
+let traitMethodKeyOf (traitKey: Name) (methodName: Name) : Name =
+    Name.ofString (traitMethodKey (Name.text traitKey) (Name.text methodName))
+
+/// `bareTraitName` of a trait key.
+let bareTraitNameOf (key: Name) : Name = Name.ofString (bareTraitName (Name.text key))
+
+/// `qualifiedBinding` of a binding name.
+let qualifiedBindingOf (moduleName: string) (name: Name) : Name =
+    Name.ofString (qualifiedBinding moduleName (Name.text name))

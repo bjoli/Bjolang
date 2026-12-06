@@ -73,7 +73,7 @@ type private LoopClause =
     /// `(:subloop clause ... [=> (name expr)])`. A nested loop that runs each
     /// time its level reaches it, with its own accumulators, and whose
     /// accumulators — or `name` — are bound for the clauses after it.
-    | LSubloopForm of LoopClause list * (string * SExpr) option * Range
+    | LSubloopForm of LoopClause list * (Name * SExpr) option * Range
     /// `(:finish-subloop test)`: ends the nearest `:subloop` form normally.
     | LFinishSubloop of SExpr * Range
     /// `(:abandon-subloop test)`: drops the nearest `:subloop` form and goes to
@@ -90,7 +90,7 @@ type private LoopClause =
     /// rather than the source. An invented name is a gensym, so such an
     /// accumulator is exactly the one that cannot be read back: not by a later
     /// clause, not by `=>`, and not by a named loop's `#:name` override.
-    | LAcc of string option * SExpr * SExpr option * Range
+    | LAcc of Name option * SExpr * SExpr option * Range
     /// `(:finish test [value])`. Ends the whole loop when the test holds, before
     /// the rest of the iteration runs. Without a value it routes through the
     /// finish block like every other exit; with one, the value is the loop's
@@ -99,7 +99,7 @@ type private LoopClause =
     /// `(:abandon test)`. Ends the current level and resumes the enclosing
     /// level's next iteration — the same edge inner exhaustion takes. The
     /// string is the keyword as written, for the error at the outermost level.
-    | LAbandon of SExpr * string * Range
+    | LAbandon of SExpr * Name * Range
     /// Ends the loop *after* the current iteration completes.
     ///
     /// Not a mechanism of its own: it is a `:finish` on a hidden accumulator
@@ -113,11 +113,11 @@ type private LoopClause =
 /// An accumulator's slot, after its collector form has been split.
 type private AccSlot =
     { /// Prologue binding holding the collector value.
-      Collector: string
+      Collector: Name
       /// The slot's name. A user accumulator keeps the name it was declared
       /// with — it is in scope through the loop, and each `:acc` rebinds it, so
       /// a later clause reads the value as of its own position.
-      Name: string
+      Name: Name
       CollectorExpr: Expr
       StepForm: SExpr
       Modifier: SExpr option
@@ -160,39 +160,39 @@ type private GroupCtx =
       /// that level's iteration. Every member is a separate function, so these
       /// are how the form's clauses see them and how they are handed back.
       /// A `Nested` form refuses these names but does not carry them.
-      Carried: string list
+      Carried: Name list
       /// The form is a loop of its own, in value position in the level holding
       /// it, and its finish gives the exports as its value. Only for a form
       /// for which `staysInGroup` is false.
       Nested: bool
       /// `:finish` without a value: the enclosing loop's finish. `None` for a
       /// `(loop ...)`, whose own finish it is.
-      OuterFinish: (Map<string, string> -> Range -> Expr) option
+      OuterFinish: (Map<Name, Name> -> Range -> Expr) option
       /// `:abandon-subloop`: the next iteration of the level holding the form.
       AbandonSubloop: (Range -> Expr) option
       /// The member running the clauses after the form, on the exports.
       Resume: (Range -> Expr) option
       /// The form's `=> (name expr)`.
-      Export: (string * SExpr) option
+      Export: (Name * SExpr) option
       /// The enclosing loop's cursors that are live while the form runs, as
       /// (sequence, cursor) pairs. A yield inside the form names them in its
       /// member's `loopends`, see `levelMembers`.
-      Live: (string * string) list
+      Live: (Name * Name) list
       /// The guard of every cursor of the loop, outer levels first, as
       /// `guardOf` makes it. One collection for the loop and all its
       /// `:subloop` forms, so that `desugarLoop` binds and cleans every cell.
-      Guards: ResizeArray<string * string * string * string> }
+      Guards: ResizeArray<Name * Name * Name * Name> }
 
 /// A group's members, its entering expression, and the bindings to hoist ahead
 /// of the whole loop.
 type private GroupResult =
-    { Members: (string * bool * DefunArg list * FType option * Expr) list
+    { Members: (Name * bool * DefunArg list * FType option * Expr) list
       Entry: Expr
-      Hoisted: (string * Expr * Range) list }
+      Hoisted: (Name * Expr * Range) list }
 
 /// The names a `:subloop` form binds for the clauses after it: `name` of its
 /// `=> (name expr)`, or else every accumulator it names.
-let private subloopExports (clauses: LoopClause list) (export: (string * SExpr) option) : string list =
+let private subloopExports (clauses: LoopClause list) (export: (Name * SExpr) option) : Name list =
     match export with
     | Some(name, _) -> [ name ]
     | None ->
@@ -223,7 +223,7 @@ let private loopClauseRange (c: LoopClause) : Range =
 
 /// Every symbol in a form, at any depth. Over-approximates the names it reads,
 /// which is enough to decide what to bind around it.
-let rec private sexprSymbols (s: SExpr) : Set<string> =
+let rec private sexprSymbols (s: SExpr) : Set<Name> =
     match s with
     | SAtom { Token = Symbol n } -> Set.singleton n
     | SAtom _ -> Set.empty
@@ -248,7 +248,7 @@ let private staysInGroup (clauses: LoopClause list) : bool =
 
     let mentions (f: SExpr) =
         let names = sexprSymbols f
-        Set.contains "yield" names || Set.contains "yield-from" names
+        Set.contains (Name.ofString "yield") names || Set.contains (Name.ofString "yield-from") names
 
     let rec yields (cls: LoopClause list) =
         cls
@@ -272,13 +272,15 @@ let private staysInGroup (clauses: LoopClause list) : bool =
 
 /// `prefix` with the gensym suffix of `cursor`, or a fresh name if source
 /// wrote that one. See `guardOf`.
-let private guardName (cursor: string) (prefix: string) : string =
+let private guardName (cursor: Name) (prefix: string) : Name =
+    let cursor = Name.text cursor
+
     let suffix =
         match cursor.LastIndexOf "__" with
         | -1 -> "__" + cursor
         | i -> cursor.Substring i
 
-    let n = prefix + suffix
+    let n = Name.ofString (prefix + suffix)
     if Gensym.isWritten n then Gensym.fresh prefix else n
 
 /// The guard of one cursor: (cursor, cell, sequence binder, cursor binder).
@@ -289,7 +291,7 @@ let private guardName (cursor: string) (prefix: string) : string =
 /// The names are made from the cursor's own gensym suffix, not with
 /// `Gensym.fresh`. Thus a loop whose guard `Simplify` removes has the same
 /// gensym numbers as before, and gives the same C#.
-let private guardOf (cursor: string) : string * string * string * string =
+let private guardOf (cursor: Name) : Name * Name * Name * Name =
     cursor, guardName cursor "looplive", guardName cursor "looplivseq", guardName cursor "looplivcur"
 
 /// `name` without every `__N` suffix. Later passes rename a binder by adding
@@ -299,11 +301,11 @@ let rec private rootName (name: string) : string =
     if stripped = name then name else rootName stripped
 
 /// Whether `name` is a guard cell that `guardLoop` binds.
-let isGuardCell (name: string) : bool = rootName name = "looplive"
+let isGuardCell (name: Name) : bool = rootName (Name.text name) = "looplive"
 
 /// Whether `name` is the cell of a guard that says its loop is stopped at a
 /// yield. See `guardLoop`.
-let isYieldFlag (name: string) : bool = rootName name = "loopatyield"
+let isYieldFlag (name: Name) : bool = rootName (Name.text name) = "loopatyield"
 
 /// Whether `expr` yields to the sequence that holds it: a yield outside any
 /// nested `seq` or lambda.
@@ -324,7 +326,7 @@ let rec guardFreeSize (expr: Expr) : int =
         match body with
         | ETryFinally(inner, _, _) -> guardFreeSize inner
         | _ -> guardFreeSize body
-    | ELet("_", _, _, _, ESet(n, _, _), rest, _) when isGuardCell n -> guardFreeSize rest
+    | ELet((Name.Is "_"), _, _, _, ESet(n, _, _), rest, _) when isGuardCell n -> guardFreeSize rest
     | _ -> 1 + (exprChildren expr |> List.sumBy guardFreeSize)
 
 /// Wraps a loop in the guard of its cursors: a `try` whose `finally` ends
@@ -343,39 +345,39 @@ let rec guardFreeSize (expr: Expr) : int =
 ///
 /// `Simplify` removes the guard again where every call in the `finally` is a
 /// no-op, which is the case for every library iterable except `Seq`.
-let private guardLoop (guards: (string * string * string * string) list) (loop: Expr) (r: Range) : Expr =
+let private guardLoop (guards: (Name * Name * Name * Name) list) (loop: Expr) (r: Range) : Expr =
     if guards.IsEmpty then
         loop
     else
         let noop = EWhen(EBool(false, r), ETuple([], r), false, r)
 
-        let endIfLive (method: string) (_, cell, s, c) =
+        let endIfLive (method: Name) (_, cell, s, c) =
             EMatch(
                 EIdent(cell, r),
-                [ PConstruct("Some", [ PTuple([ PIdent(s, r); PIdent(c, r) ], r) ], r),
+                [ PConstruct(Name.ofString "Some", [ PTuple([ PIdent(s, r); PIdent(c, r) ], r) ], r),
                   None,
                   EApp(EResolved(method, r), [ EIdent(s, r); EIdent(c, r) ], r)
-                  PConstruct("None", [], r), None, noop ],
+                  PConstruct(Name.ofString "None", [], r), None, noop ],
                 r
             )
 
-        let ending (method: string) =
+        let ending (method: Name) =
             match List.rev guards |> List.map (endIfLive method) with
             | [] -> noop
-            | ends -> List.reduceBack (fun e acc -> ELet("_", false, [], None, e, acc, r)) ends
+            | ends -> List.reduceBack (fun e acc -> ELet(Name.ofString "_", false, [], None, e, acc, r)) ends
 
         let guarded =
             if yieldsIn loop then
                 let (cursor, _, _, _) = List.head guards
                 let flag = guardName cursor "loopatyield"
-                let stopped = EApp(EResolved("seq-stopped-at-yield?", r), [ EIdent(flag, r) ], r)
-                let cleanup = EIf(stopped, ending "iterable-end", ending "iterable-cleanup", r)
+                let stopped = EApp(EResolved(Name.ofString "seq-stopped-at-yield?", r), [ EIdent(flag, r) ], r)
+                let cleanup = EIf(stopped, ending (Name.ofString "iterable-end"), ending (Name.ofString "iterable-cleanup"), r)
                 ELetMutable(flag, None, EBool(false, r), ETryFinally(loop, cleanup, r), r)
             else
-                ETryFinally(loop, ending "iterable-cleanup", r)
+                ETryFinally(loop, ending (Name.ofString "iterable-cleanup"), r)
 
         List.foldBack
-            (fun (_, cell, _, _) acc -> ELetMutable(cell, None, EResolved("None", r), acc, r))
+            (fun (_, cell, _, _) acc -> ELetMutable(cell, None, EResolved(Name.ofString "None", r), acc, r))
             guards
             guarded
 
@@ -389,33 +391,33 @@ let private guardLoop (guards: (string * string * string * string) list) (loop: 
 /// its module exports, a trait method) are applied to the finished loop
 /// instead. `desugarLoop` saves the list and puts it back, since a clause's
 /// expression may hold another loop.
-let private clauseResolves = Compilation.Per<(Set<string> -> Expr -> Expr) list>((fun () -> []))
+let private clauseResolves = Compilation.Per<(Set<Name> -> Expr -> Expr) list>((fun () -> []))
 
 /// Whether a clause is a driver: one that belongs to a level's driver group.
 let private isDriverForm (s: SExpr) =
     match s with
-    | SList(SAtom { Token = Keyword("for" | "with" | "while" | "until" | "as") } :: _, _) -> true
+    | SList(SAtom { Token = Keyword((Name.Is "for") | (Name.Is "with") | (Name.Is "while") | (Name.Is "until") | (Name.Is "as")) } :: _, _) -> true
     | _ -> false
 
 /// The clauses of one expansion: a `(begin ...)` spliced, nested ones too, and
 /// any other form as one clause. A `begin` a template wrote arrives renamed.
 let rec private spliceBegin (s: SExpr) : SExpr list =
     match s with
-    | SList(SAtom { Token = Symbol h } :: inner, _) when headName h = "begin" -> List.collect spliceBegin inner
+    | SList(SAtom { Token = Symbol h } :: inner, _) when Name.text (headName h) = "begin" -> List.collect spliceBegin inner
     | other -> [ other ]
 
 /// Whether a clause is `(:prologue pat expr)`, which only a clause macro answers.
 let private isPrologueForm (s: SExpr) =
     match s with
-    | SList(SAtom { Token = Keyword "prologue" } :: _, _) -> true
+    | SList(SAtom { Token = Keyword (Name.Is "prologue") } :: _, _) -> true
     | _ -> false
 
 /// A prologue binding as the `:let` that makes it, where a `:let` runs once for
 /// each entry of the level after it.
 let private prologueAsLet (s: SExpr) : SExpr =
     match s with
-    | SList([ SAtom({ Token = Keyword "prologue" } as k); pat; value ], r) ->
-        SList([ SAtom { k with Token = Keyword "let" }; pat; value ], r)
+    | SList([ SAtom({ Token = Keyword (Name.Is "prologue") } as k); pat; value ], r) ->
+        SList([ SAtom { k with Token = Keyword (Name.ofString "let") }; pat; value ], r)
     | other ->
         failwithf $"Invalid (:prologue ...) at %s{Lexer.formatPos (getRange other)}. Expected: (:prologue pattern expr)"
 
@@ -490,32 +492,32 @@ let rec private placeClauses (inExpansion: bool) (forms: SExpr list) : SExpr lis
     let macroName (form: SExpr) =
         match form with
         | SList([ _; _; SList(SAtom { Token = Symbol h } :: _, _) ], _) -> headName h
-        | _ -> "?"
+        | _ -> Name.ofString "?"
 
     let accMacroName (form: SExpr) =
         match form with
         | SList(_ :: SAtom { Token = Symbol _ } :: SList(SAtom { Token = Symbol h } :: _, _) :: _, _)
         | SList(_ :: SList(SAtom { Token = Symbol h } :: _, _) :: _, _) -> headName h
-        | _ -> "?"
+        | _ -> Name.ofString "?"
 
     for form in forms do
         let expansion =
             match form with
-            | SList([ SAtom { Token = Keyword "for" }; _; SList(SAtom { Token = Symbol _ } :: _, _) ], _) ->
+            | SList([ SAtom { Token = Keyword (Name.Is "for") }; _; SList(SAtom { Token = Symbol _ } :: _, _) ], _) ->
                 clauseExpandHook form |> Option.map ForClause
-            | SList(SAtom { Token = Keyword "acc" } :: _, _) -> accExpandHook form |> Option.map AccClause
+            | SList(SAtom { Token = Keyword (Name.Is "acc") } :: _, _) -> accExpandHook form |> Option.map AccClause
             | _ -> None
 
         // Each kind is asked in its own clause only. One in the other's would
         // read as a call to its transformer, and fail later as a type error.
         if expansion.IsNone then
             match form with
-            | SList([ SAtom { Token = Keyword "for" }; _; SList(SAtom { Token = Symbol h } :: _, _) ], r) when isAccMacroName h ->
+            | SList([ SAtom { Token = Keyword (Name.Is "for") }; _; SList(SAtom { Token = Symbol h } :: _, _) ], r) when isAccMacroName h ->
                 failwithf
-                    $"'%s{headName h}' at %s{Lexer.formatPos r} is a collector macro, and goes in an (:acc ...): (:acc name (%s{headName h} ...))."
-            | SList(SAtom { Token = Keyword "acc" } :: _, r) when (accMacroName form) <> "?" && isClauseMacroName (accMacroName form) ->
+                    $"'%s{Name.text (headName h)}' at %s{Lexer.formatPos r} is a collector macro, and goes in an (:acc ...): (:acc name (%s{Name.text (headName h)} ...))."
+            | SList(SAtom { Token = Keyword (Name.Is "acc") } :: _, r) when (accMacroName form) <> (Name.ofString "?") && isClauseMacroName (accMacroName form) ->
                 failwithf
-                    $"'%s{accMacroName form}' at %s{Lexer.formatPos r} is a clause macro, and goes in a (:for ...): (:for x (%s{accMacroName form} ...))."
+                    $"'%s{Name.text (accMacroName form)}' at %s{Lexer.formatPos r} is a clause macro, and goes in a (:for ...): (:for x (%s{Name.text (accMacroName form)} ...))."
             | _ -> ()
 
         match expansion with
@@ -528,12 +530,12 @@ let rec private placeClauses (inExpansion: bool) (forms: SExpr list) : SExpr lis
                 |> List.exists (fun c ->
                     isDriverForm c
                     || (match c with
-                        | SList([ SAtom { Token = Keyword "subloop" } ], _) -> true
+                        | SList([ SAtom { Token = Keyword (Name.Is "subloop") } ], _) -> true
                         | _ -> false))
 
             if misplaced || not prologue.IsEmpty then
                 failwithf
-                    $"The collector macro '%s{accMacroName form}' at %s{Lexer.formatPos (getRange form)} returns a driver, a (:subloop) or a (:prologue ...). Its clauses go where the (:acc ...) was, which is in no driver group: a collector macro returns accumulators and the clauses that act on them, such as (:let ...), (:when ...) and (:finish ...)."
+                    $"The collector macro '%s{Name.text (accMacroName form)}' at %s{Lexer.formatPos (getRange form)} returns a driver, a (:subloop) or a (:prologue ...). Its clauses go where the (:acc ...) was, which is in no driver group: a collector macro returns accumulators and the clauses that act on them, such as (:let ...), (:when ...) and (:finish ...)."
 
             flush ()
             out.AddRange placed
@@ -548,13 +550,13 @@ let rec private placeClauses (inExpansion: bool) (forms: SExpr list) : SExpr lis
                 |> List.tryFind (fun c ->
                     isDriverForm c
                     || (match c with
-                        | SList([ SAtom { Token = Keyword "subloop" } ], _) -> true
+                        | SList([ SAtom { Token = Keyword (Name.Is "subloop") } ], _) -> true
                         | _ -> false))
 
             match opensLevel with
             | Some _ ->
                 failwithf
-                    $"The clause macro '%s{macroName form}' at %s{Lexer.formatPos (getRange form)} answers a driver or a (:subloop) after a clause that is not a driver. That would open a level of the loop inside the level the macro stands in, and the drivers beside the macro would no longer step once for each of its elements. A clause macro's drivers come first, and its other clauses after them; for a nested loop, answer a (:subloop ...) form."
+                    $"The clause macro '%s{Name.text (macroName form)}' at %s{Lexer.formatPos (getRange form)} answers a driver or a (:subloop) after a clause that is not a driver. That would open a level of the loop inside the level the macro stands in, and the drivers beside the macro would no longer step once for each of its elements. A clause macro's drivers come first, and its other clauses after them; for a nested loop, answer a (:subloop ...) form."
             | None -> ()
 
             startGroup ()
@@ -575,9 +577,9 @@ let rec private placeClauses (inExpansion: bool) (forms: SExpr list) : SExpr lis
             // A `(:subloop ...)` form's clauses are placed here, so that the
             // prologue of its first group can go before it, where it runs once
             // for each run of the form.
-            | SList((SAtom { Token = Keyword "subloop" } as head) :: (_ :: _ as inner), r) ->
+            | SList((SAtom { Token = Keyword (Name.Is "subloop") } as head) :: (_ :: _ as inner), r) ->
                 flush ()
-                let isArrow = function SAtom { Token = Symbol "=>" } -> true | _ -> false
+                let isArrow = function SAtom { Token = Symbol (Name.Is "=>") } -> true | _ -> false
 
                 let clauses, export =
                     match inner |> List.tryFindIndex isArrow with
@@ -620,7 +622,7 @@ let rec internal isLoopForm (args: SExpr list) : bool =
 and private accModifier (rest: SExpr list) (r: Range) : SExpr option =
     match rest with
     | [] -> None
-    | [ SAtom { Token = Keyword "when" }; cond ] -> Some cond
+    | [ SAtom { Token = Keyword (Name.Is "when") }; cond ] -> Some cond
     | _ ->
         failwithf
             $"Invalid (:acc ...) at %s{Lexer.formatPos r}. Expected: (:acc [name] (collector ...) [#:when cond])"
@@ -628,7 +630,7 @@ and private accModifier (rest: SExpr list) (r: Range) : SExpr option =
 /// Reads one clause. Nothing is desugared here.
 and private parseLoopClause (s: SExpr) : LoopClause =
     match s with
-    | SList(SAtom { Token = Keyword "for" } :: rest, r) ->
+    | SList(SAtom { Token = Keyword (Name.Is "for") } :: rest, r) ->
         match rest with
         | [ pat; sequence ] -> LFor(pat, sequence, r)
         | _ -> failwithf $"Invalid (:for ...) at %s{Lexer.formatPos r}. Expected: (:for pattern sequence)"
@@ -637,7 +639,7 @@ and private parseLoopClause (s: SExpr) : LoopClause =
     // four one that ends the level on its own. Nothing is optional in the
     // middle: an omitted `update` with a given `end` would have to be spelled,
     // and there is no spelling worth inventing for it — write `var` and mean it.
-    | SList(SAtom { Token = Keyword "with" } :: rest, r) ->
+    | SList(SAtom { Token = Keyword (Name.Is "with") } :: rest, r) ->
         match rest with
         | [ pat; start ] -> LWith(pat, start, None, None, r)
         | [ pat; start; update ] -> LWith(pat, start, Some update, None, r)
@@ -646,51 +648,51 @@ and private parseLoopClause (s: SExpr) : LoopClause =
             failwithf
                 $"Invalid (:with ...) at %s{Lexer.formatPos r}. Expected: (:with pattern start [update [end]])"
 
-    | SList(SAtom { Token = Keyword("while" | "until" as k) } :: rest, r) ->
+    | SList(SAtom { Token = Keyword((Name.Is "while") | (Name.Is "until") as k) } :: rest, r) ->
         match rest with
-        | [ test ] -> LTestDriver(test, (k = "until"), r)
-        | _ -> failwithf $"Invalid (:%s{k} ...) at %s{Lexer.formatPos r}. Expected: (:%s{k} test)"
+        | [ test ] -> LTestDriver(test, (Name.text k = "until"), r)
+        | _ -> failwithf $"Invalid (:%s{Name.text k} ...) at %s{Lexer.formatPos r}. Expected: (:%s{Name.text k} test)"
 
-    | SList(SAtom { Token = Keyword "as" } :: rest, r) ->
+    | SList(SAtom { Token = Keyword (Name.Is "as") } :: rest, r) ->
         match rest with
         | [ pat; value ] -> LAs(pat, value, r)
         | _ -> failwithf $"Invalid (:as ...) at %s{Lexer.formatPos r}. Expected: (:as pattern expr)"
 
-    | SList(SAtom { Token = Keyword "let" } :: rest, r) ->
+    | SList(SAtom { Token = Keyword (Name.Is "let") } :: rest, r) ->
         match rest with
         | [ pat; value ] -> LLet(pat, value, r)
         | _ -> failwithf $"Invalid (:let ...) at %s{Lexer.formatPos r}. Expected: (:let pattern expr)"
 
-    | SList(SAtom { Token = Keyword "when-let" } :: rest, r) ->
+    | SList(SAtom { Token = Keyword (Name.Is "when-let") } :: rest, r) ->
         match rest with
         | [ pat; value ] -> LRefutableLet(pat, value, false, r)
         | _ -> failwithf $"Invalid (:when-let ...) at %s{Lexer.formatPos r}. Expected: (:when-let pattern expr)"
 
-    | SList(SAtom { Token = Keyword("finish-let" | "break-let" as k) } :: rest, r) ->
-        if k = "break-let" then
+    | SList(SAtom { Token = Keyword((Name.Is "finish-let") | (Name.Is "break-let") as k) } :: rest, r) ->
+        if Name.text k = "break-let" then
             Diagnostics.warn $"`:break-let` at %s{Lexer.formatPos r} is deprecated, use `:finish-let`."
 
         match rest with
         | [ pat; value ] -> LRefutableLet(pat, value, true, r)
-        | _ -> failwithf $"Invalid (:%s{k} ...) at %s{Lexer.formatPos r}. Expected: (:%s{k} pattern expr)"
+        | _ -> failwithf $"Invalid (:%s{Name.text k} ...) at %s{Lexer.formatPos r}. Expected: (:%s{Name.text k} pattern expr)"
 
-    | SList(SAtom { Token = Keyword "do" } :: rest, r) ->
+    | SList(SAtom { Token = Keyword (Name.Is "do") } :: rest, r) ->
         if rest.IsEmpty then
             failwithf $"Invalid (:do ...) at %s{Lexer.formatPos r}. Expected: (:do expr ...)"
 
         LDo(rest, r)
 
-    | SList(SAtom { Token = Keyword "when" } :: rest, r) ->
+    | SList(SAtom { Token = Keyword (Name.Is "when") } :: rest, r) ->
         match rest with
         | [ cond ] -> LWhen(cond, r)
         | _ -> failwithf $"Invalid (:when ...) at %s{Lexer.formatPos r}. Expected: (:when cond)"
 
-    | SList([ SAtom { Token = Keyword "subloop" } ], r) -> LSubloop r
+    | SList([ SAtom { Token = Keyword (Name.Is "subloop") } ], r) -> LSubloop r
 
-    | SList(SAtom { Token = Keyword "subloop" } :: forms, r) ->
+    | SList(SAtom { Token = Keyword (Name.Is "subloop") } :: forms, r) ->
         let isArrow =
             function
-            | SAtom { Token = Symbol "=>" } -> true
+            | SAtom { Token = Symbol (Name.Is "=>") } -> true
             | _ -> false
 
         let clauseForms, export =
@@ -719,52 +721,52 @@ and private parseLoopClause (s: SExpr) : LoopClause =
 
         LSubloopForm(clauses, export, r)
 
-    | SList(SAtom { Token = Keyword("finish-subloop" | "abandon-subloop" as k) } :: rest, r) ->
+    | SList(SAtom { Token = Keyword((Name.Is "finish-subloop") | (Name.Is "abandon-subloop") as k) } :: rest, r) ->
         match rest with
-        | [ cond ] when k = "finish-subloop" -> LFinishSubloop(cond, r)
+        | [ cond ] when Name.text k = "finish-subloop" -> LFinishSubloop(cond, r)
         | [ cond ] -> LAbandonSubloop(cond, r)
-        | _ -> failwithf $"Invalid (:%s{k} ...) at %s{Lexer.formatPos r}. Expected: (:%s{k} test)"
+        | _ -> failwithf $"Invalid (:%s{Name.text k} ...) at %s{Lexer.formatPos r}. Expected: (:%s{Name.text k} test)"
 
-    | SList(SAtom { Token = Keyword("abandon" | "end-subloop-if" as k) } :: rest, r) ->
-        if k = "end-subloop-if" then
+    | SList(SAtom { Token = Keyword((Name.Is "abandon") | (Name.Is "end-subloop-if") as k) } :: rest, r) ->
+        if Name.text k = "end-subloop-if" then
             Diagnostics.warn $"`:end-subloop-if` at %s{Lexer.formatPos r} is deprecated, use `:abandon`."
 
         match rest with
         | [ cond ] -> LAbandon(cond, k, r)
-        | _ -> failwithf $"Invalid (:%s{k} ...) at %s{Lexer.formatPos r}. Expected: (:%s{k} test)"
+        | _ -> failwithf $"Invalid (:%s{Name.text k} ...) at %s{Lexer.formatPos r}. Expected: (:%s{Name.text k} test)"
 
-    | SList(SAtom { Token = Keyword "acc" } :: SAtom { Token = Symbol name } :: collector :: rest, r) ->
+    | SList(SAtom { Token = Keyword (Name.Is "acc") } :: SAtom { Token = Symbol name } :: collector :: rest, r) ->
         LAcc(Some name, collector, accModifier rest r, r)
 
     // The name omitted. A collector form is a list and a name is a symbol, so
     // the two shapes are told apart by what follows `:acc` and neither has to
     // look ahead.
-    | SList(SAtom { Token = Keyword "acc" } :: (SList _ as collector) :: rest, r) ->
+    | SList(SAtom { Token = Keyword (Name.Is "acc") } :: (SList _ as collector) :: rest, r) ->
         LAcc(None, collector, accModifier rest r, r)
 
-    | SList(SAtom { Token = Keyword "acc" } :: _, r) ->
+    | SList(SAtom { Token = Keyword (Name.Is "acc") } :: _, r) ->
         failwithf
             $"Invalid (:acc ...) at %s{Lexer.formatPos r}. Expected: (:acc [name] (collector ...) [#:when cond]). The name is optional and only worth giving when a later clause, a => or a named loop reads the accumulator back."
 
     // `:finish` and `:final` take a condition rather than being guarded by a
     // preceding `:when`: clauses do not compose, so there is no bare
     // `(:finish)` to be reached conditionally.
-    | SList(SAtom { Token = Keyword("finish" | "break" as k) } :: rest, r) ->
-        if k = "break" then
+    | SList(SAtom { Token = Keyword((Name.Is "finish") | (Name.Is "break") as k) } :: rest, r) ->
+        if Name.text k = "break" then
             Diagnostics.warn $"`:break` at %s{Lexer.formatPos r} is deprecated, use `:finish`."
 
         match rest with
         | [ cond ] -> LFinish(cond, None, r)
         | [ cond; value ] -> LFinish(cond, Some value, r)
-        | _ -> failwithf $"Invalid (:%s{k} ...) at %s{Lexer.formatPos r}. Expected: (:%s{k} test) or (:%s{k} test value)"
+        | _ -> failwithf $"Invalid (:%s{Name.text k} ...) at %s{Lexer.formatPos r}. Expected: (:%s{Name.text k} test) or (:%s{Name.text k} test value)"
 
-    | SList(SAtom { Token = Keyword "final" } :: rest, r) ->
+    | SList(SAtom { Token = Keyword (Name.Is "final") } :: rest, r) ->
         match rest with
         | [ cond ] -> LFinal(cond, r)
         | _ -> failwithf $"Invalid (:final ...) at %s{Lexer.formatPos r}. Expected: (:final cond)"
 
     | SList(SAtom { Token = Keyword k } :: _, r) ->
-        failwithf $"Unknown (loop ...) clause ':%s{k}' at %s{Lexer.formatPos r}"
+        failwithf $"Unknown (loop ...) clause ':%s{Name.text k}' at %s{Lexer.formatPos r}"
 
     | _ ->
         let r = getRange s
@@ -787,12 +789,12 @@ and private bindLoopPattern (pat: SExpr) (value: Expr) (body: Expr) (r: Range) :
     match pat with
     // `_` takes the value under a name of its own: bound as `_` it would read
     // as a statement whose value is dropped, which `MustUse` refuses.
-    | SAtom { Token = Symbol "_" } -> ELet(Gensym.fresh "unused", false, [], None, value, body, r)
+    | SAtom { Token = Symbol (Name.Is "_") } -> ELet(Gensym.fresh "unused", false, [], None, value, body, r)
     | SAtom { Token = Symbol name } -> ELet(name, false, [], None, value, body, r)
 
     // `Tuple` a template wrote arrives renamed, and is dispatched on.
     | SList(SAtom { Token = Symbol t } :: parts, pr) when
-        headName t = "Tuple"
+        Name.text (headName t) = "Tuple"
         && not parts.IsEmpty
         && parts
            |> List.forall (function
@@ -835,7 +837,7 @@ and private splitCollector (fns: ParseFns) (s: SExpr) : Expr * SExpr =
             | [] -> List.rev positional, List.rev keywords
             | (SAtom { Token = Keyword _ } as k) :: value :: tl -> split positional ((k, value) :: keywords) tl
             | [ SAtom { Token = Keyword k } ] ->
-                failwithf $"Keyword argument '#:%s{k}' at %s{Lexer.formatPos r} has no value"
+                failwithf $"Keyword argument '#:%s{Name.text k}' at %s{Lexer.formatPos r} has no value"
             | SAtom { Token = Comma } :: tl -> split positional keywords tl
             | x :: tl -> split (x :: positional) keywords tl
 
@@ -844,7 +846,7 @@ and private splitCollector (fns: ParseFns) (s: SExpr) : Expr * SExpr =
         let into, keywords =
             allKeywords
             |> List.partition (function
-                | SAtom { Token = Keyword "into" }, _ -> true
+                | SAtom { Token = Keyword (Name.Is "into") }, _ -> true
                 | _ -> false)
 
         let into =
@@ -871,7 +873,7 @@ and private splitCollector (fns: ParseFns) (s: SExpr) : Expr * SExpr =
 
             let collector =
                 match into with
-                | Some seed -> EApp(EIdent("collector-into", r), [ collector; fns.Expr seed ], r)
+                | Some seed -> EApp(EIdent(Name.ofString "collector-into", r), [ collector; fns.Expr seed ], r)
                 | None -> collector
 
             collector, stepForm
@@ -910,7 +912,7 @@ and private splitCollector (fns: ParseFns) (s: SExpr) : Expr * SExpr =
 and internal desugarSeqLoop (fns: ParseFns) (allForms: SExpr list) (r: Range) : Expr =
     let isArrow =
         function
-        | SAtom { Token = Symbol "=>" } -> true
+        | SAtom { Token = Symbol (Name.Is "=>") } -> true
         | _ -> false
 
     let clauseForms, finishForm =
@@ -926,30 +928,30 @@ and internal desugarSeqLoop (fns: ParseFns) (allForms: SExpr list) (r: Range) : 
     // the seql's and so are allowed there.
     let rec rewriteClause (inForm: bool) (s: SExpr) : SExpr =
         match s with
-        | SList((SAtom { Token = Keyword "subloop" } as head) :: (_ :: _ as inner), cr) ->
+        | SList((SAtom { Token = Keyword (Name.Is "subloop") } as head) :: (_ :: _ as inner), cr) ->
             SList(head :: (inner |> List.map (rewriteClause true)), cr)
 
-        | SList(SAtom { Token = Keyword "acc" } :: _, _) when inForm -> s
+        | SList(SAtom { Token = Keyword (Name.Is "acc") } :: _, _) when inForm -> s
 
-        | SList(SAtom { Token = Keyword "yield" } :: rest, cr) ->
+        | SList(SAtom { Token = Keyword (Name.Is "yield") } :: rest, cr) ->
             match rest with
             | [ value ] ->
                 SList(
-                    [ SAtom { Token = Keyword "do"; Range = cr }
-                      SList([ SAtom { Token = Symbol "yield"; Range = cr }; value ], cr) ],
+                    [ SAtom { Token = Keyword (Name.ofString "do"); Range = cr }
+                      SList([ SAtom { Token = Symbol (Name.ofString "yield"); Range = cr }; value ], cr) ],
                     cr
                 )
             | _ -> failwithf $"Invalid (:yield ...) at %s{Lexer.formatPos cr}. Expected: (:yield expr)"
 
-        | SList(SAtom { Token = Keyword "acc" } :: _, cr) ->
+        | SList(SAtom { Token = Keyword (Name.Is "acc") } :: _, cr) ->
             failwithf
                 $"(:acc ...) at %s{Lexer.formatPos cr} has no meaning in a (seql ...): a seql yields its elements one at a time rather than accumulating a result. Use (:yield expr), or write a (loop ...) if you wanted the fold."
 
         // A seql has no result for the value to be. `SeqFusion` also relies on
         // every producer exit being a call to the finish member.
-        | SList(SAtom { Token = Keyword("finish" | "break" as k) } :: [ _; _ ], cr) ->
+        | SList(SAtom { Token = Keyword((Name.Is "finish") | (Name.Is "break") as k) } :: [ _; _ ], cr) ->
             failwithf
-                $"(:%s{k} test value) at %s{Lexer.formatPos cr} has no meaning in a (seql ...): a seql has no result to return the value as. Use (:%s{k} test)."
+                $"(:%s{Name.text k} test value) at %s{Lexer.formatPos cr} has no meaning in a (seql ...): a seql has no result to return the value as. Use (:%s{Name.text k} test)."
 
         | other -> other
 
@@ -963,7 +965,7 @@ and internal desugarSeqLoop (fns: ParseFns) (allForms: SExpr list) (r: Range) : 
         | None -> loopExpr
         // The loop runs for effect and then the trailing yield does; `_` is how
         // every other statement position in this file is spelled.
-        | Some e -> ELet("_", false, [], None, loopExpr, EYield(fns.Expr e, getRange e), r)
+        | Some e -> ELet(Name.ofString "_", false, [], None, loopExpr, EYield(fns.Expr e, getRange e), r)
 
     ESeq(body, r)
 
@@ -1020,7 +1022,7 @@ and internal desugarComprehension (fns: ParseFns) (allForms: SExpr list) (r: Ran
     let rec firstClause i forms =
         match forms with
         | [] -> None
-        | SAtom { Token = Keyword "into" } :: value :: rest when not (opensClauses value) ->
+        | SAtom { Token = Keyword (Name.Is "into") } :: value :: rest when not (opensClauses value) ->
             firstClause (i + 2) rest
         | f :: rest -> if opensClauses f then Some i else firstClause (i + 1) rest
 
@@ -1038,7 +1040,7 @@ and internal desugarComprehension (fns: ParseFns) (allForms: SExpr list) (r: Ran
     // where it is written — between the accumulator form and the first clause.
     let clauses, accWhen =
         match tail with
-        | SAtom { Token = Keyword "when"; Range = kr } :: rest ->
+        | SAtom { Token = Keyword (Name.Is "when"); Range = kr } :: rest ->
             match rest with
             | guard :: clauses when not (opensClauses guard) -> clauses, Some guard
             | _ -> failwithf $"':when' at %s{Lexer.formatPos kr} has no condition."
@@ -1049,12 +1051,12 @@ and internal desugarComprehension (fns: ParseFns) (allForms: SExpr list) (r: Ran
     // rather than given a second spelling.
     for form in clauses do
         match form with
-        | SAtom { Token = Keyword "when"; Range = kr } ->
+        | SAtom { Token = Keyword (Name.Is "when"); Range = kr } ->
             failwithf
                 $"':when' at %s{Lexer.formatPos kr} must be written (:when ...) here. The loose ':when' gates the accumulation and goes before the first clause: {{listing a :when (even? a) (:for a xs)}}."
         | SAtom { Token = Keyword k; Range = kr } ->
             failwithf
-                $"':%s{k}' at %s{Lexer.formatPos kr} must be written (:%s{k} ...). Only ':when' may be loose, and only before the first clause."
+                $"':%s{Name.text k}' at %s{Lexer.formatPos kr} must be written (:%s{Name.text k} ...). Only ':when' may be loose, and only before the first clause."
         | _ -> ()
 
     // One result, named by the collector — so there is nothing for a second
@@ -1062,8 +1064,8 @@ and internal desugarComprehension (fns: ParseFns) (allForms: SExpr list) (r: Ran
     // clause `parseLoopClause` rejects, with the message it already has.
     clauses
     |> List.iter (function
-        | SList(SAtom { Token = Keyword "acc" } :: _, cr)
-        | SAtom { Token = Symbol "=>"; Range = cr } ->
+        | SList(SAtom { Token = Keyword (Name.Is "acc") } :: _, cr)
+        | SAtom { Token = Symbol (Name.Is "=>"); Range = cr } ->
             failwithf
                 $"A comprehension at %s{Lexer.formatPos cr} has one result, and its collector names it: (:acc ...) and => mean nothing here. Write a (loop ...) for more than one."
         | _ -> ())
@@ -1074,22 +1076,22 @@ and internal desugarComprehension (fns: ParseFns) (allForms: SExpr list) (r: Ran
     // `(:when ...)`. A library writes a comprehension that is not a fold this
     // way, as `(std stream)` does `{streaming x (:for x xs)}`.
     | SAtom { Token = Symbol head } :: _ when Hygiene.isMacroName head ->
-        let guard = accWhen |> Option.toList |> List.map (fun c -> SList([ at (Keyword "when"); c ], r))
+        let guard = accWhen |> Option.toList |> List.map (fun c -> SList([ at (Keyword (Name.ofString "when")); c ], r))
         fns.Expr(SList(accParts @ clauses @ guard, r))
 
     // `seqing` yields rather than folds, so it is a `seql` with no accumulator.
-    | [ SAtom { Token = Symbol "seqing" }; expr ] ->
-        let guard = accWhen |> Option.toList |> List.map (fun c -> SList([ at (Keyword "when"); c ], r))
-        desugarSeqLoop fns (clauses @ guard @ [ SList([ at (Keyword "yield"); expr ], getRange expr) ]) r
+    | [ SAtom { Token = Symbol (Name.Is "seqing") }; expr ] ->
+        let guard = accWhen |> Option.toList |> List.map (fun c -> SList([ at (Keyword (Name.ofString "when")); c ], r))
+        desugarSeqLoop fns (clauses @ guard @ [ SList([ at (Keyword (Name.ofString "yield")); expr ], getRange expr) ]) r
 
-    | SAtom { Token = Symbol "seqing" } :: _ ->
+    | SAtom { Token = Symbol (Name.Is "seqing") } :: _ ->
         failwithf $"{{seqing ...}} at %s{Lexer.formatPos r} takes exactly one expression to yield."
 
     | _ ->
         let name = Gensym.fresh "comp"
-        let guard = accWhen |> Option.toList |> List.collect (fun c -> [ at (Keyword "when"); c ])
-        let acc = SList([ at (Keyword "acc"); at (Symbol name); SList(accParts, r) ] @ guard, r)
-        desugarLoop fns (clauses @ [ acc; at (Symbol "=>"); at (Symbol name) ]) r
+        let guard = accWhen |> Option.toList |> List.collect (fun c -> [ at (Keyword (Name.ofString "when")); c ])
+        let acc = SList([ at (Keyword (Name.ofString "acc")); at (Symbol name); SList(accParts, r) ] @ guard, r)
+        desugarLoop fns (clauses @ [ acc; at (Symbol (Name.ofString "=>")); at (Symbol name) ]) r
 
 /// Rewrites `(:until-cancelled)` and `(:until-cancelled token)` into clauses the
 /// loop facility already has.
@@ -1141,7 +1143,7 @@ and private expandUntilCancelled (clauseForms: SExpr list) : SExpr list =
 
     let rewrite (s: SExpr) =
         match s with
-        | SList(SAtom { Token = Keyword "until-cancelled" } :: rest, r) ->
+        | SList(SAtom { Token = Keyword (Name.Is "until-cancelled") } :: rest, r) ->
             let token =
                 match rest with
                 | [] ->
@@ -1150,9 +1152,9 @@ and private expandUntilCancelled (clauseForms: SExpr list) : SExpr list =
                     entryBindings <-
                         entryBindings
                         @ [ SList(
-                                [ at r (Keyword "with")
+                                [ at r (Keyword (Name.ofString "with"))
                                   at r (Symbol name)
-                                  SList([ at r (Symbol "parameter-ref"); at r (Symbol "current-cancel") ], r) ],
+                                  SList([ at r (Symbol (Name.ofString "parameter-ref")); at r (Symbol (Name.ofString "current-cancel")) ], r) ],
                                 r
                             ) ]
 
@@ -1162,7 +1164,7 @@ and private expandUntilCancelled (clauseForms: SExpr list) : SExpr list =
                     failwithf
                         $"Invalid (:until-cancelled ...) at %s{Lexer.formatPos r}. Expected: (:until-cancelled) for the ambient token, or (:until-cancelled token) for a named one."
 
-            SList([ at r (Keyword "finish"); SList([ at r (Symbol "cancelled?"); token ], r) ], r)
+            SList([ at r (Keyword (Name.ofString "finish")); SList([ at r (Symbol (Name.ofString "cancelled?")); token ], r) ], r)
 
         | other -> other
 
@@ -1185,7 +1187,7 @@ and desugarLoop (fns: ParseFns) (allForms: SExpr list) (r: Range) : Expr =
     let clauseForms, finishForm =
         let isArrow =
             function
-            | SAtom { Token = Symbol "=>" } -> true
+            | SAtom { Token = Symbol (Name.Is "=>") } -> true
             | _ -> false
 
         match forms |> List.tryFindIndex isArrow with
@@ -1226,15 +1228,15 @@ and desugarLoop (fns: ParseFns) (allForms: SExpr list) (r: Range) : Expr =
         let defs =
             prologue
             |> List.map (function
-                | SList([ _; pat; value ], pr) -> SList([ at (Symbol "def"); pat; value ], pr)
+                | SList([ _; pat; value ], pr) -> SList([ at (Symbol (Name.ofString "def")); pat; value ], pr)
                 | other -> prologueAsLet other)
 
         let loopForm =
             SList(
-                at (Symbol "loop")
+                at (Symbol (Name.ofString "loop"))
                 :: (userLoopName |> Option.map (fun n -> at (Symbol n)) |> Option.toList)
                 @ placed
-                @ (finishForm |> Option.map (fun f -> [ at (Symbol "=>"); f ]) |> Option.defaultValue []),
+                @ (finishForm |> Option.map (fun f -> [ at (Symbol (Name.ofString "=>")); f ]) |> Option.defaultValue []),
                 r
             )
 
@@ -1243,7 +1245,7 @@ and desugarLoop (fns: ParseFns) (allForms: SExpr list) (r: Range) : Expr =
 /// The loop of `desugarLoop`, its clauses placed.
 and private desugarPlaced
     (fns: ParseFns)
-    (userLoopName: string option)
+    (userLoopName: Name option)
     (finishForm: SExpr option)
     (placed: SExpr list)
     (r: Range)
@@ -1286,7 +1288,7 @@ and private desugarPlaced
 and private buildGroup
     (fns: ParseFns)
     (r: Range)
-    (userLoopName: string option)
+    (userLoopName: Name option)
     (finishForm: SExpr option)
     (ctx: GroupCtx)
     (clauses: LoopClause list)
@@ -1339,13 +1341,13 @@ and private buildGroup
 
     let maxLevel = List.max levelOf
 
-    let call (name: string) (args: Expr list) (cr: Range) = EApp(EResolved(name, cr), args, cr)
+    let call (name: Name) (args: Expr list) (cr: Range) = EApp(EResolved(name, cr), args, cr)
 
     /// The names a `:for` or `:let` pattern binds.
     let patternNames (pat: SExpr) =
         match pat with
         | SAtom { Token = Symbol n } -> [ n ]
-        | SList(SAtom { Token = Symbol t } :: parts, _) when headName t = "Tuple" ->
+        | SList(SAtom { Token = Symbol t } :: parts, _) when Name.text (headName t) = "Tuple" ->
             parts
             |> List.choose (function
                 | SAtom { Token = Symbol n } -> Some n
@@ -1480,7 +1482,7 @@ and private buildGroup
                       // A gensym, so a user accumulator that happens to be
                       // called `tmp` cannot be captured by it.
                       Name = Gensym.fresh "loopfinal"
-                      CollectorExpr = call "folding" [ EBool(false, cr) ] cr
+                      CollectorExpr = call (Name.ofString "folding") [ EBool(false, cr) ] cr
                       StepForm = cond
                       Modifier = None
                       Hidden = true
@@ -1540,9 +1542,9 @@ and private buildGroup
         let withNamesOf (i: int) =
             levels[i].Withs |> List.collect (fun (p, _, _, _, _) -> patternNames p)
 
-        let refuse (n: string) (cr: Range) (what: string) =
+        let refuse (n: Name) (cr: Range) (what: string) =
             failwithf
-                $"'%s{n}' at %s{Lexer.formatPos cr} is already %s{what} of this loop. Binding it again inside the loop is not supported: the loop carries that variable from one iteration to the next by its name, and the new binding would be carried in its place. Use another name."
+                $"'%s{Name.text n}' at %s{Lexer.formatPos cr} is already %s{what} of this loop. Binding it again inside the loop is not supported: the loop carries that variable from one iteration to the next by its name, and the new binding would be carried in its place. Use another name."
 
         let mutable withsSeen = Set.empty
 
@@ -1566,7 +1568,7 @@ and private buildGroup
                       yield! withNamesOf j ]
                 |> Set.ofList
 
-            let check (names: string list) (cr: Range) (isWith: bool) =
+            let check (names: Name list) (cr: Range) (isWith: bool) =
                 for n in names do
                     if Set.contains n named then
                         refuse n cr "an accumulator"
@@ -1606,7 +1608,7 @@ and private buildGroup
     /// member beside the level holding the form, not `Nested`, it also
     /// carries that level's names first (`Carried`) and its collectors. The
     /// form's own inner levels are nested in its level 0 and read them there.
-    let slotNames (i: int) : string list =
+    let slotNames (i: int) : Name list =
         [ if i = 0 then yield! carriedSlots
           if i > 0 || isSub then yield! levels[i].SeqNames
           yield! levels[i].CurNames
@@ -1624,7 +1626,7 @@ and private buildGroup
     /// `aliases` names it otherwise: a jump written inside user code that binds
     /// the name reads it through an alias bound outside that code. See the
     /// named loop's final `:do` in `buildClauses`.
-    let jumpWith (aliases: Map<string, string>) (target: int) (overrides: Map<string, Expr>) (cr: Range) =
+    let jumpWith (aliases: Map<Name, Name>) (target: int) (overrides: Map<Name, Expr>) (cr: Range) =
         let args =
             slotNames target
             |> List.map (fun n ->
@@ -1634,7 +1636,7 @@ and private buildGroup
 
         EApp(EIdent(levels[target].Member, cr), args, cr)
 
-    let jump (target: int) (overrides: Map<string, Expr>) (cr: Range) = jumpWith Map.empty target overrides cr
+    let jump (target: int) (overrides: Map<Name, Expr>) (cr: Range) = jumpWith Map.empty target overrides cr
 
     /// Level `i`'s cursors, as (sequence, cursor) pairs.
     let levelCursors (i: int) = List.zip levels[i].SeqNames levels[i].CurNames
@@ -1646,13 +1648,13 @@ and private buildGroup
               yield! levelCursors j ]
 
     /// The guard cell of cursor `cn`. See `guardLoop`.
-    let cellOf (cn: string) =
+    let cellOf (cn: Name) =
         ctx.Guards |> Seq.pick (fun (c, cell, _, _) -> if c = cn then Some cell else None)
 
     /// Sets the guard cell of `cn` to `None`, then `rest`: the cursor is no
     /// longer live, and the guard must not end it.
-    let released (cn: string) (cr: Range) (rest: Expr) =
-        ELet("_", false, [], None, ESet(cellOf cn, EResolved("None", cr), cr), rest, cr)
+    let released (cn: Name) (cr: Range) (rest: Expr) =
+        ELet(Name.ofString "_", false, [], None, ESet(cellOf cn, EResolved(Name.ofString "None", cr), cr), rest, cr)
 
     /// `iterable-end` on each of `cursors`, then `rest`. An exit that leaves a
     /// walk before its `done?` answered true goes through this, so that a
@@ -1663,13 +1665,13 @@ and private buildGroup
     /// `cursors` are outer levels first. The calls are in the reverse order,
     /// as the guard's: inner levels first, and in a level the last driver
     /// first.
-    let ending (cursors: (string * string) list) (cr: Range) (rest: Expr) =
+    let ending (cursors: (Name * Name) list) (cr: Range) (rest: Expr) =
         List.foldBack
             (fun (sn, cn) acc ->
                 released
                     cn
                     cr
-                    (ELet("_", false, [], None, call "iterable-end" [ EIdent(sn, cr); EIdent(cn, cr) ] cr, acc, cr)))
+                    (ELet(Name.ofString "_", false, [], None, call (Name.ofString "iterable-end") [ EIdent(sn, cr); EIdent(cn, cr) ] cr, acc, cr)))
             (List.rev cursors)
             rest
 
@@ -1685,10 +1687,10 @@ and private buildGroup
     ///
     /// `aliases` is `jumpWith`'s: a `:with` update reads the iteration's
     /// values, not what user code around the jump bound under their names.
-    let advanced (aliases: Map<string, string>) (i: int) (cr: Range) =
+    let advanced (aliases: Map<Name, Name>) (i: int) (cr: Range) =
         let cursors =
             List.map2
-                (fun sn cn -> cn, call "iterable-next" [ EIdent(sn, cr); EIdent(cn, cr) ] cr)
+                (fun sn cn -> cn, call (Name.ofString "iterable-next") [ EIdent(sn, cr); EIdent(cn, cr) ] cr)
                 levels[i].SeqNames
                 levels[i].CurNames
 
@@ -1704,11 +1706,11 @@ and private buildGroup
 
     /// The next iteration of level `i`: its own cursors advanced, everything
     /// else as it stands.
-    let advanceLevelAliased (aliases: Map<string, string>) (i: int) (extra: Map<string, Expr>) (cr: Range) =
+    let advanceLevelAliased (aliases: Map<Name, Name>) (i: int) (extra: Map<Name, Expr>) (cr: Range) =
         let overrides = Map.fold (fun acc k v -> Map.add k v acc) (advanced aliases i cr) extra
         jumpWith aliases i overrides cr
 
-    let advanceLevelWith (i: int) (extra: Map<string, Expr>) (cr: Range) =
+    let advanceLevelWith (i: int) (extra: Map<Name, Expr>) (cr: Range) =
         advanceLevelAliased Map.empty i extra cr
 
     let advanceLevel (i: int) (cr: Range) = advanceLevelWith i Map.empty cr
@@ -1750,7 +1752,7 @@ and private buildGroup
 
         List.foldBack
             (fun ((pat, _, fr), sn, cn) acc ->
-                bindLoopPattern pat (call "iterable-current" [ EIdent(sn, fr); EIdent(cn, fr) ] fr) acc fr)
+                bindLoopPattern pat (call (Name.ofString "iterable-current") [ EIdent(sn, fr); EIdent(cn, fr) ] fr) acc fr)
             named
             inner
 
@@ -1759,7 +1761,7 @@ and private buildGroup
     let driverEnds (i: int) (d: Driver) : (Expr * Range) option =
         match d with
         | DFor fi ->
-            Some(call "iterable-done?" [ EIdent(levels[i].SeqNames[fi], r); EIdent(levels[i].CurNames[fi], r) ] r, r)
+            Some(call (Name.ofString "iterable-done?") [ EIdent(levels[i].SeqNames[fi], r); EIdent(levels[i].CurNames[fi], r) ] r, r)
         | DWith wi ->
             let (_, _, _, endCond, wr) = levels[i].Withs[wi]
             endCond |> Option.map (fun e -> fns.Expr e, wr)
@@ -1814,7 +1816,7 @@ and private buildGroup
             (fun n ir _ ->
                 if Set.contains n names then
                     failwithf
-                        $"'%s{n}' at %s{Lexer.formatPos ir} is a (:with ...) variable, and a loop variable is not in scope after the loop: the finish block is reached from every exit, and an inner level's variables do not exist at an exit taken from an outer one. Carry it out with an accumulator — (:acc last (folding 0 %s{n})) — and name that in the '=>' instead.")
+                        $"'%s{Name.text n}' at %s{Lexer.formatPos ir} is a (:with ...) variable, and a loop variable is not in scope after the loop: the finish block is reached from every exit, and an inner level's variables do not exist at an exit taken from an outer one. Carry it out with an accumulator — (:acc last (folding 0 %s{Name.text n})) — and name that in the '=>' instead.")
             false
             Set.empty
             e
@@ -1895,7 +1897,7 @@ and private buildGroup
                     false,
                     [],
                     None,
-                    call "collector-finish" [ EIdent(slot.Collector, slot.Range); EIdent(slot.Name, slot.Range) ] slot.Range,
+                    call (Name.ofString "collector-finish") [ EIdent(slot.Collector, slot.Range); EIdent(slot.Name, slot.Range) ] slot.Range,
                     acc,
                     slot.Range
                 ))
@@ -1909,7 +1911,7 @@ and private buildGroup
     ///
     /// `aliases` is `jumpWith`'s, for an exit taken inside user code that
     /// binds one of those names.
-    let ownFinishAliased (aliases: Map<string, string>) (cr: Range) =
+    let ownFinishAliased (aliases: Map<Name, Name>) (cr: Range) =
         EApp(
             EIdent(exitName, cr),
             carriedSlots @ accNames @ subCollectors
@@ -1923,7 +1925,7 @@ and private buildGroup
     /// is the enclosing loop's finish, and the form's accumulators are dropped.
     /// Every live cursor is ended on the way: this group's here, and the
     /// enclosing loop's in its own `finishBlockAliased`.
-    let finishBlockAliased (aliases: Map<string, string>) (level: int) (cr: Range) =
+    let finishBlockAliased (aliases: Map<Name, Name>) (level: int) (cr: Range) =
         ending
             (groupCursors level)
             cr
@@ -1959,7 +1961,7 @@ and private buildGroup
                     false,
                     [],
                     None,
-                    call "collector-finish" [ EIdent(slot.Collector, slot.Range); EIdent(slot.Name, slot.Range) ] slot.Range,
+                    call (Name.ofString "collector-finish") [ EIdent(slot.Collector, slot.Range); EIdent(slot.Name, slot.Range) ] slot.Range,
                     acc,
                     slot.Range
                 ))
@@ -1971,7 +1973,7 @@ and private buildGroup
         let cr = slot.Range
 
         let stepped =
-            call "collector-step" [ EIdent(slot.Collector, cr); EIdent(slot.Name, cr); fns.Expr slot.StepForm ] cr
+            call (Name.ofString "collector-step") [ EIdent(slot.Collector, cr); EIdent(slot.Name, cr); fns.Expr slot.StepForm ] cr
 
         let value =
             match slot.Modifier with
@@ -1994,7 +1996,7 @@ and private buildGroup
     /// its `:subloop` forms. Set once the clauses can be built; see
     /// `levelGroupOf`. A cell, because entering a level builds it, and the
     /// clauses that enter it are built from the levels around it.
-    let levelGroup : (int -> (string * bool * DefunArg list * FType option * Expr) list) ref =
+    let levelGroup : (int -> (Name * bool * DefunArg list * FType option * Expr) list) ref =
         ref (fun _ -> failwith "internal error: a loop level was entered before the levels were built")
 
     /// Entering level `i` from its parent: its sequences are evaluated *here*,
@@ -2022,12 +2024,12 @@ and private buildGroup
     /// member beside the level holding the form, and is entered by a jump. A
     /// `Nested` form's level 0 is a loop of its own as level `i` > 0 is, and
     /// its group also holds the form's finish member.
-    let enterLevelWith (i: int) (extra: Map<string, Expr>) (cr: Range) =
+    let enterLevelWith (i: int) (extra: Map<Name, Expr>) (cr: Range) =
         let temps = levels[i].Fors |> List.map (fun _ -> Gensym.fresh "loopenter")
 
         let overrides =
             (List.map2 (fun sn t -> sn, EIdent(t, cr)) levels[i].SeqNames temps)
-            @ (List.map2 (fun cn t -> cn, call "iterable-start" [ EIdent(t, cr) ] cr) levels[i].CurNames temps)
+            @ (List.map2 (fun cn t -> cn, call (Name.ofString "iterable-start") [ EIdent(t, cr) ] cr) levels[i].CurNames temps)
             @ (List.zip levels[i].WithNames levels[i].Withs
                |> List.map (fun (slot, (_, start, _, _, _)) -> slot, fns.Expr start))
             @ Map.toList extra
@@ -2084,8 +2086,8 @@ and private buildGroup
     // level's own member. `levelGroup` gives each level a list of its own while
     // its body is built, which is why this is a cell: building a level builds
     // the levels inside it on the way.
-    let extraMembers = ref (ResizeArray<string * bool * DefunArg list * FType option * Expr>())
-    let extraHoisted = ResizeArray<string * Expr * Range>()
+    let extraMembers = ref (ResizeArray<Name * bool * DefunArg list * FType option * Expr>())
+    let extraHoisted = ResizeArray<Name * Expr * Range>()
 
     /// The names a member body has bound ahead of level `i`'s clauses: the
     /// level's `:for` variables, and the parts of every tuple-pattern `:with`
@@ -2108,7 +2110,7 @@ and private buildGroup
     // a `:subloop` form carries along with the level's slots.
     /// The names bound on the way to the tail positions of a named loop's final
     /// `:do`: the places `continueEdge` looks for the jump.
-    let rec edgeBinders (e: Expr) : string list =
+    let rec edgeBinders (e: Expr) : Name list =
         match e with
         | EIf(_, t, f, _) -> edgeBinders t @ edgeBinders f
         | ELet(n, _, _, _, _, body, _) -> n :: edgeBinders body
@@ -2117,7 +2119,7 @@ and private buildGroup
         | ELetMutable(n, _, _, body, _) -> n :: edgeBinders body
         | _ -> []
 
-    let rec buildClauses (level: int) (cs: LoopClause list) (accsLeft: AccSlot list) (locals: string list) =
+    let rec buildClauses (level: int) (cs: LoopClause list) (accsLeft: AccSlot list) (locals: Name list) =
         let continueEdgeOf (cr: Range) =
             if level < maxLevel then enterLevel (level + 1) cr else advanceLevel level cr
 
@@ -2179,7 +2181,7 @@ and private buildGroup
 
             match exports with
             | [ n ] -> ELetMono(n, sub.Entry, rest, cr)
-            | [] -> ELet("_", false, [], None, sub.Entry, rest, cr)
+            | [] -> ELet(Name.ofString "_", false, [], None, sub.Entry, rest, cr)
             | ns -> ELetTuple(ns, sub.Entry, rest, cr)
 
         // A nested loop. Its levels are members of this group; entering it is a
@@ -2261,7 +2263,7 @@ and private buildGroup
 
             let aliases =
                 Set.intersect (Set.ofList (edgeBinders body)) (Set.ofList (slotNames level))
-                |> Seq.map (fun n -> n, Gensym.fresh n)
+                |> Seq.map (fun n -> n, Gensym.fresh (Name.text n))
                 |> Map.ofSeq
 
             Map.foldBack
@@ -2272,7 +2274,7 @@ and private buildGroup
         // A body, as a `let`'s is: a `def` in it scopes over the forms after
         // it in the same `:do`, and no further.
         | LDo([], _) :: tl -> next tl
-        | LDo(exprs, cr) :: tl -> ELet("_", false, [], None, fns.Body exprs cr, next tl, cr)
+        | LDo(exprs, cr) :: tl -> ELet(Name.ofString "_", false, [], None, fns.Body exprs cr, next tl, cr)
 
         // Skips the rest of *this* iteration of *this* level. Clauses above it
         // have already run, so an accumulator stepped before it keeps what it
@@ -2286,7 +2288,7 @@ and private buildGroup
         | LAbandon(cond, spelled, cr) :: tl ->
             if level = 0 then
                 let instead = if isSub then "`:abandon-subloop`" else "`:finish`"
-                failwithf $"`:%s{spelled}` has no level above here; use %s{instead}.\n  at %s{Lexer.formatPos cr}"
+                failwithf $"`:%s{Name.text spelled}` has no level above here; use %s{instead}.\n  at %s{Lexer.formatPos cr}"
 
             EIf(fns.Expr cond, ending (levelCursors level) cr (exitLevel level cr), next tl, cr)
 
@@ -2333,7 +2335,7 @@ and private buildGroup
     /// Every tail position either *is* a call to the loop — which becomes the
     /// jump, keeping it a tail call so it can be one — or is not, in which case
     /// it runs for its effect and the loop leaves through the finish block.
-    and continueEdge (aliases: Map<string, string>) (level: int) (name: string) (e: Expr) (cr: Range) : Expr =
+    and continueEdge (aliases: Map<Name, Name>) (level: int) (name: Name) (e: Expr) (cr: Range) : Expr =
         match e with
         | EApp(EIdent(n, ir), args, ar) when n = name ->
             for a in args do
@@ -2369,39 +2371,39 @@ and private buildGroup
         // of its own, which would not reach the finish block.
         | other ->
             rejectLoopName name other
-            ELet("_", false, [], None, other, finishBlockAliased aliases level cr, cr)
+            ELet(Name.ofString "_", false, [], None, other, finishBlockAliased aliases level cr, cr)
 
     /// `(lp #:name expr ...)` — the slots the call overrides.
-    and parseOverrides (name: string) (args: Expr list) (cr: Range) : Map<string, Expr> =
+    and parseOverrides (name: Name) (args: Expr list) (cr: Range) : Map<Name, Expr> =
         let rec go acc rest =
             match rest with
             | [] -> acc
             | EKeyword(k, kr) :: value :: tl ->
                 if not (List.contains k overridableAccNames || List.contains k overridableWithNames) then
-                    let known = overridableAccNames @ overridableWithNames |> String.concat ", "
+                    let known = overridableAccNames @ overridableWithNames |> List.map Name.text |> String.concat ", "
 
                     let known = if known = "" then "(none)" else known
 
                     failwithf
-                        $"'%s{name}' at %s{Lexer.formatPos kr} has no slot called '#:%s{k}'. A named loop can override the slots it carries — %s{known} — but not a (:for ...) variable, which is derived from its cursor rather than carried. A variable you want to jump ahead is a (:with ...), not a (:for ...)."
+                        $"'%s{Name.text name}' at %s{Lexer.formatPos kr} has no slot called '#:%s{Name.text k}'. A named loop can override the slots it carries — %s{known} — but not a (:for ...) variable, which is derived from its cursor rather than carried. A variable you want to jump ahead is a (:with ...), not a (:for ...)."
 
                 go (Map.add k value acc) tl
-            | EKeyword(k, kr) :: [] -> failwithf $"'#:%s{k}' at %s{Lexer.formatPos kr} has no value"
+            | EKeyword(k, kr) :: [] -> failwithf $"'#:%s{Name.text k}' at %s{Lexer.formatPos kr} has no value"
             | other :: _ ->
                 let orr = exprRange other
                 failwithf
-                    $"'%s{name}' at %s{Lexer.formatPos orr} takes only keyword arguments: write ('%s{name}') to advance everything, or ('%s{name}' #:acc expr) to override one accumulator."
+                    $"'%s{Name.text name}' at %s{Lexer.formatPos orr} takes only keyword arguments: write ('%s{Name.text name}') to advance everything, or ('%s{Name.text name}' #:acc expr) to override one accumulator."
 
         go Map.empty args
 
     /// The loop name is a jump target, not a value: it has no lowering anywhere
     /// but tail position, so anything else is refused where it is written.
-    and rejectLoopName (name: string) (e: Expr) : unit =
+    and rejectLoopName (name: Name) (e: Expr) : unit =
         let rec go (x: Expr) =
             match x with
             | EIdent(n, ir) when n = name ->
                 failwithf
-                    $"'%s{name}' at %s{Lexer.formatPos ir} is a loop name, which may only be tail called from the loop's last (:do ...). It is a jump, so it cannot be used as a value or called from anywhere else."
+                    $"'%s{Name.text name}' at %s{Lexer.formatPos ir} is a loop name, which may only be tail called from the loop's last (:do ...). It is a jump, so it cannot be used as a value or called from anywhere else."
             | _ -> exprChildren x |> List.iter go
 
         go e
@@ -2409,7 +2411,7 @@ and private buildGroup
     let bindCurrents (i: int) (inner: Expr) =
         List.foldBack
             (fun ((pat, _, cr), (sn, cn)) acc ->
-                bindLoopPattern pat (call "iterable-current" [ EIdent(sn, cr); EIdent(cn, cr) ] cr) acc cr)
+                bindLoopPattern pat (call (Name.ofString "iterable-current") [ EIdent(sn, cr); EIdent(cn, cr) ] cr) acc cr)
             (List.zip levels[i].Fors (List.zip levels[i].SeqNames levels[i].CurNames))
             inner
 
@@ -2445,7 +2447,7 @@ and private buildGroup
     // top of that loop. So each level is a `while` of its own in the C#, with
     // no dispatch between levels and no copies of an enclosing level's
     // variables.
-    let asArgs (names: string list) = names |> List.map (fun n -> MandatoryArg(n, None))
+    let asArgs (names: Name list) = names |> List.map (fun n -> MandatoryArg(n, None))
 
     // The level's member, then the members its `:subloop` forms added, so a
     // member is checked after the one that enters it.
@@ -2530,8 +2532,8 @@ and private buildGroup
             let live =
                 List.foldBack2
                     (fun sn cn acc ->
-                        let value = call "Some" [ ETuple([ EIdent(sn, r); EIdent(cn, r) ], r) ] r
-                        ELet("_", false, [], None, ESet(cellOf cn, value, r), acc, r))
+                        let value = call (Name.ofString "Some") [ ETuple([ EIdent(sn, r); EIdent(cn, r) ], r) ] r
+                        ELet(Name.ofString "_", false, [], None, ESet(cellOf cn, value, r), acc, r))
                     lvl.SeqNames
                     lvl.CurNames
                     headed
@@ -2558,7 +2560,7 @@ and private buildGroup
                     forms
                     |> List.exists (fun f ->
                         let names = sexprSymbols f
-                        Set.contains "yield" names || Set.contains "yield-from" names))
+                        Set.contains (Name.ofString "yield") names || Set.contains (Name.ofString "yield-from") names))
 
             let body =
                 if yields then
@@ -2591,7 +2593,7 @@ and private buildGroup
         // are in scope. They fill the form's collector slots by name.
         let inits =
             accInfo
-            |> List.map (fun slot -> slot.Name, call "collector-init" [ EIdent(slot.Collector, slot.Range) ] slot.Range)
+            |> List.map (fun slot -> slot.Name, call (Name.ofString "collector-init") [ EIdent(slot.Collector, slot.Range) ] slot.Range)
             |> Map.ofList
 
         let entry =
@@ -2608,9 +2610,9 @@ and private buildGroup
         // then the accumulators.
         let initialArgs =
             (levels[0].SeqNames
-             |> List.map (fun sn -> call "iterable-start" [ EIdent(sn, r) ] r))
+             |> List.map (fun sn -> call (Name.ofString "iterable-start") [ EIdent(sn, r) ] r))
             @ (levels[0].Withs |> List.map (fun (_, start, _, _, _) -> fns.Expr start))
-            @ (accInfo |> List.map (fun slot -> call "collector-init" [ EIdent(slot.Collector, slot.Range) ] slot.Range))
+            @ (accInfo |> List.map (fun slot -> call (Name.ofString "collector-init") [ EIdent(slot.Collector, slot.Range) ] slot.Range))
 
         // Level 0's sequences are loop-invariant and evaluated once, outside.
         // An inner level's usually names an outer loop variable, so it is

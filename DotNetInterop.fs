@@ -481,7 +481,7 @@ let tryConstructInterface (definition: Type) (args: Type list) : Type option =
         v
 
 /// Answers of `isClrNumber`, by type name. Reflection is asked once per type.
-let private clrNumbers = System.Collections.Concurrent.ConcurrentDictionary<string, bool>()
+let private clrNumbers = System.Collections.Concurrent.ConcurrentDictionary<Name, bool>()
 
 /// Does `t` implement `iface`?
 ///
@@ -696,8 +696,10 @@ let private clrOfBjolangGeneric =
 
 /// Every type name the compiler itself spells to a .NET type, generic or not:
 /// what a signature may name without anything having declared it.
-let compilerTypeNames : Set<string> =
-    Set.ofSeq (Seq.append nullaryCorrespondence.Keys (genericTypeCorrespondence |> Seq.map snd))
+let compilerTypeNames : Set<Name> =
+    Seq.append nullaryCorrespondence.Keys (genericTypeCorrespondence |> Seq.map snd)
+    |> Seq.map Name.ofString
+    |> Set.ofSeq
 
 /// The name a .NET type is known by in a Bjolang type constructor.
 ///
@@ -813,14 +815,14 @@ let rec private mapClrTypeUncached (t: Type) : HMType =
         // A method's or a type's own parameter, as a Bjolang type variable. It
         // is quoted because that is how `resolveTypeAnnotation` spells one, and
         // named after the .NET parameter so that a diagnostic can point at it.
-        TVar("'" + t.Name)
+        TVar(Name.ofString("'" + t.Name))
     elif t.IsArray then
-        TCon("Array", [ mapClrType (t.GetElementType()) ])
+        TCon(Name.ofString "Array", [ mapClrType (t.GetElementType()) ])
     elif t.IsByRef || t.IsPointer then
         // `out`/`ref` parameters have no Bjolang spelling. Mapping them to the
         // referent would silently drop the indirection, so overloads that use
         // them simply do not match.
-        TCon("<byref>", [ mapClrType (t.GetElementType()) ])
+        TCon(Name.ofString "<byref>", [ mapClrType (t.GetElementType()) ])
     elif t.IsGenericType then
         let def = t.GetGenericTypeDefinition()
         let args = t.GetGenericArguments() |> Array.toList |> List.map mapClrType
@@ -845,11 +847,11 @@ let rec private mapClrTypeUncached (t: Type) : HMType =
             TTuple(clrTupleElements t |> List.map mapClrType)
         else
             match bjolangOfClrGeneric.TryGetValue(def.FullName) with
-            | true, name -> TCon(name, args)
-            | _ -> TCon(clrTypeName t, args)
+            | true, name -> TCon(Name.ofString name, args)
+            | _ -> TCon(Name.ofString(clrTypeName t), args)
     else
         match t.FullName with
-        | null -> TCon("<open>", [])
+        | null -> TCon(Name.ofString "<open>", [])
         | "System.Void" -> voidType
         | "System.Int32" -> intType
         | "System.Int64" -> longType
@@ -869,8 +871,8 @@ let rec private mapClrTypeUncached (t: Type) : HMType =
         | "Bjoml.Unit" -> unitType
         | name ->
             match clrToNullary.TryGetValue name with
-            | true, bjolang -> TCon(bjolang, [])
-            | _ -> TCon(name, [])
+            | true, bjolang -> TCon(Name.ofString bjolang, [])
+            | _ -> TCon(Name.ofString name, [])
 
 /// Maps a CLR `System.Type` to its Bjolang `HMType`, caching the result per `Type`.
 and mapClrType (t: Type) : HMType =
@@ -892,8 +894,8 @@ let mapClrResultType (t: Type) : HMType =
 /// `ForeignTyping.bjolangViewOf` is the same, for the passes after this one.
 let clrStringViewOf (t: HMType) : HMType option =
     match t with
-    | TCon(TypeConstants.ClrStringName, []) -> Some stringType
-    | TCon("Array", [ TCon(TypeConstants.ClrStringName, []) ]) -> Some(TCon("Array", [ stringType ]))
+    | TCon((Name.Is TypeConstants.ClrStringName), []) -> Some stringType
+    | TCon((Name.Is "Array"), [ TCon((Name.Is TypeConstants.ClrStringName), []) ]) -> Some(TCon(Name.ofString "Array", [ stringType ]))
     | _ -> None
 
 /// The element type of a constructed `ReadOnlySpan<T>` or `Span<T>`, and
@@ -914,7 +916,7 @@ let spanElementOf (t: Type) : (Type * bool) option =
 /// a span a method answers is not an array, and is not converted.
 let spanArrayViewOf (t: HMType) : HMType option =
     match t with
-    | TCon(("System.ReadOnlySpan" | "System.Span"), [ elem ]) -> Some(TCon("Array", [ elem ]))
+    | TCon(((Name.Is "System.ReadOnlySpan") | (Name.Is "System.Span")), [ elem ]) -> Some(TCon(Name.ofString "Array", [ elem ]))
     | _ -> None
 
 /// The .NET type a Bjolang type corresponds to, when it has one.
@@ -929,8 +931,10 @@ let spanArrayViewOf (t: HMType) : HMType option =
 /// and one that is simply not known yet (an unresolved metavariable).
 let rec tryClrTypeOf (t: HMType) : Type option =
     match pruneLocal t with
-    | TCon("Array", [ elem ]) -> tryClrTypeOf elem |> Option.map (fun e -> e.MakeArrayType())
+    | TCon((Name.Is "Array"), [ elem ]) -> tryClrTypeOf elem |> Option.map (fun e -> e.MakeArrayType())
     | TCon(name, []) ->
+        let name = Name.text name
+
         match nullaryCorrespondence.TryGetValue name with
         | true, clrName -> tryResolveType clrName
         | _ -> tryResolveType name
@@ -939,11 +943,11 @@ let rec tryClrTypeOf (t: HMType) : Type option =
         // The definition is spelled with its arity mark, which the Bjolang name
         // has dropped.
         let clrName =
-            match clrOfBjolangGeneric.TryGetValue name with
+            match clrOfBjolangGeneric.TryGetValue(Name.text name) with
             | true, full -> full
             // A nested type's name already carries its marks.
-            | _ when isNestedClrName name -> name
-            | _ -> $"%s{name}`%d{args.Length}"
+            | _ when isNestedClrName (Name.text name) -> Name.text name
+            | _ -> $"%s{Name.text name}`%d{args.Length}"
 
         let resolvedArgs = args |> List.map tryClrTypeOf
 
@@ -1056,7 +1060,7 @@ let showTypesTogether (ts: HMType list) : string list =
         let rec collect t =
             match pruneLocal t with
             | TCon(name, args) ->
-                keys.Add name |> ignore
+                keys.Add(Name.text name) |> ignore
                 List.iter collect args
             | TFun(args, ret, _) -> List.iter collect (ret :: args)
             | TTuple items -> List.iter collect items
@@ -1091,53 +1095,53 @@ let showTypesTogether (ts: HMType list) : string list =
 
     let rec go (t: HMType) : string =
         match pruneLocal t with
-        | TCon("Array", [ e ]) -> $"(Array %s{go e})"
+        | TCon((Name.Is "Array"), [ e ]) -> $"(Array %s{go e})"
         // A trait object type is printed back as originally written, e.g.
         // `(dyn Foldable #:item int)`. Matched before the cases below because a
         // trait without associated types has an empty argument list and would
         // otherwise be formatted as its internal name.
-        | TCon(name, args) when Naming.isDynType name ->
+        | TCon(name, args) when Naming.isDynType (Name.text name) ->
             let assocs =
-                List.zip (Naming.dynAssocNamesOf name) args
+                List.zip (Naming.dynAssocNamesOf (Name.text name)) args
                 |> List.collect (fun (assocName, t) -> [ "#:" + assocName; go t ])
 
-            "(" + String.Join(" ", "dyn" :: (Naming.dynTraitOf name).Value :: assocs) + ")"
+            "(" + String.Join(" ", "dyn" :: (Naming.dynTraitOf (Name.text name)).Value :: assocs) + ")"
         // Spelled as a signature spells it, which is not always the name the
         // constructor carries: `char` is `TCon("Char")` and `void` is
         // `TCon("Unit")`.
         | TCon(name, []) ->
             match name with
-            | "System.Int32" -> "int"
-            | "System.Int64" -> "long"
-            | "System.Int16" -> "short"
-            | "System.UInt16" -> "ushort"
-            | "System.UInt32" -> "uint"
-            | "System.UInt64" -> "ulong"
-            | "System.Double" -> "double"
-            | "System.Single" -> "float"
-            | "System.Decimal" -> "decimal"
-            | "System.Numerics.BigInteger" -> "bigint"
-            | "Bjolang.Runtime.BjoRational" -> "rational"
-            | "System.Int128" -> "int128"
-            | "System.UInt128" -> "uint128"
-            | "String" -> "string"
-            | "System.Boolean" -> "bool"
-            | "System.Byte" -> "byte"
-            | "System.Object" -> "object"
-            | "System.Void"
-            | "Unit" -> "void"
-            | "Char" -> "char"
+            | (Name.Is "System.Int32") -> "int"
+            | (Name.Is "System.Int64") -> "long"
+            | (Name.Is "System.Int16") -> "short"
+            | (Name.Is "System.UInt16") -> "ushort"
+            | (Name.Is "System.UInt32") -> "uint"
+            | (Name.Is "System.UInt64") -> "ulong"
+            | (Name.Is "System.Double") -> "double"
+            | (Name.Is "System.Single") -> "float"
+            | (Name.Is "System.Decimal") -> "decimal"
+            | (Name.Is "System.Numerics.BigInteger") -> "bigint"
+            | (Name.Is "Bjolang.Runtime.BjoRational") -> "rational"
+            | (Name.Is "System.Int128") -> "int128"
+            | (Name.Is "System.UInt128") -> "uint128"
+            | (Name.Is "String") -> "string"
+            | (Name.Is "System.Boolean") -> "bool"
+            | (Name.Is "System.Byte") -> "byte"
+            | (Name.Is "System.Object") -> "object"
+            | (Name.Is "System.Void")
+            | (Name.Is "Unit") -> "void"
+            | (Name.Is "Char") -> "char"
             // A declared type is keyed by the module that declared it, and the
             // reader is shown both halves: `Banana` alone is no answer when
             // the other side of the mismatch is somebody else's `Banana`.
-            | other -> showName other
+            | other -> showName (Name.text other)
         | TCon(name, args) ->
-            "(" + showName name + " " + String.Join(" ", args |> List.map go) + ")"
+            "(" + showName (Name.text name) + " " + String.Join(" ", args |> List.map go) + ")"
         | TFun(args, ret, eff) -> "(" + arrowHead eff + " " + String.Join(" ", (args @ [ ret ]) |> List.map go) + ")"
         | TTuple items -> "(Tuple " + String.Join(" ", items |> List.map go) + ")"
-        | TVar n -> "%" + n.TrimStart('\'')
+        | TVar n -> "%" + (Name.text n).TrimStart('\'')
         | TMeta m -> nameOf m.Id
-        | TAssoc(tn, an, impl) -> $"(assoc %s{tn} %s{an} %s{go impl})"
+        | TAssoc(tn, an, impl) -> $"(assoc %s{Name.text tn} %s{Name.text an} %s{go impl})"
         | TNum(carrier, unit) ->
             let unitMeta (c: Units.UnitCell) = "%?" + string c.UId
             // A carrier that is a variable is spelled as it is written.
@@ -1278,11 +1282,11 @@ let private byrefNote (methods: MethodBase seq) : string =
 /// fixed, so a type variable of the *signature* stands for itself and has to
 /// meet the same variable on the other side.
 let rec private solveTypeParams
-    (typeParams: Set<string>)
-    (solution: Map<string, HMType>)
+    (typeParams: Set<Name>)
+    (solution: Map<Name, HMType>)
     (fromMethod: HMType)
     (declared: HMType)
-    : Map<string, HMType> option =
+    : Map<Name, HMType> option =
 
     match fromMethod, declared with
     | TVar v, _ when typeParams.Contains v ->
@@ -1294,7 +1298,7 @@ let rec private solveTypeParams
         | None -> Some(Map.add v declared solution)
     | TVar a, TVar b -> if a = b then Some solution else None
     // A span parameter is declared as the array it is passed as.
-    | TCon(("System.ReadOnlySpan" | "System.Span"), [ x ]), TCon("Array", [ y ]) ->
+    | TCon(((Name.Is "System.ReadOnlySpan") | (Name.Is "System.Span")), [ x ]), TCon((Name.Is "Array"), [ y ]) ->
         solveTypeParams typeParams solution x y
     | TCon(n, xs), TCon(m, ys) when n = m && xs.Length = ys.Length ->
         List.zip xs ys
@@ -1368,7 +1372,7 @@ let isGenericOnlyMethod (isStatic: bool) (t: Type) (name: string) : bool =
 /// Named once because two places have to agree on it: the resolver, which
 /// appends it to the argument types so that the token-taking overload is the
 /// one selected, and the emitter, which fills the argument in.
-let cancellationTokenType : HMType = TCon("System.Threading.CancellationToken", [])
+let cancellationTokenType : HMType = TCon(Name.ofString "System.Threading.CancellationToken", [])
 
 /// What `await`ing this .NET type produces, or `None` if it is not awaitable.
 ///
@@ -1443,7 +1447,7 @@ let resolveGenericMethod
 
     let typeLevelParams =
         if t.IsGenericTypeDefinition then
-            t.GetGenericArguments() |> Array.map (fun p -> "'" + p.Name) |> Array.toList
+            t.GetGenericArguments() |> Array.map (fun p -> Name.ofString("'" + p.Name)) |> Array.toList
         else
             []
 
@@ -1508,7 +1512,7 @@ let resolveGenericMethod
     let attempt (m: MethodInfo) =
         let methodLevelParams =
             if m.IsGenericMethodDefinition then
-                m.GetGenericArguments() |> Array.map (fun p -> "'" + p.Name) |> Array.toList
+                m.GetGenericArguments() |> Array.map (fun p -> Name.ofString("'" + p.Name)) |> Array.toList
             else
                 []
 
@@ -1527,7 +1531,7 @@ let resolveGenericMethod
         // can name, so it fits nothing.
         let methodReturn =
             if awaited then
-                awaitedResultType m.ReturnType |> Option.defaultValue (TCon("<not a task>", []))
+                awaitedResultType m.ReturnType |> Option.defaultValue (TCon(Name.ofString "<not a task>", []))
             else
                 mapClrResultType m.ReturnType
 
@@ -1825,7 +1829,7 @@ let resolveOutMethod
 
     let typeLevelParams =
         if t.IsGenericTypeDefinition then
-            t.GetGenericArguments() |> Array.map (fun p -> "'" + p.Name) |> Set.ofArray
+            t.GetGenericArguments() |> Array.map (fun p -> Name.ofString("'" + p.Name)) |> Set.ofArray
         else
             Set.empty
 
@@ -1849,7 +1853,7 @@ let resolveOutMethod
         let typeParams =
             if m.IsGenericMethodDefinition then
                 m.GetGenericArguments()
-                |> Array.map (fun p -> "'" + p.Name)
+                |> Array.map (fun p -> Name.ofString("'" + p.Name))
                 |> Set.ofArray
                 |> Set.union typeLevelParams
             else
@@ -1908,12 +1912,12 @@ let resolveOutMethod
 
             let declaresOption =
                 match declaredResult with
-                | TCon("Option", [ _ ]) -> true
+                | TCon((Name.Is "Option"), [ _ ]) -> true
                 | _ -> false
 
             let form, expected =
                 if declaresOption && returnsBool then
-                    OutOption, TCon("Option", [ bundle outOwn ])
+                    OutOption, TCon(Name.ofString "Option", [ bundle outOwn ])
                 else
                     OutTuple, bundle tupleElements
 
@@ -1932,14 +1936,14 @@ let resolveOutMethod
                     $"The declared result must be exactly what the form produces: the %s{formName} form of this method produces %s{shownExpected}, and the declaration says %s{shownDeclared}. The result is checked, never rewritten."
             | Some _ when form = OutTuple && not garbage.IsEmpty ->
                 let names = garbage |> List.map (fun i -> $"'%s{ps[i].Name}'") |> String.concat ", "
-                let optionShape = showType (TCon("Option", [ bundle outDeclared ]))
+                let optionShape = showType (TCon(Name.ofString "Option", [ bundle outDeclared ]))
 
                 Error
                     $"An out that is garbage on false forces the Option form: %s{names} is marked [MaybeNullWhen(false)] or [NotNullWhen(true)], so it holds nothing usable when the method returns false. Declare the result as %s{optionShape}."
             | Some solution ->
                 let methodTypeArgs =
                     if m.IsGenericMethodDefinition then
-                        m.GetGenericArguments() |> Array.map (fun p -> Map.tryFind ("'" + p.Name) solution) |> List.ofArray
+                        m.GetGenericArguments() |> Array.map (fun p -> Map.tryFind (Name.ofString("'" + p.Name)) solution) |> List.ofArray
                     else
                         []
 
@@ -2051,7 +2055,7 @@ let private widenings =
 /// could choose different overloads. A newtype therefore fits no .NET
 /// parameter, and the value is taken out first. Keys carry their module, so
 /// the set is shared by every module checked in the process.
-let newtypeKeys = System.Collections.Concurrent.ConcurrentDictionary<string, unit>()
+let newtypeKeys = System.Collections.Concurrent.ConcurrentDictionary<Name, unit>()
 
 let private isNewtype (t: HMType) =
     match pruneLocal t with
@@ -2136,7 +2140,7 @@ let conversionTo (param: Type) (arg: HMType) : Conversion option =
             // An array whose elements are not known yet, for a span: the
             // span's element type is what settles them, as an open argument's
             // type is settled by its parameter.
-            | TCon("Array", [ elem ]) when isUnresolved elem && (spanElementOf param).IsSome -> Some OpenArrayToSpan
+            | TCon((Name.Is "Array"), [ elem ]) when isUnresolved elem && (spanElementOf param).IsSome -> Some OpenArrayToSpan
             | TCon _
             | TTuple _
             | TVar _ when param = typeof<obj> -> Some Box
@@ -2695,8 +2699,8 @@ let genericConstructorFits
     (where: string)
     (t: Type)
     (argTypes: HMType list)
-    : string list * HMType option list * HMType list list =
-    let typeParams = t.GetGenericArguments() |> Array.map (fun p -> "'" + p.Name) |> Array.toList
+    : Name list * HMType option list * HMType list list =
+    let typeParams = t.GetGenericArguments() |> Array.map (fun p -> Name.ofString("'" + p.Name)) |> Array.toList
     let typeParamSet = Set.ofList typeParams
 
     let rec mentions (ty: HMType) =
@@ -2770,7 +2774,7 @@ let genericConstructorFits
             | [ one ] -> Some one
             | _ ->
                 failwithf
-                    $"Type Error at %s{where}: the arguments fit more than one constructor of '%s{csharpTypeName t}', and the constructors give different types for its parameter %s{p.TrimStart '''}. Annotate the arguments. Its constructors are:\n%s{shapes ()}")
+                    $"Type Error at %s{where}: the arguments fit more than one constructor of '%s{csharpTypeName t}', and the constructors give different types for its parameter %s{(Name.text p).TrimStart '''}. Annotate the arguments. Its constructors are:\n%s{shapes ()}")
 
     typeParams, solved, fits |> List.map fst
 
@@ -2789,7 +2793,7 @@ let openReceiverDefinition (receiver: HMType) : (Type * HMType list) option =
 
     match receiver with
     | TCon(name, (_ :: _ as args)) when List.exists hasTypeVar args && (tryClrTypeOf receiver).IsNone ->
-        tryResolveType $"%s{name}`%d{args.Length}"
+        tryResolveType $"%s{Name.text name}`%d{args.Length}"
         |> Option.filter (fun d -> d.IsGenericTypeDefinition)
         |> Option.map (fun d -> d, args)
     | _ -> None
@@ -2813,7 +2817,7 @@ let resolveOpenReceiverMethod
     (argTypes: HMType list)
     : ResolvedCall =
     let subst =
-        List.zip (definition.GetGenericArguments() |> Array.map (fun p -> "'" + p.Name) |> Array.toList) typeArgs
+        List.zip (definition.GetGenericArguments() |> Array.map (fun p -> Name.ofString("'" + p.Name)) |> Array.toList) typeArgs
         |> Map.ofList
 
     let candidates =
@@ -2839,7 +2843,7 @@ let resolveOpenReceiverMethod
         | TMeta _ -> true
         | _ -> a = p || spanArrayViewOf p = Some a || clrStringViewOf p = Some a
 
-    let shown = showType (TCon(clrTypeName definition, typeArgs))
+    let shown = showType (TCon(Name.ofString(clrTypeName definition), typeArgs))
 
     match candidates |> List.filter (fun (_, ps, _) -> List.forall2 fitsArg ps argTypes) with
     | [ (m, ps, ret) ] ->
@@ -2961,7 +2965,7 @@ let resolveGenericTypeMember
     (declaredReceiver: HMType option)
     (declaredMember: HMType)
     : HMType list =
-    let typeParams = t.GetGenericArguments() |> Array.map (fun p -> "'" + p.Name) |> Array.toList
+    let typeParams = t.GetGenericArguments() |> Array.map (fun p -> Name.ofString("'" + p.Name)) |> Array.toList
 
     let pairs =
         (match declaredReceiver with
@@ -2993,5 +2997,5 @@ let resolveGenericTypeMember
         match typeParams |> List.tryFind (fun p -> not (solution.ContainsKey p)) with
         | Some missing ->
             failwithf
-                $"Type Error at %s{where}: the declared type %s{shown} of '%s{csharpTypeName t}.%s{name}' does not give the type parameter %s{missing.TrimStart '''} of the type. Name the type in the signature, as (%s{name} (: ... (-> (MyType %%a) ...)))."
+                $"Type Error at %s{where}: the declared type %s{shown} of '%s{csharpTypeName t}.%s{name}' does not give the type parameter %s{(Name.text missing).TrimStart '''} of the type. Name the type in the signature, as (%s{name} (: ... (-> (MyType %%a) ...)))."
         | None -> typeParams |> List.map (fun p -> solution[p])

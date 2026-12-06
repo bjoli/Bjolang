@@ -145,12 +145,12 @@ module Lexer =
         /// capture it. A macro's input or template may contain one; it crosses
         /// into `Syntax` as an `SSym` with the `Resolved` origin and comes back
         /// as this token.
-        | ResolvedSymbol of string
+        | ResolvedSymbol of Name
         | NumberLit of string
-        | Keyword of string
-        | Symbol of string
-        | TypeVar of string
-        | QuotedSymbol of string
+        | Keyword of Name
+        | Symbol of Name
+        | TypeVar of Name
+        | QuotedSymbol of Name
 
     type LexedToken = { Token: Token; Range: Range }
 
@@ -593,7 +593,7 @@ module Lexer =
                         (token RParen
                          :: token (StringLit unitText)
                          :: token (StringLit number)
-                         :: token (Symbol "quantity")
+                         :: token (Symbol(Name.ofString "quantity"))
                          :: token LParen
                          :: tokens)
 
@@ -614,7 +614,7 @@ module Lexer =
                 | ':' when pos + 1 < length && isSymbolChar input[pos + 1] ->
                     let nextPos = readSymbol (pos + 1)
                     let len = nextPos - pos
-                    emit (Keyword(input.Substring(pos + 1, len - 1))) len
+                    emit (Keyword(Name.ofString(input.Substring(pos + 1, len - 1)))) len
                 | ':' -> emit Colon 1
 
                 // Spread Operator
@@ -633,7 +633,7 @@ module Lexer =
                 | '.' when pos + 1 < length && isSymbolChar input[pos + 1] ->
                     let nextPos = readSymbol (pos + 1)
                     let len = nextPos - pos
-                    emit (Symbol(input.Substring(pos, len))) len
+                    emit (Symbol(Name.ofString(input.Substring(pos, len)))) len
 
                 | '.' -> emit Dot 1
 
@@ -684,7 +684,7 @@ module Lexer =
                     let nextPos = readSymbol (pos + 1)
                     let len = nextPos - pos
                     let varName = input.Substring(pos + 1, len - 1)
-                    emit (QuotedSymbol varName) len
+                    emit (QuotedSymbol(Name.ofString varName)) len
 
                 // Quote: '(1 2 3) for list literals, 'symbol for quoted symbols
                 | '\'' ->
@@ -696,7 +696,7 @@ module Lexer =
                         let nextPos = readSymbol (pos + 1)
                         let len = nextPos - pos
                         let varName = input.Substring(pos + 1, len - 1)
-                        emit (QuotedSymbol varName) len
+                        emit (QuotedSymbol(Name.ofString varName)) len
                     else
                         emit Quote 1
                 // Numbers
@@ -752,7 +752,7 @@ module Lexer =
                     | ':' -> // Keywords (#:keyword)
                         let nextPos = readSymbol (pos + 2)
                         let len = nextPos - pos
-                        emit (Keyword(input.Substring(pos + 2, len - 2))) len
+                        emit (Keyword(Name.ofString(input.Substring(pos + 2, len - 2)))) len
 
                     | '\\' -> // Scheme character literals (#\c, #\space, #\x41)
                         let rec readCharLiteral p =
@@ -843,7 +843,7 @@ module Lexer =
                         match text with
                         | "#t" -> emit (BoolLit true) len
                         | "#f" -> emit (BoolLit false) len
-                        | _ when len > 1 && bracketFollows -> emit (Symbol text) len
+                        | _ when len > 1 && bracketFollows -> emit (Symbol(Name.ofString text)) len
                         | _ ->
                             failwithf
                                 $"Unknown reader syntax '%s{text}' at %s{formatAt file line col}. '#' begins a reader form — #t, #f, #\\c, #:keyword, #'template, #(...), #[...], #name(...) or #\"...\" — and is not part of a name."
@@ -853,7 +853,7 @@ module Lexer =
                 | _ ->
                     let nextPos = readSymbol pos
                     let len = nextPos - pos
-                    emit (Symbol(input.Substring(pos, len))) len
+                    emit (Symbol(Name.ofString(input.Substring(pos, len)))) len
 
         loop 0 startLine startCol []
 
@@ -1027,7 +1027,7 @@ module Lexer =
                         failwithf
                             $"Empty ${{}} in the interpolated string at %s{formatAt file hl hc}: there is nothing to interpolate."
 
-                    [ mk LParen; mk (ResolvedSymbol "displayed") ] @ inner @ [ mk RParen ])
+                    [ mk LParen; mk (ResolvedSymbol(Name.ofString "displayed")) ] @ inner @ [ mk RParen ])
             |> List.ofSeq
 
         // One part is already a string, and no parts is the empty one. Neither
@@ -1041,7 +1041,7 @@ module Lexer =
             match parts with
             | [] -> [ mk (StringLit "") ]
             | [ single ] -> single
-            | many -> [ mk LParen; mk (ResolvedSymbol "str") ] @ List.concat many @ [ mk RParen ]
+            | many -> [ mk LParen; mk (ResolvedSymbol(Name.ofString "str")) ] @ List.concat many @ [ mk RParen ]
 
         expansion, p, l, c
 
@@ -1074,7 +1074,7 @@ module Lexer =
                 first.Range.End = colon.Start && colon.End = last.Range.Start
                 ->
                 let joined =
-                    { Token = Symbol(a + "::" + b)
+                    { Token = Symbol(Name.ofString(Name.text a + "::" + Name.text b))
                       Range = { first.Range with End = last.Range.End } }
 
                 go acc (joined :: tail)

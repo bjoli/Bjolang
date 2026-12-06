@@ -717,7 +717,7 @@ let guardNodesAt (expr: TypedExpr) : int =
             | _ -> 0
 
         1 + size init + tryNodes
-    | TLet("_", false, _, ({ Node = TSet(n, _) } as store), _) when LoopDesugar.isGuardCell n -> 1 + size store
+    | TLet((Name.Is "_"), false, _, ({ Node = TSet(n, _) } as store), _) when LoopDesugar.isGuardCell n -> 1 + size store
     | _ -> 0
 
 /// The size of `expr` in nodes, without the nodes of loop guards. Inlining
@@ -820,7 +820,7 @@ let rec reachesAwait (expr: TypedExpr) : bool = reachesAwaitExcept (fun _ -> fal
 
 /// `reachesAwait`, not counting a call to a name `idle` holds: one about to be
 /// pointed at a callee that does not suspend.
-and reachesAwaitExcept (idle: string -> bool) (expr: TypedExpr) : bool =
+and reachesAwaitExcept (idle: Name -> bool) (expr: TypedExpr) : bool =
     let reachesAwait = reachesAwaitExcept idle
 
     match expr.Node with
@@ -847,7 +847,7 @@ and reachesAwaitExcept (idle: string -> bool) (expr: TypedExpr) : bool =
         // Both spellings: the `TApply` case asks `idle` with the written one.
         let names =
             members
-            |> List.collect (fun m -> [ m.LoopName; Naming.writtenName m.LoopName ])
+            |> List.collect (fun m -> [ m.LoopName; Name.ofString(Naming.writtenName (Name.text m.LoopName)) ])
             |> Set.ofList
         let exceptMembers = reachesAwaitExcept (fun n -> idle n || Set.contains n names)
 
@@ -859,7 +859,7 @@ and reachesAwaitExcept (idle: string -> bool) (expr: TypedExpr) : bool =
         callSuspends target.Type
         && not (
             match target.Node with
-            | TIdent(name, _) -> idle (Naming.writtenName name)
+            | TIdent(name, _) -> idle (Name.ofString(Naming.writtenName (Name.text name)))
             | _ -> false
         )
         ->

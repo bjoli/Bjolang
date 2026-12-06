@@ -38,12 +38,12 @@ let parseDynType (parseInner: SExpr -> FType) (traitExpr: SExpr) (assocItems: SE
         match items with
         | [] -> []
         | SAtom { Token = Keyword assocName } :: typeExpr :: rest ->
-            TName("#:" + assocName, r) :: parseInner typeExpr :: assocs rest
+            TName(Name.ofString("#:" + Name.text assocName), r) :: parseInner typeExpr :: assocs rest
         | _ ->
             failwithf
-                $"Syntax error at %s{Lexer.formatPos r}: every associated type of '%s{traitName}' is pinned by name in a dyn type, as in (dyn %s{traitName} #:item int)."
+                $"Syntax error at %s{Lexer.formatPos r}: every associated type of '%s{Name.text traitName}' is pinned by name in a dyn type, as in (dyn %s{Name.text traitName} #:item int)."
 
-    TApp("dyn", TName(traitName, r) :: assocs assocItems, r)
+    TApp(Name.ofString "dyn", TName(traitName, r) :: assocs assocItems, r)
 
 /// `(out T)` anywhere but directly as a parameter of an arrow.
 ///
@@ -63,13 +63,13 @@ let parseArrowType (colour: Colour) (items: SExpr list) (r: Range) : FType =
     let rec parseArrowTypeInner (s: SExpr) : FType =
         let r = getRange s
         match stripTypeMark s with
-        | SList(SAtom { Token = Symbol "out" } :: _, _) -> rejectOutMarker r
-        | SAtom { Token = QuotedSymbol sym } -> TName("'" + sym, r)
+        | SList(SAtom { Token = Symbol (Name.Is "out") } :: _, _) -> rejectOutMarker r
+        | SAtom { Token = QuotedSymbol sym } -> TName(Name.ofString("'" + Name.text sym), r)
         | SAtom { Token = Symbol sym }
         | SAtom { Token = TypeVar sym } -> TName(sym, r)
         // A trait object type as a function parameter. Retains keyword arguments
         // so arrow type parsing does not misinterpret them as parameter names.
-        | SList(SAtom { Token = Symbol "dyn" } :: traitExpr :: assocItems, _) ->
+        | SList(SAtom { Token = Symbol (Name.Is "dyn") } :: traitExpr :: assocItems, _) ->
             parseDynType parseArrowTypeInner traitExpr assocItems r
         | SList(SAtom { Token = Symbol name } :: typeArgs, _) -> TApp(name, List.map parseArrowTypeInner typeArgs, r)
         // A type variable in *applied* position: `(%m %a)`. Only an inline
@@ -77,7 +77,7 @@ let parseArrowType (colour: Colour) (items: SExpr list) (r: Range) : FType =
         // quote is what tells `resolveTemplate` it is the hole rather than a
         // constructor named `m`.
         | SList(SAtom { Token = QuotedSymbol sym } :: typeArgs, _) ->
-            TApp("'" + sym, List.map parseArrowTypeInner typeArgs, r)
+            TApp(Name.ofString("'" + Name.text sym), List.map parseArrowTypeInner typeArgs, r)
         | _ -> failwithf $"Invalid type syntax in arrow type at %s{Lexer.formatPos r}"
 
     // The return type is not a parameter either, and reaches
@@ -85,7 +85,7 @@ let parseArrowType (colour: Colour) (items: SExpr list) (r: Range) : FType =
     // checked here, where the split is known.
     let parseReturnType () =
         match stripTypeMark returnTypeExpr with
-        | SList(SAtom { Token = Symbol "-?->" } :: _, _) ->
+        | SList(SAtom { Token = Symbol (Name.Is "-?->") } :: _, _) ->
             failwithf
                 $"Syntax error at %s{Lexer.formatPos (getRange returnTypeExpr)}: -?-> says that a *parameter* may be given a function of either colour, and this is the return type. A function that hands one back has to have decided which it is building, and saying otherwise needs an effect variable with a name of its own, which does not exist yet."
         | _ -> parseArrowTypeInner returnTypeExpr
@@ -94,17 +94,17 @@ let parseArrowType (colour: Colour) (items: SExpr list) (r: Range) : FType =
     // goes through `parseArrowTypeInner`, which refuses a nested marker.
     let parseParameter (s: SExpr) : FType =
         match stripTypeMark s with
-        | SList([ SAtom { Token = Symbol "out" }; inner ], _) -> TApp("out", [ parseArrowTypeInner inner ], getRange s)
-        | SList(SAtom { Token = Symbol "out" } :: _, _) ->
+        | SList([ SAtom { Token = Symbol (Name.Is "out") }; inner ], _) -> TApp(Name.ofString "out", [ parseArrowTypeInner inner ], getRange s)
+        | SList(SAtom { Token = Symbol (Name.Is "out") } :: _, _) ->
             failwithf $"Syntax error at %s{Lexer.formatPos (getRange s)}: (out T) takes exactly one type."
         | _ -> parseArrowTypeInner s
 
     let rec collectArgs mandatory keywords argItems =
         match argItems with
         | [] -> TArrow(List.rev mandatory, List.rev keywords, None, parseReturnType (), colour, r)
-        | [SAtom { Token = Keyword "rest" }] ->
+        | [SAtom { Token = Keyword (Name.Is "rest") }] ->
             failwithf $"Expected rest element type after #:rest at %s{Lexer.formatPos r}"
-        | SAtom { Token = Keyword "rest" } :: restTypeExpr :: [] ->
+        | SAtom { Token = Keyword (Name.Is "rest") } :: restTypeExpr :: [] ->
             TArrow(List.rev mandatory, List.rev keywords, Some (parseArrowTypeInner restTypeExpr), parseReturnType (), colour, r)
         | SList(SAtom { Token = Keyword name } :: [ typeExpr ], _) :: rest ->
             collectArgs mandatory ((name, parseArrowTypeInner typeExpr) :: keywords) rest
@@ -118,31 +118,31 @@ let rec parseType (s: SExpr) : FType =
     let r = getRange s
 
     match stripTypeMark s with
-    | SAtom { Token = QuotedSymbol sym } -> TName("'" + sym, r)  // %a in source → 'a internally
+    | SAtom { Token = QuotedSymbol sym } -> TName(Name.ofString("'" + Name.text sym), r)  // %a in source → 'a internally
     | SAtom { Token = Symbol sym }
     | SAtom { Token = TypeVar sym } -> TName(sym, r)
-    | SList(SAtom { Token = Symbol "->" } :: arrowArgs, _) -> parseArrowType Ordinary arrowArgs r
+    | SList(SAtom { Token = Symbol (Name.Is "->") } :: arrowArgs, _) -> parseArrowType Ordinary arrowArgs r
     // `(-bjo-> ...)`, an arrow whose calls are yield points. Written only by
     // the metadata serializer: a module that imports a bjoroutine has no
     // `defbjo` to read the colour off, so the published *type* has to carry it.
     // Nothing stops a program spelling one by hand, and `checkDecl` catches the
     // case where it disagrees with the definer.
-    | SList(SAtom { Token = Symbol "-bjo->" } :: arrowArgs, _) -> parseArrowType Suspending arrowArgs r
+    | SList(SAtom { Token = Symbol (Name.Is "-bjo->") } :: arrowArgs, _) -> parseArrowType Suspending arrowArgs r
     // `-?->` says a *parameter* may be either colour, so an arrow that is not a
     // parameter has nothing to say with it. This case is every position that is
     // not one: the type of a definition, a record field, a `let` annotation, an
     // element type. A parameter arrow never reaches here — it is read by
     // `parseArrowTypeInner`, which builds a `TApp` for every applied form.
-    | SList(SAtom { Token = Symbol "-?->" } :: _, _) ->
+    | SList(SAtom { Token = Symbol (Name.Is "-?->") } :: _, _) ->
         failwithf
             $"Syntax error at %s{Lexer.formatPos r}: -?-> says that a *parameter* may be given a function of either colour, and this arrow is not a parameter.\n  As the type of a definition it would say nothing: a defun is already colour-polymorphic, and a copy of it is made for each colour actually used. If what you need is two different *bodies* rather than two copies of one — because the two halves call different .NET methods — that is defbjouble.\n  As a record field, a let annotation or a return type it would need an effect variable with a name of its own, which does not exist yet."
-    | SList(SAtom { Token = Symbol "dyn" } :: traitExpr :: assocItems, _) ->
+    | SList(SAtom { Token = Symbol (Name.Is "dyn") } :: traitExpr :: assocItems, _) ->
         parseDynType parseType traitExpr assocItems r
-    | SList(SAtom { Token = Symbol "out" } :: _, _) -> rejectOutMarker r
+    | SList(SAtom { Token = Symbol (Name.Is "out") } :: _, _) -> rejectOutMarker r
     | SList(SAtom { Token = Symbol name } :: typeArgs, _) -> TApp(name, List.map parseType typeArgs, r)
     // `(%m %a)` — a type variable applied to arguments. See `parseArrowTypeInner`.
     | SList(SAtom { Token = QuotedSymbol sym } :: typeArgs, _) ->
-        TApp("'" + sym, List.map parseType typeArgs, r)
+        TApp(Name.ofString("'" + Name.text sym), List.map parseType typeArgs, r)
     | _ -> failwithf $"Invalid type syntax at %s{Lexer.formatPos r}"
 
 let parseUnionCase (s: SExpr) : UnionCase =
@@ -150,25 +150,25 @@ let parseUnionCase (s: SExpr) : UnionCase =
 
     // A case takes no markers. A keyword is not a type anywhere else, and
     // admitting one here would make `(-> #:literal int)` parse too.
-    let takeMarkers (name: string) (items: SExpr list) : SExpr list =
+    let takeMarkers (name: Name) (items: SExpr list) : SExpr list =
         let rec go (types: SExpr list) (rest: SExpr list) =
             match rest with
             | [] -> List.rev types
             // The markers a quoted literal was once selected by. A grammar
             // does that now.
-            | SAtom { Token = Keyword(("literal" | "rest" | "tag") as marker) } :: _ ->
+            | SAtom { Token = Keyword(((Name.Is "literal") | (Name.Is "rest") | (Name.Is "tag")) as marker) } :: _ ->
                 failwithf
-                    $"#:%s{marker} on the union case %s{name} at %s{Lexer.formatPos r} is gone. A quoted literal is read by a grammar now: declare the type with def/grammar, where (:or (: Case item) ...) is a union and (kw item ...) is a list with a keyword. See Docs/Grammar-design.org."
+                    $"#:%s{Name.text marker} on the union case %s{Name.text name} at %s{Lexer.formatPos r} is gone. A quoted literal is read by a grammar now: declare the type with def/grammar, where (:or (: Case item) ...) is a union and (kw item ...) is a list with a keyword. See Docs/Grammar-design.org."
             // Named separately from the unknown markers because it is a thing
             // someone may reasonably expect to work: a record field can be
             // mutable and a case payload cannot. A payload is positional and
             // unnamed, so there would be nothing for a write to name.
-            | SAtom { Token = Keyword "mutable" } :: _ ->
+            | SAtom { Token = Keyword (Name.Is "mutable") } :: _ ->
                 failwithf
-                    $"#:mutable on the union case %s{name} at %s{Lexer.formatPos r}: a case payload is positional, so there is no field name for a write to use. Give the case a Record that has the mutable field instead."
+                    $"#:mutable on the union case %s{Name.text name} at %s{Lexer.formatPos r}: a case payload is positional, so there is no field name for a write to use. Give the case a Record that has the mutable field instead."
             | SAtom { Token = Keyword bad } :: _ ->
                 failwithf
-                    $"Unknown marker #:%s{bad} on the union case %s{name} at %s{Lexer.formatPos r}. A case takes no markers."
+                    $"Unknown marker #:%s{Name.text bad} on the union case %s{Name.text name} at %s{Lexer.formatPos r}. A case takes no markers."
             | item :: tl -> go (item :: types) tl
 
         go [] items
@@ -180,16 +180,16 @@ let parseUnionCase (s: SExpr) : UnionCase =
     | SAtom { Token = Symbol name } -> SimpleCase(name, r)
     | SList([ SAtom { Token = Colon }; SAtom { Token = Symbol name } ], _) ->
         failwithf
-            $"Invalid union case at %s{Lexer.formatPos r}: (: %s{name}) declares no payload. A case that carries nothing is written as its bare name, %s{name}."
+            $"Invalid union case at %s{Lexer.formatPos r}: (: %s{Name.text name}) declares no payload. A case that carries nothing is written as its bare name, %s{Name.text name}."
     | SList(SAtom { Token = Colon } :: SAtom { Token = Symbol name } :: tTypes, _) ->
         let types = takeMarkers name tTypes
         DataCase(name, List.map parseType types, r)
     | SList([ SAtom { Token = Symbol name } ], _) ->
         failwithf
-            $"Invalid union case at %s{Lexer.formatPos r}: a case that carries nothing is written as its bare name, %s{name}, not (%s{name})."
+            $"Invalid union case at %s{Lexer.formatPos r}: a case that carries nothing is written as its bare name, %s{Name.text name}, not (%s{Name.text name})."
     | SList(SAtom { Token = Symbol name } :: _, _) ->
         failwithf
-            $"Invalid union case at %s{Lexer.formatPos r}: a case with a payload is written (: %s{name} type ...), the way a record field is. (%s{name} ...) would read as a type applied to arguments."
+            $"Invalid union case at %s{Lexer.formatPos r}: a case with a payload is written (: %s{Name.text name} type ...), the way a record field is. (%s{Name.text name} ...) would read as a type applied to arguments."
     | _ -> failwithf $"Invalid union case at %s{Lexer.formatPos r}"
 
 let parseRecordField (s: SExpr) : RecordField =
@@ -198,7 +198,7 @@ let parseRecordField (s: SExpr) : RecordField =
     // Markers come after the type, and are taken off before it is parsed for
     // the reason a union case's are: a keyword is not a type anywhere else, and
     // letting `parseType` see one would make `(-> #:mutable int)` parse too.
-    let takeMarkers (name: string) (items: SExpr list) =
+    let takeMarkers (name: Name) (items: SExpr list) =
         let markers, rest =
             items
             |> List.partition (function
@@ -207,10 +207,10 @@ let parseRecordField (s: SExpr) : RecordField =
 
         for marker in markers do
             match marker with
-            | SAtom { Token = Keyword "mutable" } -> ()
+            | SAtom { Token = Keyword (Name.Is "mutable") } -> ()
             | SAtom { Token = Keyword bad } ->
                 failwithf
-                    $"Unknown marker #:%s{bad} on the field '%s{name}' at %s{Lexer.formatPos r}. The only one is #:mutable, which lets the field be written in place by record-set!."
+                    $"Unknown marker #:%s{Name.text bad} on the field '%s{Name.text name}' at %s{Lexer.formatPos r}. The only one is #:mutable, which lets the field be written in place by record-set!."
             | _ -> ()
 
         rest, not markers.IsEmpty
@@ -233,18 +233,18 @@ let parseRecordField (s: SExpr) : RecordField =
 /// is known to answer for them. Pinning to a fresh variable (`#:cursor %k`)
 /// is how a member says "don't care"; that variable becomes another
 /// method-level generic.
-let parseMemberWhere (traitName: string) (constraintExprs: SExpr list) (wr: Range) : MemberConstraint list =
+let parseMemberWhere (traitName: Name) (constraintExprs: SExpr list) (wr: Range) : MemberConstraint list =
     constraintExprs
     |> List.map (fun c ->
         match c with
         | SList(StrippedSymbol cTrait :: varExpr :: pinItems, cr) ->
             let varName =
                 match varExpr with
-                | SAtom { Token = QuotedSymbol v } -> "'" + v
+                | SAtom { Token = QuotedSymbol v } -> Name.ofString("'" + Name.text v)
                 | SAtom { Token = Symbol v } -> v
                 | _ ->
                     failwithf
-                        $"Syntax error in def/trait '%s{traitName}' at %s{Lexer.formatPos cr}: a member's where clause constrains a type variable, as in (where (Iterable %%s #:elem %%item))."
+                        $"Syntax error in def/trait '%s{Name.text traitName}' at %s{Lexer.formatPos cr}: a member's where clause constrains a type variable, as in (where (Iterable %%s #:elem %%item))."
 
             let rec pins items =
                 match items with
@@ -253,7 +253,7 @@ let parseMemberWhere (traitName: string) (constraintExprs: SExpr list) (wr: Rang
                     (assocName, parseType typeExpr) :: pins rest
                 | _ ->
                     failwithf
-                        $"Syntax error in def/trait '%s{traitName}' at %s{Lexer.formatPos cr}: every associated type of '%s{cTrait}' is pinned by name in a member's where clause, as in (where (%s{cTrait} %%s #:elem %%item)) — the same way a dyn type pins them."
+                        $"Syntax error in def/trait '%s{Name.text traitName}' at %s{Lexer.formatPos cr}: every associated type of '%s{Name.text cTrait}' is pinned by name in a member's where clause, as in (where (%s{Name.text cTrait} %%s #:elem %%item)) — the same way a dyn type pins them."
 
             { MCTrait = cTrait
               MCVar = varName
@@ -261,9 +261,9 @@ let parseMemberWhere (traitName: string) (constraintExprs: SExpr list) (wr: Rang
               MCRange = cr }
         | _ ->
             failwithf
-                $"Syntax error in def/trait '%s{traitName}' at %s{Lexer.formatPos wr}: a member's where clause holds (TraitName %%var #:assoc type ...) constraints.")
+                $"Syntax error in def/trait '%s{Name.text traitName}' at %s{Lexer.formatPos wr}: a member's where clause holds (TraitName %%var #:assoc type ...) constraints.")
 
-let parseTypeDefHead (head: SExpr) : string * string list =
+let parseTypeDefHead (head: SExpr) : Name * Name list =
     match head with
     | SAtom { Token = Symbol name } -> name, []
     | SList(SAtom { Token = Symbol name } :: args, _) ->
@@ -287,20 +287,20 @@ let parseTypeDef (s: SExpr) : TypeDef =
         | SList((SAtom { Token = Colon } as colon) :: rest, sr) ->
             let rec take (acc: SExpr list) (found: string list option) (items: SExpr list) =
                 match items with
-                | SAtom { Token = Keyword "carries" } :: SList(types, _) :: more ->
+                | SAtom { Token = Keyword (Name.Is "carries") } :: SList(types, _) :: more ->
                     if found.IsSome then
                         failwithf $"#:carries is written twice on the type definition at %s{Lexer.formatPos r}."
 
                     let names =
                         types
                         |> List.map (function
-                            | SAtom { Token = Symbol n } -> n
+                            | SAtom { Token = Symbol n } -> Name.text n
                             | other ->
                                 failwithf
                                     $"#:carries at %s{Lexer.formatPos r} lists .NET exception types by name, as in #:carries (System.IO.IOException), and %s{Lexer.formatPos (getRange other)} is not a name.")
 
                     take acc (Some names) more
-                | SAtom { Token = Keyword "carries" } :: _ ->
+                | SAtom { Token = Keyword (Name.Is "carries") } :: _ ->
                     failwithf
                         $"#:carries at %s{Lexer.formatPos r} takes a list of .NET exception types: #:carries (System.IO.IOException)."
                 | x :: more -> take (x :: acc) found more
@@ -321,10 +321,10 @@ let parseTypeDef (s: SExpr) : TypeDef =
 
             for marker in markers do
                 match marker with
-                | SAtom { Token = Keyword "opaque" } -> ()
+                | SAtom { Token = Keyword (Name.Is "opaque") } -> ()
                 | SAtom { Token = Keyword bad } ->
                     failwithf
-                        $"Unknown marker #:%s{bad} on the type definition at %s{Lexer.formatPos r}. There are #:opaque, which keeps the type's representation to its own module, and #:carries (T ...), the exception types a value of it holds."
+                        $"Unknown marker #:%s{Name.text bad} on the type definition at %s{Lexer.formatPos r}. There are #:opaque, which keeps the type's representation to its own module, and #:carries (T ...), the exception types a value of it holds."
                 | _ -> ()
 
             SList(colon :: items, sr), not markers.IsEmpty
@@ -345,7 +345,7 @@ let parseTypeDef (s: SExpr) : TypeDef =
     match s with
     | SList([ SAtom { Token = Colon }
               head
-              SList(SAtom { Token = Symbol(("Record" | "Struct") as kind) } :: fields, _) ],
+              SList(SAtom { Token = Symbol(((Name.Is "Record") | (Name.Is "Struct")) as kind) } :: fields, _) ],
             _) ->
         let name, typeArgs = parseTypeDefHead head
         let parsedFields = List.map parseRecordField fields
@@ -355,23 +355,23 @@ let parseTypeDef (s: SExpr) : TypeDef =
         // a `Map` cannot be addressed at all. A write to a mutable field of one
         // would land on a copy and be lost, silently and unpreventably, so the
         // combination is refused rather than supported badly.
-        if kind = "Struct" then
+        if Name.text kind = "Struct" then
             match parsedFields |> List.tryFind (fun f -> f.Mutable) with
             | Some f ->
                 failwithf
-                    $"Invalid field '%s{f.Name}' at %s{Lexer.formatPos f.Range}: a Struct may not have a mutable field. A struct is a value type, so it is copied on assignment and a write would land on the copy. Declare '%s{name}' as a Record instead."
+                    $"Invalid field '%s{Name.text f.Name}' at %s{Lexer.formatPos f.Range}: a Struct may not have a mutable field. A struct is a value type, so it is copied on assignment and a write would land on the copy. Declare '%s{Name.text name}' as a Record instead."
             | None -> ()
 
         { Name = name
           TypeArgs = typeArgs
-          Kind = Record(parsedFields, kind = "Struct")
+          Kind = Record(parsedFields, Name.text kind = "Struct")
           IsOpaque = isOpaque
           Carries = carries
           Range = r }
     // `Union`, `Enum`, and `Sum` are accepted tags for sum types.
     | SList([ SAtom { Token = Colon }
               head
-              SList(SAtom { Token = Symbol("Union" | "Enum" | "Sum") } :: cases, _) ],
+              SList(SAtom { Token = Symbol((Name.Is "Union") | (Name.Is "Enum") | (Name.Is "Sum")) } :: cases, _) ],
             _) ->
         let name, typeArgs = parseTypeDefHead head
         { Name = name
@@ -383,7 +383,7 @@ let parseTypeDef (s: SExpr) : TypeDef =
     // Newtype: (: head (Newtype underlying))
     | SList([ SAtom { Token = Colon }
               head
-              SList([ SAtom { Token = Symbol "Newtype" }; underlying ], _) ],
+              SList([ SAtom { Token = Symbol (Name.Is "Newtype") }; underlying ], _) ],
             _) ->
         let name, typeArgs = parseTypeDefHead head
 
@@ -396,7 +396,7 @@ let parseTypeDef (s: SExpr) : TypeDef =
     // Explicit Alias: (: head (Alias aliasType))
     | SList([ SAtom { Token = Colon }
               head
-              SList([ SAtom { Token = Symbol "Alias" }; aliasType ], _) ],
+              SList([ SAtom { Token = Symbol (Name.Is "Alias") }; aliasType ], _) ],
             _) ->
         let name, typeArgs = parseTypeDefHead head
 
@@ -405,11 +405,11 @@ let parseTypeDef (s: SExpr) : TypeDef =
         // different type inside the module from the one outside.
         if isOpaque then
             failwithf
-                $"#:opaque on the alias '%s{name}' at %s{Lexer.formatPos r}: an alias is expanded wherever it is named, so there is no representation to hold back. Declare '%s{name}' as (Newtype T) to make it a type of its own."
+                $"#:opaque on the alias '%s{Name.text name}' at %s{Lexer.formatPos r}: an alias is expanded wherever it is named, so there is no representation to hold back. Declare '%s{Name.text name}' as (Newtype T) to make it a type of its own."
 
         if not carries.IsEmpty then
             failwithf
-                $"#:carries on the alias '%s{name}' at %s{Lexer.formatPos r}: an alias is expanded wherever it is named, so the type it names is what raise-err sees. Declare it on that type, or declare '%s{name}' as (Newtype T)."
+                $"#:carries on the alias '%s{Name.text name}' at %s{Lexer.formatPos r}: an alias is expanded wherever it is named, so the type it names is what raise-err sees. Declare it on that type, or declare '%s{Name.text name}' as (Newtype T)."
 
         { Name = name
           TypeArgs = typeArgs
@@ -423,11 +423,11 @@ let parseTypeDef (s: SExpr) : TypeDef =
 
         if isOpaque then
             failwithf
-                $"#:opaque on the alias '%s{name}' at %s{Lexer.formatPos r}: an alias is expanded wherever it is named, so there is no representation to hold back. Declare '%s{name}' as (Newtype T) to make it a type of its own."
+                $"#:opaque on the alias '%s{Name.text name}' at %s{Lexer.formatPos r}: an alias is expanded wherever it is named, so there is no representation to hold back. Declare '%s{Name.text name}' as (Newtype T) to make it a type of its own."
 
         if not carries.IsEmpty then
             failwithf
-                $"#:carries on the alias '%s{name}' at %s{Lexer.formatPos r}: an alias is expanded wherever it is named, so the type it names is what raise-err sees. Declare it on that type, or declare '%s{name}' as (Newtype T)."
+                $"#:carries on the alias '%s{Name.text name}' at %s{Lexer.formatPos r}: an alias is expanded wherever it is named, so the type it names is what raise-err sees. Declare it on that type, or declare '%s{Name.text name}' as (Newtype T)."
 
         { Name = name
           TypeArgs = typeArgs
@@ -458,9 +458,9 @@ let parseTypeDef (s: SExpr) : TypeDef =
 let private dTrue r = EBool(true, r)
 let private dFalse r = EBool(false, r)
 let private dAnd r a b = EIf(a, b, dFalse r, r)
-let private dEq r a b = EApp(EResolved("=", r), [ a; b ], r)
-let private dHash r x = EApp(EResolved("eq-hash", r), [ x ], r)
-let private dCombine r a b = EApp(EResolved("hash-combine", r), [ a; b ], r)
+let private dEq r a b = EApp(EResolved(Name.ofString "=", r), [ a; b ], r)
+let private dHash r x = EApp(EResolved(Name.ofString "eq-hash", r), [ x ], r)
+let private dCombine r a b = EApp(EResolved(Name.ofString "hash-combine", r), [ a; b ], r)
 let private dInt r (n: int) = EInt(string n, r)
 
 let private dAllOf (r: Range) (items: (Range * Expr) list) : Expr =
@@ -481,12 +481,12 @@ let private dAllOf (r: Range) (items: (Range * Expr) list) : Expr =
 let private dHashSeed r = dInt r 17
 
 let private deriveEqForRecord (r: Range) (fields: RecordField list) : Decl list =
-    let get (who: string) (f: RecordField) = EGetField(EIdent(who, f.Range), f.Name, f.Range)
+    let get (who: string) (f: RecordField) = EGetField(EIdent(Name.ofString who, f.Range), f.Name, f.Range)
 
     let equals =
         DDefun(
-            "=",
-            [ MandatoryArg("a", None); MandatoryArg("b", None) ],
+            (Name.ofString "="),
+            [ MandatoryArg(Name.ofString "a", None); MandatoryArg(Name.ofString "b", None) ],
             dAllOf r (fields |> List.map (fun f -> f.Range, dEq f.Range (get "a" f) (get "b" f))),
             Ordinary,
             r
@@ -497,7 +497,7 @@ let private deriveEqForRecord (r: Range) (fields: RecordField list) : Decl list 
             fields
             |> List.fold (fun acc f -> dCombine f.Range acc (dHash f.Range (get "v" f))) (dHashSeed r)
 
-        DDefun("eq-hash", [ MandatoryArg("v", None) ], body, Ordinary, r)
+        DDefun(Name.ofString "eq-hash", [ MandatoryArg(Name.ofString "v", None) ], body, Ordinary, r)
 
     [ equals; hash ]
 
@@ -510,7 +510,7 @@ let private deriveEqForUnion (r: Range) (cases: UnionCase list) : Decl list =
         | DataCase(n, types, cr) -> n, types.Length, cr
 
     let binders (side: string) (arity: int) (cr: Range) =
-        List.init arity (fun i -> PIdent($"__d_%s{side}%d{i}", cr))
+        List.init arity (fun i -> PIdent(Name.ofString $"__d_%s{side}%d{i}", cr))
 
     let equals =
         let arms =
@@ -524,11 +524,11 @@ let private deriveEqForUnion (r: Range) (cases: UnionCase list) : Decl list =
                     dAllOf
                         cr
                         (List.init arity (fun i ->
-                            cr, dEq cr (EIdent($"__d_l%d{i}", cr)) (EIdent($"__d_r%d{i}", cr))))
+                            cr, dEq cr (EIdent(Name.ofString $"__d_l%d{i}", cr)) (EIdent(Name.ofString $"__d_r%d{i}", cr))))
 
                 let inner =
                     EMatch(
-                        EIdent("b", cr),
+                        EIdent(Name.ofString "b", cr),
                         [ PConstruct(name, binders "r" arity cr, cr), None, sameCase
                           PWildcard cr, None, dFalse cr ],
                         cr
@@ -537,9 +537,9 @@ let private deriveEqForUnion (r: Range) (cases: UnionCase list) : Decl list =
                 PConstruct(name, binders "l" arity cr, cr), None, inner)
 
         DDefun(
-            "=",
-            [ MandatoryArg("a", None); MandatoryArg("b", None) ],
-            EMatch(EIdent("a", r), arms, r),
+            (Name.ofString "="),
+            [ MandatoryArg(Name.ofString "a", None); MandatoryArg(Name.ofString "b", None) ],
+            EMatch(EIdent(Name.ofString "a", r), arms, r),
             Ordinary,
             r
         )
@@ -553,46 +553,46 @@ let private deriveEqForUnion (r: Range) (cases: UnionCase list) : Decl list =
                 let body =
                     List.init arity id
                     |> List.fold
-                        (fun acc i -> dCombine cr acc (dHash cr (EIdent($"__d_l%d{i}", cr))))
+                        (fun acc i -> dCombine cr acc (dHash cr (EIdent(Name.ofString $"__d_l%d{i}", cr))))
                         (dInt cr index)
 
                 PConstruct(name, binders "l" arity cr, cr), None, body)
 
-        DDefun("eq-hash", [ MandatoryArg("v", None) ], EMatch(EIdent("v", r), arms, r), Ordinary, r)
+        DDefun(Name.ofString "eq-hash", [ MandatoryArg(Name.ofString "v", None) ], EMatch(EIdent(Name.ofString "v", r), arms, r), Ordinary, r)
 
     [ equals; hash ]
 
 /// The traits `type/derive` knows how to write, and how.
-let private deriveMethods (traitName: string) (td: TypeDef) : Decl list =
+let private deriveMethods (traitName: Name) (td: TypeDef) : Decl list =
     match traitName, td.Kind with
-    | "Eq", Record(fields, _) -> deriveEqForRecord td.Range fields
-    | "Eq", Union cases -> deriveEqForUnion td.Range cases
-    | "Eq", Alias _ ->
+    | (Name.Is "Eq"), Record(fields, _) -> deriveEqForRecord td.Range fields
+    | (Name.Is "Eq"), Union cases -> deriveEqForUnion td.Range cases
+    | (Name.Is "Eq"), Alias _ ->
         failwithf
-            $"Cannot derive at %s{Lexer.formatPos td.Range}: '%s{td.Name}' is a type alias, which is a second spelling of a type rather than a type of its own. Derive for the type it names."
+            $"Cannot derive at %s{Lexer.formatPos td.Range}: '%s{Name.text td.Name}' is a type alias, which is a second spelling of a type rather than a type of its own. Derive for the type it names."
     | _ ->
         failwithf
-            $"Cannot derive '%s{traitName}' at %s{Lexer.formatPos td.Range}: the traits that can be derived are Eq."
+            $"Cannot derive '%s{Name.text traitName}' at %s{Lexer.formatPos td.Range}: the traits that can be derived are Eq."
 
 /// The implementation `traitName` derives for `td`.
 ///
 /// A type with parameters derives a *conditional* implementation — every
 /// parameter has to satisfy the same trait, because the fields hold values of
 /// those types and comparing one is what the body does.
-let private deriveImpl (traitName: string) (td: TypeDef) : Decl =
+let private deriveImpl (traitName: Name) (td: TypeDef) : Decl =
     let r = td.Range
 
     let target =
         if td.TypeArgs.IsEmpty then
             TName(td.Name, r)
         else
-            TApp(td.Name, td.TypeArgs |> List.map (fun a -> TName("'" + a, r)), r)
+            TApp(td.Name, td.TypeArgs |> List.map (fun a -> TName(Name.ofString("'" + Name.text a), r)), r)
 
     let constraints =
         td.TypeArgs
         |> List.map (fun a ->
             { MCTrait = traitName
-              MCVar = "'" + a
+              MCVar = Name.ofString("'" + Name.text a)
               MCPins = []
               MCRange = r })
 
@@ -634,27 +634,27 @@ let private parseDerive (isRec: bool) (traits: SExpr list) (typeDefForms: SExpr 
 /// The body of `write-into` for `td`, writing into `b` the value `v`.
 let private writtenBody (td: TypeDef) : Expr =
     let r = td.Range
-    let add (text: string) = EApp(EResolved("stringbuilder-add-string!", r), [ EIdent("b", r); EString(text, r) ], r)
-    let writeOne (x: Expr) = EApp(EResolved("write-into", r), [ x; EIdent("b", r) ], r)
+    let add (text: string) = EApp(EResolved(Name.ofString "stringbuilder-add-string!", r), [ EIdent(Name.ofString "b", r); EString(text, r) ], r)
+    let writeOne (x: Expr) = EApp(EResolved(Name.ofString "write-into", r), [ x; EIdent(Name.ofString "b", r) ], r)
 
     let inOrder (steps: Expr list) =
-        List.reduceBack (fun step rest -> ELet("_", false, [], None, step, rest, r)) steps
+        List.reduceBack (fun step rest -> ELet(Name.ofString "_", false, [], None, step, rest, r)) steps
 
     // `(Name x y)`: the payloads after the name, a space before each.
-    let constructed (name: string) (items: Expr list) =
-        inOrder (add ("(" + name) :: (items |> List.collect (fun x -> [ add " "; writeOne x ])) @ [ add ")" ])
+    let constructed (name: Name) (items: Expr list) =
+        inOrder (add ("(" + Name.text name) :: (items |> List.collect (fun x -> [ add " "; writeOne x ])) @ [ add ")" ])
 
     if td.IsOpaque then
         // The representation is the module's own, so it is not shown.
-        add $"#<%s{td.Name}>"
+        add $"#<%s{Name.text td.Name}>"
     else
         match td.Kind with
         | Record(fields, _) ->
             inOrder (
-                add ("(" + td.Name)
+                add ("(" + Name.text td.Name)
                 :: (fields
                     |> List.collect (fun f ->
-                        [ add $" (%s{f.Name} "; writeOne (EGetField(EIdent("v", f.Range), f.Name, f.Range)); add ")" ]))
+                        [ add $" (%s{Name.text f.Name} "; writeOne (EGetField(EIdent(Name.ofString "v", f.Range), f.Name, f.Range)); add ")" ]))
                 @ [ add ")" ]
             )
         | Union cases ->
@@ -662,15 +662,15 @@ let private writtenBody (td: TypeDef) : Expr =
                 cases
                 |> List.map (fun c ->
                     match c with
-                    | SimpleCase(n, cr) -> PConstruct(n, [], cr), None, add n
+                    | SimpleCase(n, cr) -> PConstruct(n, [], cr), None, add (Name.text n)
                     | DataCase(n, types, cr) ->
-                        let names = types |> List.mapi (fun i _ -> $"__w%d{i}")
+                        let names = types |> List.mapi (fun i _ -> Name.ofString $"__w%d{i}")
                         let pattern = PConstruct(n, names |> List.map (fun x -> PIdent(x, cr)), cr)
                         pattern, None, constructed n (names |> List.map (fun x -> EIdent(x, cr))))
 
-            EMatch(EIdent("v", r), arms, r)
+            EMatch(EIdent(Name.ofString "v", r), arms, r)
         | Newtype _ ->
-            EMatch(EIdent("v", r), [ PConstruct(td.Name, [ PIdent("__w0", r) ], r), None, constructed td.Name [ EIdent("__w0", r) ] ], r)
+            EMatch(EIdent(Name.ofString "v", r), [ PConstruct(td.Name, [ PIdent(Name.ofString "__w0", r) ], r), None, constructed td.Name [ EIdent(Name.ofString "__w0", r) ] ], r)
         | Alias _ -> add ""
 
 /// The `Written` implementation of `td`, conditional on its parameters as a
@@ -682,7 +682,7 @@ let private writtenImpl (td: TypeDef) : Decl =
         if td.TypeArgs.IsEmpty then
             TName(td.Name, r)
         else
-            TApp(td.Name, td.TypeArgs |> List.map (fun a -> TName("'" + a, r)), r)
+            TApp(td.Name, td.TypeArgs |> List.map (fun a -> TName(Name.ofString("'" + Name.text a), r)), r)
 
     let constraints =
         if td.IsOpaque then
@@ -690,13 +690,13 @@ let private writtenImpl (td: TypeDef) : Decl =
         else
             td.TypeArgs
             |> List.map (fun a ->
-                { MCTrait = "Written"
-                  MCVar = "'" + a
+                { MCTrait = Name.ofString "Written"
+                  MCVar = Name.ofString("'" + Name.text a)
                   MCPins = []
                   MCRange = r })
 
-    let writeInto = DDefun("write-into", [ MandatoryArg("v", None); MandatoryArg("b", None) ], writtenBody td, Ordinary, r)
-    DImpl("Written", target, [], constraints, [], [ writeInto ], r)
+    let writeInto = DDefun(Name.ofString "write-into", [ MandatoryArg(Name.ofString "v", None); MandatoryArg(Name.ofString "b", None) ], writtenBody td, Ordinary, r)
+    DImpl(Name.ofString "Written", target, [], constraints, [], [ writeInto ], r)
 
 /// The declarations, and a derived `Written` implementation for each type they
 /// declare. A type alias is a second name for a type, and has none of its own.
@@ -726,8 +726,8 @@ let rec withWrittenImpls (decls: Decl list) : Decl list =
 /// the expander constructs the arguments and consumes the result, so there is
 /// nothing here for a program to choose.
 let macroTransformerType (r: Range) : FType =
-    let syntax = TName("Syntax", r)
-    let inject = TArrow([ TName("Symbol", r) ], [], None, syntax, Ordinary, r)
-    let compare = TArrow([ syntax; syntax ], [], None, TName("bool", r), Ordinary, r)
+    let syntax = TName(Name.ofString "Syntax", r)
+    let inject = TArrow([ TName(Name.ofString "Symbol", r) ], [], None, syntax, Ordinary, r)
+    let compare = TArrow([ syntax; syntax ], [], None, TName(Name.ofString "bool", r), Ordinary, r)
     TArrow([ syntax; inject; compare ], [], None, syntax, Ordinary, r)
 

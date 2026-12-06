@@ -66,13 +66,13 @@ let private checkModuleValuesAreConcrete (registry: TraitRegistry) (decls: TDecl
         for d in ds do
             match d with
             | TModule(_, inner, _) -> go inner
-            | TDef(name, _, t, r) -> check "def" name t r
-            | TDefMutable(name, _, t, r) -> check "def/mutable" name t r
-            | TDefTuple(names, _, t, r) -> check "def" (String.concat ", " names) t r
+            | TDef(name, _, t, r) -> check "def" (Name.text name) t r
+            | TDefMutable(name, _, t, r) -> check "def/mutable" (Name.text name) t r
+            | TDefTuple(names, _, t, r) -> check "def" (names |> List.map Name.text |> String.concat ", ") t r
             // Per binder rather than over the scrutinee: each one is a field of
             // its own, and it is the one whose type is still open that the
             // reader has to pin down.
-            | TDefPattern(_, _, binders, r) -> for name, t in binders do check "def" name t r
+            | TDefPattern(_, _, binders, r) -> for name, t in binders do check "def" (Name.text name) t r
             | _ -> ()
 
     go decls
@@ -97,7 +97,7 @@ let private checkModuleValuesAreConcrete (registry: TraitRegistry) (decls: TDecl
 let private warnAboutShadowedMethods (registry: TraitRegistry) (decls: TDecl list) : unit =
     // Only warn the user if they are shadowing a method and *exporting* it. Shadowing a method privately is fine, and warning about it would be unhelpful.
     let exported =
-        let names = System.Collections.Generic.HashSet<string>()
+        let names = System.Collections.Generic.HashSet<Name>()
 
         let rec scan (ds: TDecl list) =
             for d in ds do
@@ -111,22 +111,22 @@ let private warnAboutShadowedMethods (registry: TraitRegistry) (decls: TDecl lis
 
     // Map each scoped trait method's bare name to its display trait name once
     // rather than filtering `registry.TraitMethods` for every definition.
-    let scopedMethodTrait = System.Collections.Generic.Dictionary<string, string>()
+    let scopedMethodTrait = System.Collections.Generic.Dictionary<Name, string>()
 
     for kv in registry.TraitMethods do
         if isScopedTraitMethod registry kv.Key then
             match traitMethodOf registry kv.Key with
             | Some(traitName, m) ->
                 if not (scopedMethodTrait.ContainsKey m) then
-                    scopedMethodTrait[m] <- Naming.showTraitName traitName
+                    scopedMethodTrait[m] <- Naming.showTraitName (Name.text traitName)
             | None -> ()
 
-    let methodNamed (name: string) =
+    let methodNamed (name: Name) =
         match scopedMethodTrait.TryGetValue name with
         | true, traitName -> Some traitName
         | false, _ -> None
 
-    let check (form: string) (name: string) (r: Range) =
+    let check (form: string) (name: Name) (r: Range) =
         match methodNamed name with
         | Some traitName ->
             let reach =
@@ -136,7 +136,7 @@ let private warnAboutShadowedMethods (registry: TraitRegistry) (decls: TDecl lis
                     ". It is not exported, so no other module is affected"
 
             Diagnostics.warn
-                $"'%s{name}' is a method of the trait '%s{traitName}', and this %s{form} binds over it at %s{Lexer.formatPos r}. A call to '%s{name}' written in this module reaches the definition rather than dispatching%s{reach}. To implement the method for a type of your own, write (impl (%s{traitName} YourType) (defun (%s{name} ...) ...))."
+                $"'%s{Name.text name}' is a method of the trait '%s{traitName}', and this %s{form} binds over it at %s{Lexer.formatPos r}. A call to '%s{Name.text name}' written in this module reaches the definition rather than dispatching%s{reach}. To implement the method for a type of your own, write (impl (%s{traitName} YourType) (defun (%s{Name.text name} ...) ...))."
         | None -> ()
 
     let rec go (ds: TDecl list) =
@@ -153,9 +153,9 @@ let private warnAboutShadowedMethods (registry: TraitRegistry) (decls: TDecl lis
 /// A variable is compared with its quote stripped, because the two spellings
 /// are both in use: `Prelude` writes `Scheme(["a"], …, TVar "a")` and a
 /// signature's `%a` arrives as `'a`.
-let private bareTypeVar (v: string) = v.TrimStart '\''
+let private bareTypeVar (v: Name) : Name = Name.ofString((Name.text v).TrimStart '\'')
 
-let rec private typeVarsOf (t: HMType) : Set<string> =
+let rec private typeVarsOf (t: HMType) : Set<Name> =
     match t with
     | TVar name -> Set.singleton (bareTypeVar name)
     | TFun(args, ret, _) -> Set.unionMany (typeVarsOf ret :: List.map typeVarsOf args)
@@ -172,7 +172,7 @@ let rec private typeVarsOf (t: HMType) : Set<string> =
 /// its representation in C#, so a variable that only a newtype's type
 /// arguments mention, and its representation does not, is not one: the tag
 /// `%a` of an `(Id %a)` that is an `int`.
-let rec private inferableTypeVarsOf (registry: TraitRegistry) (t: HMType) : Set<string> =
+let rec private inferableTypeVarsOf (registry: TraitRegistry) (t: HMType) : Set<Name> =
     let recur = inferableTypeVarsOf registry
 
     match t with
@@ -200,8 +200,8 @@ let rec private inferableTypeVarsOf (registry: TraitRegistry) (t: HMType) : Set<
 /// `inferableFrom` returns `None` for.
 let private notInferableFrom
     (env: Env)
-    (inferableFrom: string -> HMType list -> HMType list option)
-    (name: string)
+    (inferableFrom: Name -> HMType list -> HMType list option)
+    (name: Name)
     : bool =
     match Map.tryFind name env.Bindings with
     | None -> false
@@ -344,7 +344,7 @@ type private CheckedModule =
       Typed: TDecl list
       /// The names checking it reserved, reserved again when it is taken. See
       /// `Gensym.startRecording`.
-      Reserved: string list }
+      Reserved: Name list }
 
 /// What the start environment has of the compilation's imports. The rest of
 /// it is the prelude's, which is the same in each compilation.
@@ -352,7 +352,7 @@ type private CheckedModule =
 ///   environment must be here. A field left out is taken from the
 ///   compilation that checked the kept modules.
 type private StartKey =
-    Map<string, string> * Set<string> * Set<string> * Map<string, string list> * Map<string * string, (int * string) list> * Map<string * string, int list>
+    Map<Name, Name> * Set<Name> * Set<Name> * Map<Name, string list> * Map<string * Name, (int * Name) list> * Map<string * Name, int list>
 
 let private startKey (env: Env) : StartKey =
     env.Registry.DoubleDefs,

@@ -51,7 +51,7 @@ let originMarker = "%origin"
 let rec readOrigins (home: string) (s: SExpr) : SExpr =
     match s with
     | SList([ SAtom { Token = Lexer.QuotedSymbol marker }; SAtom { Token = Lexer.StringLit key }; inner ], _) when
-        "%" + marker = originMarker
+        "%" + Name.text marker = originMarker
         ->
         readOrigins key inner
     | SAtom t -> SAtom { t with Range = { t.Range with Module = home } }
@@ -110,8 +110,8 @@ type SpawnKind =
     | SpawnDetached
 
 type FType =
-    | TName of string * Range
-    | TApp of string * FType list * Range
+    | TName of Name * Range
+    | TApp of Name * FType list * Range
     // (-> MandatoryTypes... (#:key KeyType)... #:rest RestElemType ReturnType)
     //
     // The colour is `Ordinary` for everything a program writes by hand: a
@@ -119,15 +119,15 @@ type FType =
     // whether calling it suspends. `Suspending` reaches here only from module
     // metadata, where the arrow is spelled `-bjo->` because the importing side
     // has no definition to read the colour off.
-    | TArrow of FType list * (string * FType) list * FType option * FType * Colour * Range
+    | TArrow of FType list * (Name * FType) list * FType option * FType * Colour * Range
 
 type UnionCase =
-    | SimpleCase of string * Range
+    | SimpleCase of Name * Range
     /// A case with payload types.
-    | DataCase of string * FType list * Range
+    | DataCase of Name * FType list * Range
 
 type RecordField =
-    { Name: string
+    { Name: Name
       Type: FType
       /// `#:mutable` on the field: it may be written in place by
       /// `record-set!`, and only by the module that declared the record.
@@ -163,43 +163,43 @@ type GItem =
     /// `,T`: only a spliced value of the type matches it.
     | GSpliceOnly of FType * Range
     /// `'kw`: the symbol `kw` alone. It holds no value.
-    | GKeyword of string * Range
+    | GKeyword of Name * Range
     /// `(kw elem ...)` or `(elem ...)`: a nested list, with the keyword at its
     /// head if there is one.
-    | GList of string option * GElem list * Range
+    | GList of Name option * GElem list * Range
     /// `[elem ...]`: a nested vec.
     | GVec of GElem list * Range
     /// `(:? item)`: the item, or nothing.
     | GOpt of GItem * Range
     /// `(:or (: Case item) ...)`: one of the alternatives.
-    | GOr of (string * GItem * Range) list * Range
+    | GOr of (Name * GItem * Range) list * Range
     /// `(:each (: field item) ...)`: each item at most once, in any order.
-    | GEach of (string * GItem * Range) list * Range
+    | GEach of (Name * GItem * Range) list * Range
     /// `(T #:check f)`: an atom of type `T`, which the function `f` turns into
     /// the production's type or refuses. Only the whole body of a production.
     /// The module is the one that declares `f`, when module metadata names
     /// it: `#:module`.
-    | GChecked of FType * string * string option * Range
+    | GChecked of FType * Name * string option * Range
 
 /// One element of a sequence: an item, its label if it has one, and how many
 /// times it occurs.
 and GElem =
-    { Label: string option
+    { Label: Name option
       Item: GItem
       Rep: GRep
       Range: Range }
 
 /// One production: its name, and the sequence it is made of.
 type GProduction =
-    { Name: string
+    { Name: Name
       Body: GElem list
       Range: Range }
 
 /// A `def/grammar`. `TypeArgs` are the grammar's parameters, without the `'`.
 /// Each production is a type that takes all of them.
 type Grammar =
-    { Name: string
-      TypeArgs: string list
+    { Name: Name
+      TypeArgs: Name list
       Productions: GProduction list
       /// Read back from module metadata: the types are declared already, and
       /// every name is a key.
@@ -216,8 +216,8 @@ type TypeDefKind =
     | Record of RecordField list * bool
 
 type TypeDef =
-    { Name: string
-      TypeArgs: string list
+    { Name: Name
+      TypeArgs: Name list
       Kind: TypeDefKind
       /// `#:opaque` on the declaration: only the declaring module's code may
       /// use the representation.
@@ -237,22 +237,22 @@ type TypeDef =
 
 type Pattern =
     | PWildcard of Range
-    | PIdent of string * Range
+    | PIdent of Name * Range
     | PInt of string * Range
     | PString of string * Range
     /// A Unicode scalar value. See `Lexer.CharLit`.
     | PChar of int * Range
     | PBool of bool * Range
-    | PKeyword of string * Range
-    | PQuotedSymbol of string * Range
+    | PKeyword of Name * Range
+    | PQuotedSymbol of Name * Range
     | PList of Pattern list * Pattern option * Range // (items, optional tail, range)
     | PVec of Pattern list * Pattern option * Range // (items, optional tail, range)
     | PArray of Pattern list * Pattern option * Range // (items, optional tail, range)
     | PTuple of Pattern list * Range
-    | PConstruct of string * Pattern list * Range
+    | PConstruct of Name * Pattern list * Range
     /// `(:is System.IO.IOException e)` — matches when the value is of that .NET type, binding it there at the narrowed type.
     /// The binder is optional. Used in `Err` arms.
-    | PTypeTest of string * string option * Range
+    | PTypeTest of string * Name option * Range
     /// `(:view step p)` — hand the value to `step` and match what comes back
     /// against `p`. The only pattern that runs code.
     ///
@@ -279,7 +279,7 @@ type Pattern =
     /// is the whole form read as a pattern, or the error that reading gave.
     /// `checkPattern` takes the field for a record type and the second
     /// reading for anything else.
-    | PFieldOr of string * Pattern * Result<Pattern, string> * Range
+    | PFieldOr of Name * Pattern * Result<Pattern, string> * Range
     /// `(:at-least lo)`, `(:at-most hi)`, `(:between lo hi)`,
     /// `(:greater-than lo)` and `(:less-than hi)`: the value compared with
     /// bounds that are number or char literals. Each pair is a C# relational
@@ -310,10 +310,10 @@ and Expr =
     /// Only the compiler and the macro expander construct it. It is a leaf in
     /// every structural pass: not renamed, and not a free variable, because it
     /// does not refer to anything the surrounding code can bind.
-    | EResolved of string * Range
-    | EQuotedSymbol of string * Range
-    | EKeyword of string * Range
-    | EIdent of string * Range
+    | EResolved of Name * Range
+    | EQuotedSymbol of Name * Range
+    | EKeyword of Name * Range
+    | EIdent of Name * Range
     | ETuple of Expr list * Range
     | EApp of Expr * Expr list * Range
     | ECast of FType * Expr * Range
@@ -324,31 +324,31 @@ and Expr =
     /// Associated types are NOT specified here; they are inferred from the
     /// implementation selected by the value. If the receiving annotation pins
     /// them differently, a standard type error occurs.
-    | EDynPack of string * Expr * Range
+    | EDynPack of Name * Expr * Range
     // ELet (name, isFun, args, typeAnn, value, restOfScope, range)
     //
     // `args` is empty unless `isFun`, in which case the binding is a local
     // `defun` and takes the same argument grammar a top-level one does.
     // `typeAnn` is whatever the source wrote after a colon: the value's own
     // type for a `def`, and the *return* type for a `defun`.
-    | ELet of string * bool * DefunArg list * FType option * Expr * Expr * Range
+    | ELet of Name * bool * DefunArg list * FType option * Expr * Expr * Range
     /// A binding that is deliberately *not* generalized (used for associated-type projections).
-    | ELetMono of string * Expr * Expr * Range
+    | ELetMono of Name * Expr * Expr * Range
     // ELetRec (bindings, restOfScope, range)
     // binding tuple: (name, isFun, args, typeAnn, value), read as for `ELet`
-    | ELetRec of (string * bool * DefunArg list * FType option * Expr) list * Expr * Range
-    | ELetTuple of string list * Expr * Expr * Range
-    | ELetMutable of string * FType option * Expr * Expr * Range
-    | ESet of string * Expr * Range
+    | ELetRec of (Name * bool * DefunArg list * FType option * Expr) list * Expr * Range
+    | ELetTuple of Name list * Expr * Expr * Range
+    | ELetMutable of Name * FType option * Expr * Expr * Range
+    | ESet of Name * Expr * Range
     | EIf of Expr * Expr * Expr * Range
     /// `(when cond body...)`, and with the flag set, `(unless cond body...)`:
     /// a conditional with only one arm, evaluated for effect.
     | EWhen of Expr * Expr * bool * Range
     /// `(fun (a b) ...)`, and with `Suspending`, `(bjoroutine (a b) ...)`.
-    | EFun of string list * Expr * Colour * Range
+    | EFun of Name list * Expr * Colour * Range
     /// Record and struct construction, treated as application.
     /// Handled by type inference rather than a dedicated AST node.
-    | ERecordUpdate of string * (string * Expr) list * Range
+    | ERecordUpdate of Name * (Name * Expr) list * Range
     /// `(record-set! r (field value) ...)` — a write in place, to one or more
     /// `#:mutable` fields of the record `r` names.
     ///
@@ -356,8 +356,8 @@ and Expr =
     /// `ERecordUpdate`'s is: it is the shape that has been needed, and widening
     /// it later is a local change. Void, as every other write in the language
     /// is.
-    | ERecordSet of string * (string * Expr) list * Range
-    | EGetField of Expr * string * Range
+    | ERecordSet of Name * (Name * Expr) list * Range
+    | EGetField of Expr * Name * Range
     | EList of Expr list * Range
     | EVec of Expr list * Range
     /// `#[1 2 3]` — a .NET array, mutable and of a fixed length. The literal
@@ -403,7 +403,7 @@ and Expr =
     /// that word would be a trap. `ret` is bound in the *ordinary value
     /// namespace*, so shadowing, unbound-name errors and nested blocks all
     /// follow the scope rules that already exist rather than new ones.
-    | EWithReturn of string * Expr * Range
+    | EWithReturn of Name * Expr * Range
     /// One clause of a `(def pattern scrutinee ...)` or `(def* clause ...)`:
     /// the binding pattern, its scrutinee, what the form produces when the
     /// pattern does not match, and **the rest of the body it was written in**.
@@ -448,9 +448,9 @@ and DefFailure =
 and DefunArg =
     /// A positional parameter, with the type `(: name type)` gave it if it was
     /// written with one.
-    | MandatoryArg of string * FType option
-    | KeywordArg of string * Expr              // (#:keyword defaultValue)
-    | RestArg of string                        // #:rest name
+    | MandatoryArg of Name * FType option
+    | KeywordArg of Name * Expr              // (#:keyword defaultValue)
+    | RestArg of Name                        // #:rest name
 
 /// The positional parameters of an argument list, in order.
 ///
@@ -458,7 +458,7 @@ and DefunArg =
 /// body binds positionally, so callers that want "the parameters" in the plain
 /// sense want exactly these. Several of them also compare the count back
 /// against the whole list to find out whether anything was left out.
-let mandatoryNames (args: DefunArg list) : string list =
+let mandatoryNames (args: DefunArg list) : Name list =
     args
     |> List.choose (function
         | MandatoryArg(n, _) -> Some n
@@ -466,7 +466,7 @@ let mandatoryNames (args: DefunArg list) : string list =
 
 /// Every parameter name, in the order a call's arguments are laid out:
 /// mandatory, then keyword, then rest.
-let allArgNames (args: DefunArg list) : string list =
+let allArgNames (args: DefunArg list) : Name list =
     let pick f = args |> List.choose f
 
     pick (function MandatoryArg(n, _) -> Some n | _ -> None)
@@ -488,8 +488,8 @@ type ImportModifier =
     /// Defs, macros and types; a type brings its constructors. Traits and
     /// impls always arrive. A type left out loses its bare name only: an
     /// imported signature and a published body name a type by key.
-    | Only of string list
-    | Except of string list
+    | Only of Name list
+    | Except of Name list
     /// Everything but impls: defs, macros, types, constructors, traits and
     /// trait methods.
     | Prefix of string
@@ -502,7 +502,7 @@ type ImportModifier =
     | PostfixTypes of string
     /// Defs and macros. Renaming a type or an individual trait method is an
     /// error: see `prefix-types`.
-    | Rename of (string * string) list
+    | Rename of (Name * Name) list
 
 type ImportSpec = { Path: ImportPath; Modifiers: ImportModifier list }
 
@@ -531,7 +531,7 @@ type AliasKind =
 /// they know which of the three it is.
 type ImportAlias =
     { OriginModule: string
-      OriginalName: string
+      OriginalName: Name
       Kind: AliasKind
       /// The origin is a `defun`, so its member is a method rather than a field
       /// holding a function. False when not known, which is always safe.
@@ -573,7 +573,7 @@ type RaisesDecl =
     | Raises of string list
 
 type ExternImportSpec =
-    { Alias: string
+    { Alias: Name
       /// The fully qualified target, e.g. `System.Console.WriteLine`.
       ClrTarget: string
       ExplicitType: FType option
@@ -621,14 +621,14 @@ type ExternImportSpec =
 /// One clause of `(import/class ...)`: a .NET class, its name, and its
 /// constructor.
 type ClassImportSpec =
-    { Alias: string
+    { Alias: Name
       /// The alias's own type parameters, written applied — `(Set %a)`.
       ///
       /// A .NET generic type is a type *constructor*, so the alias for one has
       /// to be applied before it is a type, and the names are needed to say in
       /// which order. Empty for an ordinary class, which is the common case and
       /// is written bare.
-      TypeParams: string list
+      TypeParams: Name list
       ClrClass: string
       ConstructorType: FType option
       Exceptions: string list
@@ -650,9 +650,9 @@ type ClassImportSpec =
 /// class: `(Iterable %b #:elem (assoc Iterable elem %a))` makes the two
 /// element types one.
 type MemberConstraint =
-    { MCTrait: string
-      MCVar: string
-      MCPins: (string * FType) list
+    { MCTrait: Name
+      MCVar: Name
+      MCPins: (Name * FType) list
       MCRange: Range }
 
 /// An entry of the unit table, as written. Each carries its own source, which
@@ -666,20 +666,20 @@ type UnitDecl =
     | UPrefix of string * string
 
 type Decl =
-    | DSignature of string * FType * MemberConstraint list * Range
+    | DSignature of Name * FType * MemberConstraint list * Range
     | DImport of ImportSpec list * Range
     /// `(:alias new-name existing-name)`. A second spelling of a binding or
     /// macro already in scope, sharing its scheme, its keyword and rest
     /// metadata, and its mutability.
-    | DAlias of string * string * Range
-    | DExport of string list * Range
+    | DAlias of Name * Name * Range
+    | DExport of Name list * Range
     // Re-exports bindings this module imported from elsewhere. Unlike `export`,
     // the names are not required to have a signature in this module — they
     // already have one where they were defined.
-    | DReExport of string list * Range
-    | DModule of string * Decl list * Range
-    | DDef of string * Expr * Range
-    | DDefTuple of string list * Expr * Range
+    | DReExport of Name list * Range
+    | DModule of Name * Decl list * Range
+    | DDef of Name * Expr * Range
+    | DDefTuple of Name list * Expr * Range
     /// `(def pattern scrutinee)` at the top level, and each clause of a
     /// top-level `def*`.
     ///
@@ -689,9 +689,9 @@ type Decl =
     /// body. Every binder becomes a definition of its own, so the scrutinee is
     /// evaluated once and destructured once.
     | DDefPattern of Pattern * Expr * Range
-    | DDefMutable of string * Expr * Range
+    | DDefMutable of Name * Expr * Range
     /// `(defun (name args...) body)`, and with `Suspending`, `defbjo`.
-    | DDefun of string * DefunArg list * Expr * Colour * Range
+    | DDefun of Name * DefunArg list * Expr * Colour * Range
     /// `(defbjouble (name args...) (#:sync body) (#:bjo body))`.
     ///
     /// One name, one signature, two hand-written bodies — the `#:sync` one and
@@ -702,7 +702,7 @@ type Decl =
     /// Not desugared into two `DDefun`s by the parser, because the second one
     /// would need a signature and the signature is a separate form the parser
     /// has not seen yet. `checkDecl` does the split, where `sigs` is in scope.
-    | DDefDouble of string * DefunArg list * Expr * Expr * Range
+    | DDefDouble of Name * DefunArg list * Expr * Expr * Range
     | DType of TypeDef list * Range
     | DTypeRec of TypeDef list * Range
     /// A `def/grammar`: the rules a quoted literal of its types is read by.
@@ -735,7 +735,7 @@ type Decl =
     //
     // `Superclasses` is the trait's own `(where ...)`: the traits every
     // implementor of this one also implements, `(where (Eq %a))` for `Ord`.
-    | DTrait of string * string * int * string list * (string * FType * MemberConstraint list) list * Decl list * (string * FType list * (string * string) list) option * MemberConstraint list * Range
+    | DTrait of Name * Name * int * Name list * (Name * FType * MemberConstraint list) list * Decl list * (string * FType list * (Name * string) list) option * MemberConstraint list * Range
     /// A binding an imported module publishes: the name it is visible under
     /// here, where it actually lives, its type and its constraints.
     ///
@@ -745,7 +745,7 @@ type Decl =
     /// internally — the `Module::name` qualified binding, the reference codegen
     /// emits — uses the origin; the visible name is only a spelling.
     /// DExtern (VisibleName, Origin, Type, Constraints, Range)
-    | DExtern of string * ImportAlias * FType * MemberConstraint list * Range
+    | DExtern of Name * ImportAlias * FType * MemberConstraint list * Range
 
     /// A spelling an import modifier produced for something that is not a
     /// binding: a type, a constructor, a trait or one of its methods.
@@ -756,7 +756,7 @@ type Decl =
     /// spelling has to travel as a declaration of its own and is resolved away
     /// before any of those registries is consulted.
     /// DImportAlias (VisibleName, OriginalName, Kind, Range)
-    | DImportAlias of string * string * AliasKind * Range
+    | DImportAlias of Name * Name * AliasKind * Range
     /// `(import/extern (alias (: Clr.Target type #:exceptions (E ...))) ...)`
     | DImportExtern of ExternImportSpec list * Range
     /// `(import/class (Alias (: Clr.Class type #:exceptions (E ...))) ...)`
@@ -769,7 +769,7 @@ type Decl =
     //
     // The body is read when something first splices it: a module imports
     // hundreds of templates and uses a few (see `Pipeline.inlineImplDecl`).
-    | DInlineImpl of string * string * string * string * string list * Lazy<Expr> * (string * string) list * Range
+    | DInlineImpl of Name * Name * string * string * Name list * Lazy<Expr> * (Name * Name) list * Range
 
     /// Records that a name defined in this module is a macro.
     ///
@@ -780,26 +780,26 @@ type Decl =
     ///
     /// It does not survive type checking. What survives is the macro list in
     /// the assembly's metadata, which is what an importing compilation reads.
-    | DMacro of string * Range
+    | DMacro of Name * Range
 
     /// The same, for a name that heads a *pattern* rather than a form.
     ///
     /// A second declaration rather than a flag on `DMacro` because the two
     /// tables are separate: a name may be an ordinary function in expression
     /// position and a pattern macro in pattern position.
-    | DPatternMacro of string * Range
+    | DPatternMacro of Name * Range
 
     // `(def/loop-clause (name form inject compare) body...)`: a macro for the
     // sequence of a loop's `:for`. Called with the whole `(:for pat (name ...))`
     // clause, it answers loop clauses. A table of its own, as for patterns.
-    | DClauseMacro of string * Range
+    | DClauseMacro of Name * Range
 
     // `(def/acc-clause (name form inject compare) body...)`: a macro for the
     // collector of a loop's `:acc`. Called with the whole `(:acc [acc] (name
     // ...) [#:when cond])` clause, it returns loop clauses, which go where the
     // `:acc` was. A table of its own: a name may be a clause macro and an
     // collector macro, and neither is asked in the other's position.
-    | DAccMacro of string * Range
+    | DAccMacro of Name * Range
 
     /// `(def/dimension ...)`, `(def/unit ...)`, `(def/prefix ...)`: an entry
     /// of the unit table. See Docs/Units.org.
@@ -808,7 +808,7 @@ type Decl =
     // `(def/hash-extend (name form inject compare) body...)`, registered as
     // `#name(...)`. The name is the bare one; the transformer `defun` beside it
     // is spelled `#name`, which no source identifier can be.
-    | DHashMacro of string * Range
+    | DHashMacro of Name * Range
 
     /// Records that a name is to be given no suspending copy: `(: name (-> ...) #:sync)`.
     ///
@@ -818,7 +818,7 @@ type Decl =
     ///
     /// Like `DMacro`, it is carried as its own declaration since it provides
     /// metadata about a name. It does not survive type checking.
-    | DSyncOnly of string * Range
+    | DSyncOnly of Name * Range
 
     /// Records that a function's body is not published for inlining:
     /// `(: name type #:no-inline)`. For a function whose call
@@ -829,14 +829,14 @@ type Decl =
     ///
     /// Carried as its own declaration, as `DSyncOnly` is. It does not survive
     /// type checking.
-    | DNoInline of string * Range
+    | DNoInline of Name * Range
     /// `(: name type #:inline)`, on a `defun`, `defbjo` or `defbjouble`.
     /// The function is copied at its plain calls, which nothing else is: an
     /// ordinary function is copied by itself only where it is given a known
     /// function, and a bjoroutine not at all. See `TraitInline`.
     ///
     /// Carried as `DNoInline` is.
-    | DInline of string * Range
+    | DInline of Name * Range
     /// `(: name type #:non-blocking)`. A call of the function does not park
     /// the thread that it runs on.
     ///
@@ -845,7 +845,7 @@ type Decl =
     ///   or in a module that imports it.
     ///
     /// Carried as `DNoInline` is.
-    | DNonBlocking of string * Range
+    | DNonBlocking of Name * Range
     /// `(: name type #:elsewhere param)`: name, parameter, range. The
     /// function runs the function that it is given as `param` on a thread
     /// that runs no fibers.
@@ -855,11 +855,11 @@ type Decl =
     ///   that parameter, here or in a module that imports the function.
     ///
     /// Carried as `DNoInline` is.
-    | DElsewhere of string * string * Range
+    | DElsewhere of Name * Name * Range
     /// `(:deprecated name "what to use instead")`. A use of the binding warns,
     /// here and in a module that imports it, and the warning says what to
     /// write in its place. Published with the binding.
-    | DDeprecated of string * string * Range
+    | DDeprecated of Name * string * Range
 
     // DImpl (TraitName, TargetType, AssociatedTypeBindings, Constraints, Methods, Range)
     //
@@ -872,21 +872,21 @@ type Decl =
     // `(: name (where ...))` beside its `defun`, and is refused if it does not.
     // The trait's own clause stays the authority for what is checked; the
     // repetition is for the reader and for the diagnostic.
-    | DImpl of string * FType * (string * FType) list * MemberConstraint list * (string * MemberConstraint list) list * Decl list * Range
+    | DImpl of Name * FType * (Name * FType) list * MemberConstraint list * (Name * MemberConstraint list) list * Decl list * Range
 
     // A declaration-only implementation: it records that the target type
     // implements the trait, and what its associated types are, without carrying
     // any method bodies. This is what a compiled module's metadata exports —
     // the methods themselves already live in that assembly.
     // DImplExtern (TraitName, TargetType, AssociatedTypeBindings, Constraints, Range)
-    | DImplExtern of string * FType * (string * FType) list * MemberConstraint list * Range
+    | DImplExtern of Name * FType * (Name * FType) list * MemberConstraint list * Range
 
     // `(impl (Eq Banana) #:via int)`: the implementation for a newtype is the
     // one for the type it wraps, or for another type with its representation.
     // `IsExtern` for one read back from metadata, which is checked the same
     // and belongs to the module that wrote it.
     // DImplVia (TraitName, TargetType, ViaType, IsExtern, Range)
-    | DImplVia of string * FType * FType * bool * Range
+    | DImplVia of Name * FType * FType * bool * Range
 
     // An implementation read back from a module the compilation links and
     // does not import: a `DImplExtern` or an extern `DImplVia`. Checked as that
@@ -942,7 +942,7 @@ let rec declRange (decl: Decl) : Range =
 /// see `boundNames`.
 type Expansion =
     { Form: SExpr
-      Resolve: Set<string> -> Expr -> Expr }
+      Resolve: Set<Name> -> Expr -> Expr }
 
 /// The parser's entry points, handed to a desugarer that lives below it.
 ///
@@ -1051,7 +1051,7 @@ let rec resultExpr (body: Expr) : Expr =
     | other -> other
 
 /// Every name a pattern binds.
-let rec patternBinders (pat: Pattern) : string list =
+let rec patternBinders (pat: Pattern) : Name list =
     match pat with
     | PWildcard _
     | PInt _
@@ -1081,7 +1081,7 @@ let rec patternBinders (pat: Pattern) : string list =
 
 /// The names a pattern binds, once for each place that binds it. An `or`
 /// pattern counts a name once, because only one of its alternatives matches.
-let rec patternBinderSites (p: Pattern) : string list =
+let rec patternBinderSites (p: Pattern) : Name list =
     match p with
     | POr(alts, _) -> alts |> List.collect patternBinderSites |> List.distinct
     | PList(items, tailOpt, _)
@@ -1102,12 +1102,12 @@ let rec patternBinderSites (p: Pattern) : string list =
 /// Refuses a parameter list or a pattern that binds one name twice. The second
 /// binding would silently take the first one's place, or reach C# as two
 /// locals of the same name.
-let refuseRepeatedNames (what: string) (names: string list) (at: Range) =
-    match names |> List.filter ((<>) "_") |> List.countBy id |> List.filter (fun (_, n) -> n > 1) with
+let refuseRepeatedNames (what: string) (names: Name list) (at: Range) =
+    match names |> List.filter (fun n -> Name.text n <> "_") |> List.countBy id |> List.filter (fun (_, n) -> n > 1) with
     | [] -> ()
     | (name, _) :: _ ->
         failwithf
-            $"Syntax error at %s{Lexer.formatPos at}: '%s{name}' is bound twice in this %s{what}. Each name may be bound once; give the second another name."
+            $"Syntax error at %s{Lexer.formatPos at}: '%s{Name.text name}' is bound twice in this %s{what}. Each name may be bound once; give the second another name."
 
 /// Every view step a pattern holds, outermost first.
 ///
@@ -1293,7 +1293,7 @@ let mapExprChildren (f: Expr -> Expr) (e: Expr) : Expr =
 /// An `EResolved` so that every structural pass before that one treats it as
 /// an ordinary call: its bodies are walked, renamed and normalized like any
 /// other operands, and no pass needs a case for it.
-let byColourMarker = "%by-colour"
+let byColourMarker: Name = Name.ofString "%by-colour"
 
 /// `(label value)` as an argument of a call whose head is capitalized, where
 /// `label` is a macro or a special form. The parser cannot know if the head is
@@ -1305,7 +1305,7 @@ let byColourMarker = "%by-colour"
 /// An `EResolved` for the reason `byColourMarker` is: every structural pass
 /// walks both readings as ordinary operands. The label is an `EQuotedSymbol`,
 /// which no pass renames, because a label is a spelling and not a name.
-let fieldOrCallMarker = "%field-or-call"
+let fieldOrCallMarker: Name = Name.ofString "%field-or-call"
 
 /// The test of the `if` that a loop's `(:finish test value)` is expanded to,
 /// applied to nothing: `(if (%finish-value) finish-block value)`.
@@ -1316,18 +1316,18 @@ let fieldOrCallMarker = "%field-or-call"
 ///   value, and not as two branches of an `if`.
 ///
 /// An `EResolved` for the reason `byColourMarker` is.
-let finishValueMarker = "%finish-value"
+let finishValueMarker: Name = Name.ofString "%finish-value"
 
 /// The call reading of a `fieldOrCallMarker` form that could not be read:
 /// `(%call-error "message")`. It is an error only if inference takes it.
-let callErrorMarker = "%call-error"
+let callErrorMarker: Name = Name.ofString "%call-error"
 
 /// The builtins that the `:panic` failure part of a `def` calls (see
 /// `Parser.parseDefTail`). `%def-panic` takes the def's position and the value
 /// that did not match; `%def-panic-with` takes the message the def gives.
 /// Neither returns.
-let defPanicName = "%def-panic"
-let defPanicWithName = "%def-panic-with"
+let defPanicName: Name = Name.ofString "%def-panic"
+let defPanicWithName: Name = Name.ofString "%def-panic-with"
 
 /// The builtins an `(include-bytes "path" #:of t)` becomes (see
 /// `Pipeline.expandIncludeBytes`): `(%include-bytes-t "<base64>")`, of type
@@ -1337,7 +1337,7 @@ let defPanicWithName = "%def-panic-with"
 let includeBytesNames = [ "%include-bytes-byte"; "%include-bytes-int"; "%include-bytes-long" ]
 
 /// Whether `name` is one of `includeBytesNames`.
-let isIncludeBytesName (name: string) = List.contains name includeBytesNames
+let isIncludeBytesName (name: Name) = List.contains (Name.text name) includeBytesNames
 
 /// How `Codegen` writes a `PFieldOr` into a published body:
 /// `(%field-or (label p) other)`, and `(%pattern-error "message")` in the
@@ -1354,31 +1354,31 @@ let patternErrorMarker = "%pattern-error"
 ///   on the way down stays bound until both binders end.
 /// - The count table is made at the first binder, so a walk that meets none
 ///   allocates nothing more than this object.
-type private WalkScope(outer: Set<string>) =
-    let mutable inner: System.Collections.Generic.Dictionary<string, int> = null
+type private WalkScope(outer: Set<Name>) =
+    let mutable inner: System.Collections.Generic.Dictionary<Name, int> = null
 
-    member _.Contains(name: string) : bool =
+    member _.Contains(name: Name) : bool =
         (not (isNull inner)
          && (match inner.TryGetValue name with
              | true, count -> count > 0
              | _ -> false))
         || Set.contains name outer
 
-    member _.Enter(name: string) : unit =
+    member _.Enter(name: Name) : unit =
         if isNull inner then
-            inner <- System.Collections.Generic.Dictionary<string, int>()
+            inner <- System.Collections.Generic.Dictionary<Name, int>()
 
         match inner.TryGetValue name with
         | true, count -> inner[name] <- count + 1
         | _ -> inner[name] <- 1
 
-    member _.Leave(name: string) : unit = inner[name] <- inner[name] - 1
+    member _.Leave(name: Name) : unit = inner[name] <- inner[name] - 1
 
-    member this.EnterAll(names: string list) : unit =
+    member this.EnterAll(names: Name list) : unit =
         for n in names do
             this.Enter n
 
-    member this.LeaveAll(names: string list) : unit =
+    member this.LeaveAll(names: Name list) : unit =
         for n in names do
             this.Leave n
 
@@ -1399,7 +1399,7 @@ type private WalkScope(outer: Set<string>) =
 /// a closure per node was 3% of what a compile allocated. The names in scope
 /// are counted in one `WalkScope` rather than held in a new set at each
 /// binder.
-let freeNamesWith (reference: string -> Range -> bool -> unit) (guarded: bool) (bound: Set<string>) (expr: Expr) : unit =
+let freeNamesWith (reference: Name -> Range -> bool -> unit) (guarded: bool) (bound: Set<Name>) (expr: Expr) : unit =
     let scope = WalkScope bound
 
     let rec go (guarded: bool) (e: Expr) =
@@ -1577,7 +1577,7 @@ let freeNamesWith (reference: string -> Range -> bool -> unit) (guarded: bool) (
     go guarded expr
 
 /// Every name `expr` references without binding, given `bound` already in scope.
-let freeNames (bound: Set<string>) (expr: Expr) : Set<string> =
+let freeNames (bound: Set<Name>) (expr: Expr) : Set<Name> =
     let mutable acc = Set.empty
     freeNamesWith (fun n _ _ -> acc <- Set.add n acc) false bound expr
     acc
@@ -1585,7 +1585,7 @@ let freeNames (bound: Set<string>) (expr: Expr) : Set<string> =
 /// Whether `expr` references `name` without binding it.
 ///
 /// Builds no result set: the walker tests each reference against `name`.
-let readsName (name: string) (expr: Expr) : bool =
+let readsName (name: Name) (expr: Expr) : bool =
     let mutable found = false
     freeNamesWith (fun n _ _ -> if n = name then found <- true) false Set.empty expr
     found
@@ -1609,8 +1609,8 @@ let readsName (name: string) (expr: Expr) : bool =
 ///
 /// Total, with no wildcard: a `Decl` case added later should stop the build
 /// here rather than turn into an unbound variable inside somebody's macro.
-let rec boundNames (decls: Decl list) : Set<string> =
-    let ofDecl (d: Decl) : string list =
+let rec boundNames (decls: Decl list) : Set<Name> =
+    let ofDecl (d: Decl) : Name list =
         match d with
         | DDef(name, _, _) -> [ name ]
         | DDefMutable(name, _, _) -> [ name ]

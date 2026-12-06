@@ -62,7 +62,7 @@ type Culprit =
 type Witness =
     { /// The leaf itself — a blocking builtin, a `#:blocking` import, or an
       /// imported definition a dependency published as reaching one.
-      Leaf: string
+      Leaf: Name
       /// Where the call to the leaf is written.
       Where: Range
       /// From the definition being reported down to the leaf, in written
@@ -76,11 +76,11 @@ type Witness =
 /// What one body does, as far as this analysis cares: the leaves it calls
 /// itself, and the definitions it calls that might reach one.
 type private Scan =
-    { Leaves: (string * Range * Culprit) list
-      Calls: (string * Range) list }
+    { Leaves: (Name * Range * Culprit) list
+      Calls: (Name * Range) list }
 
 type private Node =
-    { Name: string
+    { Name: Name
       Effect: Effect
       Scan: Scan }
 
@@ -106,8 +106,8 @@ let private isSyncLambda (e: TypedExpr) =
 /// blocking registry is keyed by written names.
 /// Note: Call edges in `scanBody` are deliberately NOT normalized this way, 
 /// to avoid accidentally linking to local definitions of the same name.
-let private isBlocking (registry: TraitRegistry) (name: string) =
-    let name = Naming.writtenName name
+let private isBlocking (registry: TraitRegistry) (name: Name) =
+    let name = Naming.writtenNameOf name
 
     Set.contains name registry.BlockingNames
     || (match Map.tryFind name registry.ImportAliases with
@@ -117,22 +117,22 @@ let private isBlocking (registry: TraitRegistry) (name: string) =
 /// The name as source writes it: without the suffix of a suspending copy, and
 /// without that of a copy made for one instantiation (`Naming.specializedCopy`,
 /// which goes ahead of the other).
-let private sourceName (name: string) =
-    let name = Naming.writtenName name
+let private sourceName (name: Name) : Name =
+    let name = Naming.writtenName (Name.text name)
     let specialised = name.IndexOf(Naming.specializedCopy "" "")
 
     if specialised > 0 then
-        name.Substring(0, specialised)
+        Name.ofString(name.Substring(0, specialised))
     elif Naming.isSuspendingCopy name then
-        name.Substring(0, name.Length - (Naming.suspendingCopy "").Length)
+        Name.ofString(name.Substring(0, name.Length - (Naming.suspendingCopy "").Length))
     else
-        name
+        Name.ofString name
 
 /// The positions of the parameters of `name` that it runs on another thread:
 /// those of its `#:elsewhere` markers, counted from the last positional
 /// parameter, which is 0. A lambda given there is not what the caller's
 /// thread does.
-let private elsewhereParams (registry: TraitRegistry) (name: string) : int list =
+let private elsewhereParams (registry: TraitRegistry) (name: Name) : int list =
     let name = sourceName name
 
     let origin =
@@ -144,12 +144,12 @@ let private elsewhereParams (registry: TraitRegistry) (name: string) : int list 
 
 /// Whether `name` has `#:non-blocking`, or is the suspending copy of a
 /// function that has it.
-let private isNonBlocking (registry: TraitRegistry) (name: string) =
+let private isNonBlocking (registry: TraitRegistry) (name: Name) =
     Set.contains (sourceName name) registry.NonBlockingNames
 
 let private scanBody (registry: TraitRegistry) (body: TypedExpr) : Scan =
-    let leaves = ResizeArray<string * Range * Culprit>()
-    let calls = ResizeArray<string * Range>()
+    let leaves = ResizeArray<Name * Range * Culprit>()
+    let calls = ResizeArray<Name * Range>()
 
     /// `inLambda` is whether the nearest enclosing lambda is an ordinary one
     /// written as a call argument. Only that shape is tracked: a `let`-bound
@@ -257,12 +257,12 @@ let private scanBody (registry: TraitRegistry) (body: TypedExpr) : Scan =
         // the time this runs, the import table that knew is several passes
         // behind.
         | TForeignStaticCall(clrType, methodName, args, Some meta) when meta.Blocking ->
-            leaves.Add($"%s{clrType}.%s{methodName}", expr.Range, (if inLambda then InsideOne else NoLambda))
+            leaves.Add(Name.ofString $"%s{clrType}.%s{methodName}", expr.Range, (if inLambda then InsideOne else NoLambda))
             args |> List.iter walk'
 
         | TDotMethodCall(receiver, methodName, args, Some meta) when meta.Blocking ->
             leaves.Add(
-                $"%s{meta.DeclaringType}.%s{methodName}",
+                Name.ofString $"%s{meta.DeclaringType}.%s{methodName}",
                 expr.Range,
                 (if inLambda then InsideOne else NoLambda)
             )
@@ -325,8 +325,8 @@ let rec private collectNodes (registry: TraitRegistry) (decl: TDecl) : Node list
 
 /// Whether calling this name waits for another thread or fiber, as
 /// `isBlocking` asks whether it parks the thread.
-let private isWaiting (registry: TraitRegistry) (name: string) =
-    let name = Naming.writtenName name
+let private isWaiting (registry: TraitRegistry) (name: Name) =
+    let name = Naming.writtenNameOf name
 
     Set.contains name registry.WaitingNames
     || (match Map.tryFind name registry.ImportAliases with
@@ -336,7 +336,7 @@ let private isWaiting (registry: TraitRegistry) (name: string) =
 /// The fixpoint over the nodes, from the leaves that `leafCounts` accepts.
 /// The leaves of a scan are the blocking ones; `leafCounts` selects a subset
 /// of them, such as the ones that wait for another thread.
-let private reach (leafCounts: string -> bool) (nodes: Node list) : Map<string, Witness> =
+let private reach (leafCounts: Name -> bool) (nodes: Node list) : Map<Name, Witness> =
     let mutable blocked =
         nodes
         |> List.choose (fun n ->
@@ -346,7 +346,7 @@ let private reach (leafCounts: string -> bool) (nodes: Node list) : Map<string, 
                     n.Name,
                     { Leaf = leaf
                       Where = where
-                      Path = [ n.Name; leaf ]
+                      Path = [ Name.text n.Name; Name.text leaf ]
                       Culprit = culprit }
                 )
             | [] -> None)
@@ -368,13 +368,13 @@ let private reach (leafCounts: string -> bool) (nodes: Node list) : Map<string, 
 
                 match reached with
                 | Some w ->
-                    blocked <- Map.add n.Name { w with Path = n.Name :: w.Path } blocked
+                    blocked <- Map.add n.Name { w with Path = Name.text n.Name :: w.Path } blocked
                     changed <- true
                 | None -> ()
 
     blocked
 
-let private analyse (registry: TraitRegistry) (decls: TDecl list) : Node list * Map<string, Witness> =
+let private analyse (registry: TraitRegistry) (decls: TDecl list) : Node list * Map<Name, Witness> =
     let nodes = decls |> List.collect (collectNodes registry)
     nodes, reach (fun _ -> true) nodes
 
@@ -384,7 +384,7 @@ let private analyse (registry: TraitRegistry) (decls: TDecl list) : Node list * 
 /// would otherwise have to stop its own graph at the module boundary — at
 /// exactly the calls worth reporting, since `read-line` and its neighbours all
 /// live behind one.
-let blockingDefinitions (registry: TraitRegistry) (decls: TDecl list) : Set<string> =
+let blockingDefinitions (registry: TraitRegistry) (decls: TDecl list) : Set<Name> =
     let _, blocked = analyse registry decls
     blocked |> Map.toSeq |> Seq.map fst |> Set.ofSeq
 
@@ -395,8 +395,8 @@ let blockingDefinitions (registry: TraitRegistry) (decls: TDecl list) : Set<stri
 /// make its caller wait. Thus a wait in a lambda that is run at once is not
 /// found; the check this is for refuses programs, so it must not guess.
 let private scanWaits (registry: TraitRegistry) (expr: TypedExpr) : Scan =
-    let leaves = ResizeArray<string * Range * Culprit>()
-    let calls = ResizeArray<string * Range>()
+    let leaves = ResizeArray<Name * Range * Culprit>()
+    let calls = ResizeArray<Name * Range>()
 
     let rec walk (e: TypedExpr) =
         match e.Node with
@@ -441,7 +441,7 @@ let rec private waitNodes (registry: TraitRegistry) (decl: TDecl) : Node list =
 
 /// Every top-level definition in this module whose call can wait for another
 /// thread or fiber. Published for the importer's check of its initialisers.
-let waitingDefinitions (registry: TraitRegistry) (decls: TDecl list) : Set<string> =
+let waitingDefinitions (registry: TraitRegistry) (decls: TDecl list) : Set<Name> =
     let nodes = decls |> List.collect (waitNodes registry)
     reach (fun _ -> true) nodes |> Map.toSeq |> Seq.map fst |> Set.ofSeq
 
@@ -507,11 +507,11 @@ let private valueCopy (registry: TraitRegistry) (expr: TypedExpr) : TypedExpr op
         // We look up using the unqualified name (because `DoubleDefs` is keyed by 
         // written names), but we preserve the qualifier when recreating the identifier 
         // to handle inlined trait bodies.
-        match Map.tryFind (Naming.writtenName name) registry.DoubleDefs with
+        match Map.tryFind (Naming.writtenNameOf name) registry.DoubleDefs with
         | Some bjoName ->
             Some
                 { expr with
-                    Node = TIdent(Naming.requalifyLike name bjoName, tyArgs)
+                    Node = TIdent(Name.ofString(Naming.requalifyLike (Name.text name) (Name.text bjoName)), tyArgs)
                     Type = recolour EAsync expr.Type }
         | None -> None
     | _ -> None
@@ -588,7 +588,7 @@ let private valueCopy (registry: TraitRegistry) (expr: TypedExpr) : TypedExpr op
 /// is exactly the one `InEscapingLoop`'s original sentence described — passed
 /// somewhere as a value — and why that sentence is finally true of everything
 /// it now reaches.
-let rec private pinnedOrdinary (names: Set<string>) (expr: TypedExpr) : bool =
+let rec private pinnedOrdinary (names: Set<Name>) (expr: TypedExpr) : bool =
     let here =
         match expr.Node with
         | TIdent(n, _) when Set.contains n names ->
@@ -628,7 +628,7 @@ let private setColour (colour: Effect) (t: HMType) : unit =
         | None -> ()
     | _ -> ()
 
-let rec private bindCallsTo (names: Set<string>) (colour: Effect) (expr: TypedExpr) : unit =
+let rec private bindCallsTo (names: Set<Name>) (colour: Effect) (expr: TypedExpr) : unit =
     (match expr.Node with
      | TIdent(n, _) when Set.contains n names -> setColour colour expr.Type
      | _ -> ())
@@ -638,7 +638,7 @@ let rec private bindCallsTo (names: Set<string>) (colour: Effect) (expr: TypedEx
 /// The names of the loops that become a `while` in the member that `expr` is
 /// written in. A lambda, a `seq` body and a hoisted body are members of their
 /// own, so their loops are not counted.
-let rec private inlinedLoopNames (expr: TypedExpr) : Set<string> =
+let rec private inlinedLoopNames (expr: TypedExpr) : Set<Name> =
     let inner () =
         TypeVisitor.children expr |> List.map inlinedLoopNames |> Set.unionMany
 
@@ -792,7 +792,7 @@ let rec private selectIn (registry: TraitRegistry) (allowed: bool) (expr: TypedE
 
         let method, methodType =
             if wantsSuspendingCopy methodType then
-                Naming.suspendingCopy method, recolour EAsync methodType
+                Naming.suspendingCopyOf method, recolour EAsync methodType
             else
                 method, methodType
 
@@ -822,18 +822,18 @@ let rec private selectIn (registry: TraitRegistry) (allowed: bool) (expr: TypedE
             // rejection from `ColourCheck` is the better of the two.
             | TIdent(name, tyArgs) when wantsSuspendingCopy target.Type ->
                 { target with
-                    Node = TIdent(Naming.suspendingCopy name, tyArgs)
+                    Node = TIdent(Name.ofString(Naming.suspendingCopy (Name.text name)), tyArgs)
                     Type = recolour EAsync target.Type }
             // Look up using the unqualified written name, but preserve any module qualifiers 
             // the call site used. This ensures inlined trait bodies resolve correctly 
             // and get properly mapped to their async counterparts when their effect is `EAsync`.
             | TIdent(name, tyArgs) when allowed ->
-                match Map.tryFind (Naming.writtenName name) registry.DoubleDefs with
+                match Map.tryFind (Naming.writtenNameOf name) registry.DoubleDefs with
                 // The copy's type is the declared one repainted, which is
                 // exactly what `checkDecl` gave the definition itself.
                 | Some bjoName ->
                     { target with
-                        Node = TIdent(Naming.requalifyLike name bjoName, tyArgs)
+                        Node = TIdent(Name.ofString(Naming.requalifyLike (Name.text name) (Name.text bjoName)), tyArgs)
                         Type = recolour EAsync target.Type }
                 | None -> descend target
             | _ -> descend target
@@ -886,7 +886,7 @@ let rec private selectIn (registry: TraitRegistry) (allowed: bool) (expr: TypedE
 and private localFun
     (registry: TraitRegistry)
     (allowed: bool)
-    (name: string)
+    (name: Name)
     (scope: TypedExpr list)
     (value: TypedExpr)
     : TypedExpr =
@@ -950,7 +950,7 @@ let selectDoubles (registry: TraitRegistry) (decls: TDecl list) : TDecl list =
 /// its delegate's type was settled by what it was handed to.
 ///
 /// Answers the names of the dropped copies, which the registry has to forget.
-let pruneIdleCopies (registry: TraitRegistry) (decls: TDecl list) : TDecl list * Set<string> =
+let pruneIdleCopies (registry: TraitRegistry) (decls: TDecl list) : TDecl list * Set<Name> =
     let originals =
         registry.DoubleDefs
         |> Map.toSeq
@@ -967,7 +967,7 @@ let pruneIdleCopies (registry: TraitRegistry) (decls: TDecl list) : TDecl list *
 
     let copies = decls |> List.collect copiesIn |> Map.ofList
 
-    let valueUses = System.Collections.Generic.HashSet<string>()
+    let valueUses = System.Collections.Generic.HashSet<Name>()
 
     let rec scan (expr: TypedExpr) =
         match expr.Node with
@@ -975,7 +975,7 @@ let pruneIdleCopies (registry: TraitRegistry) (decls: TDecl list) : TDecl list *
         | TBjo({ Node = TApply({ Node = TIdent _ }, args, kwArgs) }, _) ->
             args |> List.iter scan
             kwArgs |> List.iter (snd >> scan)
-        | TIdent(name, _) -> valueUses.Add(Naming.writtenName name) |> ignore
+        | TIdent(name, _) -> valueUses.Add(Naming.writtenNameOf name) |> ignore
         | _ -> TypeVisitor.iterChildren scan expr
 
     if not copies.IsEmpty then
@@ -994,7 +994,7 @@ let pruneIdleCopies (registry: TraitRegistry) (decls: TDecl list) : TDecl list *
     while changed do
         changed <- false
 
-        let idle (name: string) =
+        let idle (name: Name) =
             Map.containsKey name copies && not (Set.contains name kept)
 
         for KeyValue(name, exprs) in copies do
@@ -1010,9 +1010,9 @@ let pruneIdleCopies (registry: TraitRegistry) (decls: TDecl list) : TDecl list *
         let redirect (expr: TypedExpr) =
             match expr.Node with
             | TApply({ Node = TIdent(name, tyArgs) } as target, args, kwArgs) when
-                Set.contains (Naming.writtenName name) dropped
+                Set.contains (Naming.writtenNameOf name) dropped
                 ->
-                let original = Naming.requalifyLike name originals[Naming.writtenName name]
+                let original = Name.ofString(Naming.requalifyLike (Name.text name) (Name.text originals[Naming.writtenNameOf name]))
 
                 let target =
                     { target with
@@ -1080,7 +1080,7 @@ let lint (registry: TraitRegistry) (decls: TDecl list) : unit =
                 // the reader can see and the type checker enforces, so
                 // following it where it does not apply costs a rejected
                 // compile rather than a wrong program.
-                let hasTwin = Map.containsKey (Naming.writtenName w.Leaf) registry.DoubleDefs
+                let hasTwin = Map.containsKey (Naming.writtenNameOf w.Leaf) registry.DoubleDefs
 
                 let whyTheLambda =
                     "A lambda's colour is the keyword it was written with, never the colour of the body around it, so an ordinary one selects the parking copy of everything it reaches."
@@ -1089,20 +1089,20 @@ let lint (registry: TraitRegistry) (decls: TDecl list) : unit =
                     match w.Culprit with
                     | InsideOne when hasTwin ->
                         Some
-                            $" The call is inside an ordinary (fun ...) written as an argument. %s{whyTheLambda} Writing (bjoroutine ...) there selects the suspending copy of '%s{w.Leaf}' instead, wherever the parameter it fills is declared -?->."
+                            $" The call is inside an ordinary (fun ...) written as an argument. %s{whyTheLambda} Writing (bjoroutine ...) there selects the suspending copy of '%s{Name.text w.Leaf}' instead, wherever the parameter it fills is declared -?->."
                     | HandedOne ->
                         Some
-                            $" The call is given an ordinary (fun ...) as an argument, and that is what selected this copy of '%s{w.Leaf}'. %s{whyTheLambda} Writing (bjoroutine ...) there selects the suspending copy instead, wherever the parameter it fills is declared -?->."
+                            $" The call is given an ordinary (fun ...) as an argument, and that is what selected this copy of '%s{Name.text w.Leaf}'. %s{whyTheLambda} Writing (bjoroutine ...) there selects the suspending copy instead, wherever the parameter it fills is declared -?->."
                     | InsideOne
                     | NoLambda -> None
 
                 let message =
                     if Set.contains n.Name registry.GeneratedCopies then
-                        $"'%s{n.Name}' is not a bjoroutine, but the suspending copy of it that a bjoroutine's call reaches still parks the thread it runs on: calling '%s{w.Leaf}' at %s{formatPos w.Where} does.\n  %s{path}\n  %s{parks} The copy is this same body, and nothing along that path could be given its suspending form here — either a callee has none, or the call sits somewhere an await is illegal, such as a (seq ...) body. Move the call out of whatever sealed it, or write the suspending version by hand with (defbjo ...)."
+                        $"'%s{Name.text n.Name}' is not a bjoroutine, but the suspending copy of it that a bjoroutine's call reaches still parks the thread it runs on: calling '%s{Name.text w.Leaf}' at %s{formatPos w.Where} does.\n  %s{path}\n  %s{parks} The copy is this same body, and nothing along that path could be given its suspending form here — either a callee has none, or the call sits somewhere an await is illegal, such as a (seq ...) body. Move the call out of whatever sealed it, or write the suspending version by hand with (defbjo ...)."
                     elif lambdaFix.IsSome then
-                        $"'%s{n.Name}' is a bjoroutine, and calling '%s{w.Leaf}' at %s{formatPos w.Where} parks the thread it runs on.\n  %s{path}\n  %s{parks}%s{lambdaFix.Value}\n  Failing that, move the wait off the fiber with (sync (blocking (fun () ...)))."
+                        $"'%s{Name.text n.Name}' is a bjoroutine, and calling '%s{Name.text w.Leaf}' at %s{formatPos w.Where} parks the thread it runs on.\n  %s{path}\n  %s{parks}%s{lambdaFix.Value}\n  Failing that, move the wait off the fiber with (sync (blocking (fun () ...)))."
                     else
-                        $"'%s{n.Name}' is a bjoroutine, and calling '%s{w.Leaf}' at %s{formatPos w.Where} parks the thread it runs on.\n  %s{path}\n  %s{parks} Move the wait off the fiber with (sync (blocking (fun () ...))), or use an operation that suspends rather than waits."
+                        $"'%s{Name.text n.Name}' is a bjoroutine, and calling '%s{Name.text w.Leaf}' at %s{formatPos w.Where} parks the thread it runs on.\n  %s{path}\n  %s{parks} Move the wait off the fiber with (sync (blocking (fun () ...))), or use an operation that suspends rather than waits."
 
                 Diagnostics.warn message
             | None -> ()
@@ -1115,7 +1115,7 @@ let lint (registry: TraitRegistry) (decls: TDecl list) : unit =
 /// module found inside a lambda or a `(bjo ...)`, or a function of the module
 /// given as a value, and the path of the module's functions to it.
 type private Handoff =
-    { Name: string
+    { Name: Name
       Where: Range
       Path: string list }
 
@@ -1125,9 +1125,9 @@ type private Handoff =
 /// `(bjo (f x))` runs `f` in the fiber, but `x` is evaluated by the caller
 /// before the fiber starts, as `Codegen` emits it. Thus only the callee of
 /// such a call is code given to the fiber.
-let private scanHandoff (own: Set<string>) (ownFuns: Set<string>) (expr: TypedExpr) =
-    let mutable found: (string * Range) option = None
-    let calls = ResizeArray<string>()
+let private scanHandoff (own: Set<Name>) (ownFuns: Set<Name>) (expr: TypedExpr) =
+    let mutable found: (Name * Range) option = None
+    let calls = ResizeArray<Name>()
 
     let rec walk (inClosure: bool) (e: TypedExpr) =
         if found.IsNone then
@@ -1207,7 +1207,7 @@ let checkInitialisers (registry: TraitRegistry) (decls: TDecl list) : unit =
             |> List.choose (fun (n, parts) ->
                 parts
                 |> List.tryPick fst
-                |> Option.map (fun (name, where) -> n, { Name = name; Where = where; Path = [ n ] }))
+                |> Option.map (fun (name, where) -> n, { Name = name; Where = where; Path = [ Name.text n ] }))
             |> Map.ofList
 
         let mutable changed = true
@@ -1222,17 +1222,17 @@ let checkInitialisers (registry: TraitRegistry) (decls: TDecl list) : unit =
 
                     match reached with
                     | Some h ->
-                        handing <- Map.add n { h with Path = n :: h.Path } handing
+                        handing <- Map.add n { h with Path = Name.text n :: h.Path } handing
                         changed <- true
                     | None -> ()
 
-        let check (names: string list) (value: TypedExpr) (r: Range) =
-            let shown = String.concat ", " names
+        let check (names: Name list) (value: TypedExpr) (r: Range) =
+            let shown = names |> List.map Name.text |> String.concat ", "
             let scan = scanWaits registry value
 
             let wait =
                 match scan.Leaves with
-                | (leaf, where, _) :: _ -> Some(leaf, where, [ shown; leaf ])
+                | (leaf, where, _) :: _ -> Some(leaf, where, [ shown; Name.text leaf ])
                 | [] ->
                     scan.Calls
                     |> List.tryPick (fun (callee, _) -> Map.tryFind callee waiting)
@@ -1253,7 +1253,7 @@ let checkInitialisers (registry: TraitRegistry) (decls: TDecl list) : unit =
 
                 Diagnostics.recover "module initialisation" (Some r) () (fun () ->
                     failwithf
-                        $"Error at %s{formatPos r}: the initialiser of '%s{shown}' waits for another thread, and gives that thread code of this module.\n  It waits in '%s{leaf}' at %s{formatPos waitsAt}: %s{waitChain}\n  It gives '%s{h.Name}' at %s{formatPos h.Where}: %s{handChain}\n  A module's definitions are initialised in the module's .NET static constructor. Until the constructor ends, .NET stops each other thread that uses the module. Thus the initialiser waits for the thread and the thread waits for the initialiser, and the program stops. Do this work in main, or in a function that main calls.")
+                        $"Error at %s{formatPos r}: the initialiser of '%s{shown}' waits for another thread, and gives that thread code of this module.\n  It waits in '%s{Name.text leaf}' at %s{formatPos waitsAt}: %s{waitChain}\n  It gives '%s{Name.text h.Name}' at %s{formatPos h.Where}: %s{handChain}\n  A module's definitions are initialised in the module's .NET static constructor. Until the constructor ends, .NET stops each other thread that uses the module. Thus the initialiser waits for the thread and the thread waits for the initialiser, and the program stops. Do this work in main, or in a function that main calls.")
             | _ -> ()
 
         for d in inner do

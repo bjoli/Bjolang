@@ -62,14 +62,14 @@ let freshMetaInner () : HMType = atLevel freshMeta
 /// the loop's name and range. Recorded by `inferLetRec`. Nothing gives such a
 /// result a type, so an error about an unresolved meta uses this to name the
 /// loop instead.
-let private loopsWithoutExit = Compilation.PerList<MetaVar * string * Lexer.Range>()
+let private loopsWithoutExit = Compilation.PerList<MetaVar * Name * Lexer.Range>()
 
-let recordLoopWithoutExit (result: MetaVar) (name: string) (r: Lexer.Range) : unit =
+let recordLoopWithoutExit (result: MetaVar) (name: Name) (r: Lexer.Range) : unit =
     loopsWithoutExit.Add(result, name, r)
 
 /// The name and range of the loop with no exit whose result is `t`, when `t`
 /// is still an unresolved meta.
-let loopWithoutExitFor (t: HMType) : (string * Lexer.Range) option =
+let loopWithoutExitFor (t: HMType) : (Name * Lexer.Range) option =
     let rec chase t =
         match t with
         | TMeta { Value = Some inner } -> chase inner
@@ -131,7 +131,7 @@ let restoreLevel (n: int) : unit = currentLevel.Value <- n
 /// `#:opaque` record's key used as a value arrives here like any typo. Saying
 /// which type it is makes the difference between "this name does not exist"
 /// Looks up `name` in `env`, checking local bindings before module-level bindings.
-let tryFindBinding (name: string) (env: Env) : Binding option =
+let tryFindBinding (name: Name) (env: Env) : Binding option =
     if not env.LocalBindings.IsEmpty then
         match Map.tryFind name env.LocalBindings with
         | Some bOpt -> bOpt
@@ -140,7 +140,7 @@ let tryFindBinding (name: string) (env: Env) : Binding option =
         Map.tryFind name env.Bindings
 
 /// Returns true if `name` is bound in `env` (locally or at module level).
-let containsBinding (name: string) (env: Env) : bool =
+let containsBinding (name: Name) (env: Env) : bool =
     if not env.LocalBindings.IsEmpty then
         match Map.tryFind name env.LocalBindings with
         | Some bOpt -> bOpt.IsSome
@@ -149,20 +149,20 @@ let containsBinding (name: string) (env: Env) : bool =
         Map.containsKey name env.Bindings
 
 /// and "this name is not yours to write".
-let lookup (env: Env) (name: string) : Binding =
+let lookup (env: Env) (name: Name) : Binding =
     match tryFindBinding name env with
     | Some scheme -> scheme
     | None ->
         // The name as it was written. A key carries its namespace, and that is nothing
         // a reader has written or can correct.
-        let shown = Naming.emittedTypeName name
+        let shown = Naming.emittedTypeName (Name.text name)
 
         if Map.containsKey name env.Registry.OpaqueTypes then
             failwithf $"Unbound variable: %s{shown}. %s{opaqueTypeNote env.Registry name}"
         else
             let note =
                 match hiddenSpellingNote env.Registry.ImportAliases name with
-                | "" -> Diagnostics.withheldNote env.CurrentModule name
+                | "" -> Diagnostics.withheldNote env.CurrentModule (Name.text name)
                 | spelled -> spelled
 
             match note with
@@ -182,7 +182,7 @@ let lookup (env: Env) (name: string) : Binding =
 ///
 /// Callers that introduce a binding which *is* variadic add its `FunMeta` back
 /// immediately after calling this; `DDefun` and `DDef` both do.
-let addBinding (name: string) (binding: Binding) (env: Env) : Env =
+let addBinding (name: Name) (binding: Binding) (env: Env) : Env =
     { env with
         Bindings = Map.add name binding env.Bindings
         FunMetas = if env.FunMetas.IsEmpty then env.FunMetas else Map.remove name env.FunMetas
@@ -199,7 +199,7 @@ let addBinding (name: string) (binding: Binding) (env: Env) : Env =
 
 /// Introduces a local binding in `env.LocalBindings`, leaving the large module-level
 /// `env.Bindings` map untouched.
-let addLocalBinding (name: string) (binding: Binding) (env: Env) : Env =
+let addLocalBinding (name: Name) (binding: Binding) (env: Env) : Env =
     { env with
         LocalBindings = Map.add name (Some binding) env.LocalBindings
         FunMetas = if env.FunMetas.IsEmpty then env.FunMetas else Map.remove name env.FunMetas
@@ -208,7 +208,7 @@ let addLocalBinding (name: string) (binding: Binding) (env: Env) : Env =
         Escapes = if env.Escapes.IsEmpty then env.Escapes else Map.remove name env.Escapes }
 
 /// Hides `name` in local scope without modifying `env.Bindings`.
-let removeLocalBinding (name: string) (env: Env) : Env =
+let removeLocalBinding (name: Name) (env: Env) : Env =
     if Map.containsKey name env.Bindings then
         { env with LocalBindings = Map.add name None env.LocalBindings }
     elif Map.containsKey name env.LocalBindings then
@@ -220,11 +220,13 @@ let removeLocalBinding (name: string) (env: Env) : Env =
 /// the in-place twin of a persistent one (`Addable!` of `Addable`, `Settable!`
 /// of `Settable`), when the type implements the persistent one: it is a
 /// persistent type, and nothing in it can be written in place. Empty otherwise.
-let persistentTwinHint (registry: TraitRegistry) (traitName: string) (ctor: string) (shown: string) : string =
+let persistentTwinHint (registry: TraitRegistry) (traitName: Name) (ctor: Name) (shown: string) : string =
+    let traitName = Name.text traitName
+
     if traitName.EndsWith "!" then
         let twin = traitName.Substring(0, traitName.Length - 1)
 
-        if hasImplAtHead registry twin ctor then
+        if hasImplAtHead registry (Name.ofString twin) ctor then
             $" '%s{shown}' is persistent, so it is not written in place: it implements '%s{twin}', whose methods answer a changed copy."
         else
             ""
@@ -296,7 +298,7 @@ let rec prune (registry: TraitRegistry) (t: HMType) : HMType =
                         | sentence -> "." + sentence
                     | _ -> ""
 
-                failwithf $"Missing implementation of %s{traitName} for %s{shown}%s{hint}"
+                failwithf $"Missing implementation of %s{Name.text traitName} for %s{shown}%s{hint}"
         // Still generic. A member-level `(where ...)` may have pinned it: the
         // given equalities in force while a constrained member's body is
         // checked (see `TraitRegistry.PinnedAssocs`). Matched by rigid name
@@ -349,12 +351,12 @@ and private pruneList (registry: TraitRegistry) (types: HMType list) : HMType li
 
 and implsMatching
     (registry: TraitRegistry)
-    (traitName: string)
-    (ctor: string)
+    (traitName: Name)
+    (ctor: Name)
     (args: HMType list)
     (literalTakes: HMType -> HMType -> bool)
-    : (ImplTarget * Map<string, HMType>) list =
-    let rec matchInto (subst: Map<string, HMType> option) (pattern: HMType) (actual: HMType) =
+    : (ImplTarget * Map<Name, HMType>) list =
+    let rec matchInto (subst: Map<Name, HMType> option) (pattern: HMType) (actual: HMType) =
         match subst with
         | None -> None
         | Some s ->
@@ -405,14 +407,14 @@ and implsMatching
 /// type open. `literalTakes` is as for `implsMatching`.
 and implsFor
     (registry: TraitRegistry)
-    (traitName: string)
+    (traitName: Name)
     (t: HMType)
     (literalTakes: HMType -> HMType -> bool)
-    : (ImplTarget * Map<string, HMType>) list =
+    : (ImplTarget * Map<Name, HMType>) list =
     match implHeadOf (prune registry t) with
     | Some(ctor, args) when hasImplAtHead registry traitName ctor ->
         implsMatching registry traitName ctor args literalTakes
-    | Some(ctor, _) when ctor = ProcedureCtor -> []
+    | Some(ctor, _) when Name.text ctor = ProcedureCtor -> []
     | Some(ctor, args) ->
         match Map.tryFind traitName registry.BlanketImpls with
         | Some({ FixedPrefix = [ TVar v ] } as blanket) -> [ blanket, Map.ofList [ v, implTargetType ctor args ] ]
@@ -421,7 +423,7 @@ and implsFor
 
 /// The associated type `assocName` of `traitName` at `implementor`, read off
 /// the implementation that applies there, as `implFor` selects it.
-and associatedTypeAt (registry: TraitRegistry) (traitName: string) (assocName: string) (implementor: HMType) : AssocResolution =
+and associatedTypeAt (registry: TraitRegistry) (traitName: Name) (assocName: Name) (implementor: HMType) : AssocResolution =
     match implsFor registry traitName implementor (fun _ _ -> true) with
     | [] -> NoImplementation
     | [ target, subst ] ->
@@ -437,7 +439,7 @@ and associatedTypeAt (registry: TraitRegistry) (traitName: string) (assocName: s
 /// carries the impl's own type variables to `t`'s arguments (see `implsFor`).
 /// Two fit only where a metavariable leaves the type open, and choosing
 /// either would be a guess; that is refused.
-let implFor (registry: TraitRegistry) (traitName: string) (t: HMType) : (ImplTarget * Map<string, HMType>) option =
+let implFor (registry: TraitRegistry) (traitName: Name) (t: HMType) : (ImplTarget * Map<Name, HMType>) option =
     match implsFor registry traitName t (fun _ _ -> true) with
     | [] -> None
     | [ found ] -> Some found
@@ -451,7 +453,7 @@ let implFor (registry: TraitRegistry) (traitName: string) (t: HMType) : (ImplTar
             |> String.concat " and "
 
         failwithf
-            $"Type Error: which implementation of '%s{traitName}' '%s{DotNetInterop.showType (prune registry t)}' uses is not decided: %s{written} both fit it. Say what the type is with an annotation."
+            $"Type Error: which implementation of '%s{Name.text traitName}' '%s{DotNetInterop.showType (prune registry t)}' uses is not decided: %s{written} both fit it. Say what the type is with an annotation."
 
 /// The number type `t` is at run time, if `t` is a newtype that implements
 /// `Num`. A number literal may then stand for a value of it, as it may for
@@ -459,7 +461,7 @@ let implFor (registry: TraitRegistry) (traitName: string) (t: HMType) : (ImplTar
 let numericNewtype (registry: TraitRegistry) (t: HMType) : HMType option =
     match prune registry t with
     | TCon(name, _) as newtype when Map.containsKey name registry.Newtypes ->
-        match implFor registry "Num" newtype with
+        match implFor registry (Name.ofString "Num") newtype with
         | Some({ Via = Some _ }, _) -> Some(eraseNewtypesIn registry.Newtypes newtype)
         | _ -> None
     | _ -> None
@@ -471,14 +473,14 @@ let numericNewtype (registry: TraitRegistry) (t: HMType) : HMType option =
 let patternsOverlap (a: HMType) (b: HMType) : HMType option =
     let rec rename (side: string) (t: HMType) =
         match t with
-        | TVar v -> TVar(side + v)
+        | TVar v -> TVar(Name.ofString(side + Name.text v))
         | TCon(n, xs) -> TCon(n, List.map (rename side) xs)
         | TTuple xs -> TTuple(List.map (rename side) xs)
         | TFun(xs, r, e) -> TFun(List.map (rename side) xs, rename side r, e)
         | TMeta { Value = Some inner } -> rename side inner
         | other -> other
 
-    let rec resolve (s: Map<string, HMType>) (t: HMType) =
+    let rec resolve (s: Map<Name, HMType>) (t: HMType) =
         match t with
         | TVar v ->
             match Map.tryFind v s with
@@ -490,7 +492,7 @@ let patternsOverlap (a: HMType) (b: HMType) : HMType option =
         | TNum(c, u) -> TNum(resolve s c, u)
         | other -> other
 
-    let rec occurs (v: string) (t: HMType) =
+    let rec occurs (v: Name) (t: HMType) =
         match t with
         | TVar w -> v = w
         | TCon(_, xs)
@@ -498,7 +500,7 @@ let patternsOverlap (a: HMType) (b: HMType) : HMType option =
         | TFun(xs, r, _) -> List.exists (occurs v) xs || occurs v r
         | _ -> false
 
-    let rec unifyInto (s: Map<string, HMType> option) (x: HMType) (y: HMType) =
+    let rec unifyInto (s: Map<Name, HMType> option) (x: HMType) (y: HMType) =
         match s with
         | None -> None
         | Some subst ->
@@ -531,7 +533,7 @@ let patternsOverlap (a: HMType) (b: HMType) : HMType option =
 /// function carries and by `Lowering` to build the dictionaries that discharge
 /// them. Were the two to disagree, a function would take a dictionary nobody
 /// passes, or be passed one it does not declare.
-let rec leafConstraints (registry: TraitRegistry) (traitName: string) (t: HMType) : (string * string) list =
+let rec leafConstraints (registry: TraitRegistry) (traitName: Name) (t: HMType) : (Name * Name) list =
     match prune registry t with
     | TVar v -> [ traitName, v ]
     | TCon _ as ground ->
@@ -594,6 +596,9 @@ let instantiate
         |> List.map (fun v -> v, Units.ofAtom (Units.UMeta(Units.freshCell currentLevel.Value)))
         |> Map.ofList
 
+    let unitSubstByText =
+        unitSubst |> Map.toSeq |> Seq.map (fun (v, u) -> Name.text v, u) |> Map.ofSeq
+
     let boundFreshTypes =
         boundVars
         |> List.filter (fun v -> not (unitSubst.ContainsKey v))
@@ -633,7 +638,7 @@ let instantiate
         | TCon(name, args) -> TCon(name, List.map walk args)
         | TTuple args -> TTuple(List.map walk args)
         | TAssoc(tName, aName, impl) -> TAssoc(tName, aName, walk impl)
-        | TNum(carrier, unit) -> tnum (walk carrier) (Units.substVars unitSubst unit)
+        | TNum(carrier, unit) -> tnum (walk carrier) (Units.substVars unitSubstByText unit)
         | _ -> node
 
     let instantiatedType = walk t
@@ -928,8 +933,8 @@ let unifyEffect (e1: Effect) (e2: Effect) =
 /// code.
 let dynPackHintFor (t: HMType) : string =
     match t with
-    | TCon(name, _) when Naming.isDynType name ->
-        let traitName = (Naming.dynTraitOf name).Value
+    | TCon(name, _) when Naming.isDynType (Name.text name) ->
+        let traitName = (Naming.dynTraitOf (Name.text name)).Value
 
         $"\n  A (dyn %s{traitName} ...) holds a value with its type hidden, and nothing is packed into one by itself: write (dyn %s{traitName} <expr>) to pack the value."
     | _ -> ""
@@ -972,10 +977,10 @@ let ordinal (n: int) =
     | _ -> $"%d{n}th"
 
 /// One step down, in words: the way into the `i`th argument of `name`.
-let private conStep (name: string) (arity: int) (i: int) =
-    let shown = Naming.showTypeName name
+let private conStep (name: Name) (arity: int) (i: int) =
+    let shown = Naming.showTypeName (Name.text name)
 
-    match name, arity, i with
+    match Name.text name, arity, i with
     | ("Map" | "OrderedMap" | "TransientMap" | "TransientOrderedMap"), 2, 0 -> $"in the %s{shown}'s keys"
     | ("Map" | "OrderedMap" | "TransientMap" | "TransientOrderedMap"), 2, 1 -> $"in the %s{shown}'s values"
     | "Result", 2, 0 -> "in the Result's error"
@@ -1058,18 +1063,18 @@ let rec private unifyIn (registry: TraitRegistry) (place: Place) (t1: HMType) (t
     // not. `Codegen` does the conversion it licenses: `emitTerminal` where the
     // expression is a statement or a function's result, `generateExpr` where
     // it is a value, and `elementTypeToString` where a type argument is void.
-    | TCon(TypeConstants.VoidName, []), TCon(TypeConstants.UnitName, [])
-    | TCon(TypeConstants.UnitName, []), TCon(TypeConstants.VoidName, []) -> ()
+    | TCon((Name.Is TypeConstants.VoidName), []), TCon((Name.Is TypeConstants.UnitName), [])
+    | TCon((Name.Is TypeConstants.UnitName), []), TCon((Name.Is TypeConstants.VoidName), []) -> ()
     // Arguments of a `dyn` type constructor are its pinned associated types.
     // Unifying two `dyn` types compares their associated types positionally.
     // Decorates any unification error with the specific associated type keyword
     // (`#:<name>`) so the error message clearly identifies which parameter failed.
     | TCon(name1, args1), TCon(name2, args2) when
-        name1 = name2 && args1.Length = args2.Length && Naming.isDynType name1
+        name1 = name2 && args1.Length = args2.Length && Naming.isDynType (Name.text name1)
         ->
         List.iteri2
             (fun i a b ->
-                let assocName = Naming.dynAssocNamesOf name1 |> List.item i
+                let assocName = Naming.dynAssocNamesOf (Name.text name1) |> List.item i
 
                 try
                     unifyIn registry inner a b
@@ -1082,7 +1087,7 @@ let rec private unifyIn (registry: TraitRegistry) (place: Place) (t1: HMType) (t
                                 Steps = $"in #:%s{assocName}" :: m.Steps
                                 Note =
                                     m.Note
-                                    + $"\n  They are what #:%s{assocName} is pinned to on either side of a (dyn %s{(Naming.dynTraitOf name1).Value} ...). The value's own implementation decides it, and the annotation has to agree." }
+                                    + $"\n  They are what #:%s{assocName} is pinned to on either side of a (dyn %s{(Naming.dynTraitOf (Name.text name1)).Value} ...). The value's own implementation decides it, and the annotation has to agree." }
                     ))
             args1
             args2
@@ -1141,13 +1146,13 @@ let rec private unifyIn (registry: TraitRegistry) (place: Place) (t1: HMType) (t
             // — and the thing they have to know is not that the spellings
             // differ but that the types do.
             | TCon(n1, _), TCon(n2, _) when n1 <> n2 ->
-                match Naming.typeKeyParts n1, Naming.typeKeyParts n2 with
+                match Naming.typeKeyParts (Name.text n1), Naming.typeKeyParts (Name.text n2) with
                 | Some(m1, bare1), Some(m2, bare2) when bare1 = bare2 ->
                     // Samma modulnamn också: två filer som heter lika. Då är
                     // katalogen det enda som skiljer dem.
                     let where1, where2 =
                         if m1 = m2 then
-                            Naming.showQualifiedTypeName n1, Naming.showQualifiedTypeName n2
+                            Naming.showQualifiedTypeName (Name.text n1), Naming.showQualifiedTypeName (Name.text n2)
                         else
                             m1, m2
 
@@ -1273,7 +1278,7 @@ let demote (registry: TraitRegistry) (t: HMType) : unit =
         if c.ULevel > currentLevel.Value then
             c.ULevel <- currentLevel.Value
 
-let freeTVars (registry: TraitRegistry) (t: HMType) : string list =
+let freeTVars (registry: TraitRegistry) (t: HMType) : Name list =
     prune registry t
     |> foldType (function
         | TVar name -> [ name ]
@@ -1324,7 +1329,7 @@ let mutable heldLocalMetaIds: unit -> Set<int> = fun () -> Set.empty
 /// Quantified, every call instantiated it afresh: a named let's `(vec-empty)`
 /// came out as `Vec<object>`, and C# would not assign it to the `Vec<T_a>` the
 /// loop carries (CS0029).
-let scopedTypeVars = Compilation.Per<Set<string>>((fun () -> Set.empty))
+let scopedTypeVars = Compilation.Per<Set<Name>>((fun () -> Set.empty))
 
 /// Quantifies the cells in `t` that lie deeper than the level the binding
 /// ends up at.
@@ -1338,7 +1343,7 @@ let scopedTypeVars = Compilation.Per<Set<string>>((fun () -> Set.empty))
 /// binding — prelude and all imports included — once per binding that
 /// was generalized, meaning O(environment) per binding and quadratic over a
 /// module. This only touches `t`.
-let private generalizeWith (held: Set<int>) (scoped: Set<string>) (env: Env) (t: HMType) : Scheme =
+let private generalizeWith (held: Set<int>) (scoped: Set<Name>) (env: Env) (t: HMType) : Scheme =
     let tFv = freeVars env.Registry t |> List.distinct
 
     let generalizable =
@@ -1378,7 +1383,7 @@ let private generalizeWith (held: Set<int>) (scoped: Set<string>) (env: Env) (t:
 
     let unitNames = unitCells |> List.map (fun _ -> Gensym.fresh "'u")
 
-    List.iter2 (fun (c: Units.UnitCell) name -> c.UValue <- Some(Units.ofAtom (Units.UVar name))) unitCells unitNames
+    List.iter2 (fun (c: Units.UnitCell) name -> c.UValue <- Some(Units.ofAtom (Units.UVar(Name.text name)))) unitCells unitNames
 
     let explicitUnitVars =
         unitVarsOf (prune env.Registry t) |> List.filter (fun v -> not (Set.contains v scoped))

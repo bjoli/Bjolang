@@ -61,18 +61,18 @@ let rec private patternExprs (pat: TypedPattern) : TypedExpr list =
 /// `TLetMutable`, `TLambda`, the clauses of `TMatch` and `TDefMatch`, and a
 /// loop member's slots. A keyword parameter's default is not a child of its
 /// node, so it is walked from the `LocalFun` that holds it.
-let rec private walk (visit: Set<string> -> TypedExpr -> unit) (scope: Set<string>) (expr: TypedExpr) : unit =
+let rec private walk (visit: Set<Name> -> TypedExpr -> unit) (scope: Set<Name>) (expr: TypedExpr) : unit =
     visit scope expr
     let go = walk visit
 
-    let funScope (fn: LocalFun) (s: Set<string>) =
+    let funScope (fn: LocalFun) (s: Set<Name>) =
         let s = List.fold (fun acc n -> Set.add n acc) s fn.Params
         let s = List.fold (fun acc (n, _, _) -> Set.add n acc) s fn.KeywordArgs
         match fn.RestArg with
         | Some(n, _) -> Set.add n s
         | None -> s
 
-    let funValue (fn: LocalFun) (s: Set<string>) (value: TypedExpr) =
+    let funValue (fn: LocalFun) (s: Set<Name>) (value: TypedExpr) =
         let inner = funScope fn s
         for (_, _, d) in fn.KeywordArgs do
             go inner d
@@ -127,7 +127,7 @@ let rec private walk (visit: Set<string> -> TypedExpr -> unit) (scope: Set<strin
 
 /// The rigid type variables in `t`: the ones the function around the form
 /// introduced, which the form's method cannot name.
-let rec private typeVars (registry: TraitRegistry) (t: HMType) : string list =
+let rec private typeVars (registry: TraitRegistry) (t: HMType) : Name list =
     match Unification.prune registry t with
     | TVar n -> [ n ]
     | TCon(_, args)
@@ -145,20 +145,20 @@ let private show (t: HMType) = DotNetInterop.showType t
 let private mutableReason (registry: TraitRegistry) (t: HMType) : string option =
     match Unification.prune registry t with
     | TCon(name, _) ->
-        let last = name.Substring(name.LastIndexOf '.' + 1)
+        let last = (Name.text name).Substring((Name.text name).LastIndexOf '.' + 1)
         let fields = Traits.mutableFieldsOf registry name
 
-        if name = "Array" then
+        if Name.text name = "Array" then
             Some "an Array, which array-set! writes in place"
-        elif name = "Box" then
+        elif Name.text name = "Box" then
             Some "a Box, which box-set! writes in place"
         elif last.StartsWith "Mutable" || last.StartsWith "Transient" then
             Some $"a %s{last}, which is written in place"
         elif last.EndsWith "Builder" then
             Some $"a %s{last}, which is filled in place"
         elif not fields.IsEmpty then
-            let shown = fields |> List.map (fun f -> $"`%s{f}`") |> String.concat ", "
-            Some $"a %s{Naming.writtenName name}, whose #:mutable field %s{shown} can be written in place"
+            let shown = fields |> List.map (fun f -> $"`%s{Name.text f}`") |> String.concat ", "
+            Some $"a %s{Naming.writtenName (Name.text name)}, whose #:mutable field %s{shown} can be written in place"
         else
             None
     | _ -> None
@@ -170,9 +170,9 @@ let private mutableReason (registry: TraitRegistry) (t: HMType) : string option 
 /// environment, which says whether an imported name is a `def/mutable`.
 let private reasons
     (registry: TraitRegistry)
-    (bindings: Map<string, Binding>)
-    (locals: Set<string>)
-    (ownDefs: Set<string>)
+    (bindings: Map<Name, Binding>)
+    (locals: Set<Name>)
+    (ownDefs: Set<Name>)
     (hoist: TypedExpr)
     (body: TypedExpr)
     : string list =
@@ -185,7 +185,7 @@ let private reasons
 
     // Names as they were written: without a module qualifier, and without the
     // mark a binder gets when it is renamed apart.
-    let written n = Gensym.baseName (Naming.writtenName n)
+    let written (n: Name) = Gensym.baseName (Naming.writtenName (Name.text n))
 
     // Names: locals from around the form, and module-level values.
     body
@@ -196,11 +196,11 @@ let private reasons
             match e.Node with
             | TIdent(n, _) when free n && Set.contains n locals ->
                 add
-                    $"local:%s{n}"
+                    $"local:%s{Name.text n}"
                     $"it cannot refer to the local `%s{written n}`: the form is evaluated once, so it would keep the `%s{written n}` of the first evaluation for every later one."
             | TSet(n, _) when free n && Set.contains n locals ->
                 add
-                    $"set:%s{n}"
+                    $"set:%s{Name.text n}"
                     $"it cannot assign the local `%s{written n}`: the form runs in a method of its own, where that local does not exist."
             | TIdent(n, _) when free n && Set.contains n ownDefs ->
                 let isMutable =
@@ -210,17 +210,17 @@ let private reasons
 
                 if isMutable then
                     add
-                        $"def:%s{n}"
+                        $"def:%s{Name.text n}"
                         $"it cannot read `%s{written n}`, a def/mutable: its value can change, and the form would keep the one it read first."
                 else
                     add
-                        $"def:%s{n}"
+                        $"def:%s{Name.text n}"
                         $"it cannot read `%s{written n}`, a def of this module: the form may run while the module is still being initialised, before `%s{written n}` has its value. Move the def to another module, or hoist the expression it is defined by instead."
             | TIdent(n, _) when free n && not (Set.contains n locals) ->
                 match Map.tryFind n bindings with
                 | Some b when b.IsMutable ->
                     add
-                        $"def:%s{n}"
+                        $"def:%s{Name.text n}"
                         $"it cannot read `%s{written n}`, a def/mutable: its value can change, and the form would keep the one it read first."
                 | _ -> ()
             | _ -> ())
@@ -228,7 +228,7 @@ let private reasons
 
     // Jumps: a `yield` to a sequence around the form, a `ret` to a block
     // around it. Neither is in the form's method.
-    let rec jumps (labels: Set<string>) (e: TypedExpr) =
+    let rec jumps (labels: Set<Name>) (e: TypedExpr) =
         match e.Node with
         | TSeq _ -> ()
         | TYield _
@@ -239,7 +239,7 @@ let private reasons
         | TWithReturn(label, inner) -> jumps (Set.add label labels) inner
         | TReturn(label, _) when not (Set.contains label labels) ->
             add
-                $"ret:%s{label}"
+                $"ret:%s{Name.text label}"
                 "it cannot use the escape of a (with-return ...) around it: the form runs in a method of its own, and that block is not part of it."
         | _ -> TypeVisitor.iterChildren (jumps labels) e
 
@@ -252,15 +252,15 @@ let private reasons
         |> List.distinct
 
     if not vars.IsEmpty then
-        let shown = vars |> List.map (fun v -> "%" + v.TrimStart('\'')) |> String.concat ", "
+        let shown = vars |> List.map (fun v -> "%" + (Name.text v).TrimStart('\'')) |> String.concat ", "
         add
             "tvars"
             $"it cannot use the type variable %s{shown} of the function around it: the form is evaluated once for every type the function is called at, so it cannot depend on which."
 
     let carriesNothing =
         match Unification.prune registry hoist.Type with
-        | TCon(TypeConstants.UnitName, [])
-        | TCon(TypeConstants.VoidName, [])
+        | TCon((Name.Is TypeConstants.UnitName), [])
+        | TCon((Name.Is TypeConstants.VoidName), [])
         | TTuple [] -> true
         | _ -> false
 
@@ -279,7 +279,7 @@ let private reasons
 /// The module-level values a list of declarations defines: what a hoisted form
 /// in that module may not read, because the module's static constructor may
 /// not have assigned it yet.
-let private defNames (decls: TDecl list) : Set<string> =
+let private defNames (decls: TDecl list) : Set<Name> =
     decls
     |> List.collect (function
         | TDef(n, _, _, _)
@@ -297,8 +297,8 @@ let private report (range: Range) (lines: string list) =
 
 /// Checks every hoisted form in `decls`, reporting each one that cannot be
 /// hoisted as an error of its own.
-let run (registry: TraitRegistry) (bindings: Map<string, Binding>) (decls: TDecl list) : unit =
-    let checkExpr (ownDefs: Set<string>) (locals: Set<string>) (expr: TypedExpr) =
+let run (registry: TraitRegistry) (bindings: Map<Name, Binding>) (decls: TDecl list) : unit =
+    let checkExpr (ownDefs: Set<Name>) (locals: Set<Name>) (expr: TypedExpr) =
         expr
         |> walk
             (fun scope e ->
@@ -311,7 +311,7 @@ let run (registry: TraitRegistry) (bindings: Map<string, Binding>) (decls: TDecl
                 | _ -> ())
             locals
 
-    let rec checkDecls (ownDefs: Set<string>) (decls: TDecl list) =
+    let rec checkDecls (ownDefs: Set<Name>) (decls: TDecl list) =
         for d in decls do
             match d with
             | TModule(_, inner, _) -> checkDecls (defNames inner) inner

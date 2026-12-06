@@ -48,7 +48,7 @@ open Bjolang.TypedAST
 /// Shadowing is ignored. A mention of an inner binding of the same name is
 /// counted as well, so the answer can be no where yes was correct, but never
 /// the reverse.
-let rec private onlyCalled (name: string) (arity: int) (expr: TypedExpr) : bool =
+let rec private onlyCalled (name: Name) (arity: int) (expr: TypedExpr) : bool =
     match expr.Node with
     | TIdent(n, _) -> n <> name
     | TSet(n, _)
@@ -61,7 +61,7 @@ let rec private onlyCalled (name: string) (arity: int) (expr: TypedExpr) : bool 
     | _ -> TypeVisitor.forallChildren (onlyCalled name arity) expr
 
 /// The parameters of a lambda that can be emitted as a local function.
-let private lambdaParams (value: TypedExpr) : string list option =
+let private lambdaParams (value: TypedExpr) : Name list option =
     match value.Node, value.Type with
     | TLambda(args, _), TFun(argTypes, _, _) when args.Length = argTypes.Length -> Some args
     | _ -> None
@@ -70,8 +70,8 @@ let private lambdaParams (value: TypedExpr) : string list option =
 ///
 /// The locals come back outermost first, each as the name it binds and a
 /// function that puts it back around a new scope.
-let rec private peel (value: TypedExpr) : ((string * (TypedExpr -> TypedExpr)) list * TypedExpr) option =
-    let around (n: string) (rest: TypedExpr) (rebuild: TypedExpr -> TExprNode) =
+let rec private peel (value: TypedExpr) : ((Name * (TypedExpr -> TypedExpr)) list * TypedExpr) option =
+    let around (n: Name) (rest: TypedExpr) (rebuild: TypedExpr -> TExprNode) =
         peel rest
         |> Option.map (fun (outer, lambda) ->
             (n, (fun (inner: TypedExpr) -> { value with Type = inner.Type; Node = rebuild inner })) :: outer, lambda)
@@ -86,7 +86,7 @@ let rec private peel (value: TypedExpr) : ((string * (TypedExpr -> TypedExpr)) l
 /// The children have already been visited.
 let rec private promoteNode (expr: TypedExpr) : TypedExpr =
     match expr.Node with
-    | TLet(name, false, fn, value, body) when fn = noParams && name <> "_" ->
+    | TLet(name, false, fn, value, body) when fn = noParams && Name.text name <> "_" ->
         let promoted =
             peel value
             |> Option.bind (fun (outer, lambda) ->
@@ -94,7 +94,7 @@ let rec private promoteNode (expr: TypedExpr) : TypedExpr =
                 | Some args when onlyCalled name args.Length body ->
                     let mentioned = LoopLowering.referencedNames body
 
-                    if outer |> List.exists (fun (n, _) -> n <> "_" && (n = name || mentioned.Contains n)) then
+                    if outer |> List.exists (fun (n, _) -> Name.text n <> "_" && (n = name || mentioned.Contains n)) then
                         None
                     else
                         let binding =
@@ -113,7 +113,7 @@ let rec private promoteNode (expr: TypedExpr) : TypedExpr =
     | TLetRec(bindings, body) ->
         let scope = body :: (bindings |> List.map (fun (_, _, _, v) -> v))
 
-        let promote (n: string, isFun, fn: LocalFun, v: TypedExpr) =
+        let promote (n: Name, isFun, fn: LocalFun, v: TypedExpr) =
             match isFun, lambdaParams v with
             | false, Some args when fn = noParams && scope |> List.forall (onlyCalled n args.Length) ->
                 n, true, onlyParams args, v

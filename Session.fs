@@ -88,7 +88,7 @@ type Scope =
       /// compilation must find its way back to its own level regardless.
       Level: int
       Macros: Macro.State
-      Introduced: Set<string>
+      Introduced: Set<Name>
       /// Which module's package declares what, and what this compilation has
       /// resolved out of a shared framework so far. A dependency built on the
       /// way answers for *its* package, and the outer compilation has to find

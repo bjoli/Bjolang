@@ -949,7 +949,7 @@ let compile (options: Options) (inputFilePath: string) : int =
             // A source file with no `main` is a library whether or not `--lib`
             // was passed: an entry point would call a method that does not
             // exist, and a C# `Exe` without a `Main` does not link at all.
-            let isLibrary = options.IsLibrary || not (Map.containsKey "main" env.Bindings)
+            let isLibrary = options.IsLibrary || not (Map.containsKey (Name.ofString "main") env.Bindings)
             let extension = if isLibrary then ".dll" else ".exe"
             let outputFilePath = Path.ChangeExtension(inputFilePath, extension)
 
@@ -967,7 +967,19 @@ let compile (options: Options) (inputFilePath: string) : int =
             Diagnostics.progress (sprintf "Compilation succeeded. %d declarations." typedAst.Length)
             
             let csCode =
-                generateSource env typedAst dllDeps declaredMacros declaredPatternMacros declaredHashMacros declaredClauseMacros declaredAccMacros inputFilePath isLibrary
+                let texts = List.map Name.text
+
+                generateSource
+                    env
+                    typedAst
+                    dllDeps
+                    (texts declaredMacros)
+                    (texts declaredPatternMacros)
+                    (texts declaredHashMacros)
+                    (texts declaredClauseMacros)
+                    (texts declaredAccMacros)
+                    inputFilePath
+                    isLibrary
 
             // `--emit-cs-beside` on its own, without a batch to turn it into a
             // path, is the same for one input.
@@ -989,7 +1001,7 @@ let compile (options: Options) (inputFilePath: string) : int =
             // `Pipeline.checkEntryPoint`. Its result is inferred, and is asked
             // about below.
             let mainIsBjoroutine =
-                match Map.tryFind "main" env.Bindings with
+                match Map.tryFind (Name.ofString "main") env.Bindings with
                 | Some b ->
                     let (TypedAST.Scheme(_, _, t)) = b.Scheme
 
@@ -1195,14 +1207,14 @@ let compile (options: Options) (inputFilePath: string) : int =
             // Whether `main` answers an `int`, which is the exit code; the rest
             // of the exit code rules are beside `callMain` below.
             let mainReturnsInt =
-                match Map.tryFind "main" env.Bindings with
+                match Map.tryFind (Name.ofString "main") env.Bindings with
                 | Some b ->
                     let (TypedAST.Scheme(_, _, t)) = b.Scheme
 
                     match Unification.prune env.Registry t with
                     | TypedAST.TFun(_, ret, _) ->
                         (match Unification.prune env.Registry ret with
-                         | TypedAST.TCon(name, []) -> name = TypedAST.TypeConstants.Int32Name
+                         | TypedAST.TCon(name, []) -> Name.text name = TypedAST.TypeConstants.Int32Name
                          | _ -> false)
                     | _ -> false
                 | None -> false
@@ -1212,7 +1224,7 @@ let compile (options: Options) (inputFilePath: string) : int =
             // that result, so the entry point takes each type variable at
             // `object`. `checkEntryPoint` has refused constraints on `main`.
             let mainTypeArgs =
-                match Map.tryFind "main" env.Bindings with
+                match Map.tryFind (Name.ofString "main") env.Bindings with
                 | Some b ->
                     let vars = TypedAST.schemeTypeVars b.Scheme
 

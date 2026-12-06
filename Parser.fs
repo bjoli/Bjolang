@@ -48,8 +48,8 @@ let threadStep (prev: SExpr) (step: SExpr) : SExpr =
 
         and replaceAmpersand (value: SExpr) (expr: SExpr) : SExpr * int =
             match expr with
-            | SAtom { Token = Symbol "&" } -> value, 1
-            | SList((SAtom { Token = Symbol "->" } as arrow) :: init :: steps, subR) ->
+            | SAtom { Token = Symbol (Name.Is "&") } -> value, 1
+            | SList((SAtom { Token = Symbol (Name.Is "->") } as arrow) :: init :: steps, subR) ->
                 let newInit, found = replaceAmpersand value init
                 SList(arrow :: newInit :: steps, subR), found
             | SList(subItems, subR) ->
@@ -69,7 +69,7 @@ let threadStep (prev: SExpr) (step: SExpr) : SExpr =
             let newItems, _ = replaceListItems held items
 
             SList(
-                [ SAtom { Token = Symbol "let"; Range = stepR }
+                [ SAtom { Token = Symbol (Name.ofString "let"); Range = stepR }
                   SList([ SList([ held; prev ], stepR) ], stepR)
                   SList(newItems, stepR) ],
                 stepR
@@ -107,21 +107,21 @@ let desugarSyntaxQuote (parseExprFn: SExpr -> Expr) (template: SExpr) (r: Range)
         let ir = getRange s
 
         match s with
-        | SAtom { Token = NumberLit n } -> call "SInt" [ EString(n, ir) ] ir
-        | SAtom { Token = StringLit str } -> call "SStr" [ EString(str, ir) ] ir
-        | SAtom { Token = CharLit c } -> call "SChar" [ EChar(c, ir) ] ir
-        | SAtom { Token = Keyword k } -> call "SKey" [ EKeyword(k, ir) ] ir
-        | SAtom { Token = QuotedSymbol sym } -> call "SDatum" [ EQuotedSymbol(sym, ir) ] ir
+        | SAtom { Token = NumberLit n } -> call (Name.ofString "SInt") [ EString(n, ir) ] ir
+        | SAtom { Token = StringLit str } -> call (Name.ofString "SStr") [ EString(str, ir) ] ir
+        | SAtom { Token = CharLit c } -> call (Name.ofString "SChar") [ EChar(c, ir) ] ir
+        | SAtom { Token = Keyword k } -> call (Name.ofString "SKey") [ EKeyword(k, ir) ] ir
+        | SAtom { Token = QuotedSymbol sym } -> call (Name.ofString "SDatum") [ EQuotedSymbol(sym, ir) ] ir
         // A boolean crosses into a template as the symbol it is spelled with.
         // `Syntax` has no boolean node, and `Macro.neverRenamed` already knows
         // these two names, so the round trip is what it always was — only the
         // token on either side of it changed.
-        | SAtom { Token = BoolLit b } -> call "SSym" [ EQuotedSymbol((if b then "#t" else "#f"), ir) ] ir
-        | SAtom { Token = Symbol sym } -> call "SSym" [ EQuotedSymbol(sym, ir) ] ir
+        | SAtom { Token = BoolLit b } -> call (Name.ofString "SSym") [ EQuotedSymbol(Name.ofString(if b then "#t" else "#f"), ir) ] ir
+        | SAtom { Token = Symbol sym } -> call (Name.ofString "SSym") [ EQuotedSymbol(sym, ir) ] ir
         // The `str` and `displayed` of a `#"..."` written inside the template. An
         // `SSym` marked `Resolved`, so hygiene leaves it and the expander
         // lowers it back to the reference the reader wrote.
-        | SAtom { Token = ResolvedSymbol sym } -> call "syntax-resolved" [ EQuotedSymbol(sym, ir) ] ir
+        | SAtom { Token = ResolvedSymbol sym } -> call (Name.ofString "syntax-resolved") [ EQuotedSymbol(sym, ir) ] ir
         | SAtom { Token = Comma } ->
             failwithf $"Unexpected , at %s{Lexer.formatPos ir}: nothing to unquote."
         | SAtom { Token = CommaAt } ->
@@ -136,11 +136,11 @@ let desugarSyntaxQuote (parseExprFn: SExpr -> Expr) (template: SExpr) (r: Range)
         // `,` and `,@` are not here: inside a template those are the unquote
         // markers, handled above. A macro that needs to *write* one writes
         // `(SPunct ",")`.
-        | SAtom { Token = Colon } -> call "SPunct" [ EString(":", ir) ] ir
-        | SAtom { Token = Dot } -> call "SPunct" [ EString(".", ir) ] ir
-        | SAtom { Token = Spread } -> call "SPunct" [ EString("...", ir) ] ir
+        | SAtom { Token = Colon } -> call (Name.ofString "SPunct") [ EString(":", ir) ] ir
+        | SAtom { Token = Dot } -> call (Name.ofString "SPunct") [ EString(".", ir) ] ir
+        | SAtom { Token = Spread } -> call (Name.ofString "SPunct") [ EString("...", ir) ] ir
         | SAtom _ -> failwithf $"Unsupported item in a syntax template at %s{Lexer.formatPos ir}"
-        | SList(items, lr) -> call "SList" [ items0 items lr ] lr
+        | SList(items, lr) -> call (Name.ofString "SList") [ items0 items lr ] lr
 
     /// The children of one form, as a `(List Syntax)`.
     ///
@@ -152,7 +152,7 @@ let desugarSyntaxQuote (parseExprFn: SExpr -> Expr) (template: SExpr) (r: Range)
             /// Everything gathered since the last splice, as a list literal.
             let flush (tail: Expr) =
                 if List.isEmpty pending then tail
-                else call "syntax-splice" [ EList(List.rev pending, lr); tail ] lr
+                else call (Name.ofString "syntax-splice") [ EList(List.rev pending, lr); tail ] lr
 
             match remaining with
             | [] ->
@@ -163,7 +163,7 @@ let desugarSyntaxQuote (parseExprFn: SExpr -> Expr) (template: SExpr) (r: Range)
                 failwithf $"Unexpected , at end of a syntax template at %s{Lexer.formatPos lr}"
 
             | SAtom { Token = CommaAt } :: inner :: rest ->
-                flush (call "syntax-splice" [ parseExprFn inner; go' rest [] ] lr)
+                flush (call (Name.ofString "syntax-splice") [ parseExprFn inner; go' rest [] ] lr)
             | [ SAtom { Token = CommaAt } ] ->
                 failwithf $"Unexpected ,@ at end of a syntax template at %s{Lexer.formatPos lr}"
 
@@ -204,28 +204,28 @@ let desugarQuotedList (parseExprFn: SExpr -> Expr) (items: SExpr list) (r: Range
         | SAtom { Token = Symbol sym } -> EQuotedSymbol(sym, ir)
         | SAtom { Token = QuotedSymbol sym } -> EQuotedSymbol(sym, ir)
         // Dotted pair in a quoted list: '(a . b) → (Tuple a b)
-        | SList(SAtom { Token = Symbol "Tuple" } :: tupleItems, _) ->
+        | SList(SAtom { Token = Symbol (Name.Is "Tuple") } :: tupleItems, _) ->
             ETuple(List.map quoteItem tupleItems, ir)
         // `[a b]`, which the reader has already rewritten to
         // `(vec-literal a b)`. Without this the head is quoted like any other
         // symbol and `'(ls ["-l"])` yields a list beginning with the symbol
         // `vec-literal` — a form no program wrote.
-        | SList(SAtom { Token = Symbol "vec-literal" } :: vecItems, vr) ->
+        | SList(SAtom { Token = Symbol (Name.Is "vec-literal") } :: vecItems, vr) ->
             collectItems "a quoted vec" (fun xs -> EVec(xs, vr)) true vecItems vr
         // `#[a b]`, likewise rewritten by the reader, and quoted as the array
         // it was written as. No splice: see `collectItems`.
-        | SList(SAtom { Token = Symbol "array-literal" } :: arrayItems, ar) ->
+        | SList(SAtom { Token = Symbol (Name.Is "array-literal") } :: arrayItems, ar) ->
             collectItems "a quoted array" (fun xs -> EArray(xs, ar)) false arrayItems ar
         // `{...}`, likewise rewritten by the reader. A comprehension is a loop,
         // not data, so there is nothing to quote it as. The reserved head wins
         // over the symbol of the same name, which is the price of catching it.
-        | SList(SAtom { Token = Symbol "comprehension" } :: _, cr) ->
+        | SList(SAtom { Token = Symbol (Name.Is "comprehension") } :: _, cr) ->
             failwithf
                 $"A comprehension inside a quoted list at %s{Lexer.formatPos cr}. Quoting builds data, and a comprehension is a loop that produces a value: write ,{{...}} to splice what it produces."
         // A hash macro call: a `#name` head is nothing a quoted list can hold.
-        | SList(SAtom { Token = Symbol name } :: _, hr) when name.StartsWith "#" ->
+        | SList(SAtom { Token = Symbol name } :: _, hr) when (Name.text name).StartsWith "#" ->
             failwithf
-                $"'%s{name}(...)' inside a quoted list at %s{Lexer.formatPos hr}. Quoting builds data, and a hash macro expands to an expression: write ,%s{name}(...) to splice what it produces."
+                $"'%s{Name.text name}(...)' inside a quoted list at %s{Lexer.formatPos hr}. Quoting builds data, and a hash macro expands to an expression: write ,%s{Name.text name}(...) to splice what it produces."
         // Any other list is data as well: '('(a b) '(c d)) nests.
         //
         // The one remaining reader rewrite arrives here — `#(...)` as a `fun`
@@ -283,7 +283,9 @@ let desugarQuotedList (parseExprFn: SExpr -> Expr) (items: SExpr list) (r: Range
 /// which chain.
 let private foldingOps =
     [ "+"; "-"; "*"; "/"; "%"; "bitwise-and"; "bitwise-ior"; "bitwise-xor" ]
-let private chainingOps = [ "<"; ">"; "<="; ">="; "=" ]
+    |> List.map Name.ofString
+
+let private chainingOps = [ "<"; ">"; "<="; ">="; "=" ] |> List.map Name.ofString
 
 /// The operators `Codegen` emits as C# syntax, and how many operands each takes.
 ///
@@ -311,6 +313,9 @@ let private operatorArity =
           "negate", 1
           "recip", 1
           "bitwise-not", 1 ]
+    |> Map.toSeq
+    |> Seq.map (fun (op, arity) -> Name.ofString op, arity)
+    |> Map.ofSeq
 
 /// `(op args...)` at whatever arity it was written.
 ///
@@ -343,8 +348,8 @@ let private operatorArity =
 let private desugarOperator
     (parseExprFn: SExpr -> Expr)
     (head: SExpr)
-    (sym: string)
-    (op: string)
+    (sym: Name)
+    (op: Name)
     (args: SExpr list)
     (r: Range)
     : Expr =
@@ -358,15 +363,15 @@ let private desugarOperator
 
     let arityError (wanted: string) =
         failwithf
-            $"Syntax error at %s{Lexer.formatPos r}: '%s{op}' takes %s{wanted}, but was given %d{items.Length}."
+            $"Syntax error at %s{Lexer.formatPos r}: '%s{Name.text op}' takes %s{wanted}, but was given %d{items.Length}."
 
     let folding = List.contains op foldingOps
 
     match items with
     | [] ->
         match op with
-        | "+" -> EInt("0", r)
-        | "*" -> EInt("1", r)
+        | (Name.Is "+") -> EInt("0", r)
+        | (Name.Is "*") -> EInt("1", r)
         | _ -> arityError (if folding then "at least one argument" else "at least two arguments")
     | [ single ] ->
         match op with
@@ -376,28 +381,28 @@ let private desugarOperator
         // runs it. `Simplify` removes the branch after checking. Not
         // `(+ x 0)` or `(* x 1)`: `-0.0 + 0` is `0.0`, and a type of one's own
         // may have no literal 0 or 1.
-        | "+"
-        | "*"
-        | "bitwise-and"
-        | "bitwise-ior"
-        | "bitwise-xor" ->
+        | (Name.Is "+")
+        | (Name.Is "*")
+        | (Name.Is "bitwise-and")
+        | (Name.Is "bitwise-ior")
+        | (Name.Is "bitwise-xor") ->
             let operand = parseExprFn single
             let tmp = Gensym.fresh "operand"
             let x = EIdent(tmp, r)
             ELet(tmp, false, [], None, operand, EIf(EBool(false, r), EApp(opRef, [ x; x ], r), x, r), r)
-        | "-" -> EApp(EResolved("negate", r), [ parseExprFn single ], r)
-        | "/" -> EApp(EResolved("recip", r), [ parseExprFn single ], r)
+        | (Name.Is "-") -> EApp(EResolved(Name.ofString "negate", r), [ parseExprFn single ], r)
+        | (Name.Is "/") -> EApp(EResolved(Name.ofString "recip", r), [ parseExprFn single ], r)
         | _ -> arityError "at least two arguments"
     | [ a; b ] -> EApp(opRef, [ parseExprFn a; parseExprFn b ], r)
     | _ ->
-        let macro = if folding then "#fl" else "#ch"
+        let macro = Name.ofString(if folding then "#fl" else "#ch")
         let form = SList(SAtom { Token = Symbol macro; Range = r } :: head :: items, r)
 
         match hashExpandHook form with
         | Some expansion -> expansion.Resolve Set.empty (parseExprFn expansion.Form)
         | None ->
             failwithf
-                $"'%s{op}' with %d{items.Length} operands at %s{Lexer.formatPos r} is spelled out by the prelude's %s{macro} hash macro, which is not in scope here. Import (std prelude) or (std prelude core), or nest the binary applications by hand."
+                $"'%s{Name.text op}' with %d{items.Length} operands at %s{Lexer.formatPos r} is spelled out by the prelude's %s{Name.text macro} hash macro, which is not in scope here. Import (std prelude) or (std prelude core), or nest the binary applications by hand."
 
 /// The `def` shapes that bind a name outright: a name, a name with its type,
 /// and a tuple destructuring. Everything else a `def` may bind is a pattern,
@@ -421,7 +426,7 @@ let isPlainDefBinder (binder: SExpr) : bool =
     | SList([ SAtom { Token = Colon }; SAtom { Token = Symbol _ }; _ ], _) -> true
     | SList((SAtom { Token = Symbol head } :: _) as names, _) ->
         List.forall symbol names
-        && (head = "Tuple" || not (System.Char.IsUpper head[0]))
+        && (Name.text head = "Tuple" || not (System.Char.IsUpper((Name.text head)[0])))
     | _ -> false
 
 /// A `def` clause as `parseDefTail` reads it.
@@ -429,7 +434,7 @@ type DefTail =
     /// A pattern, its scrutinee and what happens when it does not match.
     | Leaves of Pattern * Expr * DefFailure
     /// `:default`: the pattern's one binder and the expression it is bound to.
-    | Defaults of string * Expr
+    | Defaults of Name * Expr
 
 let private (|Ident|_|) =
     function
@@ -451,11 +456,11 @@ let private (|Ident|_|) =
 // body is read. Reading is single-threaded, and the names are taken off again
 // however the body is left, so the table is empty between top-level forms.
 
-let private localBinders = Compilation.PerDictionary<string, Range list>()
+let private localBinders = Compilation.PerDictionary<Name, Range list>()
 
 /// Reads `read` with `names` bound around it. `_` binds nothing.
-let withLocals (names: (string * Range) list) (read: unit -> 'a) : 'a =
-    let names = names |> List.filter (fun (n, _) -> n <> "_")
+let withLocals (names: (Name * Range) list) (read: unit -> 'a) : 'a =
+    let names = names |> List.filter (fun (n, _) -> Name.text n <> "_")
 
     for n, at in names do
         let outer =
@@ -482,8 +487,8 @@ let currentModuleKey = Compilation.Per<string>((fun () -> ""))
 
 /// A parameter written `_` gets a name of its own. C# refuses two parameters
 /// named `_` in one method, and the body cannot read it whatever it is called.
-let private unusedParameter (name: string) =
-    if name = "_" then Gensym.fresh "unused" else name
+let private unusedParameter (name: Name) =
+    if Name.text name = "_" then Gensym.fresh "unused" else name
 
 /// Every name an argument list binds, at `at`.
 let private argBinders (args: DefunArg list) (at: Range) =
@@ -497,10 +502,10 @@ let private patternLocals (p: Pattern) =
 /// The pattern of each parameter written as a pattern, by the fresh name that
 /// stands for it in the parameter list. Filled where a parameter list is read,
 /// and read where the body after it is read.
-let private parameterPatterns = Compilation.PerDictionary<string, Pattern>()
+let private parameterPatterns = Compilation.PerDictionary<Name, Pattern>()
 
 /// Whether a name is the fresh name of a parameter written as a pattern.
-let isPatternParameter (name: string) = parameterPatterns.ContainsKey name
+let isPatternParameter (name: Name) = parameterPatterns.ContainsKey name
 
 /// Reads the body after a parameter list, with the parameters in scope.
 ///
@@ -509,7 +514,7 @@ let isPatternParameter (name: string) = parameterPatterns.ContainsKey name
 /// written. So the pattern has to match every value, as a `def` with no
 /// failure part does, and `Exhaustiveness` refuses one that can fail. `extra`
 /// is what else is in scope, as a local function's own name.
-let withParameters (extra: (string * Range) list) (args: DefunArg list) (at: Range) (read: unit -> Expr) : Expr =
+let withParameters (extra: (Name * Range) list) (args: DefunArg list) (at: Range) (read: unit -> Expr) : Expr =
     let patterns =
         mandatoryNames args
         |> List.choose (fun n ->
@@ -539,23 +544,23 @@ type private HeadReading =
 /// Where a local binding gives the name `sym`, when `sym` is a head the author
 /// wrote. A head a macro's template wrote carries a mark, and its special form
 /// or macro is the one the template meant.
-let private localBindingOf (sym: string) : Range option =
+let private localBindingOf (sym: Name) : Range option =
     match localBinders.TryGetValue sym with
     | true, at :: _ when sym = headName sym -> Some at
     | _ -> None
 
 /// The error for a special form or a macro whose name a local binding gives.
-let private refuseShadowedHead (sym: string) (reading: HeadReading) (listRange: Range) (boundAt: Range) : 'a =
+let private refuseShadowedHead (sym: Name) (reading: HeadReading) (listRange: Range) (boundAt: Range) : 'a =
     let kind = if reading = Macro then "macro" else "special form"
 
     failwithf
-        $"Syntax error at %s{Lexer.formatPos listRange}: (%s{sym} ...) is the %s{kind} '%s{sym}', not a call to the local '%s{sym}' bound at %s{Lexer.formatPos boundAt}. A %s{kind} is chosen by its name before what is in scope is known, so a local binding with that name cannot be called. Give the local binding another name."
+        $"Syntax error at %s{Lexer.formatPos listRange}: (%s{Name.text sym} ...) is the %s{kind} '%s{Name.text sym}', not a call to the local '%s{Name.text sym}' bound at %s{Lexer.formatPos boundAt}. A %s{kind} is chosen by its name before what is in scope is known, so a local binding with that name cannot be called. Give the local binding another name."
 
 /// Whether a call's head may be a record type or a union case: its name,
 /// after any module prefix, begins with a capital. `Foo.` is a .NET
 /// constructor and is not one.
-let private isConstructorName (sym: string) : bool =
-    let name = headName sym
+let private isConstructorName (sym: Name) : bool =
+    let name = Name.text (headName sym)
     let afterPrefix = name.Substring(name.LastIndexOfAny([| ':'; '.' |]) + 1)
     afterPrefix.Length > 0 && System.Char.IsUpper afterPrefix[0]
 
@@ -584,10 +589,10 @@ let splitSignatureMarkers (form: SExpr) : SExpr * (string * Range) list =
     // reverse, and the markers in order.
     let rec take (reversed: SExpr list) (found: (string * Range) list) =
         match reversed with
-        | SAtom { Token = Symbol param } :: SAtom { Token = Keyword "elsewhere"; Range = kr } :: before ->
-            take before ((elsewhereMarkerPrefix + param, kr) :: found)
-        | SAtom { Token = Keyword k; Range = kr } :: before when signatureMarkers.Contains k ->
-            take before ((k, kr) :: found)
+        | SAtom { Token = Symbol param } :: SAtom { Token = Keyword (Name.Is "elsewhere"); Range = kr } :: before ->
+            take before ((elsewhereMarkerPrefix + Name.text param, kr) :: found)
+        | SAtom { Token = Keyword k; Range = kr } :: before when signatureMarkers.Contains(Name.text k) ->
+            take before ((Name.text k, kr) :: found)
         | _ -> reversed, found
 
     match form with
@@ -599,9 +604,9 @@ let splitSignatureMarkers (form: SExpr) : SExpr * (string * Range) list =
 
 /// The error for a marker in the old place, straight after the name, as in
 /// `(: name #:sync type)`.
-let markerAfterNameError (name: string) (marker: string) (r: Range) : 'a =
+let markerAfterNameError (name: Name) (marker: string) (r: Range) : 'a =
     failwithf
-        $"Syntax error at %s{Lexer.formatPos r}: #:%s{marker} goes at the end of the signature, after the type: (: %s{name} type #:%s{marker})."
+        $"Syntax error at %s{Lexer.formatPos r}: #:%s{marker} goes at the end of the signature, after the type: (: %s{Name.text name} type #:%s{marker})."
 
 /// Whether `form` is a signature written without a name: `(: type)`, or
 /// `(: type (where ...))`, either one with markers at its end. A named one has
@@ -610,18 +615,18 @@ let markerAfterNameError (name: string) (marker: string) (r: Range) : 'a =
 let isNamelessSignature (form: SExpr) : bool =
     match fst (splitSignatureMarkers form) with
     | SList([ SAtom { Token = Colon }; _ ], _) -> true
-    | SList([ SAtom { Token = Colon }; _; SList(SAtom { Token = Symbol "where" } :: _, _) ], _) -> true
+    | SList([ SAtom { Token = Colon }; _; SList(SAtom { Token = Symbol (Name.Is "where") } :: _, _) ], _) -> true
     | _ -> false
 
 /// The name a definition binds, for a signature without a name above it: a
 /// `defun`, `defbjo` or `defbjouble` of `(name args...)`, or a `def` or
 /// `def/mutable` of `name`. None for any other form, a `def` of a pattern
 /// included.
-let private definedName (form: SExpr) : string option =
+let private definedName (form: SExpr) : Name option =
     match stripHeadMark form with
-    | SList(SAtom { Token = Symbol("defun" | "defbjo" | "defbjouble") } :: SList(SAtom { Token = Symbol name } :: _, _) :: _, _) ->
+    | SList(SAtom { Token = Symbol((Name.Is "defun") | (Name.Is "defbjo") | (Name.Is "defbjouble")) } :: SList(SAtom { Token = Symbol name } :: _, _) :: _, _) ->
         Some name
-    | SList(SAtom { Token = Symbol("def" | "def/mutable") } :: SAtom { Token = Symbol name } :: _, _) -> Some name
+    | SList(SAtom { Token = Symbol((Name.Is "def") | (Name.Is "def/mutable")) } :: SAtom { Token = Symbol name } :: _, _) -> Some name
     | _ -> None
 
 /// Each signature written without a name, given the name of the definition
@@ -681,42 +686,42 @@ let rec parseExpr (s: SExpr) : Expr =
         // `#name(...)`. Ahead of the special forms, none of which is spelled
         // with a `#`. A miss is a syntax error here and not an unbound name
         // later: nothing else a `#name` symbol could be.
-        | Ident sym when sym.StartsWith "#" ->
+        | Ident sym when (Name.text sym).StartsWith "#" ->
             match hashExpandHook s with
             | Some expansion -> expansion.Resolve Set.empty (parseExpr expansion.Form)
             | None ->
                 failwithf
-                    $"Unknown hash macro '%s{sym}' at %s{Lexer.formatPos listRange}. A #name(...) form calls a hash macro, which arrives with the import of the module that (def/hash-extend ...)s it — the prelude's are #fl, #fr, #ch, #map and #set!."
+                    $"Unknown hash macro '%s{Name.text sym}' at %s{Lexer.formatPos listRange}. A #name(...) form calls a hash macro, which arrives with the import of the module that (def/hash-extend ...)s it — the prelude's are #fl, #fr, #ch, #map and #set!."
 
         | Ident sym -> parseHeadedChecked s r head sym args listRange
 
         // The two readings of a field or a call, as `Codegen` writes them into
         // a published body. See `processConstructorArgs`.
-        | SAtom { Token = QuotedSymbol marker } when "%" + marker = fieldOrCallMarker ->
+        | SAtom { Token = QuotedSymbol marker } when "%" + Name.text marker = Name.text fieldOrCallMarker ->
             match args with
             | [ label; value; call ] ->
                 match parseExpr label with
                 | EQuotedSymbol _ as quoted ->
                     EApp(EResolved(fieldOrCallMarker, listRange), [ quoted; parseExpr value; parseExpr call ], listRange)
-                | _ -> failwithf $"Invalid %s{fieldOrCallMarker} at %s{Lexer.formatPos listRange}: the label is a quoted symbol."
-            | _ -> failwithf $"Invalid %s{fieldOrCallMarker} at %s{Lexer.formatPos listRange}: expected a label, a value and a call."
+                | _ -> failwithf $"Invalid %s{Name.text fieldOrCallMarker} at %s{Lexer.formatPos listRange}: the label is a quoted symbol."
+            | _ -> failwithf $"Invalid %s{Name.text fieldOrCallMarker} at %s{Lexer.formatPos listRange}: expected a label, a value and a call."
 
         // A `:panic` arm of a def, as `Codegen` writes it into a published
         // body. See `Ast.defPanicName`.
-        | SAtom { Token = QuotedSymbol marker } when "%" + marker = defPanicName || "%" + marker = defPanicWithName ->
-            EApp(EResolved("%" + marker, listRange), List.map parseExpr args, listRange)
+        | SAtom { Token = QuotedSymbol marker } when "%" + Name.text marker = Name.text defPanicName || "%" + Name.text marker = Name.text defPanicWithName ->
+            EApp(EResolved(Name.ofString("%" + Name.text marker), listRange), List.map parseExpr args, listRange)
         // `(include-bytes ...)`, as `Pipeline` rewrites it: the data in
         // base64. See `Ast.includeBytesNames`.
-        | SAtom { Token = QuotedSymbol marker } when List.contains ("%" + marker) includeBytesNames ->
+        | SAtom { Token = QuotedSymbol marker } when List.contains ("%" + Name.text marker) includeBytesNames ->
             match args with
             | [ SAtom { Token = StringLit data; Range = dr } ] ->
-                EApp(EResolved("%" + marker, listRange), [ EString(data, dr) ], listRange)
-            | _ -> failwithf $"Invalid %%%s{marker} at %s{Lexer.formatPos listRange}: expected the data as a string."
-        | SAtom { Token = QuotedSymbol marker } when "%" + marker = callErrorMarker ->
+                EApp(EResolved(Name.ofString("%" + Name.text marker), listRange), [ EString(data, dr) ], listRange)
+            | _ -> failwithf $"Invalid %%%s{Name.text marker} at %s{Lexer.formatPos listRange}: expected the data as a string."
+        | SAtom { Token = QuotedSymbol marker } when "%" + Name.text marker = Name.text callErrorMarker ->
             match args with
             | [ SAtom { Token = StringLit message; Range = mr } ] ->
                 EApp(EResolved(callErrorMarker, listRange), [ EString(message, mr) ], listRange)
-            | _ -> failwithf $"Invalid %s{callErrorMarker} at %s{Lexer.formatPos listRange}: expected a message."
+            | _ -> failwithf $"Invalid %s{Name.text callErrorMarker} at %s{Lexer.formatPos listRange}: expected a message."
 
         // `(: expr Type)`: the value of `expr`, which has the type `Type`. A
         // body reads `(: name type)` as a declaration before it gets here, so
@@ -810,7 +815,7 @@ and private processConstructorArgs (items: SExpr list) : Expr list =
 /// list is read as a special form or a macro: see `withLocals`. A plain call
 /// is what the author meant, and goes through. A head a macro's template wrote
 /// is exempt: its special form is the one the template meant.
-and private parseHeadedChecked (s: SExpr) (r: Range) (head: SExpr) (sym: string) (args: SExpr list) (listRange: Range) : Expr =
+and private parseHeadedChecked (s: SExpr) (r: Range) (head: SExpr) (sym: Name) (args: SExpr list) (listRange: Range) : Expr =
     match localBindingOf sym with
     | None -> parseHeaded s r head sym args listRange (ref SpecialForm)
     | Some at ->
@@ -828,12 +833,12 @@ and private parseHeadedChecked (s: SExpr) (r: Range) (head: SExpr) (sym: string)
         e
 
 /// The list read by its head, `reading` set to what it was read as.
-and private parseHeaded (s: SExpr) (r: Range) (head: SExpr) (sym: string) (args: SExpr list) (listRange: Range) (reading: HeadReading ref) : Expr =
+and private parseHeaded (s: SExpr) (r: Range) (head: SExpr) (sym: Name) (args: SExpr list) (listRange: Range) (reading: HeadReading ref) : Expr =
             // Dispatch sees through a macro's rename; the identifier does not.
             // `sym` is what an application is built from, so a template's call
             // to a binding of its own module keeps the mark that resolves it.
             match headName sym with
-            | "cast" ->
+            | (Name.Is "cast") ->
                 match args with
                 | [ typeSExpr; valSExpr ] ->
                     ECast(parseType typeSExpr, parseExpr valSExpr, r)
@@ -842,7 +847,7 @@ and private parseHeaded (s: SExpr) (r: Range) (head: SExpr) (sym: string) (args:
             //
             // Trait name is stripped of macro marks just as `impl` strips theirs.
             // Associated types are never written here (inferred from value).
-            | "dyn" ->
+            | (Name.Is "dyn") ->
                 match args with
                 | [ StrippedSymbol traitName; valExpr ] -> EDynPack(traitName, parseExpr valExpr, r)
                 | _ ->
@@ -861,7 +866,7 @@ and private parseHeaded (s: SExpr) (r: Range) (head: SExpr) (sym: string) (args:
             //
             // `(begin)` here is `unit`, as it is in a body, since `parseBody`
             // of nothing is `unit`.
-            | "begin" -> parseBody args listRange
+            | (Name.Is "begin") -> parseBody args listRange
 
             // `(let ((x a) (y b)) body)` — R7RS, so the bindings are
             // *simultaneous*: every init is evaluated in the enclosing scope,
@@ -884,7 +889,7 @@ and private parseHeaded (s: SExpr) (r: Range) (head: SExpr) (sym: string) (args:
             // unspecified: an init may have effects, the emitted C# has one
             // order regardless, and an order nobody can predict buys a
             // reordering nobody performs.
-            | "let" ->
+            | (Name.Is "let") ->
                 match args with
                 | SList(bindings, _) :: bodyExprs ->
                     // The names the bindings give, which the body sees.
@@ -895,7 +900,7 @@ and private parseHeaded (s: SExpr) (r: Range) (head: SExpr) (sym: string) (args:
                             | SList([ SList(names, _); _ ], at) ->
                                 names
                                 |> List.choose (function
-                                    | Ident n when n <> "Tuple" -> Some(n, at)
+                                    | Ident n when Name.text n <> "Tuple" -> Some(n, at)
                                     | _ -> None)
                             | _ -> [])
 
@@ -923,7 +928,7 @@ and private parseHeaded (s: SExpr) (r: Range) (head: SExpr) (sym: string) (args:
                                         | _ -> None)
                                 let tupleNames =
                                     match rawNames with
-                                    | "Tuple" :: restNames -> restNames
+                                    | (Name.Is "Tuple") :: restNames -> restNames
                                     | _ -> rawNames
                                 tupleNames, parseExpr v, bindRange, true
                             // Named rather than left to the generic message: a
@@ -947,14 +952,14 @@ and private parseHeaded (s: SExpr) (r: Range) (head: SExpr) (sym: string) (args:
                     // of them.
                     parsedBindings
                     |> List.collect (fun (names, _, bindRange, _) -> names |> List.map (fun n -> n, bindRange))
-                    |> List.filter (fun (n, _) -> n <> "_")
+                    |> List.filter (fun (n, _) -> Name.text n <> "_")
                     |> List.groupBy fst
                     |> List.iter (fun (n, occurrences) ->
                         if occurrences.Length > 1 then
                             let (_, secondRange) = occurrences[1]
 
                             failwithf
-                                $"'%s{n}' is bound twice in the same let at %s{Lexer.formatPos secondRange}. A let binds simultaneously, so neither binding is in scope for the other's value and there is nothing for the second to shadow. Write (let* ...) if the second is meant to see the first, or give one of them another name.")
+                                $"'%s{Name.text n}' is bound twice in the same let at %s{Lexer.formatPos secondRange}. A let binds simultaneously, so neither binding is in scope for the other's value and there is nothing for the second to shadow. Write (let* ...) if the second is meant to see the first, or give one of them another name.")
 
                     let renamedNames, bodySubst =
                         simultaneous (parsedBindings |> List.map (fun (names, init, _, _) -> names, init))
@@ -994,13 +999,13 @@ and private parseHeaded (s: SExpr) (r: Range) (head: SExpr) (sym: string) (args:
             // Internal: the readable form of `ELetMono`, so that an inline
             // template containing one survives export and re-import. Written by
             // desugarings and by `serializeExpr`, not intended to be hand-written.
-            | "let/mono" ->
+            | (Name.Is "let/mono") ->
                 match args with
                 | [ Ident name; value; body ] -> ELetMono(name, parseExpr value, parseExpr body, listRange)
                 | _ ->
                     failwithf $"Invalid let/mono syntax at %s{Lexer.formatPos r}. Expected: (let/mono name value body)"
 
-            | "letrec" ->
+            | (Name.Is "letrec") ->
                 match args with
                 | SList(bindings, _) :: bodyExprs ->
                     let parsedBindings =
@@ -1017,11 +1022,11 @@ and private parseHeaded (s: SExpr) (r: Range) (head: SExpr) (sym: string) (args:
             // operands it writes along a path in place, which the prelude's
             // `#set!` spells out, as `#fl` spells out an operator with three
             // operands.
-            | "set!" ->
+            | (Name.Is "set!") ->
                 match args with
                 | [ Ident target; valExpr ] -> ESet(target, parseExpr valExpr, r)
                 | _ :: _ :: _ :: _ ->
-                    let form = SList(SAtom { Token = Symbol "#set!"; Range = r } :: args, r)
+                    let form = SList(SAtom { Token = Symbol (Name.ofString "#set!"); Range = r } :: args, r)
 
                     match hashExpandHook form with
                     | Some expansion -> expansion.Resolve Set.empty (parseExpr expansion.Form)
@@ -1031,13 +1036,13 @@ and private parseHeaded (s: SExpr) (r: Range) (head: SExpr) (sym: string) (args:
                 | _ ->
                     failwithf
                         $"Invalid set! syntax at %s{Lexer.formatPos r}. Expected (set! name value), which writes a variable, or (set! target step ... value), which writes along a path in place."
-            | "->" ->
+            | (Name.Is "->") ->
                 match args with
                 | init :: steps ->
                     let threadExpr = steps |> List.fold threadStep init
                     parseExpr threadExpr
                 | _ -> failwithf $"-> requires at least one argument at %s{Lexer.formatPos r}"
-            | "if" ->
+            | (Name.Is "if") ->
                 match args with
                 | [ cond; t; f ] -> EIf(parseExpr cond, parseExpr t, parseExpr f, r)
                 | _ -> failwith "Invalid if syntax"
@@ -1052,16 +1057,16 @@ and private parseHeaded (s: SExpr) (r: Range) (head: SExpr) (sym: string) (args:
             // `ColourTwins.resolveByColour` before anything is checked. What
             // a macro writes when a suspending form has a blocking twin, as
             // `scope-form` does for a scope's close.
-            | "by-colour" ->
+            | (Name.Is "by-colour") ->
                 let clause (want: string) =
                     args
                     |> List.tryPick (function
-                        | SList(SAtom { Token = Keyword k } :: body, cr) when k = want -> Some(parseBody body cr)
+                        | SList(SAtom { Token = Keyword k } :: body, cr) when Name.text k = want -> Some(parseBody body cr)
                         | _ -> None)
 
                 for a in args do
                     match a with
-                    | SList(SAtom { Token = Keyword("sync" | "bjo") } :: _, _) -> ()
+                    | SList(SAtom { Token = Keyword((Name.Is "sync") | (Name.Is "bjo")) } :: _, _) -> ()
                     | _ ->
                         failwithf
                             $"Invalid by-colour at %s{Lexer.formatPos r}: every clause is (#:sync body...) or (#:bjo body...), and this is neither."
@@ -1073,13 +1078,13 @@ and private parseHeaded (s: SExpr) (r: Range) (head: SExpr) (sym: string) (args:
                     failwithf
                         $"Invalid by-colour at %s{Lexer.formatPos r}: it takes one (#:sync body...) and one (#:bjo body...)."
 
-            | "when" ->
+            | (Name.Is "when") ->
                 match args with
                 | cond :: bodyExprs when not bodyExprs.IsEmpty ->
                     EWhen(parseExpr cond, parseBody bodyExprs listRange, false, listRange)
                 | _ -> failwithf $"Invalid when syntax at %s{Lexer.formatPos r}. Expected: (when cond body...)"
 
-            | "unless" ->
+            | (Name.Is "unless") ->
                 match args with
                 | cond :: bodyExprs when not bodyExprs.IsEmpty ->
                     EWhen(parseExpr cond, parseBody bodyExprs listRange, true, listRange)
@@ -1092,13 +1097,13 @@ and private parseHeaded (s: SExpr) (r: Range) (head: SExpr) (sym: string) (args:
             // a template's binder is meant to be uncapturable — stripping it
             // here would let a macro's `ret` be caught by a user's, which is
             // the one thing the marks exist to prevent.
-            | "with-return" ->
+            | (Name.Is "with-return") ->
                 match args with
                 | SAtom { Token = Symbol name } :: bodyExprs when not bodyExprs.IsEmpty ->
                     EWithReturn(name, withLocals [ name, listRange ] (fun () -> parseBody bodyExprs listRange), listRange)
                 | [ SAtom { Token = Symbol name } ] ->
                     failwithf
-                        $"Syntax error at %s{Lexer.formatPos r}: the with-return block named '%s{name}' has no body."
+                        $"Syntax error at %s{Lexer.formatPos r}: the with-return block named '%s{Name.text name}' has no body."
                 | _ ->
                     failwithf
                         $"Syntax error at %s{Lexer.formatPos r}: with-return needs a name for its escape. Expected: (with-return name body...). The name is required — there is no implicit `return`."
@@ -1108,9 +1113,9 @@ and private parseHeaded (s: SExpr) (r: Range) (head: SExpr) (sym: string) (args:
             // put its sequel there, so saying so is the only answer: reading it
             // as a call would fail with "Unbound variable: def" and name
             // nothing the programmer did wrong.
-            | ("def" | "def*") as head ->
+            | ((Name.Is "def") | (Name.Is "def*")) as head ->
                 failwithf
-                    $"Syntax error at %s{Lexer.formatPos r}: `%s{head}` must appear directly in a body, not inside another expression."
+                    $"Syntax error at %s{Lexer.formatPos r}: `%s{Name.text head}` must appear directly in a body, not inside another expression."
 
             // A `seq` body is a block like any other, but it is *not* run where
             // it is written: the form evaluates to a sequence, and the body runs
@@ -1120,7 +1125,7 @@ and private parseHeaded (s: SExpr) (r: Range) (head: SExpr) (sym: string) (args:
             // not looked up later: a body published for inlining keeps the
             // answer of the module it was written in, and a template's
             // `(current-module)` lands in the module that expands it.
-            | "current-module" ->
+            | (Name.Is "current-module") ->
                 match args with
                 | [] ->
                     let key =
@@ -1130,7 +1135,7 @@ and private parseHeaded (s: SExpr) (r: Range) (head: SExpr) (sym: string) (args:
                     EString(key, r)
                 | _ -> failwithf $"Invalid current-module at %s{Lexer.formatPos r}: it takes no arguments."
 
-            | "seq" ->
+            | (Name.Is "seq") ->
                 match args with
                 | [] -> failwithf $"Invalid seq syntax at %s{Lexer.formatPos r}. Expected: (seq body...)"
                 | bodyExprs -> ESeq(parseBody bodyExprs listRange, listRange)
@@ -1146,23 +1151,23 @@ and private parseHeaded (s: SExpr) (r: Range) (head: SExpr) (sym: string) (args:
             // form with a keyword argument is deliberate: the choice is not a
             // detail of a spawn, it is what the spawn *is*, and a reader should
             // see it at the head of the form.
-            | "bjo" | "spawn" | "spawn/daemon" | "spawn/detached" ->
+            | (Name.Is "bjo") | (Name.Is "spawn") | (Name.Is "spawn/daemon") | (Name.Is "spawn/detached") ->
                 // `headName sym` again, not `sym`: a template writes these
                 // renamed, and the rename is only stripped for the dispatch
                 // above. Reading the raw spelling here made every spawn form a
                 // macro produced fall to the `_` arm and detach.
                 let kind =
                     match headName sym with
-                    | "bjo" -> SpawnScoped
-                    | "spawn" -> SpawnUnit
-                    | "spawn/daemon" -> SpawnDaemon
+                    | (Name.Is "bjo") -> SpawnScoped
+                    | (Name.Is "spawn") -> SpawnUnit
+                    | (Name.Is "spawn/daemon") -> SpawnDaemon
                     | _ -> SpawnDetached
 
                 match args with
                 | [ SList(_ :: _, _) as call ] -> EBjo(parseExpr call, kind, listRange)
                 | _ ->
                     failwithf
-                        $"Invalid %s{sym} syntax at %s{Lexer.formatPos r}. Expected: (%s{sym} (f args...)) — one call, whose operands are evaluated here and whose call happens in the new fiber, or one other form in parentheses, such as (let () ...), which runs in the new fiber whole. For a thunk you already have, use spawn-thunk."
+                        $"Invalid %s{Name.text sym} syntax at %s{Lexer.formatPos r}. Expected: (%s{Name.text sym} (f args...)) — one call, whose operands are evaluated here and whose call happens in the new fiber, or one other form in parentheses, such as (let () ...), which runs in the new fiber whole. For a thunk you already have, use spawn-thunk."
 
             // `(spawn-evt (worker q))` — start this when the event is synced,
             // and cancel it if the branch loses.
@@ -1180,11 +1185,11 @@ and private parseHeaded (s: SExpr) (r: Range) (head: SExpr) (sym: string) (args:
             // opposite of `bjo` and the same as `task->event`: an event is a
             // description, and a description that had already run its arguments
             // would be a description of something that had already happened.
-            | "spawn-evt" ->
+            | (Name.Is "spawn-evt") ->
                 match args with
                 | [ SList(_ :: _, _) as call ] ->
                     EApp(
-                        EResolved("spawn-evt/start", listRange),
+                        EResolved(Name.ofString "spawn-evt/start", listRange),
                         [ EFun([], EBjo(parseExpr call, SpawnScoped, listRange), Ordinary, listRange) ],
                         listRange
                     )
@@ -1197,7 +1202,7 @@ and private parseHeaded (s: SExpr) (r: Range) (head: SExpr) (sym: string) (args:
             // written. An `#:async` call means "await this" everywhere else,
             // and here it has to mean "hand me the task, unstarted", so that
             // the event can start it at sync time with a token of its own.
-            | "task->event" ->
+            | (Name.Is "task->event") ->
                 match args with
                 | [ SList(_ :: _, _) as call ] -> ETaskEvent(parseExpr call, listRange)
                 | _ ->
@@ -1207,29 +1212,29 @@ and private parseHeaded (s: SExpr) (r: Range) (head: SExpr) (sym: string) (args:
             // Guarded rather than claimed outright: `(loop (+ i 1))` is how a
             // named `let` recurses, and that must keep meaning a call. A clause
             // is a keyword-headed list, which an argument expression is not.
-            | "loop" when LoopDesugar.isLoopForm args -> LoopDesugar.desugarLoop (parseFns ()) args listRange
+            | (Name.Is "loop") when LoopDesugar.isLoopForm args -> LoopDesugar.desugarLoop (parseFns ()) args listRange
 
             // Claimed outright rather than guarded like `loop`: `seql` collides
             // with nothing, and a guard would turn a malformed one into an
             // unbound-variable error instead of a loop diagnostic.
-            | "seql" -> LoopDesugar.desugarSeqLoop (parseFns ()) args listRange
+            | (Name.Is "seql") -> LoopDesugar.desugarSeqLoop (parseFns ()) args listRange
 
             // The head the reader puts on a `{...}` form. Claimed outright for
             // the same reason `seql` is; a program cannot write braces by
             // accident.
-            | "comprehension" -> LoopDesugar.desugarComprehension (parseFns ()) args listRange
+            | (Name.Is "comprehension") -> LoopDesugar.desugarComprehension (parseFns ()) args listRange
 
-            | "yield" ->
+            | (Name.Is "yield") ->
                 match args with
                 | [ value ] -> EYield(parseExpr value, listRange)
                 | _ -> failwithf $"Invalid yield syntax at %s{Lexer.formatPos r}. Expected: (yield value)"
 
-            | "yield-from" ->
+            | (Name.Is "yield-from") ->
                 match args with
                 | [ source ] -> EYieldFrom(parseExpr source, listRange)
                 | _ -> failwithf $"Invalid yield-from syntax at %s{Lexer.formatPos r}. Expected: (yield-from seq)"
 
-            | "and" ->
+            | (Name.Is "and") ->
                 let rec buildAnd items =
                     match items with
                     | [] -> EBool(true, listRange)
@@ -1238,7 +1243,7 @@ and private parseHeaded (s: SExpr) (r: Range) (head: SExpr) (sym: string) (args:
                         EIf(parseExpr current, buildAnd rest, EBool(false, listRange), listRange)
                 buildAnd args
 
-            | "or" ->
+            | (Name.Is "or") ->
                 let rec buildOr items =
                     match items with
                     | [] -> EBool(false, listRange)
@@ -1247,12 +1252,12 @@ and private parseHeaded (s: SExpr) (r: Range) (head: SExpr) (sym: string) (args:
                         EIf(parseExpr current, EBool(true, listRange), buildOr rest, listRange)
                 buildOr args
 
-            | "fun"
-            | "bjoroutine" ->
+            | (Name.Is "fun")
+            | (Name.Is "bjoroutine") ->
                 // `headName sym`, for the reason the spawn forms above use it:
                 // a `bjoroutine` a template wrote arrives renamed, and reading
                 // the raw spelling made it an ordinary lambda.
-                let colour = if headName sym = "bjoroutine" then Suspending else Ordinary
+                let colour = if Name.text (headName sym) = "bjoroutine" then Suspending else Ordinary
 
                 match args with
                 | SList(fargs, _) :: bodyExprs ->
@@ -1266,7 +1271,7 @@ and private parseHeaded (s: SExpr) (r: Range) (head: SExpr) (sym: string) (args:
                                 Some(patternParameter form)
                             | bad ->
                                 failwithf
-                                    $"Syntax error at %s{Lexer.formatPos (getRange bad)}: a parameter of %s{sym} is a name, or a pattern that cannot fail written as in match, such as (Tuple a b)."
+                                    $"Syntax error at %s{Lexer.formatPos (getRange bad)}: a parameter of %s{Name.text sym} is a name, or a pattern that cannot fail written as in match, such as (Tuple a b)."
                         )
 
                     refuseRepeatedNames "parameter list" argNames listRange
@@ -1279,9 +1284,9 @@ and private parseHeaded (s: SExpr) (r: Range) (head: SExpr) (sym: string) (args:
                             (fun () -> parseBody bodyExprs listRange)
 
                     EFun(argNames, body, colour, r)
-                | _ -> failwithf $"Invalid %s{sym} syntax"
+                | _ -> failwithf $"Invalid %s{Name.text sym} syntax"
 
-            | "match" ->
+            | (Name.Is "match") ->
                 match args with
                 | targetExpr :: clauses ->
                     let target = parseExpr targetExpr
@@ -1293,7 +1298,7 @@ and private parseHeaded (s: SExpr) (r: Range) (head: SExpr) (sym: string) (args:
 
                             match clause with
                             // Clause with a guard: (pattern #:when guard body...)
-                            | SList(pattern :: SAtom { Token = Keyword "when" } :: guard :: bodyExprs, _) ->
+                            | SList(pattern :: SAtom { Token = Keyword (Name.Is "when") } :: guard :: bodyExprs, _) ->
                                 let p = parsePattern pattern
 
                                 withLocals (patternLocals p) (fun () ->
@@ -1317,7 +1322,7 @@ and private parseHeaded (s: SExpr) (r: Range) (head: SExpr) (sym: string) (args:
             // list is a *binder* to `match`, so `(case c ((a) ...))` would
             // match everything and bind `a` — silently, and only in the clause
             // the author thought was about a symbol.
-            | "case" ->
+            | (Name.Is "case") ->
                 match args with
                 | keyExpr :: (_ :: _ as clauses) ->
                     let datumPattern (d: SExpr) : Pattern =
@@ -1332,7 +1337,7 @@ and private parseHeaded (s: SExpr) (r: Range) (head: SExpr) (sym: string) (args:
                         | SAtom { Token = QuotedSymbol sym } -> PQuotedSymbol(sym, dr)
                         | SAtom { Token = Symbol sym } ->
                             failwithf
-                                $"Invalid case datum at %s{Lexer.formatPos dr}: '%s{sym}' is a name, and the data of a clause are literals. Write '%s{sym} for the symbol of that name, or use match to bind."
+                                $"Invalid case datum at %s{Lexer.formatPos dr}: '%s{Name.text sym}' is a name, and the data of a clause are literals. Write '%s{Name.text sym} for the symbol of that name, or use match to bind."
                         | _ ->
                             failwithf
                                 $"Invalid case datum at %s{Lexer.formatPos dr}: the data of a clause are literals — a number, string, character, boolean, keyword or quoted symbol."
@@ -1355,8 +1360,8 @@ and private parseHeaded (s: SExpr) (r: Range) (head: SExpr) (sym: string) (args:
                             | PString(v, dr) -> "str:" + v, $"\"%s{v}\"", dr
                             | PChar(c, dr) -> $"char:%d{c}", $"#\\x%X{c}", dr
                             | PBool(b, dr) -> $"bool:%b{b}", (if b then "#t" else "#f"), dr
-                            | PKeyword(k, dr) -> "kw:" + k, "#:" + k, dr
-                            | PQuotedSymbol(s, dr) -> "sym:" + s, "'" + s, dr
+                            | PKeyword(k, dr) -> "kw:" + Name.text k, "#:" + Name.text k, dr
+                            | PQuotedSymbol(s, dr) -> "sym:" + Name.text s, "'" + Name.text s, dr
                             | _ -> "", "", r
 
                         match seen.TryGetValue key with
@@ -1380,11 +1385,11 @@ and private parseHeaded (s: SExpr) (r: Range) (head: SExpr) (sym: string) (args:
                                 | _ -> parseBody bodyExprs cr
 
                             match clause with
-                            | SList(_ :: SAtom { Token = Symbol "=>" } :: _, _) ->
+                            | SList(_ :: SAtom { Token = Symbol (Name.Is "=>") } :: _, _) ->
                                 failwithf
                                     $"Invalid case clause at %s{Lexer.formatPos cr}: (=> proc) is not a Bjolang clause. Write the call out, naming the key: (case k ((1 2) (proc k)) ...)."
 
-                            | SList(SAtom { Token = Symbol "else" } :: bodyExprs, _) ->
+                            | SList(SAtom { Token = Symbol (Name.Is "else") } :: bodyExprs, _) ->
                                 if i <> lastIndex then
                                     failwithf
                                         $"Invalid case at %s{Lexer.formatPos cr}: (else ...) answers whatever the clauses before it did not, so nothing may follow it."
@@ -1421,7 +1426,7 @@ and private parseHeaded (s: SExpr) (r: Range) (head: SExpr) (sym: string) (args:
                     // Bools cannot have an else clause. C# rejects it.
                     let hasElse =
                         match List.tryLast clauses with
-                        | Some(SList(SAtom { Token = Symbol "else" } :: _, _)) -> true
+                        | Some(SList(SAtom { Token = Symbol (Name.Is "else") } :: _, _)) -> true
                         | _ -> false
 
                     let exhausted = seen.ContainsKey "bool:true" && seen.ContainsKey "bool:false"
@@ -1447,19 +1452,19 @@ and private parseHeaded (s: SExpr) (r: Range) (head: SExpr) (sym: string) (args:
             // type for. The old spelling is caught here rather than left to
             // fail as an unbound `record`, because the fix is not obvious from
             // "unknown identifier".
-            | "record" | "struct" ->
+            | (Name.Is "record") | (Name.Is "struct") ->
                 let shown =
                     args
                     |> List.map (function
-                        | SList(Ident k :: _, _) -> $"(%s{k} ...)"
+                        | SList(Ident k :: _, _) -> $"(%s{Name.text k} ...)"
                         | _ -> "...")
                     |> String.concat " "
 
                 failwithf
-                    $"Invalid %s{sym} at %s{Lexer.formatPos r}: record and struct construction names its type, so write (TypeName %s{shown}) instead of (%s{sym} %s{shown})."
+                    $"Invalid %s{Name.text sym} at %s{Lexer.formatPos r}: record and struct construction names its type, so write (TypeName %s{shown}) instead of (%s{Name.text sym} %s{shown})."
 
             // `struct*` forms are accepted synonyms for the `record*` forms.
-            | "record-set" | "struct-set" ->
+            | (Name.Is "record-set") | (Name.Is "struct-set") ->
                 match args with
                 | Ident baseRec :: fields ->
                     let parsedFields =
@@ -1468,16 +1473,16 @@ and private parseHeaded (s: SExpr) (r: Range) (head: SExpr) (sym: string) (args:
                             | SList([ Ident k; v ], _) -> (k, parseExpr v)
                             | bad ->
                                 failwithf
-                                    $"Invalid %s{sym} field at %s{Lexer.formatPos (getRange bad)}: expected (field-name value)")
+                                    $"Invalid %s{Name.text sym} field at %s{Lexer.formatPos (getRange bad)}: expected (field-name value)")
 
                     ERecordUpdate(baseRec, parsedFields, r)
-                | _ -> failwithf $"Invalid %s{sym} syntax at %s{Lexer.formatPos r}: expected (%s{sym} target (field value) ...)"
+                | _ -> failwithf $"Invalid %s{Name.text sym} syntax at %s{Lexer.formatPos r}: expected (%s{Name.text sym} target (field value) ...)"
 
             // A write in place, to `#:mutable` fields. Deliberately *not* given
             // a `struct-set!` synonym the way the pure forms are: a Struct
             // cannot have a mutable field, so the spelling is refused below
             // with the reason rather than left to fail as an unbound name.
-            | "record-set!" ->
+            | (Name.Is "record-set!") ->
                 match args with
                 | Ident baseRec :: (_ :: _ as fields) ->
                     let parsedFields =
@@ -1486,25 +1491,25 @@ and private parseHeaded (s: SExpr) (r: Range) (head: SExpr) (sym: string) (args:
                             | SList([ Ident k; v ], _) -> (k, parseExpr v)
                             | bad ->
                                 failwithf
-                                    $"Invalid %s{sym} field at %s{Lexer.formatPos (getRange bad)}: expected (field-name value)")
+                                    $"Invalid %s{Name.text sym} field at %s{Lexer.formatPos (getRange bad)}: expected (field-name value)")
 
                     ERecordSet(baseRec, parsedFields, r)
                 | [ Ident _ ] ->
                     failwithf
-                        $"Invalid %s{sym} at %s{Lexer.formatPos r}: it has to write at least one field."
+                        $"Invalid %s{Name.text sym} at %s{Lexer.formatPos r}: it has to write at least one field."
                 | _ ->
                     failwithf
-                        $"Invalid %s{sym} syntax at %s{Lexer.formatPos r}: expected (%s{sym} target (field value) ...), where the target is the name of a record. A computed target is not supported — bind it first."
+                        $"Invalid %s{Name.text sym} syntax at %s{Lexer.formatPos r}: expected (%s{Name.text sym} target (field value) ...), where the target is the name of a record. A computed target is not supported — bind it first."
 
-            | "struct-set!" ->
+            | (Name.Is "struct-set!") ->
                 failwithf
                     $"Invalid struct-set! at %s{Lexer.formatPos r}: a Struct may not have a mutable field, so there is nothing for it to write. Use record-set! on a Record, or struct-set for a copy."
 
-            | "record-ref" | "struct-ref" ->
+            | (Name.Is "record-ref") | (Name.Is "struct-ref") ->
                 match args with
                 | [ target; Ident field ] ->
                     EGetField(parseExpr target, field, r)
-                | _ -> failwithf $"Invalid %s{sym} syntax at %s{Lexer.formatPos r}: expected (%s{sym} target field-name)"
+                | _ -> failwithf $"Invalid %s{Name.text sym} syntax at %s{Lexer.formatPos r}: expected (%s{Name.text sym} target field-name)"
 
             // `(try body... #:catch (E1 E2 ...) #:finally cleanup...)`
             //
@@ -1512,10 +1517,10 @@ and private parseHeaded (s: SExpr) (r: Range) (head: SExpr) (sym: string) (args:
             // what makes this one form rather than two. `#:catch` turns the
             // listed exception types — and only those — into an `Err`, giving
             // the whole form the type `(Result System.Exception %a)`.
-            | "try" ->
+            | (Name.Is "try") ->
                 let rec split bodyAcc remaining =
                     match remaining with
-                    | SAtom { Token = Keyword("catch" | "finally") } :: _ -> List.rev bodyAcc, remaining
+                    | SAtom { Token = Keyword((Name.Is "catch") | (Name.Is "finally")) } :: _ -> List.rev bodyAcc, remaining
                     | x :: rest -> split (x :: bodyAcc) rest
                     | [] -> List.rev bodyAcc, []
 
@@ -1528,7 +1533,7 @@ and private parseHeaded (s: SExpr) (r: Range) (head: SExpr) (sym: string) (args:
                 let rec readClauses catchNames finallyForms remaining =
                     match remaining with
                     | [] -> catchNames, finallyForms
-                    | SAtom { Token = Keyword "catch" } :: SList(names, _) :: rest ->
+                    | SAtom { Token = Keyword (Name.Is "catch") } :: SList(names, _) :: rest ->
                         if Option.isSome catchNames then
                             failwithf $"Invalid try at %s{Lexer.formatPos r}: #:catch is given twice."
 
@@ -1567,15 +1572,15 @@ and private parseHeaded (s: SExpr) (r: Range) (head: SExpr) (sym: string) (args:
                         // someone names it on purpose, and the answer to what
                         // they were trying to do is `with-shield`.
                         for name in parsed do
-                            if name = "Cancelled" || name.EndsWith(".Cancelled") then
+                            if Name.text name = "Cancelled" || (Name.text name).EndsWith(".Cancelled") then
                                 failwithf
                                     $"Invalid try at %s{Lexer.formatPos r}: #:catch may not name Cancelled.\n  Cancelled is what a sync raises once the scope has been cancelled, and catching it here would let this fiber carry on after it has been told to stop.\n  To run cleanup after a cancellation, put it in (with-shield ...): inside a shield the ambient token is a fresh one, so a sync works again."
 
                         readClauses (Some parsed) finallyForms rest
-                    | SAtom { Token = Keyword "catch" } :: _ ->
+                    | SAtom { Token = Keyword (Name.Is "catch") } :: _ ->
                         failwithf
                             $"Invalid try at %s{Lexer.formatPos r}: #:catch takes a parenthesized list of exception types."
-                    | SAtom { Token = Keyword "finally" } :: rest ->
+                    | SAtom { Token = Keyword (Name.Is "finally") } :: rest ->
                         if not (List.isEmpty finallyForms) then
                             failwithf $"Invalid try at %s{Lexer.formatPos r}: #:finally is given twice."
 
@@ -1602,7 +1607,7 @@ and private parseHeaded (s: SExpr) (r: Range) (head: SExpr) (sym: string) (args:
                 // the body completed, was caught, or is still on its way out.
                 let caught =
                     match catchNames with
-                    | Some names -> ETryCatch(body, names, r)
+                    | Some names -> ETryCatch(body, names |> List.map Name.text, r)
                     | None -> body
 
                 if List.isEmpty finallyForms then
@@ -1613,7 +1618,7 @@ and private parseHeaded (s: SExpr) (r: Range) (head: SExpr) (sym: string) (args:
             // `(please-hoist-i-promise-i-am-not-naughty expr)` — evaluate `expr`
             // once, the first time the form is reached, and keep the value. The
             // name is long on purpose: it is a promise, mostly written by macros.
-            | "please-hoist-i-promise-i-am-not-naughty" ->
+            | (Name.Is "please-hoist-i-promise-i-am-not-naughty") ->
                 match args with
                 | [ form ] -> EHoist(parseExpr form, r)
                 | _ ->
@@ -1636,7 +1641,7 @@ and private parseHeaded (s: SExpr) (r: Range) (head: SExpr) (sym: string) (args:
             // normally written: a later resource built from an earlier one needs
             // the earlier one's name in scope. Resource safety and the ordinary
             // usage agree here, and both outrank uniformity.
-            | "with-open" ->
+            | (Name.Is "with-open") ->
                 match args with
                 | SList(bindings, _) :: bodyForms ->
                     if bodyForms.IsEmpty then
@@ -1663,7 +1668,7 @@ and private parseHeaded (s: SExpr) (r: Range) (head: SExpr) (sym: string) (args:
                                 // `IDisposable` from interop.
                                 let dispose =
                                     EApp(
-                                        EResolved("close-owned-or-dispose", bindRange),
+                                        EResolved(Name.ofString "close-owned-or-dispose", bindRange),
                                         [ EIdent(name, bindRange) ],
                                         bindRange
                                     )
@@ -1724,7 +1729,7 @@ and private parseHeaded (s: SExpr) (r: Range) (head: SExpr) (sym: string) (args:
             // is as legitimate as naming one directly — which is the other
             // reason it has to go into a temporary, since computing it twice
             // could push one parameter and restore another.
-            | "parameterize" ->
+            | (Name.Is "parameterize") ->
                 match args with
                 | SList(bindings, _) :: bodyForms ->
                     if bodyForms.IsEmpty then
@@ -1751,13 +1756,13 @@ and private parseHeaded (s: SExpr) (r: Range) (head: SExpr) (sym: string) (args:
 
                                 let push =
                                     EApp(
-                                        EResolved("parameter-push!", bindRange),
+                                        EResolved(Name.ofString "parameter-push!", bindRange),
                                         [ EIdent(paramTemp, bindRange); EIdent(valueTemp, bindRange) ],
                                         bindRange
                                     )
 
                                 let restore =
-                                    EApp(EResolved("dyn-restore!", bindRange), [ EIdent(saved, bindRange) ], bindRange)
+                                    EApp(EResolved(Name.ofString "dyn-restore!", bindRange), [ EIdent(saved, bindRange) ], bindRange)
 
                                 ELet(saved, false, [], None, push, ETryFinally(acc, restore, bindRange), bindRange))
                             parsedBindings
@@ -1785,14 +1790,14 @@ and private parseHeaded (s: SExpr) (r: Range) (head: SExpr) (sym: string) (args:
                     failwithf
                         $"Invalid parameterize at %s{Lexer.formatPos r}: expected (parameterize ((parameter expression) ...) body...)"
 
-            | "Tuple" -> ETuple(processArgs args, listRange)
+            | (Name.Is "Tuple") -> ETuple(processArgs args, listRange)
 
             // Quoted list literal: '(1 2 3) → Cons chain
-            | "quoted-list" -> desugarQuotedList parseExpr args listRange
+            | (Name.Is "quoted-list") -> desugarQuotedList parseExpr args listRange
 
             // The head the reader puts on a `#'` form, always with exactly one
             // argument: `#'` is a prefix on the form after it.
-            | "syntax-quote" ->
+            | (Name.Is "syntax-quote") ->
                 match args with
                 | [ template ] -> desugarSyntaxQuote parseExpr template listRange
                 | _ ->
@@ -1800,15 +1805,15 @@ and private parseHeaded (s: SExpr) (r: Range) (head: SExpr) (sym: string) (args:
                         $"Invalid syntax-quote at %s{Lexer.formatPos r}. Write #'form; the head is not meant to be written by hand."
 
             // Vec literal: [1 2 3] → EVec
-            | "vec-literal" -> EVec(processArgs args, listRange)
+            | (Name.Is "vec-literal") -> EVec(processArgs args, listRange)
 
             // Array literal: #[1 2 3] → EArray
-            | "array-literal" -> EArray(processArgs args, listRange)
+            | (Name.Is "array-literal") -> EArray(processArgs args, listRange)
 
             // List special form: (list 1 2 3) → EList, same as [1 2 3] for vecs.
             // `list` used as a bare value (not in call position) remains an
             // ordinary identifier that references the prelude rest-arg function.
-            | "list" -> EList(processArgs args, listRange)
+            | (Name.Is "list") -> EList(processArgs args, listRange)
 
             // Arithmetic and comparison, at any arity. Handled here rather than
             // in `Inference` so that everything downstream — the type checker,
@@ -1876,22 +1881,22 @@ and private parsePatternShape (s: SExpr) : Pattern =
         | SList(SAtom({ Token = Symbol sym } as head) :: args, lr) when headName sym <> sym ->
             SList(SAtom { head with Token = Symbol(headName sym) } :: args, lr)
         | SAtom({ Token = Symbol sym } as atom) when
-            sym.Length > 0 && System.Char.IsUpper sym[0] && headName sym <> sym
+            (Name.text sym).Length > 0 && System.Char.IsUpper((Name.text sym)[0]) && headName sym <> sym
             ->
             SAtom { atom with Token = Symbol(headName sym) }
         | _ -> s
 
     match s with
-    | SAtom { Token = Symbol "_" } -> PWildcard r
+    | SAtom { Token = Symbol (Name.Is "_") } -> PWildcard r
 
     // A `PFieldOr` as `Codegen` writes it into a published body.
     | SList([ SAtom { Token = QuotedSymbol marker }; SList([ SAtom { Token = Symbol label }; fieldForm ], _); otherForm ], _) when
-        "%" + marker = fieldOrPatternMarker
+        "%" + Name.text marker = fieldOrPatternMarker
         ->
         let other =
             match otherForm with
             | SList([ SAtom { Token = QuotedSymbol errorMarker }; SAtom { Token = StringLit message } ], _) when
-                "%" + errorMarker = patternErrorMarker
+                "%" + Name.text errorMarker = patternErrorMarker
                 ->
                 Error message
             | _ -> Ok(parsePattern otherForm)
@@ -1899,9 +1904,9 @@ and private parsePatternShape (s: SExpr) : Pattern =
         PFieldOr(label, parsePattern fieldForm, other, r)
 
     // A hash macro expands to an expression, and a pattern is not one.
-    | SList(SAtom { Token = Symbol name } :: _, _) when name.StartsWith "#" ->
+    | SList(SAtom { Token = Symbol name } :: _, _) when (Name.text name).StartsWith "#" ->
         failwithf
-            $"'%s{name}(...)' in a pattern at %s{Lexer.formatPos r}. A hash macro expands in expression position only; a pattern that is a macro is a (def/pattern ...)."
+            $"'%s{Name.text name}(...)' in a pattern at %s{Lexer.formatPos r}. A hash macro expands in expression position only; a pattern that is a macro is a (def/pattern ...)."
     // Before the binder case below, which would otherwise read `#t` as a name
     // and match everything. That is what it did: a boolean pattern bound a
     // variable called `#t` and reached the code generator, which spelled it
@@ -1909,7 +1914,7 @@ and private parsePatternShape (s: SExpr) : Pattern =
     | SAtom { Token = BoolLit true } -> PBool(true, r)
     | SAtom { Token = BoolLit false } -> PBool(false, r)
     | SAtom { Token = Symbol sym } ->
-        if System.Char.IsUpper(sym.[0]) then
+        if System.Char.IsUpper((Name.text sym).[0]) then
             // A capitalized bare symbol is a nullary constructor, and a pattern
             // macro may be called as one.
             match expandPatternMacro s with
@@ -1923,52 +1928,52 @@ and private parsePatternShape (s: SExpr) : Pattern =
     | SAtom { Token = QuotedSymbol sym } -> PQuotedSymbol(sym, r)
 
     // `(:is Some.Clr.Type)` and `(:is Some.Clr.Type binder)`.
-    | SList([ SAtom { Token = Keyword "is" }; SAtom { Token = Symbol typeName } ], _) ->
-        PTypeTest(typeName, None, r)
-    | SList([ SAtom { Token = Keyword "is" }
+    | SList([ SAtom { Token = Keyword (Name.Is "is") }; SAtom { Token = Symbol typeName } ], _) ->
+        PTypeTest(Name.text typeName, None, r)
+    | SList([ SAtom { Token = Keyword (Name.Is "is") }
               SAtom { Token = Symbol typeName }
               SAtom { Token = Symbol binder } ],
             _) ->
-        PTypeTest(typeName, Some binder, r)
-    | SList(SAtom { Token = Keyword "is" } :: _, _) ->
+        PTypeTest(Name.text typeName, Some binder, r)
+    | SList(SAtom { Token = Keyword (Name.Is "is") } :: _, _) ->
         failwithf
             $"Invalid :is pattern at %s{Lexer.formatPos r}. Expected (:is Fully.Qualified.Type) or (:is Fully.Qualified.Type binding-name)."
 
     // `(:view step p)` — run `step` on the value and match what it answers.
-    | SList(SAtom { Token = Keyword(("at-least" | "at-most" | "greater-than" | "less-than" | "between") as form) } :: bounds, _) ->
-        parseComparison form bounds r
+    | SList(SAtom { Token = Keyword(((Name.Is "at-least") | (Name.Is "at-most") | (Name.Is "greater-than") | (Name.Is "less-than") | (Name.Is "between")) as form) } :: bounds, _) ->
+        parseComparison (Name.text form) bounds r
 
-    | SList([ SAtom { Token = Keyword "view" }; step; inner ], _) ->
+    | SList([ SAtom { Token = Keyword (Name.Is "view") }; step; inner ], _) ->
         PView(parseViewStep step r, parsePattern inner, r)
-    | SList(SAtom { Token = Keyword "view" } :: _, _) ->
+    | SList(SAtom { Token = Keyword (Name.Is "view") } :: _, _) ->
         failwithf
             $"Invalid :view pattern at %s{Lexer.formatPos r}. Expected (:view step pattern), where step is a name, a form with & where the value goes, or a (fun ...)."
 
     // Special handling for List/Vec patterns and the spread operator
-    | SList(SAtom { Token = Symbol "List" } :: args, _) ->
+    | SList(SAtom { Token = Symbol (Name.Is "List") } :: args, _) ->
         let elements, tail = parseSpreadArgs r args
         PList(elements, tail, r)
 
     // `(Vec a b c ...)` and the bracket literal form `[a b c ...]`, which the
     // reader rewrites to `(vec-literal a b c ...)`.
-    | SList(SAtom { Token = Symbol("Vec" | "vec-literal") } :: args, _) ->
+    | SList(SAtom { Token = Symbol((Name.Is "Vec") | (Name.Is "vec-literal")) } :: args, _) ->
         let elements, tail = parseSpreadArgs r args
         PVec(elements, tail, r)
 
     // `(Array a b c ...)` and the literal form `#[a b c ...]`, which the reader
     // rewrites to `(array-literal a b c ...)`.
-    | SList(SAtom { Token = Symbol("Array" | "array-literal") } :: args, _) ->
+    | SList(SAtom { Token = Symbol((Name.Is "Array") | (Name.Is "array-literal")) } :: args, _) ->
         let elements, tail = parseSpreadArgs r args
         PArray(elements, tail, r)
 
     // `(Tuple a b ...)` and dotted pairs `(a . b ...)` which the reader rewrites to `(Tuple a b ...)`
-    | SList(SAtom { Token = Symbol "Tuple" } :: args, _) ->
+    | SList(SAtom { Token = Symbol (Name.Is "Tuple") } :: args, _) ->
         PTuple(List.map parsePattern args, r)
 
     // `(or p q ...)` — several patterns in one position, which a `switch`
     // statement gives a label each. Before the constructor case below, which
     // would otherwise read `or` as one.
-    | SList(SAtom { Token = Symbol "or" } :: args, _) ->
+    | SList(SAtom { Token = Symbol (Name.Is "or") } :: args, _) ->
         match args with
         | [] ->
             failwithf
@@ -1995,7 +2000,7 @@ and private parsePatternShape (s: SExpr) : Pattern =
     // Unlike `or`, an alternative may bind and may run a view: all of them
     // match, so a name bound here has a value on the arm however the value got
     // through.
-    | SList(SAtom { Token = Symbol "and" } :: args, _) ->
+    | SList(SAtom { Token = Symbol (Name.Is "and") } :: args, _) ->
         match args with
         | [] ->
             failwithf
@@ -2012,7 +2017,7 @@ and private parsePatternShape (s: SExpr) : Pattern =
                 |> List.map fst
 
             if not duplicates.IsEmpty then
-                let names = String.concat ", " duplicates
+                let names = duplicates |> List.map Name.text |> String.concat ", "
 
                 failwithf
                     $"Invalid and pattern at %s{Lexer.formatPos r}: %s{names} is bound by more than one of these, and each of them matches. Bind it once."
@@ -2094,10 +2099,10 @@ and private parseConstructorPatternArg (arg: SExpr) : Pattern =
             | Error _, Ok p -> p
             | Error _, Error message -> failwith message
             | Ok fieldPattern, _ -> PFieldOr(field, fieldPattern, other, ar)
-    | SAtom { Token = Symbol label; Range = ar } when label <> "_" && not (System.Char.IsUpper label[0]) ->
+    | SAtom { Token = Symbol label; Range = ar } when Name.text label <> "_" && not (System.Char.IsUpper((Name.text label)[0])) ->
         match readOther () with
         | Ok(PIdent _ as plain) -> plain
-        | other -> PFieldOr(Gensym.baseName label, PIdent(label, ar), other, ar)
+        | other -> PFieldOr(Name.ofString (Gensym.baseName (Name.text label)), PIdent(label, ar), other, ar)
     | _ -> parsePattern arg
 
 /// A pattern macro's expansion, read back as a pattern.
@@ -2124,8 +2129,8 @@ and private parseViewStep (step: SExpr) (r: Range) : Expr =
     | SAtom { Token = Symbol _ } -> parseExpr step
     | SList(SAtom { Token = Symbol sym } :: _, _) when
         (match headName sym with
-         | "fun"
-         | "bjoroutine" -> true
+         | (Name.Is "fun")
+         | (Name.Is "bjoroutine") -> true
          | _ -> false)
         ->
         parseExpr step
@@ -2189,7 +2194,7 @@ and private parseDefunArgList (args: SExpr list) : DefunArg list =
     // put a simultaneous reading even if one were wanted.
     | SList(SAtom { Token = Keyword name } :: [ defaultExpr ], _) :: rest ->
         KeywordArg(name, parseExpr defaultExpr) :: parseDefunArgs rest
-    | SAtom { Token = Keyword "rest" } :: SAtom { Token = Symbol name } :: rest ->
+    | SAtom { Token = Keyword (Name.Is "rest") } :: SAtom { Token = Symbol name } :: rest ->
         if not rest.IsEmpty then
             failwithf $"Rest argument must be the last argument at %s{Lexer.formatPos (getRange (List.head rest))}"
         [RestArg name]
@@ -2199,13 +2204,13 @@ and private parseDefunArgList (args: SExpr list) : DefunArg list =
 
 /// Whether a list with this head, in a parameter list, is a pattern: a
 /// constructor's name, which is capitalized.
-and private isPatternHead (head: string) =
+and private isPatternHead (head: Name) =
     let h = headName head
-    h.Length > 0 && System.Char.IsUpper h[0]
+    (Name.text h).Length > 0 && System.Char.IsUpper((Name.text h)[0])
 
 /// A parameter written as a pattern: a fresh name for the parameter list, with
 /// the pattern recorded for `withParameters`.
-and private patternParameter (form: SExpr) : string =
+and private patternParameter (form: SExpr) : Name =
     let pattern = parsePattern form
     let name = Gensym.fresh "param"
     parameterPatterns[name] <- pattern
@@ -2262,12 +2267,12 @@ and parseBody (exprs: SExpr list) (fallbackRange: Range) : Expr =
             // this function and never reaches `parseExpr`'s chain, so a template
             // that writes one arrives marked and would otherwise be read as a
             // call to something named `def*__37`.
-            | ("def"
-              | "defun"
-              | "defbjo"
-              | "def/mutable"
-              | "def*"
-              | "begin") as stripped ->
+            | ((Name.Is "def")
+              | (Name.Is "defun")
+              | (Name.Is "defbjo")
+              | (Name.Is "def/mutable")
+              | (Name.Is "def*")
+              | (Name.Is "begin")) as stripped ->
                 SList(SAtom { head with Token = Symbol stripped } :: rest, r) :: tail
             | _ -> items
         | _ -> items
@@ -2283,7 +2288,7 @@ and parseBody (exprs: SExpr list) (fallbackRange: Range) : Expr =
     //     read would be of the binding being defined, before it has a value.
     //     `(def n (+ n 1))` means the `n` from before it, so it is bound with
     //     a plain `let`, whose value does not see its own name.
-    let groupDefs (defs: (string * bool * DefunArg list * FType option * Expr) list) (sequel: Expr) (r: Range) =
+    let groupDefs (defs: (Name * bool * DefunArg list * FType option * Expr) list) (sequel: Expr) (r: Range) =
         let readsItself (name, isFun, _, _, value) =
             let mutable found = false
 
@@ -2359,7 +2364,7 @@ and parseBody (exprs: SExpr list) (fallbackRange: Range) : Expr =
                     match earlier |> List.filter mine.Contains with
                     | [] -> ()
                     | shared ->
-                        let names = String.concat ", " shared
+                        let names = shared |> List.map Name.text |> String.concat ", "
 
                         failwithf
                             $"Syntax error at %s{Lexer.formatPos cr}: %s{names} is bound by clause %d{j + 1} of this def* as well, and both are in scope in the rest of the body. Bind it once."))
@@ -2371,7 +2376,7 @@ and parseBody (exprs: SExpr list) (fallbackRange: Range) : Expr =
     // of definitions. It means what an annotation written in the definition
     // means. A local function's colour is still read off its body, so the
     // arrow of a `defun` must be `->`.
-    let parseDeclaration (form: SExpr) : string * SExpr * Range =
+    let parseDeclaration (form: SExpr) : Name * SExpr * Range =
         match form with
         // Markers are for the functions of a module. A local function is
         // inlined by the compiler as it chooses, and has one colour.
@@ -2380,40 +2385,40 @@ and parseBody (exprs: SExpr list) (fallbackRange: Range) : Expr =
             failwithf
                 $"Syntax error at %s{Lexer.formatPos mr}: a declaration in a body takes no markers, and #:%s{m} is one. Markers are for the signatures of a module's functions."
         | SList(SAtom { Token = Colon } :: SAtom { Token = Symbol name } :: SAtom { Token = Keyword m; Range = mr } :: _, _)
-            when signatureMarkers.Contains m ->
+            when signatureMarkers.Contains(Name.text m) ->
             failwithf
-                $"Syntax error at %s{Lexer.formatPos mr}: a declaration in a body takes no markers, and #:%s{m} is one. Markers are for the signatures of a module's functions."
+                $"Syntax error at %s{Lexer.formatPos mr}: a declaration in a body takes no markers, and #:%s{Name.text m} is one. Markers are for the signatures of a module's functions."
         | _ when isNamelessSignature form -> namelessSignatureError form
         | SList([ SAtom { Token = Colon }; SAtom { Token = Symbol name }; tType ], r) -> name, tType, r
-        | SList(SAtom { Token = Colon } :: SAtom { Token = Symbol name } :: _ :: SList(SAtom { Token = Symbol "where" } :: _, _) :: _, r) ->
+        | SList(SAtom { Token = Colon } :: SAtom { Token = Symbol name } :: _ :: SList(SAtom { Token = Symbol (Name.Is "where") } :: _, _) :: _, r) ->
             failwithf
-                $"Syntax error at %s{Lexer.formatPos r}: the declaration of '%s{name}' has a (where ...), and a definition in a body cannot have one. A local function cannot take trait dictionaries of its own. Move the function to the top level, or remove the constraint."
+                $"Syntax error at %s{Lexer.formatPos r}: the declaration of '%s{Name.text name}' has a (where ...), and a definition in a body cannot have one. A local function cannot take trait dictionaries of its own. Move the function to the top level, or remove the constraint."
         | _ ->
             failwithf
                 $"Syntax error at %s{Lexer.formatPos (getRange form)}: a declaration in a body is written (: name type), before the def, def/mutable or defun of name."
 
     // `-?->` in a local type would need a copy for each colour, and a local
     // definition has one body.
-    let rec refuseEitherColour (name: string) (r: Range) (t: FType) =
+    let rec refuseEitherColour (name: Name) (r: Range) (t: FType) =
         match t with
-        | TApp("-?->", _, _) ->
+        | TApp((Name.Is "-?->"), _, _) ->
             failwithf
-                $"Syntax error at %s{Lexer.formatPos r}: the type of '%s{name}' has a -?-> arrow, and a definition in a body cannot have one. -?-> makes a copy of the function for each colour, and a local definition has one body."
+                $"Syntax error at %s{Lexer.formatPos r}: the type of '%s{Name.text name}' has a -?-> arrow, and a definition in a body cannot have one. -?-> makes a copy of the function for each colour, and a local definition has one body."
         | TApp(_, args, _) -> args |> List.iter (refuseEitherColour name r)
         | TArrow(ps, kws, rest, ret, _, _) ->
             ps @ List.map snd kws @ Option.toList rest @ [ ret ] |> List.iter (refuseEitherColour name r)
         | TName _ -> ()
 
-    let declaredValueType (name: string) (tType: SExpr) (r: Range) : FType =
+    let declaredValueType (name: Name) (tType: SExpr) (r: Range) : FType =
         let t = parseType tType
         refuseEitherColour name r t
         t
 
     // Moves the types of a declared arrow onto the parameters and the return
     // type of a local `defun`, where `localFunShape` reads them.
-    let applySignature (name: string) (tType: SExpr) (r: Range) (args: DefunArg list) (retType: FType option) =
+    let applySignature (name: Name) (tType: SExpr) (r: Range) (args: DefunArg list) (retType: FType option) =
         let refuse (why: string) : 'a =
-            failwithf $"Syntax error at %s{Lexer.formatPos r}: the declaration of the local function '%s{name}' %s{why}"
+            failwithf $"Syntax error at %s{Lexer.formatPos r}: the declaration of the local function '%s{Name.text name}' %s{why}"
 
         match parseType tType with
         | TArrow(_, _, _, _, Suspending, _) ->
@@ -2449,7 +2454,7 @@ and parseBody (exprs: SExpr list) (fallbackRange: Range) : Expr =
                         | MandatoryArg(n, None) -> MandatoryArg(n, Some t)
                         | MandatoryArg(n, Some _) ->
                             refuse
-                                $"is given, and the parameter '%s{n}' also has a type in the parameter list. Give the type in one place."
+                                $"is given, and the parameter '%s{Name.text n}' also has a type in the parameter list. Give the type in one place."
                         | other -> other)
                     args
                     paramTypes
@@ -2457,14 +2462,14 @@ and parseBody (exprs: SExpr list) (fallbackRange: Range) : Expr =
             typed, Some ret
         | _ -> refuse "is not an arrow, and a defun is a function. Write its type as (-> parameter-types ... return-type)."
 
-    let rec collectDefs acc (declared: Map<string, SExpr * Range>) remaining =
+    let rec collectDefs acc (declared: Map<Name, SExpr * Range>) remaining =
         // The run ends here. A declaration that no definition used is an error,
         // because the declaration would otherwise do nothing.
         let close () =
             match Map.toList declared with
             | (name, (_, r)) :: _ ->
                 failwithf
-                    $"Syntax error at %s{Lexer.formatPos r}: '%s{name}' is declared, but no definition of '%s{name}' comes after the declaration in the same run of definitions. In a body, put the declaration directly before the def, def/mutable or defun of '%s{name}'. A declaration cannot give the type of a tuple or a pattern def."
+                    $"Syntax error at %s{Lexer.formatPos r}: '%s{Name.text name}' is declared, but no definition of '%s{Name.text name}' comes after the declaration in the same run of definitions. In a body, put the declaration directly before the def, def/mutable or defun of '%s{Name.text name}'. A declaration cannot give the type of a tuple or a pattern def."
             | [] -> (List.rev acc, remaining)
 
         match unmarkedHead remaining with
@@ -2477,12 +2482,12 @@ and parseBody (exprs: SExpr list) (fallbackRange: Range) : Expr =
         // naturally treats an empty block as a basic statement. Just like any
         // normal expression, hitting a statement signals the end of the current
         // block of definitions.
-        | SList(SAtom { Token = Symbol "begin" } :: (_ :: _ as inner), _) :: rest ->
+        | SList(SAtom { Token = Symbol (Name.Is "begin") } :: (_ :: _ as inner), _) :: rest ->
             collectDefs acc declared (nameSignatures (inner @ rest))
 
         // A declaration directly before a `def/mutable` ends the run, and
         // `parseItems` reads the two together.
-        | (SList(SAtom { Token = Colon } :: SAtom { Token = Symbol name } :: _, _)) :: SList(SAtom { Token = Symbol "def/mutable" } :: SAtom { Token = Symbol mutName } :: _, _) :: _ when
+        | (SList(SAtom { Token = Colon } :: SAtom { Token = Symbol name } :: _, _)) :: SList(SAtom { Token = Symbol (Name.Is "def/mutable") } :: SAtom { Token = Symbol mutName } :: _, _) :: _ when
             name = mutName
             ->
             close ()
@@ -2493,21 +2498,21 @@ and parseBody (exprs: SExpr list) (fallbackRange: Range) : Expr =
             match Map.tryFind name declared with
             | Some(_, earlier) ->
                 failwithf
-                    $"Syntax error at %s{Lexer.formatPos r}: '%s{name}' is declared a second time. The first declaration is at %s{Lexer.formatPos earlier}."
+                    $"Syntax error at %s{Lexer.formatPos r}: '%s{Name.text name}' is declared a second time. The first declaration is at %s{Lexer.formatPos earlier}."
             | None -> collectDefs acc (Map.add name (tType, r) declared) rest
 
-        | SList(SAtom { Token = Symbol "def" } :: SAtom { Token = Symbol name } :: [ expr ], _) :: rest ->
+        | SList(SAtom { Token = Symbol (Name.Is "def") } :: SAtom { Token = Symbol name } :: [ expr ], _) :: rest ->
             // isFun = false, args = []
             let typeAnn =
                 Map.tryFind name declared |> Option.map (fun (t, r) -> declaredValueType name t r)
 
             collectDefs ((name, false, [], typeAnn, parseExpr expr) :: acc) (Map.remove name declared) rest
 
-        | SList(SAtom { Token = Symbol "def" } :: SList([ SAtom { Token = Colon }; SAtom { Token = Symbol name }; tType ], _) :: [ expr ], _) :: rest ->
+        | SList(SAtom { Token = Symbol (Name.Is "def") } :: SList([ SAtom { Token = Colon }; SAtom { Token = Symbol name }; tType ], _) :: [ expr ], _) :: rest ->
             match Map.tryFind name declared with
             | Some(_, r) ->
                 failwithf
-                    $"Syntax error at %s{Lexer.formatPos r}: '%s{name}' is declared, and its def also has a type. Give the type in one place."
+                    $"Syntax error at %s{Lexer.formatPos r}: '%s{Name.text name}' is declared, and its def also has a type. Give the type in one place."
             | None -> collectDefs ((name, false, [], Some(parseType tType), parseExpr expr) :: acc) declared rest
 
         // A body-local `defbjo`. Still rejected, and no longer for the reason it
@@ -2520,11 +2525,11 @@ and parseBody (exprs: SExpr list) (fallbackRange: Range) : Expr =
         // So the form has nothing left to mean. Accepting it would give the
         // reader two spellings with one behaviour, and the wrong impression
         // that the other spelling does not suspend.
-        | SList(SAtom { Token = Symbol "defbjo" } :: SList(SAtom { Token = Symbol name } :: _, _) :: _, r) :: _ ->
+        | SList(SAtom { Token = Symbol (Name.Is "defbjo") } :: SList(SAtom { Token = Symbol name } :: _, _) :: _, r) :: _ ->
             failwithf
-                $"Syntax Error at %s{Lexer.formatPos r}: a bjoroutine may only be defined at the top level, and '%s{name}' is inside a body. Write it (defun ...): a body-local function takes its colour from what its body reaches, so it suspends when it needs to and costs nothing when it does not."
+                $"Syntax Error at %s{Lexer.formatPos r}: a bjoroutine may only be defined at the top level, and '%s{Name.text name}' is inside a body. Write it (defun ...): a body-local function takes its colour from what its body reaches, so it suspends when it needs to and costs nothing when it does not."
 
-        | SList(SAtom { Token = Symbol "defun" } :: SList(SAtom { Token = Symbol name } :: args, _) :: rest, r) :: rest' ->
+        | SList(SAtom { Token = Symbol (Name.Is "defun") } :: SList(SAtom { Token = Symbol name } :: args, _) :: rest, r) :: rest' ->
             let parsedArgs = parseDefunArgs args
             let retType, bodyExprs = parseDefunReturn rest
 
@@ -2544,7 +2549,7 @@ and parseBody (exprs: SExpr list) (fallbackRange: Range) : Expr =
         // spells `void`. Not `ETuple []`, which is an empty *tuple* and unifies
         // with nothing anyone can write; `(begin)` in expression position is
         // the form that made the difference reachable from source.
-        | [] -> EResolved("unit", fallbackRange)
+        | [] -> EResolved(Name.ofString "unit", fallbackRange)
 
         // `(begin)` with nothing in it is `unit`, and *not* a splice of
         // nothing. The two differ in exactly one place, and it matters:
@@ -2567,15 +2572,15 @@ and parseBody (exprs: SExpr list) (fallbackRange: Range) : Expr =
         // the unit type is what a Bjolang signature spells `void`. The two do
         // not unify, so a `(defun (f) (begin))` declared `(-> void)` would be a
         // type error naming a type nobody wrote.
-        | [ SList([ SAtom { Token = Symbol "begin" } ], r) ] -> EResolved("unit", r)
+        | [ SList([ SAtom { Token = Symbol (Name.Is "begin") } ], r) ] -> EResolved(Name.ofString "unit", r)
 
-        | SList([ SAtom { Token = Symbol "begin" } ], r) :: rest ->
-            ELet("_", false, [], None, EResolved("unit", r), parseItems rest, fallbackRange)
+        | SList([ SAtom { Token = Symbol (Name.Is "begin") } ], r) :: rest ->
+            ELet(Name.ofString "_", false, [], None, EResolved(Name.ofString "unit", r), parseItems rest, fallbackRange)
 
         // A non-empty one splices into the body it stands in, which is what
         // lets a macro expand to several forms — a definition and the code
         // after it — where only one was written.
-        | SList(SAtom { Token = Symbol "begin" } :: inner, _) :: rest -> parseItems (nameSignatures (inner @ rest))
+        | SList(SAtom { Token = Symbol (Name.Is "begin") } :: inner, _) :: rest -> parseItems (nameSignatures (inner @ rest))
 
         // `(def* (pattern scrutinee ...) ...)` — several clauses, run in source
         // order.
@@ -2583,7 +2588,7 @@ and parseBody (exprs: SExpr list) (fallbackRange: Range) : Expr =
         // Nested one inside the next, so that short-circuiting and sequential
         // scope come from the shape rather than from a rule: a clause's sequel
         // is the clause after it, and the last one's is the rest of the body.
-        | SList(SAtom { Token = Symbol "def*" } :: clauseForms, r) :: rest ->
+        | SList(SAtom { Token = Symbol (Name.Is "def*") } :: clauseForms, r) :: rest ->
             let clauses = parseDefStarClauses r clauseForms
             let bound = clauses |> List.collect (fun (_, binders, cr) -> binders |> List.map (fun n -> n, cr))
             let sequel = withLocals bound (fun () -> parseItems rest)
@@ -2603,7 +2608,7 @@ and parseBody (exprs: SExpr list) (fallbackRange: Range) : Expr =
         // Reached before the plain shapes below, and only for what they do not
         // cover: a pattern that is not a name, a typed name or a tuple of
         // names, or any `def` at all that carries a failure part.
-        | SList(SAtom { Token = Symbol "def" } :: binder :: scrutinee :: failureForms, r) :: rest when
+        | SList(SAtom { Token = Symbol (Name.Is "def") } :: binder :: scrutinee :: failureForms, r) :: rest when
             not failureForms.IsEmpty || not (isPlainDefBinder binder)
             ->
             let tail = parseDefTail r binder scrutinee failureForms
@@ -2615,30 +2620,30 @@ and parseBody (exprs: SExpr list) (fallbackRange: Range) : Expr =
 
             bindDefTail tail (withLocals bound (fun () -> parseItems rest)) r
 
-        | (SList(SAtom { Token = Colon } :: SAtom { Token = Symbol name } :: _, _) as form) :: SList(SAtom { Token = Symbol "def/mutable" } :: SAtom { Token = Symbol mutName } :: [ expr ], r) :: rest when
+        | (SList(SAtom { Token = Colon } :: SAtom { Token = Symbol name } :: _, _) as form) :: SList(SAtom { Token = Symbol (Name.Is "def/mutable") } :: SAtom { Token = Symbol mutName } :: [ expr ], r) :: rest when
             name = mutName
             ->
             let _, tType, dr = parseDeclaration form
             let value = parseExpr expr
             ELetMutable(name, Some(declaredValueType name tType dr), value, withLocals [ name, r ] (fun () -> parseItems rest), fallbackRange)
 
-        | SList(SAtom { Token = Colon } :: SAtom { Token = Symbol name } :: _, _) :: SList(SAtom { Token = Symbol "def/mutable" } :: SList(SAtom { Token = Colon } :: SAtom { Token = Symbol mutName } :: _, _) :: _, r) :: _ when
+        | SList(SAtom { Token = Colon } :: SAtom { Token = Symbol name } :: _, _) :: SList(SAtom { Token = Symbol (Name.Is "def/mutable") } :: SList(SAtom { Token = Colon } :: SAtom { Token = Symbol mutName } :: _, _) :: _, r) :: _ when
             name = mutName
             ->
             failwithf
-                $"Syntax error at %s{Lexer.formatPos r}: '%s{name}' is declared, and its def/mutable also has a type. Give the type in one place."
+                $"Syntax error at %s{Lexer.formatPos r}: '%s{Name.text name}' is declared, and its def/mutable also has a type. Give the type in one place."
 
-        | SList(SAtom { Token = Symbol "def/mutable" } :: SAtom { Token = Symbol name } :: [ expr ], r) :: rest ->
+        | SList(SAtom { Token = Symbol (Name.Is "def/mutable") } :: SAtom { Token = Symbol name } :: [ expr ], r) :: rest ->
             let value = parseExpr expr
             ELetMutable(name, None, value, withLocals [ name, r ] (fun () -> parseItems rest), fallbackRange)
 
-        | SList(SAtom { Token = Symbol "def/mutable" } :: SList([ SAtom { Token = Colon }; SAtom { Token = Symbol name }; tType ], _) :: [ expr ], r) :: rest ->
+        | SList(SAtom { Token = Symbol (Name.Is "def/mutable") } :: SList([ SAtom { Token = Colon }; SAtom { Token = Symbol name }; tType ], _) :: [ expr ], r) :: rest ->
             let value = parseExpr expr
             ELetMutable(name, Some(parseType tType), value, withLocals [ name, r ] (fun () -> parseItems rest), fallbackRange)
 
         // Local tuple destructuring: (def (a b) expr).
         // Recognized before the `def` case below to prevent infinite recursion.
-        | SList(SAtom { Token = Symbol "def" } :: SList(names, _) :: [ expr ], r) :: rest when
+        | SList(SAtom { Token = Symbol (Name.Is "def") } :: SList(names, _) :: [ expr ], r) :: rest when
             not names.IsEmpty
             && names
                |> List.forall (function
@@ -2653,7 +2658,7 @@ and parseBody (exprs: SExpr list) (fallbackRange: Range) : Expr =
                     | _ -> None)
             let tupleNames =
                 match rawNames with
-                | "Tuple" :: restNames -> restNames
+                | (Name.Is "Tuple") :: restNames -> restNames
                 | _ -> rawNames
 
             refuseRepeatedNames "pattern" tupleNames r
@@ -2662,9 +2667,9 @@ and parseBody (exprs: SExpr list) (fallbackRange: Range) : Expr =
         // `defbjo` is listed so that it reaches `collectDefs`, which rejects it
         // by name; left out, it would fall through to an ordinary application
         // and fail with "Unbound variable: defbjo".
-        | (SList(SAtom { Token = Symbol "def" } :: _, _)) :: _
-        | (SList(SAtom { Token = Symbol "defbjo" } :: _, _)) :: _
-        | (SList(SAtom { Token = Symbol "defun" } :: _, _)) :: _
+        | (SList(SAtom { Token = Symbol (Name.Is "def") } :: _, _)) :: _
+        | (SList(SAtom { Token = Symbol (Name.Is "defbjo") } :: _, _)) :: _
+        | (SList(SAtom { Token = Symbol (Name.Is "defun") } :: _, _)) :: _
         | (SList(SAtom { Token = Colon } :: _, _)) :: _ when
             (match remaining with
              | SList(SAtom { Token = Colon } :: parts, _) :: _ -> isDeclaration parts
@@ -2685,7 +2690,7 @@ and parseBody (exprs: SExpr list) (fallbackRange: Range) : Expr =
             let definedAt name =
                 remaining
                 |> List.tryPick (function
-                    | SList(SAtom { Token = Symbol("def" | "defun") } :: binder :: _, at) ->
+                    | SList(SAtom { Token = Symbol((Name.Is "def") | (Name.Is "defun")) } :: binder :: _, at) ->
                         match binder with
                         | SAtom { Token = Symbol n }
                         | SList(SAtom { Token = Symbol n } :: _, _)
@@ -2714,11 +2719,11 @@ and parseBody (exprs: SExpr list) (fallbackRange: Range) : Expr =
             // `Set.empty`: the spliced definitions are inside the expression
             // tree this parses, so `freeNames` already sees them as bound.
             | Some expansion -> expansion.Resolve Set.empty (parseItems (expansion.Form :: rest))
-            | None -> failwithf $"'%s{h}' is a macro but did not expand at %s{Lexer.formatPos (getRange form)}"
+            | None -> failwithf $"'%s{Name.text h}' is a macro but did not expand at %s{Lexer.formatPos (getRange form)}"
 
         | [ expr ] -> parseExpr expr
 
-        | expr :: rest -> ELet("_", false, [], None, parseExpr expr, parseItems rest, fallbackRange)
+        | expr :: rest -> ELet(Name.ofString "_", false, [], None, parseExpr expr, parseItems rest, fallbackRange)
 
     parseItems (nameSignatures exprs)
 
@@ -2754,8 +2759,8 @@ and parseDefTail (r: Range) (binder: SExpr) (scrutinee: SExpr) (forms: SExpr lis
     let looksLikeArms (form: SExpr) =
         let patternish (s: SExpr) =
             match s with
-            | SAtom { Token = Symbol sym } -> sym = "_" || System.Char.IsUpper sym[0]
-            | SList(SAtom { Token = Symbol sym } :: _, _) -> System.Char.IsUpper sym[0]
+            | SAtom { Token = Symbol sym } -> Name.text sym = "_" || System.Char.IsUpper((Name.text sym)[0])
+            | SList(SAtom { Token = Symbol sym } :: _, _) -> System.Char.IsUpper((Name.text sym)[0])
             | _ -> false
 
         match form with
@@ -2773,28 +2778,28 @@ and parseDefTail (r: Range) (binder: SExpr) (scrutinee: SExpr) (forms: SExpr lis
 
     match forms with
     | [] -> leaves FailNone
-    | [ SAtom { Token = Keyword "propagate" } ] -> leaves FailPropagate
-    | SAtom { Token = Keyword "propagate" } :: _ ->
+    | [ SAtom { Token = Keyword (Name.Is "propagate") } ] -> leaves FailPropagate
+    | SAtom { Token = Keyword (Name.Is "propagate") } :: _ ->
         failwithf
             $"Syntax error at %s{Lexer.formatPos r}: `:propagate` stands alone — it says the leftover cases are rebuilt at the body's type, so there is nothing to write after it."
-    | [ SAtom { Token = Keyword "leave-with" }; value ] -> leaves (FailLeaveWith(parseExpr value))
-    | SAtom { Token = Keyword "leave-with" } :: _ ->
+    | [ SAtom { Token = Keyword (Name.Is "leave-with") }; value ] -> leaves (FailLeaveWith(parseExpr value))
+    | SAtom { Token = Keyword (Name.Is "leave-with") } :: _ ->
         failwithf
             $"Syntax error at %s{Lexer.formatPos r}: `:leave-with` takes one value, the body's value when the pattern does not match."
-    | [ SAtom { Token = Keyword "leave" } ] ->
+    | [ SAtom { Token = Keyword (Name.Is "leave") } ] ->
         failwithf
             $"Syntax error at %s{Lexer.formatPos r}: `:leave` takes at least one arm: (def pattern scrutinee :leave (pattern body ...) ...)."
-    | SAtom { Token = Keyword "leave" } :: armForms -> leaves (FailLeave(List.map arm armForms))
-    | [ SAtom { Token = Keyword "panic" } ] ->
+    | SAtom { Token = Keyword (Name.Is "leave") } :: armForms -> leaves (FailLeave(List.map arm armForms))
+    | [ SAtom { Token = Keyword (Name.Is "panic") } ] ->
         let unmatched = Gensym.fresh "unmatched"
         let where = EString($"%s{Lexer.formatPos r}: this def's pattern does not match ", r)
         leaves (FailLeave [ PIdent(unmatched, r), EApp(EResolved(defPanicName, r), [ where; EIdent(unmatched, r) ], r) ])
-    | [ SAtom { Token = Keyword "panic" }; message ] ->
+    | [ SAtom { Token = Keyword (Name.Is "panic") }; message ] ->
         leaves (FailLeave [ PWildcard r, EApp(EResolved(defPanicWithName, r), [ parseExpr message ], r) ])
-    | SAtom { Token = Keyword "panic" } :: _ ->
+    | SAtom { Token = Keyword (Name.Is "panic") } :: _ ->
         failwithf
             $"Syntax error at %s{Lexer.formatPos r}: `:panic` takes the message as its one value, or nothing: (def pattern scrutinee :panic) or (def pattern scrutinee :panic message)."
-    | [ SAtom { Token = Keyword "default" }; value ] ->
+    | [ SAtom { Token = Keyword (Name.Is "default") }; value ] ->
         if binders.Length <> 1 then
             failwithf
                 $"Syntax error at %s{Lexer.formatPos r}: `:default` gives the pattern's one name a value, and this pattern binds %d{binders.Length}. Use a match, or :leave to decide the body's value from what did not match."
@@ -2805,18 +2810,18 @@ and parseDefTail (r: Range) (binder: SExpr) (scrutinee: SExpr) (forms: SExpr lis
             EDefMatch(pattern, parseExpr scrutinee, FailDefault(parseExpr value), EIdent(name, getRange binder), r)
 
         Defaults(name, bound)
-    | SAtom { Token = Keyword "default" } :: _ ->
+    | SAtom { Token = Keyword (Name.Is "default") } :: _ ->
         failwithf
             $"Syntax error at %s{Lexer.formatPos r}: `:default` takes one value, the pattern's name's value when the pattern does not match."
     | SAtom { Token = Keyword other } :: _ ->
-        failwithf $"Syntax error at %s{Lexer.formatPos r}: `:%s{other}` is not a failure part. Expected %s{failureParts}."
+        failwithf $"Syntax error at %s{Lexer.formatPos r}: `:%s{Name.text other}` is not a failure part. Expected %s{failureParts}."
     | [ value ] when looksLikeArms value ->
         failwithf
             $"Syntax error at %s{Lexer.formatPos (getRange value)}: this is a list of arms, and arms follow :leave without a list around them: (def pattern scrutinee :leave (pattern body ...) ...)."
     | [ _ ] ->
         let asDefault =
             match binders with
-            | [ name ] -> $"\n  :default value      binds %s{name} to value and carries on"
+            | [ name ] -> $"\n  :default value      binds %s{Name.text name} to value and carries on"
             | _ -> ""
 
         failwithf

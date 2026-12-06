@@ -64,10 +64,10 @@ type private LoopTarget =
       /// Every name the loop answers to. A trait-`impl` method has two: its
       /// source name and the devirtualized name `Lowering.fs` rewrote concrete
       /// self-calls to.
-      Names: string list
-      Mandatory: (string * HMType) list
-      Keywords: (string * HMType * TypedExpr) list
-      Rest: (string * HMType) option
+      Names: Name list
+      Mandatory: (Name * HMType) list
+      Keywords: (Name * HMType * TypedExpr) list
+      Rest: (Name * HMType) option
       /// How many dictionary parameters the function takes ahead of its own.
       ///
       /// They are not loop slots — a dictionary is the same on every iteration,
@@ -84,18 +84,18 @@ type private LoopTarget =
 /// The slot vector a `TRecur` targeting `t` must fill, in emission order. This
 /// has to agree with the parameter order `Codegen` builds for a `TDefun`:
 /// mandatory, then keyword, then rest.
-let private slotsOf (t: LoopTarget) : (string * HMType) list =
+let private slotsOf (t: LoopTarget) : (Name * HMType) list =
     t.Mandatory
     @ (t.Keywords |> List.map (fun (n, ty, _) -> n, ty))
     @ (match t.Rest with
-       | Some(n, elemType) -> [ n, TCon("Array", [ elemType ]) ]
+       | Some(n, elemType) -> [ n, TCon(Name.ofString "Array", [ elemType ]) ]
        | None -> [])
 
 /// Builds the complete positional argument vector for a jump to `t`.
 let private normalizeRecur
     (t: LoopTarget)
     (args: TypedExpr list)
-    (kwArgs: (string * TypedExpr) list)
+    (kwArgs: (Name * TypedExpr) list)
     (source: TypedExpr)
     : TExprNode =
     let mandatoryCount = t.Mandatory.Length
@@ -106,12 +106,12 @@ let private normalizeRecur
 
     if args.Length < mandatoryCount then
         failwithf
-            $"Internal error: tail call to '%s{t.Name}' passes %d{args.Length} positional arguments but %d{mandatoryCount} are mandatory (line %d{source.Range.Start.Line})"
+            $"Internal error: tail call to '%s{Name.text t.Name}' passes %d{args.Length} positional arguments but %d{mandatoryCount} are mandatory (line %d{source.Range.Start.Line})"
 
     let mandatoryValues = args |> List.truncate mandatoryCount
     let restArgs = args |> List.skip mandatoryCount
 
-    let supplied (kwName: string) =
+    let supplied (kwName: Name) =
         kwArgs |> List.tryFind (fun (n, _) -> n = kwName) |> Option.map snd
 
     // An omitted optional must be re-supplied from its default: the slot still
@@ -148,7 +148,7 @@ let private normalizeRecur
         | None, [] -> []
         | _ ->
             failwithf
-                $"Internal error: tail call to '%s{t.Name}' passes %d{restArgs.Length} positional arguments after the mandatory ones; expected %d{if t.Rest.IsSome then 1 else 0} (line %d{source.Range.Start.Line})"
+                $"Internal error: tail call to '%s{Name.text t.Name}' passes %d{restArgs.Length} positional arguments after the mandatory ones; expected %d{if t.Rest.IsSome then 1 else 0} (line %d{source.Range.Start.Line})"
 
     if not readsNewArguments then
         let keywordValues =
@@ -162,11 +162,11 @@ let private normalizeRecur
         let bound =
             let mandatory =
                 List.zip (t.Mandatory |> List.map fst) mandatoryValues
-                |> List.map (fun (p, value) -> p, fresh ("_" + p), value)
+                |> List.map (fun (p, value) -> p, fresh ("_" + Name.text p), value)
 
             t.Keywords
             |> List.fold
-                (fun (acc: (string * string * TypedExpr) list) (kwName, _, defaultValue) ->
+                (fun (acc: (Name * Name * TypedExpr) list) (kwName, _, defaultValue) ->
                     let value =
                         match supplied kwName with
                         | Some value -> value
@@ -174,7 +174,7 @@ let private normalizeRecur
                             let earlier = acc |> List.map (fun (p, temp, _) -> p, temp) |> Map.ofList
                             renameExpr earlier defaultValue
 
-                    acc @ [ kwName, fresh ("_" + kwName), value ])
+                    acc @ [ kwName, fresh ("_" + Name.text kwName), value ])
                 mandatory
 
         let temporaries =
@@ -236,7 +236,7 @@ let jumpedToFromNested (members: TLoopMember list) : bool =
 /// over-approximates: the emitter uses it to decide which loop members are still
 /// reachable as *calls*, and over-approximating only keeps a member alive that
 /// nothing could have called.
-let rec referencedNames (expr: TypedExpr) : Set<string> =
+let rec referencedNames (expr: TypedExpr) : Set<Name> =
     let here =
         match expr.Node with
         | TIdent(n, _) -> Set.singleton n
@@ -255,7 +255,7 @@ let rec referencedNames (expr: TypedExpr) : Set<string> =
 /// is needed, `referencedNames` built every name below each loop member, and
 /// `isInlinedLoop`, which several passes ask of each loop, was 3.8% of what a
 /// compile allocated.
-let mentionsName (test: string -> bool) (expr: TypedExpr) : bool =
+let mentionsName (test: Name -> bool) (expr: TypedExpr) : bool =
     let rec go (e: TypedExpr) : bool =
         match e.Node with
         | TIdent(n, _)
@@ -388,7 +388,7 @@ let private splitTupleSlots (members: TLoopMember list) (entry: TypedExpr) : TLo
     | Some(entryIdx, initArgs) ->
 
     // A name bound or assigned anywhere in `e`: the slot is then not only read.
-    let rec bindsOrSets (name: string) (e: TypedExpr) =
+    let rec bindsOrSets (name: Name) (e: TypedExpr) =
         (match e.Node with
          | TSet(n, _) -> n = name
          | TLet(n, _, _, _, _)
@@ -399,7 +399,7 @@ let private splitTupleSlots (members: TLoopMember list) (entry: TypedExpr) : TLo
         || TypeVisitor.existsChild (bindsOrSets name) e
 
     // The parts of each slot that is split, by member and slot index.
-    let split: Map<int * int, (string * HMType) list> =
+    let split: Map<int * int, (Name * HMType) list> =
         members
         |> List.indexed
         |> List.collect (fun (mi, m) ->
@@ -416,7 +416,7 @@ let private splitTupleSlots (members: TLoopMember list) (entry: TypedExpr) : TLo
                             | _ -> false)
 
                     if readsSlot && literalEntry && not (bindsOrSets name m.Body) then
-                        Some((mi, si), ts |> List.mapi (fun k tk -> fresh $"%s{name}_%d{k}", tk))
+                        Some((mi, si), ts |> List.mapi (fun k tk -> fresh $"%s{Name.text name}_%d{k}", tk))
                     else
                         None
                 | _ -> None))
@@ -426,18 +426,18 @@ let private splitTupleSlots (members: TLoopMember list) (entry: TypedExpr) : TLo
         members, entry
     else
 
-    let ident (name: string, t: HMType) r : TypedExpr = { Type = t; Range = r; Node = TIdent(name, []) }
+    let ident (name: Name, t: HMType) r : TypedExpr = { Type = t; Range = r; Node = TIdent(name, []) }
 
     // A member's own uses of its split slots.
-    let rewriteUses (parts: Map<string, (string * HMType) list>) (body: TypedExpr) =
+    let rewriteUses (parts: Map<Name, (Name * HMType) list>) (body: TypedExpr) =
         let rec go (e: TypedExpr) : TypedExpr =
             match e.Node with
             | TLetTuple(names, { Node = TIdent(s, _) }, rest) when parts.ContainsKey s && names.Length = parts[s].Length ->
                 let rest = go rest
 
                 List.foldBack2
-                    (fun (n: string) part (acc: TypedExpr) ->
-                        if n = "_" then acc
+                    (fun (n: Name) part (acc: TypedExpr) ->
+                        if Name.text n = "_" then acc
                         else { acc with Node = TLet(n, false, noParams, ident part e.Range, acc) })
                     names
                     parts[s]
@@ -448,7 +448,7 @@ let private splitTupleSlots (members: TLoopMember list) (entry: TypedExpr) : TLo
 
         go body
 
-    let letIn (name: string) (value: TypedExpr) (rest: TypedExpr) : TypedExpr =
+    let letIn (name: Name) (value: TypedExpr) (rest: TypedExpr) : TypedExpr =
         { rest with Node = TLet(name, false, noParams, value, rest) }
 
     let isSimple (e: TypedExpr) =
@@ -459,8 +459,8 @@ let private splitTupleSlots (members: TLoopMember list) (entry: TypedExpr) : TLo
     // A jump to a member with split slots: the arguments bound in order, and
     // the parts of each split one passed in its place.
     let rewriteJump (depth: int) (target: int) (args: TypedExpr list) (jump: TypedExpr) : TypedExpr =
-        let bindings = ResizeArray<string * TypedExpr>()
-        let tuples = ResizeArray<string list * TypedExpr>()
+        let bindings = ResizeArray<Name * TypedExpr>()
+        let tuples = ResizeArray<Name list * TypedExpr>()
 
         let valueOf (arg: TypedExpr) =
             if isSimple arg then arg
@@ -480,7 +480,7 @@ let private splitTupleSlots (members: TLoopMember list) (entry: TypedExpr) : TLo
                     | TTupleMake items when items.Length = parts.Length -> items |> List.map valueOf
                     | _ ->
                         let whole = fresh "jumparg"
-                        let names = parts |> List.map (fun (p, _) -> fresh p)
+                        let names = parts |> List.map (fun (p, _) -> fresh (Name.text p))
                         bindings.Add(whole, arg)
                         tuples.Add(names, { arg with Node = TIdent(whole, []) })
                         List.map2 (fun n (_, t) -> ident (n, t) arg.Range) names parts)
@@ -723,7 +723,7 @@ and private lowerLetRec
     (targets: LoopTarget list)
     (inTail: bool)
     (expr: TypedExpr)
-    (bindings: (string * bool * LocalFun * TypedExpr) list)
+    (bindings: (Name * bool * LocalFun * TypedExpr) list)
     (body: TypedExpr)
     : TypedExpr =
 
@@ -749,7 +749,7 @@ and private lowerLetRec
     // expression got its own lambda scope, but now becomes a C# local function
     // in the *enclosing* block, where a sibling of the same name could collide.
     let renames =
-        bindings |> List.map (fun (n, _, _, _) -> n, fresh n) |> Map.ofList
+        bindings |> List.map (fun (n, _, _, _) -> n, fresh (Name.text n)) |> Map.ofList
 
     let renamedBindings =
         bindings
@@ -776,7 +776,7 @@ and private lowerLetRec
         // parameter names, which is what the member bodies already read.
         let slotNames =
             members
-            |> List.map (fun (lambdaArgs, _, _, _) -> lambdaArgs |> List.map (fun a -> fresh ("_" + a)))
+            |> List.map (fun (lambdaArgs, _, _, _) -> lambdaArgs |> List.map (fun a -> fresh ("_" + Name.text a)))
 
         let loopTargets =
             List.mapi2
@@ -824,7 +824,7 @@ and private lowerLetRec
                         if formsClosure loweredBody then
                             slots, lambdaArgs, loweredBody
                         else
-                            let named = lambdaArgs |> List.map fresh
+                            let named = lambdaArgs |> List.map (Name.text >> fresh)
                             named, named, renameExpr (List.zip lambdaArgs named |> Map.ofList) loweredBody
 
                     { LoopName = name
@@ -872,14 +872,14 @@ and private lowerLetRec
 /// across iterations and a self-call never passes them (a recursive occurrence is
 /// bound monomorphically, so it carries no type arguments and picks up no
 /// dictionaries), so they are not loop slots.
-let private isDictionaryParam (name: string) = name.StartsWith "_dict_"
+let private isDictionaryParam (name: Name) = (Name.text name).StartsWith "_dict_"
 
 /// Lowers a function body: `TLoop (_, None)` when it recurs, unchanged otherwise.
 let private lowerFunctionBody
-    (names: string list)
-    (args: (string * HMType) list)
-    (kwArgs: (string * HMType * TypedExpr) list)
-    (restArg: (string * HMType) option)
+    (names: Name list)
+    (args: (Name * HMType) list)
+    (kwArgs: (Name * HMType * TypedExpr) list)
+    (restArg: (Name * HMType) option)
     (retType: HMType)
     (body: TypedExpr)
     : TypedExpr =
@@ -909,7 +909,7 @@ let private lowerFunctionBody
             if kwArgs.IsEmpty && not (formsClosure lowered) then
                 slots |> List.map fst
             else
-                slots |> List.map (fun (n, _) -> fresh ("_" + n))
+                slots |> List.map (fun (n, _) -> fresh ("_" + Name.text n))
 
         let toLocals =
             List.zip (slots |> List.map fst) locals
@@ -943,7 +943,7 @@ let private lowerFunctionBody
 /// Empty when the group is inlined, and also when it was refused for a reason
 /// that is not a name at all: a group entered by something other than an
 /// immediate call to a member has no escaping name to report.
-let escapingNames (members: TLoopMember list) (body: TypedExpr) : string list =
+let escapingNames (members: TLoopMember list) (body: TypedExpr) : Name list =
     let names = members |> List.map (fun m -> m.LoopName) |> Set.ofList
 
     members
@@ -951,7 +951,7 @@ let escapingNames (members: TLoopMember list) (body: TypedExpr) : string list =
     |> List.distinct
 
 /// `aliasFor` supplies the extra name a trait-`impl` method answers to.
-let rec private lowerDeclWith (aliasFor: string -> string list) (decl: TDecl) : TDecl =
+let rec private lowerDeclWith (aliasFor: Name -> Name list) (decl: TDecl) : TDecl =
     match decl with
     | TModule(name, decls, r) -> TModule(name, decls |> List.map (lowerDeclWith aliasFor), r)
 
@@ -960,7 +960,7 @@ let rec private lowerDeclWith (aliasFor: string -> string list) (decl: TDecl) : 
         // `Lowering.fs`, so the method no longer calls itself under its own name.
         // An inline trait's landing pad is a *static* method rather than one on
         // a singleton, so both spellings have to be recognized.
-        let implAlias (methodName: string) =
+        let implAlias (methodName: Name) =
             match targetType with
             | TCon _ -> implKey targetType |> Option.map (fun k -> landingPadName kind traitName k methodName) |> Option.toList
             | _ -> []
@@ -1017,7 +1017,7 @@ let loopMemberPrefix = "looplevel"
 /// survives in its body — every one should have become a `TRecur`, and any that
 /// is left is a call.
 let assertLoopsPromoted (decls: TDecl list) : unit =
-    let rec mentions (name: string) (e: TypedExpr) =
+    let rec mentions (name: Name) (e: TypedExpr) =
         match e.Node with
         | TIdent(n, _) when n = name -> true
         | _ -> TypeVisitor.existsChild (mentions name) e
@@ -1026,7 +1026,7 @@ let assertLoopsPromoted (decls: TDecl list) : unit =
         match e.Node with
         | TLetRec(bindings, _) ->
             for (name, _, _, _) in bindings do
-                if name.StartsWith loopMemberPrefix then
+                if (Name.text name).StartsWith loopMemberPrefix then
                     failwithf
                         $"Internal error at %s{Lexer.formatPos e.Range}: a (loop ...) was left as a recursive binding rather than becoming a loop. Correct, but it allocates a closure per level entry and cannot iterate deeply. This is a bug in the loop desugaring, not in this program."
 
@@ -1034,7 +1034,7 @@ let assertLoopsPromoted (decls: TDecl list) : unit =
 
         | TLoop(members, _) ->
             for m in members do
-                if m.LoopName.StartsWith loopMemberPrefix && mentions m.LoopName m.Body then
+                if (Name.text m.LoopName).StartsWith loopMemberPrefix && mentions m.LoopName m.Body then
                     failwithf
                         $"Internal error at %s{Lexer.formatPos e.Range}: a (loop ...) still calls itself by name instead of jumping, so its recursive edge was not in tail position. This is a bug in the loop desugaring, not in this program."
 
@@ -1069,12 +1069,12 @@ let assertLoopsPromoted (decls: TDecl list) : unit =
 ///
 /// One error for each declaration: the first escape found in it.
 let checkEscapesFromFunctions (decls: TDecl list) : unit =
-    let rec refuseIn (m: TLoopMember) (labels: Set<string>) (e: TypedExpr) =
+    let rec refuseIn (m: TLoopMember) (labels: Set<Name>) (e: TypedExpr) =
         match e.Node with
         | TWithReturn(label, inner) -> refuseIn m (Set.add label labels) inner
         | TReturn(label, _) when not (labels.Contains label) ->
             failwithf
-                $"Syntax error at %s{Lexer.formatPos e.Range}: this escape cannot leave `%s{m.LoopName}`. `%s{m.LoopName}` calls itself other than in tail position, or is used as a value, so it is a function of its own and not a loop, and the escape would return from one call of it rather than from its `with-return`. Make every call to `%s{m.LoopName}` a tail call, or have it return a Result."
+                $"Syntax error at %s{Lexer.formatPos e.Range}: this escape cannot leave `%s{Name.text m.LoopName}`. `%s{Name.text m.LoopName}` calls itself other than in tail position, or is used as a value, so it is a function of its own and not a loop, and the escape would return from one call of it rather than from its `with-return`. Make every call to `%s{Name.text m.LoopName}` a tail call, or have it return a Result."
         | _ -> TypeVisitor.iterChildren (refuseIn m labels) e
 
     let rec walk (e: TypedExpr) =

@@ -99,13 +99,13 @@ let private clauseTexts (c: Clause) : string list =
 
 let isDocForm (s: SExpr) =
     match s with
-    | SList(SAtom { Token = Keyword "doc" } :: _, _) -> true
+    | SList(SAtom { Token = Keyword (Name.Is "doc") } :: _, _) -> true
     | _ -> false
 
 /// `(:doc #:file "path")`: the path as written, and where the form is.
 let fileForm (s: SExpr) : (string * Range) option =
     match s with
-    | SList([ SAtom { Token = Keyword "doc" }; SAtom { Token = Keyword "file" }; SAtom { Token = StringLit path } ], r) ->
+    | SList([ SAtom { Token = Keyword (Name.Is "doc") }; SAtom { Token = Keyword (Name.Is "file") }; SAtom { Token = StringLit path } ], r) ->
         Some(path, r)
     | _ -> None
 
@@ -122,50 +122,50 @@ let private parseClause (c: SExpr) : Clause * Range =
 
     let name (s: SExpr) (what: string) =
         match s with
-        | SAtom { Token = Symbol n } -> n
+        | SAtom { Token = Symbol n } -> Name.text n
         | other -> syntaxError (getRange other) $"%s{what} is a name."
 
     match c with
     | SList(SAtom { Token = Symbol head } :: parts, _) ->
         let clause =
             match head, parts with
-            | "summary", [ t ] -> Summary(text t "A summary")
-            | "returns", [ t ] -> Returns(text t "What (returns ...) says")
-            | "example", [ t ] -> Example(text t "An example")
-            | "reference", [ t ] -> Reference(text t "A reference")
-            | ("summary" | "returns" | "example" | "reference"), _ ->
-                syntaxError r $"(%s{head} text) takes one string."
-            | "arg", [ n; t ] -> Arg(name n "What (arg ...) documents", text t "An argument's documentation")
-            | "rest", [ n; t ] -> Rest(name n "What (rest ...) documents", text t "A rest parameter's documentation")
-            | "field", [ n; t ] -> Field(name n "What (field ...) documents", text t "A field's documentation")
-            | "case", [ n; t ] -> Case(name n "What (case ...) documents", text t "A case's documentation")
-            | ("arg" | "rest" | "field" | "case"), _ -> syntaxError r $"(%s{head} name text) takes a name and a string."
-            | "key", [ n; t ] ->
+            | (Name.Is "summary"), [ t ] -> Summary(text t "A summary")
+            | (Name.Is "returns"), [ t ] -> Returns(text t "What (returns ...) says")
+            | (Name.Is "example"), [ t ] -> Example(text t "An example")
+            | (Name.Is "reference"), [ t ] -> Reference(text t "A reference")
+            | ((Name.Is "summary") | (Name.Is "returns") | (Name.Is "example") | (Name.Is "reference")), _ ->
+                syntaxError r $"(%s{Name.text head} text) takes one string."
+            | (Name.Is "arg"), [ n; t ] -> Arg(name n "What (arg ...) documents", text t "An argument's documentation")
+            | (Name.Is "rest"), [ n; t ] -> Rest(name n "What (rest ...) documents", text t "A rest parameter's documentation")
+            | (Name.Is "field"), [ n; t ] -> Field(name n "What (field ...) documents", text t "A field's documentation")
+            | (Name.Is "case"), [ n; t ] -> Case(name n "What (case ...) documents", text t "A case's documentation")
+            | ((Name.Is "arg") | (Name.Is "rest") | (Name.Is "field") | (Name.Is "case")), _ -> syntaxError r $"(%s{Name.text head} name text) takes a name and a string."
+            | (Name.Is "key"), [ n; t ] ->
                 let k =
                     match n with
                     | SAtom { Token = Symbol k }
-                    | SAtom { Token = Keyword k } -> k
+                    | SAtom { Token = Keyword k } -> Name.text k
                     | other -> syntaxError (getRange other) "What (key ...) documents is a keyword's name, as rng or #:rng."
 
                 Key(k, text t "A keyword parameter's documentation")
-            | "key", _ -> syntaxError r "(key name text) takes the keyword's name and a string."
-            | "raises", [ n; t ] -> Raises(name n "What (raises ...) names", text t "When it raises")
-            | "raises", _ -> syntaxError r "(raises Type text) takes an exception type and a string saying when."
-            | "tparam", [ v; t ] ->
+            | (Name.Is "key"), _ -> syntaxError r "(key name text) takes the keyword's name and a string."
+            | (Name.Is "raises"), [ n; t ] -> Raises(name n "What (raises ...) names", text t "When it raises")
+            | (Name.Is "raises"), _ -> syntaxError r "(raises Type text) takes an exception type and a string saying when."
+            | (Name.Is "tparam"), [ v; t ] ->
                 match v with
-                | SAtom { Token = QuotedSymbol a } -> TParam(a, text t "A type parameter's documentation")
+                | SAtom { Token = QuotedSymbol a } -> TParam(Name.text a, text t "A type parameter's documentation")
                 | other -> syntaxError (getRange other) "What (tparam ...) documents is a type parameter, written %a."
-            | "tparam", _ -> syntaxError r "(tparam %a text) takes a type parameter and a string."
-            | "see", [] -> syntaxError r "(see name ...) names at least one thing."
-            | "see", names -> See(names |> List.map (fun n -> name n "What (see ...) names"))
-            | "literal", [] -> syntaxError r "(literal name ...) names at least one symbol."
-            | "literal", names -> Literal(names |> List.map (fun n -> name n "What (literal ...) names"))
-            | "form", [ (SList _ as shape) ] -> Form shape
-            | "form", _ -> syntaxError r "(form (name ...)) takes one form, written as a list."
+            | (Name.Is "tparam"), _ -> syntaxError r "(tparam %a text) takes a type parameter and a string."
+            | (Name.Is "see"), [] -> syntaxError r "(see name ...) names at least one thing."
+            | (Name.Is "see"), names -> See(names |> List.map (fun n -> name n "What (see ...) names"))
+            | (Name.Is "literal"), [] -> syntaxError r "(literal name ...) names at least one symbol."
+            | (Name.Is "literal"), names -> Literal(names |> List.map (fun n -> name n "What (literal ...) names"))
+            | (Name.Is "form"), [ (SList _ as shape) ] -> Form shape
+            | (Name.Is "form"), _ -> syntaxError r "(form (name ...)) takes one form, written as a list."
             | other, _ ->
                 syntaxError
                     r
-                    $"(%s{other} ...) is not a doc clause. A doc takes summary, arg, rest, key, returns, raises, see, example, reference, field, case, tparam, form and literal."
+                    $"(%s{Name.text other} ...) is not a doc clause. A doc takes summary, arg, rest, key, returns, raises, see, example, reference, field, case, tparam, form and literal."
 
         clause, r
     | other -> syntaxError (getRange other) "a doc's clauses are lists, such as (summary \"...\")."
@@ -173,13 +173,13 @@ let private parseClause (c: SExpr) : Clause * Range =
 /// One `(:doc ...)` form, read but not checked.
 let parseEntry (s: SExpr) : Entry =
     match s with
-    | SList(SAtom { Token = Keyword "doc" } :: rest, r) ->
+    | SList(SAtom { Token = Keyword (Name.Is "doc") } :: rest, r) ->
         let subject, clauses =
             match rest with
-            | SAtom { Token = Keyword "module" } :: clauses -> ModuleDoc, clauses
-            | SAtom { Token = Symbol n } :: SAtom { Token = Keyword "reader" } :: clauses -> Reader n, clauses
-            | SAtom { Token = Symbol n } :: clauses -> Named n, clauses
-            | SAtom { Token = Keyword "file" } :: _ ->
+            | SAtom { Token = Keyword (Name.Is "module") } :: clauses -> ModuleDoc, clauses
+            | SAtom { Token = Symbol n } :: SAtom { Token = Keyword (Name.Is "reader") } :: clauses -> Reader(Name.text n), clauses
+            | SAtom { Token = Symbol n } :: clauses -> Named(Name.text n), clauses
+            | SAtom { Token = Keyword (Name.Is "file") } :: _ ->
                 syntaxError r "(:doc #:file \"path\") takes one string, the path of a .bjodoc file."
             | [] ->
                 syntaxError
@@ -252,10 +252,10 @@ let private allowedClauses (k: Kind) : string list =
 /// The type variables of a signature, without their `'`.
 let rec private typeVarsOf (t: FType) : string list =
     match t with
-    | TName(n, _) when n.StartsWith "'" -> [ n.Substring 1 ]
+    | TName(n, _) when (Name.text n).StartsWith "'" -> [ (Name.text n).Substring 1 ]
     | TName _ -> []
     | TApp(head, args, _) ->
-        (if head.StartsWith "'" then [ head.Substring 1 ] else []) @ List.collect typeVarsOf args
+        (if (Name.text head).StartsWith "'" then [ (Name.text head).Substring 1 ] else []) @ List.collect typeVarsOf args
     | TArrow(mandatory, keywords, rest, ret, _, _) ->
         List.collect typeVarsOf mandatory
         @ List.collect (snd >> typeVarsOf) keywords
@@ -265,7 +265,7 @@ let rec private typeVarsOf (t: FType) : string list =
 
 let private isVoid (t: FType) =
     match t with
-    | TName(("void" | "Unit" | "unit"), _) -> true
+    | TName(((Name.Is "void") | (Name.Is "Unit") | (Name.Is "unit")), _) -> true
     | _ -> false
 
 /// A function named by a type alone.
@@ -280,10 +280,10 @@ let private unnamedOf (t: FType) : Kind option =
         let written =
             mandatory
             |> List.filter (function
-                | TApp("out", _, _) -> false
+                | TApp((Name.Is "out"), _, _) -> false
                 | _ -> true)
 
-        Some(KUnnamed(Some written.Length, Some(List.map fst keywords), Some rest.IsSome, Some ret, typeVarsOf t))
+        Some(KUnnamed(Some written.Length, Some(keywords |> List.map (fst >> Name.text)), Some rest.IsSome, Some ret, typeVarsOf t))
     | _ -> None
 
 /// Where a builtin's description says it is, which is nowhere: a builtin has no
@@ -305,7 +305,7 @@ let private isPrelude (moduleKey: string) =
 /// A builtin has no definition in any `.bjo` file to be read, and its
 /// parameters have no names, so it is described as an `import/extern` written
 /// with a type is: the doc names the arguments, and the check counts them.
-let private builtinKind (name: string) : Kind option =
+let private builtinKind (name: Name) : Kind option =
     Map.tryFind name Prelude.prelude.Bindings
     |> Option.map (fun binding ->
         let (Scheme(vars, _, t)) = binding.Scheme
@@ -320,7 +320,7 @@ let private builtinKind (name: string) : Kind option =
                 | None -> args.Length
 
             let keywords =
-                meta |> Option.map (fun m -> List.map fst m.KeywordParams) |> Option.defaultValue []
+                meta |> Option.map (fun m -> m.KeywordParams |> List.map (fst >> Name.text)) |> Option.defaultValue []
 
             let hasRest = meta |> Option.exists (fun m -> m.RestParam.IsSome)
 
@@ -328,11 +328,11 @@ let private builtinKind (name: string) : Kind option =
             // return type has to say.
             let returns =
                 if ret = TypeConstants.unitType || ret = TypeConstants.voidType then
-                    TName("void", nowhere)
+                    TName(Name.ofString "void", nowhere)
                 else
-                    TName("value", nowhere)
+                    TName(Name.ofString "value", nowhere)
 
-            KUnnamed(Some count, Some keywords, Some hasRest, Some returns, vars |> List.map (fun v -> v.TrimStart '\''))
+            KUnnamed(Some count, Some keywords, Some hasRest, Some returns, vars |> List.map (fun v -> (Name.text v).TrimStart '\''))
         | _ -> KValue)
 
 /// What each name this module defines is, read off its declarations.
@@ -358,9 +358,9 @@ let private kindsOf (decls: Decl list) : Map<string, Kind> * Set<string> =
     // number moves when anything before it changes, so such a function is
     // documented as one without parameter names is: the doc names them.
     let functionOf n (args: DefunArg list) =
-        let positional = mandatoryNames args
-        let keywords = args |> List.choose (function KeywordArg(k, _) -> Some k | _ -> None)
-        let rest = args |> List.tryPick (function RestArg r -> Some r | _ -> None)
+        let positional = mandatoryNames args |> List.map Name.text
+        let keywords = args |> List.choose (function KeywordArg(k, _) -> Some(Name.text k) | _ -> None)
+        let rest = args |> List.tryPick (function RestArg r -> Some(Name.text r) | _ -> None)
 
         if positional |> List.exists (fun p -> p.Contains "__") then
             KUnnamed(Some positional.Length, Some keywords, Some rest.IsSome, retOfSig n, typeVarsOfSig n)
@@ -395,7 +395,7 @@ let private kindsOf (decls: Decl list) : Map<string, Kind> * Set<string> =
             | DDefTuple(ns, _, _) -> ns |> List.map (fun n -> n, valueOf n)
             | DDefPattern(p, _, _) -> patternBinders p |> List.map (fun n -> n, valueOf n)
             | DDefun(n, args, _, _, _)
-            | DDefDouble(n, args, _, _, _) when not (n.StartsWith "#") -> [ n, functionOf n args ]
+            | DDefDouble(n, args, _, _, _) when not ((Name.text n).StartsWith "#") -> [ n, functionOf n args ]
             | DImportExtern(specs, _) ->
                 specs
                 |> List.map (fun spec ->
@@ -408,7 +408,7 @@ let private kindsOf (decls: Decl list) : Map<string, Kind> * Set<string> =
                     spec.Alias, kind)
             | DImportClass(specs, _) ->
                 specs
-                |> List.map (fun spec -> spec.Alias, KAlias(spec.TypeParams |> List.map (fun p -> p.TrimStart('\'', '%'))))
+                |> List.map (fun spec -> spec.Alias, KAlias(spec.TypeParams |> List.map (fun p -> (Name.text p).TrimStart('\'', '%'))))
             | DType(tds, _)
             | DTypeRec(tds, _) ->
                 tds
@@ -416,17 +416,17 @@ let private kindsOf (decls: Decl list) : Map<string, Kind> * Set<string> =
                     let own =
                         match td.Kind with
                         | Record(fields, _) ->
-                            KRecord(fields |> List.map (fun f -> f.Name), td.IsOpaque, td.TypeArgs)
+                            KRecord(fields |> List.map (fun f -> Name.text f.Name), td.IsOpaque, List.map Name.text td.TypeArgs)
                         | Union cases ->
                             let names =
                                 cases
                                 |> List.map (function
                                     | SimpleCase(c, _)
-                                    | DataCase(c, _, _) -> c)
+                                    | DataCase(c, _, _) -> Name.text c)
 
-                            KUnion(names, td.IsOpaque, td.TypeArgs)
-                        | Alias _ -> KAlias td.TypeArgs
-                        | Newtype _ -> KNewtype td.TypeArgs
+                            KUnion(names, td.IsOpaque, List.map Name.text td.TypeArgs)
+                        | Alias _ -> KAlias(List.map Name.text td.TypeArgs)
+                        | Newtype _ -> KNewtype(List.map Name.text td.TypeArgs)
 
                     let cases =
                         match td.Kind with
@@ -437,24 +437,24 @@ let private kindsOf (decls: Decl list) : Map<string, Kind> * Set<string> =
                                 | DataCase(c, _, _) ->
                                     c,
                                     KRefused
-                                        $"%s{c} is a case of the union %s{td.Name}, and is documented in that union's doc: (case %s{c} \"...\").")
+                                        $"%s{Name.text c} is a case of the union %s{Name.text td.Name}, and is documented in that union's doc: (case %s{Name.text c} \"...\").")
                         | _ -> []
 
                     cases @ [ td.Name, own ])
             | DTrait(n, implementor, _, _, sigs, _, _, _, _) ->
-                (n, KTrait implementor)
+                (n, KTrait(Name.text implementor))
                 :: (sigs |> List.map (fun (m, t, _) -> m, unnamedOf t |> Option.defaultValue KValue))
             | DAlias(newName, oldName, _) ->
                 [ newName,
-                  KRefused $"%s{newName} is a second name for %s{oldName}, made with (:alias ...). Document %s{oldName}." ]
+                  KRefused $"%s{Name.text newName} is a second name for %s{Name.text oldName}, made with (:alias ...). Document %s{Name.text oldName}." ]
             | DReExport(names, _) ->
                 names
                 |> List.map (fun n ->
-                    n, KRefused $"%s{n} is re-exported from the module that defines it, and its doc is there.")
+                    n, KRefused $"%s{Name.text n} is re-exported from the module that defines it, and its doc is there.")
             | _ -> [])
 
     let withMacros = found @ (macros |> Set.toList |> List.map (fun n -> n, KMacro))
-    Map.ofList withMacros, readers
+    withMacros |> List.map (fun (n, k) -> Name.text n, k) |> Map.ofList, readers |> Set.map Name.text
 
 // ---------------------------------------------------------------------------
 // Checking
@@ -467,11 +467,13 @@ let private reportAt (r: Range) (message: string) =
           Where = None
           Phase = "doc" }
 
-let private candidateKeys (env: Env) (moduleKey: string) (name: string) =
-    [ name
-      TypeEnv.originalTypeName env.Registry name
-      TypeEnv.originalTraitName env.Registry name
-      Naming.typeKey moduleKey name ]
+let private candidateKeys (env: Env) (moduleKey: string) (name: string) : Name list =
+    let n = Name.ofString name
+
+    [ n
+      TypeEnv.originalTypeName env.Registry n
+      TypeEnv.originalTraitName env.Registry n
+      Name.ofString(Naming.typeKey moduleKey name) ]
     |> List.distinct
 
 let private typeKnown (env: Env) (moduleKey: string) (name: string) =
@@ -488,7 +490,7 @@ let private typeKnown (env: Env) (moduleKey: string) (name: string) =
 
 let private caseKnown (env: Env) (name: string) =
     env.Registry.Unions
-    |> Map.exists (fun _ (_, cases) -> cases |> List.exists (fun (c, _) -> c = name))
+    |> Map.exists (fun _ (_, cases) -> cases |> List.exists (fun (c, _) -> Name.text c = name))
 
 let private clrTypeKnown (name: string) =
     name.Contains '.' && (DotNetInterop.tryResolveType name).IsSome
@@ -586,10 +588,10 @@ let private formVariables (head: string) (literals: Set<string>) (forms: SExpr l
     let rec walk (items: SExpr list) =
         match items with
         | SAtom { Token = Symbol v } :: SAtom { Token = Spread } :: more ->
-            if isVar v then rests.Add v |> ignore
+            if isVar (Name.text v) then rests.Add(Name.text v) |> ignore
             walk more
         | SAtom { Token = Symbol v } :: more ->
-            if isVar v then args.Add v |> ignore
+            if isVar (Name.text v) then args.Add(Name.text v) |> ignore
             walk more
         | SList(inner, _) :: more ->
             walk inner
@@ -657,22 +659,25 @@ let private checkEntry (env: Env) (moduleKey: string) (localNames: Set<string>) 
         match c with
         | See names ->
             for n in names do
+                let written = n
+                let n = Name.ofString n
+
                 let known =
                     Map.containsKey n env.Bindings
                     || Set.contains n env.TraitMethodNames
                     // A method is bound under its key, and `n` may be the
                     // bare spelling of one.
                     || Set.contains (TypeEnv.originalName env.Registry n) env.TraitMethodNames
-                    || Set.contains n localNames
+                    || Set.contains written localNames
                     || Macro.isMacro n
                     || Macro.isPatternMacro n
                     || Macro.isHashMacro n
-                    || typeKnown env moduleKey n
-                    || caseKnown env n
-                    || clrTypeKnown n
+                    || typeKnown env moduleKey written
+                    || caseKnown env written
+                    || clrTypeKnown written
 
                 if not known then
-                    err r $"%s{doc} has (see ... %s{n} ...), and nothing named %s{n} is in scope here."
+                    err r $"%s{doc} has (see ... %s{written} ...), and nothing named %s{written} is in scope here."
         | Raises(t, _) ->
             match exceptionProblem env moduleKey t with
             | Some problem -> err r $"%s{doc}: %s{problem}"
@@ -852,7 +857,7 @@ let private checkEntry (env: Env) (moduleKey: string) (localNames: Set<string>) 
 
         for (f, r) in forms do
             match f with
-            | SList(SAtom { Token = Symbol head } :: _, _) when head = name -> ()
+            | SList(SAtom { Token = Symbol head } :: _, _) when Name.text head = name -> ()
             | _ -> err r $"%s{doc} has a form that does not begin with %s{name}. A form is written (%s{name} ...)."
 
         let argVars, restVars = formVariables name literals (List.map fst forms)
@@ -1035,8 +1040,8 @@ let rec private typeText (t: FType) : string =
     let var (n: string) = if n.StartsWith "'" then "%" + n.Substring 1 else n
 
     match t with
-    | TName(n, _) -> var n
-    | TApp(n, args, _) -> "(" + String.concat " " (var n :: List.map typeText args) + ")"
+    | TName(n, _) -> var (Name.text n)
+    | TApp(n, args, _) -> "(" + String.concat " " (var (Name.text n) :: List.map typeText args) + ")"
     | TArrow(mandatory, keywords, rest, ret, colour, _) ->
         let head =
             match colour with
@@ -1045,7 +1050,7 @@ let rec private typeText (t: FType) : string =
 
         let parts =
             List.map typeText mandatory
-            @ (keywords |> List.map (fun (k, kt) -> $"(#:%s{k} %s{typeText kt})"))
+            @ (keywords |> List.map (fun (k, kt) -> $"(#:%s{Name.text k} %s{typeText kt})"))
             @ (rest |> Option.map (fun rt -> [ "#:rest " + typeText rt ]) |> Option.defaultValue [])
             @ [ typeText ret ]
 
@@ -1060,7 +1065,7 @@ let private definitionHead (name: string) (r: Range) : string option =
         match tokens |> Array.tryFindIndex (fun t -> t.Range.Start = r.Start) with
         | Some i when i + 3 < tokens.Length ->
             match tokens[i].Token, tokens[i + 1].Token, tokens[i + 2].Token, tokens[i + 3].Token with
-            | LParen, Symbol("defun" | "defbjo" | "defbjouble"), LParen, Symbol n when n = name ->
+            | LParen, Symbol((Name.Is "defun") | (Name.Is "defbjo") | (Name.Is "defbjouble")), LParen, Symbol n when Name.text n = name ->
                 formText r.File tokens[i + 2].Range.Start
             | _ -> None
         | _ -> None)
@@ -1092,7 +1097,7 @@ let publish (decls: Decl list) (entries: Entry list) (raised: Map<string, Map<st
             decls
             |> List.choose (function
                 | DDefun(n, _, _, _, r)
-                | DDefDouble(n, _, _, _, r) when not (n.StartsWith "#") -> Some(n, r)
+                | DDefDouble(n, _, _, _, r) when not ((Name.text n).StartsWith "#") -> Some(Name.text n, r)
                 | _ -> None)
             |> Map.ofList
 
@@ -1106,7 +1111,7 @@ let publish (decls: Decl list) (entries: Entry list) (raised: Map<string, Map<st
                     // A name with no declaration here that got this far is a
                     // builtin documented in the prelude: `check` refuses every
                     // other one.
-                    let builtin = if Map.containsKey n kinds then None else builtinKind n
+                    let builtin = if Map.containsKey n kinds then None else builtinKind (Name.ofString n)
 
                     let kind =
                         match Map.tryFind n kinds |> Option.orElse builtin with
@@ -1122,10 +1127,10 @@ let publish (decls: Decl list) (entries: Entry list) (raised: Map<string, Map<st
                         | _ -> "unknown"
 
                     let signature =
-                        match Map.tryFind n signatures, kind with
+                        match Map.tryFind (Name.ofString n) signatures, kind with
                         | Some t, ("function" | "value") -> [ $"(signature %s{quoted (typeText t)})" ]
                         | None, ("function" | "value") when builtin.IsSome ->
-                            Map.tryFind n Prelude.prelude.Bindings
+                            Map.tryFind (Name.ofString n) Prelude.prelude.Bindings
                             |> Option.map (fun b ->
                                 let (Scheme(_, _, t)) = b.Scheme
                                 $"(signature %s{quoted (DotNetInterop.showType t)})")
@@ -1205,10 +1210,10 @@ let check
                     // The prelude is where the builtins are documented: they
                     // are compiled into the runtime, and this is the module
                     // every program imports beside them.
-                    | None when isPrelude moduleKey && (builtinKind n).IsSome -> n, (builtinKind n).Value
+                    | None when isPrelude moduleKey && (builtinKind (Name.ofString n)).IsSome -> n, (builtinKind (Name.ofString n)).Value
                     | None when Set.contains n readers ->
                         n, KRefused $"#%s{n} is a reader extension, documented as (:doc %s{n} #:reader ...)."
-                    | None when Map.containsKey n env.Bindings || Macro.isMacro n || typeKnown env moduleKey n ->
+                    | None when Map.containsKey (Name.ofString n) env.Bindings || Macro.isMacro (Name.ofString n) || typeKnown env moduleKey n ->
                         n, KRefused $"%s{n} is defined in another module, and its doc is there."
                     | None -> n, KRefused $"nothing named %s{n} is defined in this module."
 
@@ -1253,26 +1258,28 @@ let check
             match d with
             | DExport(names, r) ->
                 for n in names do
-                    if not (Set.contains n documented) && warned.Add n then
-                        Diagnostics.warn $"%s{n} is exported at %s{formatPos r} and has no (:doc %s{n} ...). %s{why}"
+                    if not (Set.contains (Name.text n) documented) && warned.Add(Name.text n) then
+                        Diagnostics.warn $"%s{Name.text n} is exported at %s{formatPos r} and has no (:doc %s{Name.text n} ...). %s{why}"
 
                     for m in Map.tryFind n traitMethods |> Option.defaultValue [] do
-                        if not (Set.contains m documented) && warned.Add m then
+                        if not (Set.contains (Name.text m) documented) && warned.Add(Name.text m) then
                             Diagnostics.warn
-                                $"%s{m}, a method of the exported trait %s{n}, has no (:doc %s{m} ...), at %s{formatPos r}. %s{why}"
+                                $"%s{Name.text m}, a method of the exported trait %s{Name.text n}, has no (:doc %s{Name.text m} ...), at %s{formatPos r}. %s{why}"
             | DMacro(n, r)
             | DClauseMacro(n, r)
             | DAccMacro(n, r)
-            | DPatternMacro(n, r) when not (Set.contains n documented) ->
-                Diagnostics.warn $"The macro %s{n} at %s{formatPos r} has no (:doc %s{n} ...). Every macro is published. %s{why}"
-            | DHashMacro(n, r) when not (Set.contains n documentedReaders) ->
+            | DPatternMacro(n, r) when not (Set.contains (Name.text n) documented) ->
+                Diagnostics.warn $"The macro %s{Name.text n} at %s{formatPos r} has no (:doc %s{Name.text n} ...). Every macro is published. %s{why}"
+            | DHashMacro(n, r) when not (Set.contains (Name.text n) documentedReaders) ->
                 Diagnostics.warn
-                    $"The reader extension #%s{n} at %s{formatPos r} has no (:doc %s{n} #:reader ...). Every reader extension is published. %s{why}"
+                    $"The reader extension #%s{Name.text n} at %s{formatPos r} has no (:doc %s{Name.text n} #:reader ...). Every reader extension is published. %s{why}"
             | _ -> ()
 
         // The builtins are offered beside the prelude, and are documented in it.
         // A name with `%` is one the compiler writes, and is not offered.
         if isPrelude moduleKey then
-            for n in Prelude.builtinNames do
+            // In the order of the text, so that the warnings do not follow the
+            // order in which the names were interned.
+            for n in Prelude.builtinNames |> Seq.map Name.text |> Seq.sort do
                 if not (n.StartsWith "%") && not (Set.contains n documented) && not (Map.containsKey n kinds) && warned.Add n then
                     Diagnostics.warn $"The builtin %s{n} has no (:doc %s{n} ...). %s{why}"

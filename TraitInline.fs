@@ -39,7 +39,7 @@ let private warn = Diagnostics.warn
 // ---------------------------------------------------------------------------
 
 /// How many times `name` is referenced.
-let rec private occurrences (name: string) (expr: TypedExpr) : int =
+let rec private occurrences (name: Name) (expr: TypedExpr) : int =
     let here =
         match expr.Node with
         | TIdent(n, _) when n = name -> 1
@@ -62,7 +62,7 @@ let rec private occurrences (name: string) (expr: TypedExpr) : int =
 /// A `record-set!` or `record-set` names its target, not an expression, so
 /// there the name becomes the replacement's name. `canSubstitute` makes sure
 /// that the replacement is then a variable.
-let rec private substitute (name: string) (replacement: TypedExpr) (expr: TypedExpr) : TypedExpr =
+let rec private substitute (name: Name) (replacement: TypedExpr) (expr: TypedExpr) : TypedExpr =
     let rename n =
         match replacement.Node with
         | TIdent(m, _) when n = name -> m
@@ -82,7 +82,7 @@ let rec private substitute (name: string) (replacement: TypedExpr) (expr: TypedE
 /// correct if that changes.
 /// And a `record-set!` or `record-set` on `name` needs `arg` to be a variable,
 /// because its target is a name.
-let rec private canSubstitute (name: string) (arg: TypedExpr) (body: TypedExpr) : bool =
+let rec private canSubstitute (name: Name) (arg: TypedExpr) (body: TypedExpr) : bool =
     let here =
         match body.Node with
         | TSet(n, _) when n = name -> false
@@ -99,17 +99,17 @@ let rec private canSubstitute (name: string) (arg: TypedExpr) (body: TypedExpr) 
 /// of record fields. A substituted argument is read where the body uses the
 /// parameter, not at the call, so it must not be one of these.
 type private Writable =
-    { Variables: Set<string>
-      Fields: Set<string> }
+    { Variables: Set<Name>
+      Fields: Set<Name> }
 
-let private writtenHere (acc: Set<string>) (expr: TypedExpr) : Set<string> =
+let private writtenHere (acc: Set<Name>) (expr: TypedExpr) : Set<Name> =
     match expr.Node with
     | TLetMutable(n, _, _)
     | TSet(n, _) -> Set.add n acc
     | _ -> acc
 
 /// The names of the variables that `expr` declares mutable or assigns.
-let private writtenIn (expr: TypedExpr) : Set<string> =
+let private writtenIn (expr: TypedExpr) : Set<Name> =
     TypeVisitor.foldExpr writtenHere Set.empty expr
 
 /// An argument that may be duplicated or reordered without changing what the
@@ -163,7 +163,7 @@ let rec private hasYieldPoint (expr: TypedExpr) : bool =
 ///   local of its own, or in a field of the state machine, before an `await`
 ///   and before a `switch` expression. That makes the method larger than the
 ///   local that the binding gives.
-let private evaluatedFirst (writable: Writable) (name: string) (arg: TypedExpr) (body: TypedExpr) : bool =
+let private evaluatedFirst (writable: Writable) (name: Name) (arg: TypedExpr) (body: TypedExpr) : bool =
     let spills =
         match arg.Node with
         | TMatch _ -> true
@@ -215,7 +215,7 @@ let private evaluatedFirst (writable: Writable) (name: string) (arg: TypedExpr) 
 let rec private bindArguments
     (writable: Writable)
     (describe: string)
-    (parameters: (string * TypedExpr) list)
+    (parameters: (Name * TypedExpr) list)
     (body: TypedExpr)
     : TypedExpr =
 
@@ -236,7 +236,7 @@ let rec private bindArguments
                         true
                     else
                         warn
-                            $"%s{describe} mentions its parameter '%s{Gensym.baseName name}' %d{n} times and is given a function there, so it cannot be substituted. It is bound to a local instead — correct, but the call it wraps will not be a tail call, and a loop written through it will grow the stack."
+                            $"%s{describe} mentions its parameter '%s{Gensym.baseName (Name.text name)}' %d{n} times and is given a function there, so it cannot be substituted. It is bound to a local instead — correct, but the call it wraps will not be a tail call, and a loop written through it will grow the stack."
 
                         false
                 | _ ->
@@ -334,7 +334,7 @@ let rec private callsColourChosenDouble (env: Env) (expr: TypedExpr) : bool =
 /// such as `(where (Num %n))`. A function constrained only by these takes no
 /// dictionary: C# has the constraint as a `where` clause, and a copy at a
 /// type that satisfies it needs nothing either.
-let private onlyClrConstraints (env: Env) (name: string) : bool =
+let private onlyClrConstraints (env: Env) (name: Name) : bool =
     match Map.tryFind name env.Bindings with
     | Some { Scheme = Scheme(_, constraints, _) } ->
         constraints
@@ -354,7 +354,7 @@ let rec private isGround (t: HMType) : bool =
 
 /// The keyword parameters of an argument list, in the order they were
 /// declared, and their defaults.
-let private keywordsOf (args: Ast.DefunArg list) : string list * Ast.Expr list =
+let private keywordsOf (args: Ast.DefunArg list) : Name list * Ast.Expr list =
     args
     |> List.choose (function
         | Ast.KeywordArg(n, d) -> Some(n, d)
@@ -363,10 +363,10 @@ let private keywordsOf (args: Ast.DefunArg list) : string list * Ast.Expr list =
 
 /// Whether the body of `name`, or a default of one of its keyword parameters,
 /// names `name` where no parameter hides it.
-let private callsItself (name: string) (args: Ast.DefunArg list) (body: Ast.Expr) : bool =
+let private callsItself (name: Name) (args: Ast.DefunArg list) (body: Ast.Expr) : bool =
     let parameters = Ast.mandatoryNames args
     let keywords, defaults = keywordsOf args
-    let mentions (bound: string list) (e: Ast.Expr) = Set.contains name (AlphaRename.freeNames (Set.ofList bound) e)
+    let mentions (bound: Name list) (e: Ast.Expr) = Set.contains name (AlphaRename.freeNames (Set.ofList bound) e)
 
     mentions (parameters @ keywords) body
     || (defaults |> List.mapi (fun i d -> mentions (parameters @ List.truncate i keywords) d) |> List.exists id)
@@ -393,13 +393,13 @@ let private callsItself (name: string) (args: Ast.DefunArg list) (body: Ast.Expr
 /// its author asked.
 let publishBodies
     (env: Env)
-    (moduleOf: Map<string, string * string>)
+    (moduleOf: Map<Name, string * Name>)
     (decls: Ast.Decl list)
     (typed: TDecl list)
     : Env =
     let ownModuleName, ownDecls =
         match List.tryLast decls with
-        | Some(Ast.DModule(name, inner, _)) -> name, inner
+        | Some(Ast.DModule(name, inner, _)) -> Name.text name, inner
         | _ -> "", decls
 
     let typedOwn =
@@ -414,7 +414,7 @@ let publishBodies
             | _ -> None)
         |> Set.ofList
 
-    let unconstrained (name: string) =
+    let unconstrained (name: Name) =
         match Map.tryFind name env.Bindings with
         | Some { Scheme = Scheme(_, [], _) } -> true
         | _ -> false
@@ -457,8 +457,8 @@ let publishBodies
         |> List.filter (fun (name, _, _, _) -> not (Set.contains name noInline))
 
     // Why a function cannot be published, or None.
-    let refusal (name: string) (args: Ast.DefunArg list) (body: Ast.Expr) (isInline: bool) : string option =
-        if name = "main" then Some "it is main"
+    let refusal (name: Name) (args: Ast.DefunArg list) (body: Ast.Expr) (isInline: bool) : string option =
+        if Name.text name = "main" then Some "it is main"
         // One constrained only over .NET interfaces passes no dictionary, and
         // is copied where it is called at a type that is known.
         elif not (unconstrained name) && not (isInline && onlyClrConstraints env name) then
@@ -495,7 +495,7 @@ let publishBodies
             | Some why ->
                 if isInline then
                     let r = optedIn[name]
-                    Diagnostics.warn $"'%s{name}' is written #:inline, but is not inlined: %s{why}.
+                    Diagnostics.warn $"'%s{(Name.text name)}' is written #:inline, but is not inlined: %s{why}.
   at %s{Lexer.formatPos r}"
                 None
             | None ->
@@ -544,13 +544,13 @@ let publishBodies
 /// would be theoretically possible — and a key that followed the call's type
 /// arguments is exactly what reintroduces non-termination. A program has
 /// finitely many implementations, so a key per implementation does not.
-let private inlineKey (traitName: string) (methodName: string) (implKey: string) =
-    $"%s{traitName}::%s{methodName}::%s{implKey}"
+let private inlineKey (traitName: Name) (methodName: Name) (implKey: string) =
+    $"%s{Name.text traitName}::%s{Name.text methodName}::%s{implKey}"
 
 /// The key of a function's body in `Active`, in the namespace of the trait keys
 /// but never equal to one: those hold two `::`, this one starts with `fn`.
-let private functionKey (originModule: string) (originalName: string) =
-    $"fn::%s{originModule}::%s{originalName}"
+let private functionKey (originModule: string) (originalName: Name) =
+    $"fn::%s{originModule}::%s{Name.text originalName}"
 
 /// What a splice is made for, which decides what it costs and when it is
 /// given up.
@@ -574,13 +574,13 @@ type private Ctx =
       /// Top-level name -> the module and name it was written as. A call names a
       /// function by what this module calls it, and a published body is found
       /// by what its own module called it.
-      ModuleOf: Map<string, string * string>
+      ModuleOf: Map<Name, string * Name>
       /// The same, by the qualified name a spliced body calls it by.
-      Qualified: Map<string, string * string>
+      Qualified: Map<Name, string * Name>
       /// Every name the declaration being inlined binds anywhere. A name in it
       /// may mean the local and not the top-level function of that name, so
       /// it is not taken for the function.
-      Shadowed: Set<string>
+      Shadowed: Set<Name>
       /// In a `match` guard. A guard is emitted as `case ... when`, which has
       /// no place for the statements a spliced loop needs, so a function call
       /// there is not inlined.
@@ -624,15 +624,15 @@ let private typedSize (expr: TypedExpr) : int = TypeVisitor.guardFreeSize expr
 
 /// The module and name of the top-level function `name` means here, if it
 /// means one.
-let private topLevelFunction (ctx: Ctx) (name: string) : (string * string) option =
+let private topLevelFunction (ctx: Ctx) (name: Name) : (string * Name) option =
     match Map.tryFind name ctx.Qualified with
     | Some origin -> Some origin
     | None when Set.contains name ctx.Shadowed -> None
     | None -> Map.tryFind name ctx.ModuleOf
 
 /// The names `expr` binds anywhere in it: the binders `AlphaRename` renames.
-let private localBinders (expr: TypedExpr) : Set<string> =
-    let here (e: TypedExpr) : string list =
+let private localBinders (expr: TypedExpr) : Set<Name> =
+    let here (e: TypedExpr) : Name list =
         match e.Node with
         | TLet(n, _, fn, _, _) -> n :: fn.Params
         | TLetRec(bindings, _) -> bindings |> List.collect (fun (n, _, fn, _) -> n :: fn.Params)
@@ -658,7 +658,7 @@ let private localBinders (expr: TypedExpr) : Set<string> =
 /// The call that stands in for an inlined body: the impl's own method, named
 /// directly. Emitted whenever inlining would recur, whenever the occurrence
 /// check refuses, and whenever no template was registered at all.
-let private landingPad (env: Env) (tref: TraitRef) (implKey: string) (tyArgs: HMType list) (args: TypedExpr list) (kwArgs: (string * TypedExpr) list) (expr: TypedExpr) : TypedExpr =
+let private landingPad (env: Env) (tref: TraitRef) (implKey: string) (tyArgs: HMType list) (args: TypedExpr list) (kwArgs: (Name * TypedExpr) list) (expr: TypedExpr) : TypedExpr =
     let kind =
         match Map.tryFind tref.Trait env.Registry.Traits with
         | Some info -> info.Kind
@@ -708,9 +708,9 @@ let private landingPad (env: Env) (tref: TraitRef) (implKey: string) (tyArgs: HM
 /// gives them.
 type private CallTypes =
     { /// Every type variable of the signature, without its `'`.
-      Known: Set<string>
+      Known: Set<Name>
       /// Each variable that the call gives a type, with the type.
-      Given: (string * HMType) list }
+      Given: (Name * HMType) list }
 
 /// The `CallTypes` of a call to a function with this binding. `tArgs` are the
 /// type arguments of the call, in the order of the scheme's type variables.
@@ -727,7 +727,7 @@ let private functionTypes (binding: Binding option) (tArgs: HMType list) : CallT
 /// The `CallTypes` of a call to a method of an implementation. `tyArgs` are
 /// what `TraitRef.Resolved` holds: the types of the implementation's type
 /// variables, in the order of `Traits.instantiateImplPrefix`.
-let private implTypes (env: Env) (traitName: string) (implKey: string) (tyArgs: HMType list) : CallTypes =
+let private implTypes (env: Env) (traitName: Name) (implKey: string) (tyArgs: HMType list) : CallTypes =
     match Map.tryFind (traitName, implKey) env.Registry.ImplTargets with
     | Some target ->
         let vars = target.FixedPrefix |> List.collect typeVarsOf |> List.distinct
@@ -749,7 +749,7 @@ let private implTypes (env: Env) (traitName: string) (implKey: string) (tyArgs: 
 ///
 /// The types are spelled at a range with no file: they are not names that
 /// the source wrote, so `DotNetInterop.checkNameable` does not apply to them.
-let private spliceTypes (env: Env) (r: Lexer.Range) (types: CallTypes) (parts: Ast.Expr list) : Map<string, Ast.FType> =
+let private spliceTypes (env: Env) (r: Lexer.Range) (types: CallTypes) (parts: Ast.Expr list) : Map<Name, Ast.FType> =
     let written = parts |> List.map AlphaRename.bodyTypeVars |> Set.unionMany
 
     if written.IsEmpty then
@@ -772,7 +772,7 @@ let private spliceTypes (env: Env) (r: Lexer.Range) (types: CallTypes) (parts: A
     let own =
         written
         |> Seq.filter (fun v -> not (Set.contains v types.Known))
-        |> Seq.map (fun v -> v, Ast.TName(Gensym.fresh ("'" + v), at))
+        |> Seq.map (fun v -> v, Ast.TName(Gensym.fresh ("'" + Name.text v), at))
         |> List.ofSeq
 
     Map.ofList (given @ own)
@@ -785,19 +785,19 @@ let private spliceTypes (env: Env) (r: Lexer.Range) (types: CallTypes) (parts: A
 /// checked at the call's types, and qualified.
 type private Copy =
     { /// The mandatory parameters, as the body names them.
-      Params: string list
+      Params: Name list
       /// Each keyword parameter -> the name the body and the defaults give it.
-      Keywords: Map<string, string>
+      Keywords: Map<Name, Name>
       Body: TypedExpr
       /// The body as checked, before its names were qualified. `DoubleDefs`
       /// knows a name as written. Read only, so never renamed.
       Checked: TypedExpr
       /// The keyword parameters the call leaves out, by the body's name, each
       /// with its default.
-      Defaults: (string * TypedExpr) list
+      Defaults: (Name * TypedExpr) list
       /// Every parameter the call binds: the mandatory ones, then the keyword
       /// ones the call gives, then the ones it leaves out.
-      Roots: string list }
+      Roots: Name list }
 
 /// `t` with every solved metavariable replaced by its solution, or `None`
 /// when it holds an open metavariable, an open effect, a unit or an
@@ -847,7 +847,7 @@ type private CopyKey =
       Env: Env
       Suspending: bool
       Types: HMType list
-      Keywords: string list }
+      Keywords: Name list }
 
     override k.Equals(other: obj) =
         match other with
@@ -880,7 +880,7 @@ let private checkCopy
     (env: Env)
     (tpl: InlineTemplate)
     (args: TypedExpr list)
-    (kwArgs: (string * TypedExpr) list)
+    (kwArgs: (Name * TypedExpr) list)
     (expr: TypedExpr)
     (types: CallTypes)
     (suspending: bool)
@@ -890,7 +890,7 @@ let private checkCopy
     //    cannot recover a meaning the splice already destroyed.
     //    A `(by-colour ...)` takes the body of the colour of the call: its
     //    `#:sync` one, unless the call is a bjoroutine's.
-    let isBound (n: string) = Map.containsKey n env.Bindings
+    let isBound (n: Name) = Map.containsKey n env.Bindings
 
     let body =
         AlphaRename.reachHidden isBound tpl.Qualification (ColourTwins.resolveIn suspending tpl.Body.Value)
@@ -907,7 +907,7 @@ let private checkCopy
     // A keyword parameter is a parameter of the body as a mandatory one
     // is, and is freshened with them.
     let freshBody, subst = AlphaRename.freshen (tpl.Params @ tpl.Keywords) (atCall body)
-    let freshOf (p: string) = Map.tryFind p subst |> Option.defaultValue p
+    let freshOf (p: Name) = Map.tryFind p subst |> Option.defaultValue p
     let freshParams = tpl.Params |> List.map freshOf
 
     // The type of each keyword parameter at this call. The callee's arrow
@@ -925,7 +925,7 @@ let private checkCopy
     // The keyword parameters the call leaves out, in the order they were
     // declared, each with its default. The default's own binders are
     // freshened, and the parameters it reads are the body's.
-    let supplied (k: string) = kwArgs |> List.exists (fun (n, _) -> n = k)
+    let supplied (k: Name) = kwArgs |> List.exists (fun (n, _) -> n = k)
 
     let missing =
         if tpl.Keywords.IsEmpty then
@@ -1042,10 +1042,10 @@ let private renamed (copy: Copy) : Copy =
     let names =
         copy.Roots @ (copy.Keywords |> Map.toList |> List.map snd)
         |> List.distinct
-        |> List.map (fun n -> n, Gensym.fresh (Gensym.baseName n))
+        |> List.map (fun n -> n, Gensym.freshLike n)
         |> Map.ofList
 
-    let rename (n: string) = Map.tryFind n names |> Option.defaultValue n
+    let rename (n: Name) = Map.tryFind n names |> Option.defaultValue n
 
     { Params = copy.Params |> List.map rename
       Keywords = copy.Keywords |> Map.map (fun _ n -> rename n)
@@ -1061,7 +1061,7 @@ let private copyAt
     (key: string)
     (tpl: InlineTemplate)
     (args: TypedExpr list)
-    (kwArgs: (string * TypedExpr) list)
+    (kwArgs: (Name * TypedExpr) list)
     (expr: TypedExpr)
     (types: CallTypes)
     (suspending: bool)
@@ -1137,7 +1137,7 @@ let rec private inlineExpr (ctx: Ctx) (expr: TypedExpr) : TypedExpr =
             // `write-into` bodies recursively across nested records and unions explodes
             // AST size and compile time.
             let template =
-                if tref.Trait = "Written" || tref.Trait = "Displayed" then
+                if Name.text tref.Trait = "Written" || Name.text tref.Trait = "Displayed" then
                     None
                 else
                     Map.tryFind (tref.Trait, tref.Method, implKey) ctx.Env.Registry.InlineMethods
@@ -1183,7 +1183,7 @@ let rec private inlineExpr (ctx: Ctx) (expr: TypedExpr) : TypedExpr =
                 spliceTemplate
                     ctx
                     key
-                    $"the '%s{tref.Method}' implementation of '%s{tref.Trait}' for '%s{implKey}'"
+                    $"the '%s{Name.text tref.Method}' implementation of '%s{Name.text tref.Trait}' for '%s{implKey}'"
                     tpl
                     args
                     []
@@ -1358,7 +1358,7 @@ and private isKnownFunction (ctx: Ctx) (arg: TypedExpr) : bool =
 /// and the call through it would remain.
 and private inlineFunctionCall
     (ctx: Ctx)
-    (name: string)
+    (name: Name)
     (callee: TypedExpr)
     (args: TypedExpr list)
     (call: TypedExpr)
@@ -1407,7 +1407,7 @@ and private inlineFunctionCall
         && not (callSuspends callee.Type)
         && not (wantsSuspendingCopy callee.Type)
         ->
-        spliceTemplate ctx key $"'%s{name}'" tpl args [] call GivenFunction (functionTypes binding tArgs) (fun () -> call)
+        spliceTemplate ctx key $"'%s{Name.text name}'" tpl args [] call GivenFunction (functionTypes binding tArgs) (fun () -> call)
     | _ -> call
 
 /// Inlines a plain call to a function written `#:inline`, here or in a
@@ -1432,10 +1432,10 @@ and private inlineFunctionCall
 /// throughput on all cores.
 and private inlineOptedIn
     (ctx: Ctx)
-    (name: string)
+    (name: Name)
     (callee: TypedExpr)
     (args: TypedExpr list)
-    (kwArgs: (string * TypedExpr) list)
+    (kwArgs: (Name * TypedExpr) list)
     (call: TypedExpr)
     : TypedExpr option =
     let template =
@@ -1487,7 +1487,7 @@ and private inlineOptedIn
                 | _ -> []
 
             let types = functionTypes (Map.tryFind name ctx.Env.Bindings) tArgs
-            Some(spliceTemplate ctx key $"'%s{name}'" tpl args kwArgs call (OptedIn suspending) types (fun () -> call))
+            Some(spliceTemplate ctx key $"'%s{Name.text name}'" tpl args kwArgs call (OptedIn suspending) types (fun () -> call))
         else
             Some call
 
@@ -1497,7 +1497,7 @@ and private spliceTemplate
     (describe: string)
     (tpl: InlineTemplate)
     (args: TypedExpr list)
-    (kwArgs: (string * TypedExpr) list)
+    (kwArgs: (Name * TypedExpr) list)
     (expr: TypedExpr)
     (kind: SpliceKind)
     (types: CallTypes)
@@ -1516,7 +1516,7 @@ and private spliceTemplate
         // checked again at the call's types, and qualified (see `copyAt`).
         let copy = copyAt ctx.Env key tpl args kwArgs expr types suspending
         let freshParams = copy.Params
-        let freshOf (k: string) = Map.find k copy.Keywords
+        let freshOf (k: Name) = Map.find k copy.Keywords
         let qualified = copy.Body
         let qualifiedDefaults = copy.Defaults
         let typedBody = copy.Checked
@@ -1670,7 +1670,7 @@ let rec private inlineDecl (ctx: Ctx) (decl: TDecl) : TDecl =
         // over its own body means a self-call becomes the landing pad, which
         // `LoopLowering` then recognizes and turns into a loop — rather than one
         // gratuitous copy of the body inside itself.
-        let methodCtx (methodName: string) =
+        let methodCtx (methodName: Name) =
             { ctx with Active = Set.add (inlineKey traitName methodName key) ctx.Active }
 
         let methods =
@@ -1734,7 +1734,7 @@ and private inlineInTwoPasses (ctx: Ctx) (decl: TDecl) : TDecl =
 /// any longer, taken out. Each of their calls was given the copy's body, so
 /// the copy would be emitted and never called. A copy that a kept copy names
 /// is kept.
-let private dropUnusedInlineCopies (copies: Set<string>) (decls: TDecl list) : TDecl list =
+let private dropUnusedInlineCopies (copies: Set<Name>) (decls: TDecl list) : TDecl list =
     if copies.IsEmpty then
         decls
     else
@@ -1767,7 +1767,7 @@ let private dropUnusedInlineCopies (copies: Set<string>) (decls: TDecl list) : T
     let others =
         all |> List.filter (copyOf >> Option.isNone) |> List.fold (fun acc d -> Set.union acc (namesIn d)) Set.empty
 
-    let rec grow (used: Set<string>) =
+    let rec grow (used: Set<Name>) =
         let next =
             copyRefs
             |> Map.fold (fun acc n refs -> if Set.contains n used then Set.union acc refs else acc) used
@@ -1793,11 +1793,11 @@ let private dropUnusedInlineCopies (copies: Set<string>) (decls: TDecl list) : T
 /// call of a function written `#:inline` that may take a copy.
 /// Inlines the trait calls and function calls of `decls`. With `optimize`
 /// false, splices only what the language requires (see `Ctx.MandatoryOnly`).
-let run (optimize: bool) (env: Env) (moduleOf: Map<string, string * string>) (decls: TDecl list) : TDecl list =
+let run (optimize: bool) (env: Env) (moduleOf: Map<Name, string * Name>) (decls: TDecl list) : TDecl list =
     let qualified =
         moduleOf
         |> Map.toSeq
-        |> Seq.map (fun (_, (m, original)) -> Naming.qualifiedBinding m original, (m, original))
+        |> Seq.map (fun (_, (m, original)) -> Name.ofString(Naming.qualifiedBinding m (Name.text original)), (m, original))
         |> Map.ofSeq
 
     // A module's `def/mutable` is named in three ways: as its module wrote it,
@@ -1811,7 +1811,7 @@ let run (optimize: bool) (env: Env) (moduleOf: Map<string, string * string>) (de
                 | TModule(m, inner, _) ->
                     inner
                     |> List.choose (function
-                        | TDefMutable(n, _, _, _) -> Some(m, n)
+                        | TDefMutable(n, _, _, _) -> Some(Name.text m, n)
                         | _ -> None)
                 | _ -> [])
 
@@ -1825,7 +1825,7 @@ let run (optimize: bool) (env: Env) (moduleOf: Map<string, string * string>) (de
 
         Set.ofList (declared @ imported)
 
-    let mutableNames (names: Map<string, string * string>) =
+    let mutableNames (names: Map<Name, string * Name>) =
         names
         |> Map.toSeq
         |> Seq.choose (fun (n, origin) -> if Set.contains origin mutableOrigins then Some n else None)
@@ -1837,7 +1837,7 @@ let run (optimize: bool) (env: Env) (moduleOf: Map<string, string * string>) (de
                 [ decls |> List.fold (TypeVisitor.foldDecl writtenHere) Set.empty
                   mutableNames moduleOf
                   mutableNames qualified
-                  mutableOrigins |> Set.map (fun (m, n) -> Naming.qualifiedBinding m n) ]
+                  mutableOrigins |> Set.map (fun (m, n) -> Name.ofString(Naming.qualifiedBinding m (Name.text n))) ]
           Fields = env.Registry.MutableRecordFields |> Map.values |> Seq.concat |> Set.ofSeq }
 
     let ctx =

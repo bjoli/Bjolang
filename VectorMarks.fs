@@ -52,7 +52,7 @@ let rec private isGround (t: HMType) : bool =
     | TFun(args, ret, _) -> List.forall isGround args && isGround ret
     | TNum(carrier, _) -> isGround carrier
 
-let private hasImpl (env: Env) (traitName: string) (t: HMType) : bool =
+let private hasImpl (env: Env) (traitName: Name) (t: HMType) : bool =
     let t = prune env.Registry t
     isGround t && (implFor env.Registry traitName t).IsSome
 
@@ -61,7 +61,7 @@ let private isName (e: TypedExpr) =
     | TIdent(_, []) -> true
     | _ -> false
 
-let private mark (name: string) (args: TypedExpr list) (original: TypedExpr) : TypedExpr =
+let private mark (name: Name) (args: TypedExpr list) (original: TypedExpr) : TypedExpr =
     let all = args @ [ original ]
     let callee =
         { Type = TFun(all |> List.map (fun a -> a.Type), original.Type, ESync)
@@ -73,22 +73,22 @@ let private mark (name: string) (args: TypedExpr list) (original: TypedExpr) : T
 let private markExpr (env: Env) (expr: TypedExpr) : TypedExpr =
     match expr.Node with
     | TTraitCall(tref, [ seq; cursor ], []) when
-        tref.Trait = "Iterable" && tref.Method = "iterable-current"
+        tref.Trait = Name.ofString "Iterable" && tref.Method = Name.ofString "iterable-current"
         && isName seq && isName cursor
-        && hasImpl env "Contiguous" seq.Type
+        && hasImpl env (Name.ofString "Contiguous") seq.Type
         ->
-        mark ElementMark [ seq; cursor ] expr
+        mark (Name.ofString ElementMark) [ seq; cursor ] expr
     | TTraitCall(tref, [ c; acc; x ], []) when
-        tref.Trait = "Collector" && tref.Method = "collector-step"
+        tref.Trait = Name.ofString "Collector" && tref.Method = Name.ofString "collector-step"
         && isName c && isName acc
-        && hasImpl env "BlockCollector" c.Type
+        && hasImpl env (Name.ofString "BlockCollector") c.Type
         ->
         // The element is bound to a name, so that the mark and the step read
         // it, and it is evaluated once.
         let xName = Gensym.fresh "vectorx"
         let xIdent = { x with Node = TIdent(xName, []) }
         let step = { expr with Node = TTraitCall(tref, [ c; acc; xIdent ], []) }
-        { expr with Node = TLet(xName, false, noParams, x, mark StepMark [ c; acc; xIdent ] step) }
+        { expr with Node = TLet(xName, false, noParams, x, mark (Name.ofString StepMark) [ c; acc; xIdent ] step) }
     | _ -> expr
 
 /// Marks every driver element and collector step that has a vector form.

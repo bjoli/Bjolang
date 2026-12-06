@@ -76,12 +76,12 @@ let rec private settle (t: HMType) : HMType =
 
 let private isRefStruct (t: HMType) : bool =
     match settle t with
-    | TCon(name, args) -> isRefStructCon name args.Length
+    | TCon(name, args) -> isRefStructCon (Name.text name) args.Length
     | _ -> false
 
 let rec private containsRef (t: HMType) : bool =
     match settle t with
-    | TCon(name, args) -> isRefStructCon name args.Length || List.exists containsRef args
+    | TCon(name, args) -> isRefStructCon (Name.text name) args.Length || List.exists containsRef args
     | TFun(ps, r, _) -> containsRef r || List.exists containsRef ps
     | TTuple ts -> List.exists containsRef ts
     | _ -> false
@@ -132,11 +132,11 @@ let rec private reachesYield (e: TypedExpr) : bool =
 type private Ctx =
     { /// Names bound inside the innermost member: the closure, or the function
       /// body. A span with one of these names is the member's own.
-      Own: Set<string>
+      Own: Set<Name>
       /// Names bound by the members around this one. A name in neither set is
       /// module-level: a span by that name is an `(include-bytes ...)`
       /// property, which a closure can read.
-      Outer: Set<string>
+      Outer: Set<Name>
       /// The member, when it is a closure inside another one, for the message.
       Closure: string option
       /// The member is a bjoroutine, so its locals wait in a heap object across
@@ -145,27 +145,27 @@ type private Ctx =
       /// The member is a `(seq ...)`, whose locals wait across each `yield`.
       Iterator: bool }
 
-let private bodyOf (owned: string list) (isAsync: bool) : Ctx =
+let private bodyOf (owned: Name list) (isAsync: bool) : Ctx =
     { Own = Set.ofList owned
       Outer = Set.empty
       Closure = None
       Async = isAsync
       Iterator = false }
 
-let private bind (names: string list) (ctx: Ctx) : Ctx =
+let private bind (names: Name list) (ctx: Ctx) : Ctx =
     { ctx with Own = Set.union ctx.Own (Set.ofList names) }
 
 /// The names a pattern binds, with their types, and the expressions its views
 /// run.
-let private patternParts (pat: TypedPattern) : (string * HMType) list * TypedExpr list =
-    let binders = ResizeArray<string * HMType>()
+let private patternParts (pat: TypedPattern) : (Name * HMType) list * TypedExpr list =
+    let binders = ResizeArray<Name * HMType>()
     let views = ResizeArray<TypedExpr>()
 
     let rec go (p: TypedPattern) : TypedPattern =
         match p.Node with
         | TPIdent n -> binders.Add(n, p.Type)
         | TPAs(_, n) -> binders.Add(n, p.Type)
-        | TPTypeTest(clr, Some n) -> binders.Add(n, TCon(clr, []))
+        | TPTypeTest(clr, Some n) -> binders.Add(n, TCon(Name.ofString clr, []))
         | _ -> ()
 
         TypeVisitor.mapPatternChildrenWith
@@ -206,19 +206,19 @@ let rec private check (registry: TraitRegistry) (ctx: Ctx) (exempt: bool) (expr:
                 "Copy the span with span->array (or ro-span->array) to keep its elements."
 
     // A span in scope of `body` across a yield point.
-    let checkLive (name: string) (bindingType: HMType) (body: TypedExpr) (r: Range) =
+    let checkLive (name: Name) (bindingType: HMType) (body: TypedExpr) (r: Range) =
         if containsRef bindingType then
             let bindingType = prune bindingType
 
             if ctx.Async && TypeVisitor.reachesAwait body then
                 refuse
                     r
-                    $"'%s{name}' is a %s{shownRef bindingType}, and it is in scope across a yield point of this bjoroutine. A bjoroutine keeps its locals in a heap object while it waits, and a span cannot be there."
+                    $"'%s{Name.text name}' is a %s{shownRef bindingType}, and it is in scope across a yield point of this bjoroutine. A bjoroutine keeps its locals in a heap object while it waits, and a span cannot be there."
                     "Do the span work in a (defun ...) that the bjoroutine calls, so the span ends before the yield point."
             elif ctx.Iterator && reachesYield body then
                 refuse
                     r
-                    $"'%s{name}' is a %s{shownRef bindingType}, and it is in scope across a (yield ...) of this (seq ...). A sequence keeps its locals in a heap object between elements, and a span cannot be there."
+                    $"'%s{Name.text name}' is a %s{shownRef bindingType}, and it is in scope across a (yield ...) of this (seq ...). A sequence keeps its locals in a heap object between elements, and a span cannot be there."
                     "Do the span work in a (defun ...) that the sequence calls, so the span ends before the yield."
 
     // Operands evaluated in order, before the call: a span among them must not
@@ -234,7 +234,7 @@ let rec private check (registry: TraitRegistry) (ctx: Ctx) (exempt: bool) (expr:
                         "Bind the later argument to a name before the call.")
 
     // A closure: a member of its own, which can run after the span is gone.
-    let closure (label: string) (owned: string list) (isAsync: bool) (iterator: bool) (body: TypedExpr) =
+    let closure (label: string) (owned: Name list) (isAsync: bool) (iterator: bool) (body: TypedExpr) =
         walkIn
             { Own = Set.ofList owned
               Outer = Set.union ctx.Outer ctx.Own
@@ -243,7 +243,7 @@ let rec private check (registry: TraitRegistry) (ctx: Ctx) (exempt: bool) (expr:
               Iterator = iterator }
             body
 
-    let lambda (label: string) (lam: TypedExpr) (ps: string list) (body: TypedExpr) =
+    let lambda (label: string) (lam: TypedExpr) (ps: Name list) (body: TypedExpr) =
         let isAsync = callSuspends lam.Type
 
         match prune lam.Type with
@@ -253,7 +253,7 @@ let rec private check (registry: TraitRegistry) (ctx: Ctx) (exempt: bool) (expr:
             |> Option.iter (fun (p, pt) ->
                 refuse
                     lam.Range
-                    $"%s{label} suspends, and its parameter '%s{p}' is a %s{shownRef pt}. A bjoroutine keeps its arguments in a heap object while it waits, and a span cannot be there."
+                    $"%s{label} suspends, and its parameter '%s{Name.text p}' is a %s{shownRef pt}. A bjoroutine keeps its arguments in a heap object while it waits, and a span cannot be there."
                     "Take an array instead, or do the span work in a (defun ...).")
 
             if containsRef ret then
@@ -271,7 +271,7 @@ let rec private check (registry: TraitRegistry) (ctx: Ctx) (exempt: bool) (expr:
         | Some arg ->
             refuse
                 expr.Range
-                $"'%s{name}' is generic, and here one of its type variables would be a %s{shownRef (prune arg)}. A span cannot be a type argument: .NET can keep a value of a type argument in the heap."
+                $"'%s{Name.text name}' is generic, and here one of its type variables would be a %s{shownRef (prune arg)}. A span cannot be a type argument: .NET can keep a value of a type argument in the heap."
                 "Use a function that takes the span type itself, or copy the span with span->array (or ro-span->array)."
         | None -> ()
 
@@ -279,7 +279,7 @@ let rec private check (registry: TraitRegistry) (ctx: Ctx) (exempt: bool) (expr:
         | Some label when isRefStruct t && not (ctx.Own.Contains name) && ctx.Outer.Contains name ->
             refuse
                 expr.Range
-                $"'%s{name}' is a %s{show (prune t)} bound outside %s{label}, and a span cannot be captured. That is emitted as a member of its own, which can run after the span is gone."
+                $"'%s{Name.text name}' is a %s{show (prune t)} bound outside %s{label}, and a span cannot be captured. That is emitted as a member of its own, which can run after the span is gone."
                 "Pass the span to it as an argument, or copy it with span->array (or ro-span->array)."
         | _ -> ()
 
@@ -296,7 +296,7 @@ let rec private check (registry: TraitRegistry) (ctx: Ctx) (exempt: bool) (expr:
     | TLet(name, isFun, _, value, body) ->
         match value.Node with
         | TLambda(ps, lamBody) when isFun ->
-            lambda $"the local function '%s{name}'" value ps lamBody
+            lambda $"the local function '%s{Name.text name}'" value ps lamBody
         | _ -> walk value
 
         checkLive name value.Type body value.Range
@@ -312,7 +312,7 @@ let rec private check (registry: TraitRegistry) (ctx: Ctx) (exempt: bool) (expr:
 
         for (name, isFun, _, value) in bindings do
             match value.Node with
-            | TLambda(ps, lamBody) when isFun -> lambda $"the local function '%s{name}'" value ps lamBody
+            | TLambda(ps, lamBody) when isFun -> lambda $"the local function '%s{Name.text name}'" value ps lamBody
             | _ -> walkIn inner value
 
         walkIn inner body
@@ -371,14 +371,14 @@ let rec private check (registry: TraitRegistry) (ctx: Ctx) (exempt: bool) (expr:
             | Some(slot, st) when suspendsWithin ->
                 refuse
                     m.Body.Range
-                    $"the loop variable '%s{slot}' of '%s{m.LoopName}' is a %s{shownRef (prune st)}, and the loop suspends. A bjoroutine keeps its locals in a heap object while it waits, and a span cannot be there."
+                    $"the loop variable '%s{Name.text slot}' of '%s{Name.text m.LoopName}' is a %s{shownRef (prune st)}, and the loop suspends. A bjoroutine keeps its locals in a heap object while it waits, and a span cannot be there."
                     "Do the span work in a (defun ...) that the loop calls."
             | _ -> ()
 
             if inlined then
                 walkIn (bind owned ctx) m.Body
             else
-                closure $"the loop '%s{m.LoopName}' (it is not only tail-recursive, so it stays a local function)" owned isAsync false m.Body
+                closure $"the loop '%s{Name.text m.LoopName}' (it is not only tail-recursive, so it stays a local function)" owned isAsync false m.Body
 
         bodyOpt |> Option.iter (walkIn (bind names ctx))
 
@@ -415,14 +415,14 @@ let rec private check (registry: TraitRegistry) (ctx: Ctx) (exempt: bool) (expr:
 /// The fields and cases of the types `defs` declares.
 let private checkTypes (registry: TraitRegistry) (defs: Ast.TypeDef list) (r: Range) =
     for def in defs do
-        let typeName = Naming.showTypeName def.Name
+        let typeName = Naming.showTypeName (Name.text def.Name)
 
         let fields =
             match Map.tryFind def.Name registry.Records, Map.tryFind def.Name registry.Unions with
-            | Some(_, fs), _ -> fs |> List.map (fun (f, t) -> $"the field '%s{f}' of %s{typeName}", t)
+            | Some(_, fs), _ -> fs |> List.map (fun (f, t) -> $"the field '%s{Name.text f}' of %s{typeName}", t)
             | None, Some(_, cases) ->
                 cases
-                |> List.collect (fun (c, ts) -> ts |> List.map (fun t -> $"the case %s{Naming.showTypeName c}", t))
+                |> List.collect (fun (c, ts) -> ts |> List.map (fun t -> $"the case %s{Naming.showTypeName (Name.text c)}", t))
             | None, None -> []
 
         for (what, ft) in fields do
@@ -437,11 +437,11 @@ let private checkTypes (registry: TraitRegistry) (defs: Ast.TypeDef list) (r: Ra
 let rec private checkDecl (registry: TraitRegistry) (decl: TDecl) : unit =
     let prune = Unification.prune registry
 
-    let moduleValue (name: string) (t: HMType) (r: Range) =
+    let moduleValue (written: string) (t: HMType) (r: Range) =
         if containsRef (prune t) then
             refuse
                 r
-                $"'%s{name}' is a module-level definition of type %s{show (prune t)}. A module-level value is a static field, and a span cannot be one."
+                $"'%s{written}' is a module-level definition of type %s{show (prune t)}. A module-level value is a static field, and a span cannot be one."
                 "Make the span in the function that uses it. Only (def x (include-bytes ...)) can be a module-level span."
 
     // A module-level initializer runs in the static constructor, an ordinary
@@ -459,14 +459,14 @@ let rec private checkDecl (registry: TraitRegistry) (decl: TDecl) : unit =
         ()
     | TDef(name, value, t, r)
     | TDefMutable(name, value, t, r) ->
-        moduleValue name t r
+        moduleValue (Name.text name) t r
         initializer value
     | TDefTuple(names, value, t, r) ->
-        moduleValue (String.concat " " names) t r
+        moduleValue (names |> List.map Name.text |> String.concat " ") t r
         initializer value
     | TDefPattern(_, value, binders, r) ->
         for (n, bt) in binders do
-            moduleValue n bt r
+            moduleValue (Name.text n) bt r
 
         initializer value
     | TDefun(name, _, args, kwArgs, restArg, retType, effect, body, r) ->
@@ -477,14 +477,14 @@ let rec private checkDecl (registry: TraitRegistry) (decl: TDecl) : unit =
             | Some(p, pt) ->
                 refuse
                     r
-                    $"'%s{name}' is a bjoroutine, and its parameter '%s{p}' is a %s{shownRef (prune pt)}. A bjoroutine keeps its arguments in a heap object while it waits, and a span cannot be there."
+                    $"'%s{Name.text name}' is a bjoroutine, and its parameter '%s{Name.text p}' is a %s{shownRef (prune pt)}. A bjoroutine keeps its arguments in a heap object while it waits, and a span cannot be there."
                     "Take an array instead, or do the span work in a (defun ...)."
             | None -> ()
 
             if containsRef (prune retType) then
                 refuse
                     r
-                    $"'%s{name}' is a bjoroutine, and it answers a %s{shownRef (prune retType)}. What a bjoroutine answers is kept in a heap object, and a span cannot be there."
+                    $"'%s{Name.text name}' is a bjoroutine, and it answers a %s{shownRef (prune retType)}. What a bjoroutine answers is kept in a heap object, and a span cannot be there."
                     "Answer an array instead: copy the span with span->array (or ro-span->array)."
 
         let owned =
@@ -610,7 +610,7 @@ let private keepAlive (r: Range) (variables: TypedExpr list) : TypedExpr =
     |> List.reduceBack (fun first rest ->
         { Type = TypeConstants.voidType
           Range = r
-          Node = TLet("_", false, noParams, first, rest) })
+          Node = TLet(Name.ofString "_", false, noParams, first, rest) })
 
 /// The variables that keep the objects of `spans` alive, after `hoist` binds
 /// the first object that an expression makes. `spans` are expressions of
@@ -625,12 +625,12 @@ let private ownersOf (registry: TraitRegistry) (spans: TypedExpr list) : TypedEx
     |> List.distinctBy (fun v ->
         match v.Node with
         | TIdent(name, _) -> name
-        | _ -> "")
+        | _ -> Name.ofString "")
 
 /// `e` with the first object that an expression makes bound to a temporary
 /// before it: the binding to wrap around `e`, and `e` with the temporary in
 /// its place.
-let private hoistFirstOwner (registry: TraitRegistry) (e: TypedExpr) : (string * TypedExpr) option * TypedExpr =
+let private hoistFirstOwner (registry: TraitRegistry) (e: TypedExpr) : (Name * TypedExpr) option * TypedExpr =
     match firstOwner registry e with
     | Some owner ->
         let name = Gensym.fresh "__owner"
@@ -638,7 +638,7 @@ let private hoistFirstOwner (registry: TraitRegistry) (e: TypedExpr) : (string *
         Some(name, owner), replace owner variable e
     | None -> None, e
 
-let private wrapBinding (binding: (string * TypedExpr) option) (e: TypedExpr) : TypedExpr =
+let private wrapBinding (binding: (Name * TypedExpr) option) (e: TypedExpr) : TypedExpr =
     match binding with
     | Some(name, value) ->
         { e with Node = TLet(name, false, noParams, value, e) }
@@ -680,7 +680,7 @@ let rec private keepOwners (registry: TraitRegistry) (expr: TypedExpr) : TypedEx
 
                 let kept =
                     if isVoid call.Type then
-                        { call with Node = TLet("_", false, noParams, call, keep) }
+                        { call with Node = TLet(Name.ofString "_", false, noParams, call, keep) }
                     else
                         let result = Gensym.fresh "__kept"
 
@@ -694,7 +694,7 @@ let rec private keepOwners (registry: TraitRegistry) (expr: TypedExpr) : TypedEx
                                     false,
                                     noParams,
                                     call,
-                                    { read with Node = TLet("_", false, noParams, keep, read) }
+                                    { read with Node = TLet(Name.ofString "_", false, noParams, keep, read) }
                                 ) }
 
                 wrapBinding binding kept

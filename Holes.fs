@@ -26,7 +26,7 @@ open Bjolang.Unification
 open Bjolang.TypeEnv
 
 type Hole =
-    { Written: string
+    { Written: Name
       Type: HMType
       Range: Range
       /// The environment used to try to figure out what fits the hole.
@@ -42,19 +42,21 @@ let clear () : unit = pending.Clear()
 /// `checkDeclGroup`). A recursive function's own name is in scope in its body,
 /// so we track it here to classify it as a module-level binding rather than a
 /// local.
-let declaring = Compilation.Per<Set<string>>((fun () -> Set.empty))
+let declaring = Compilation.Per<Set<Name>>((fun () -> Set.empty))
 
 /// Returns true if `name` in expression position should be treated as a hole.
 ///
 /// `_` is always a hole in expression position. `_name` is only a hole if it's
 /// a simple, unbound identifier (not `__...`, not a member access or qualified
 /// name, and not already bound in scope).
-let isHoleName (env: Env) (name: string) : bool =
-    name = "_"
-    || (name.Length > 1
-        && name[0] = '_'
-        && name[1] <> '_'
-        && name.IndexOfAny([| '.'; '/'; ':' |]) < 0
+let isHoleName (env: Env) (name: Name) : bool =
+    let text = Name.text name
+
+    text = "_"
+    || (text.Length > 1
+        && text[0] = '_'
+        && text[1] <> '_'
+        && text.IndexOfAny([| '.'; '/'; ':' |]) < 0
         && not (containsBinding name env)
         && not (Map.containsKey name env.Registry.ImportAliases)
         && not (Map.containsKey name env.Registry.ClrExterns)
@@ -79,17 +81,17 @@ let private flexMark = "\u0001"
 
 /// Check the first char directly: `string.StartsWith` uses culture-sensitive
 /// comparison, which ignores control characters and would match every string.
-let private isFlex (v: string) = v.Length > 0 && v[0] = flexMark[0]
+let private isFlex (v: Name) = (Name.text v).Length > 0 && (Name.text v)[0] = flexMark[0]
 
 /// Returns the substitution key if `t` is flexible (an unsolved metavariable or
 /// a candidate's flexible type variable).
-let private flexKey (t: HMType) : string option =
+let private flexKey (t: HMType) : Name option =
     match t with
-    | TMeta { Value = None; Id = id } -> Some $"#%d{id}"
+    | TMeta { Value = None; Id = id } -> Some(Name.ofString $"#%d{id}")
     | TVar v when isFlex v -> Some v
     | _ -> None
 
-let rec private walk (s: Map<string, HMType>) (t: HMType) : HMType =
+let rec private walk (s: Map<Name, HMType>) (t: HMType) : HMType =
     match t with
     | TMeta { Value = Some inner } -> walk s inner
     | _ ->
@@ -98,7 +100,7 @@ let rec private walk (s: Map<string, HMType>) (t: HMType) : HMType =
         | None -> t
 
 /// Recursively applies substitution `s` to `t`.
-let rec private applied (s: Map<string, HMType>) (t: HMType) : HMType =
+let rec private applied (s: Map<Name, HMType>) (t: HMType) : HMType =
     match walk s t with
     | TCon(n, xs) -> TCon(n, List.map (applied s) xs)
     | TTuple xs -> TTuple(List.map (applied s) xs)
@@ -107,7 +109,7 @@ let rec private applied (s: Map<string, HMType>) (t: HMType) : HMType =
     | TNum(carrier, unit) -> TNum(applied s carrier, unit)
     | other -> other
 
-let rec private mentions (key: string) (t: HMType) : bool =
+let rec private mentions (key: Name) (t: HMType) : bool =
     match t with
     | _ when flexKey t = Some key -> true
     | TCon(_, xs)
@@ -141,7 +143,7 @@ let rec private hasAssoc (t: HMType) : bool =
 
 /// Tries to resolve an associated type once `s` has determined its implementing
 /// type; leaves it unchanged if it's still unresolved.
-let private reduced (registry: TraitRegistry) (s: Map<string, HMType>) (t: HMType) : HMType =
+let private reduced (registry: TraitRegistry) (s: Map<Name, HMType>) (t: HMType) : HMType =
     match t with
     | TAssoc _ ->
         try
@@ -150,7 +152,7 @@ let private reduced (registry: TraitRegistry) (s: Map<string, HMType>) (t: HMTyp
             t
     | _ -> t
 
-let rec private meet (registry: TraitRegistry) (s: Map<string, HMType> option) (a: HMType) (b: HMType) : Map<string, HMType> option =
+let rec private meet (registry: TraitRegistry) (s: Map<Name, HMType> option) (a: HMType) (b: HMType) : Map<Name, HMType> option =
     match s with
     | None -> None
     | Some subst ->
@@ -164,8 +166,8 @@ let rec private meet (registry: TraitRegistry) (s: Map<string, HMType> option) (
         | _, Some k -> if mentions k (applied subst a) then None else Some(Map.add k a subst)
         | None, None ->
             match a, b with
-            | TCon(TypeConstants.VoidName, []), TCon(TypeConstants.UnitName, [])
-            | TCon(TypeConstants.UnitName, []), TCon(TypeConstants.VoidName, []) -> s
+            | TCon((Name.Is TypeConstants.VoidName), []), TCon((Name.Is TypeConstants.UnitName), [])
+            | TCon((Name.Is TypeConstants.UnitName), []), TCon((Name.Is TypeConstants.VoidName), []) -> s
             | TCon(n, xs), TCon(m, ys) when n = m && xs.Length = ys.Length -> List.fold2 meet s xs ys
             | TTuple xs, TTuple ys when xs.Length = ys.Length -> List.fold2 meet s xs ys
             // Unify parameter/return types that contain associated types last,
@@ -198,7 +200,7 @@ let private allOf (answers: bool option list) : bool option =
 /// constraints are assumed to hold (they can be added to the signature's
 /// `where` clause), except for .NET interfaces, which must be written
 /// explicitly and can't be verified here.
-let rec private holdsAt (clrHolds: string -> HMType -> bool) (registry: TraitRegistry) (traitName: string) (t: HMType) : bool option =
+let rec private holdsAt (clrHolds: Name -> HMType -> bool) (registry: TraitRegistry) (traitName: Name) (t: HMType) : bool option =
     match t with
     | TMeta _ -> None
     | TVar v when isFlex v -> None
@@ -224,13 +226,13 @@ let rec private holdsAt (clrHolds: string -> HMType -> bool) (registry: TraitReg
 /// Maps internal binding keys to their user-facing names when they differ
 /// (e.g. constructors and trait methods stored under internal keys but accessed
 /// via `ImportAliases`). Regular defs are already keyed by their written name.
-let private spellingsOf (registry: TraitRegistry) : Map<string, string> =
+let private spellingsOf (registry: TraitRegistry) : Map<Name, Name> =
     registry.ImportAliases
     |> Map.toSeq
     |> Seq.filter (fun (visible, alias) ->
         visible <> alias.OriginalName && alias.Kind <> AliasDef && alias.Kind <> AliasMacro)
     |> Seq.groupBy (fun (_, alias) -> alias.OriginalName)
-    |> Seq.map (fun (key, spellings) -> key, spellings |> Seq.map fst |> Seq.minBy (fun v -> v.Length, v))
+    |> Seq.map (fun (key, spellings) -> key, spellings |> Seq.map fst |> Seq.minBy (fun v -> (Name.text v).Length, Name.text v))
     |> Map.ofSeq
 
 /// Max number of matching bindings to list by name; the rest are summarized as a count.
@@ -247,32 +249,32 @@ let private fitsShown = 6
 ///
 /// If `localOnly` is true, only searches the hole's local scope.
 let private fitsFor
-    (clrHolds: string -> HMType -> bool)
+    (clrHolds: Name -> HMType -> bool)
     (h: Hole)
     (t: HMType)
-    (waiting: (string * HMType) list)
+    (waiting: (Name * HMType) list)
     (localOnly: bool)
-    : string list =
+    : Name list =
     let env = h.Env
     let registry = env.Registry
     let spellings = spellingsOf registry
 
-    let writtenAs (key: string) : string option =
+    let writtenAs (key: Name) : Name option =
         match Map.tryFind key spellings with
         // If another binding in scope shadows this name, it refers to that binding instead.
         | Some visible when containsBinding visible env -> None
         | Some visible -> Some visible
-        | None when key.Contains "." || key.Contains "::" || key.Contains "__" || key.StartsWith "#" -> None
+        | None when (Name.text key).Contains "." || (Name.text key).Contains "::" || (Name.text key).Contains "__" || (Name.text key).StartsWith "#" -> None
         | None -> Some key
 
-    let isLocal (key: string) (binding: Binding) =
+    let isLocal (key: Name) (binding: Binding) =
         not (Set.contains key declaring.Value)
         && env.ImplMethod <> Some key
         && (match Map.tryFind key env.Resolved with
             | Some atModule -> not (obj.ReferenceEquals(binding, atModule))
             | None -> true)
 
-    let tier (key: string) (written: string) (binding: Binding) =
+    let tier (key: Name) (written: Name) (binding: Binding) =
         if isLocal key binding then
             0
         else
@@ -283,7 +285,7 @@ let private fitsFor
     // Trait methods don't carry their own trait constraint in their scheme;
     // reconstruct the trait constraint (on the first type var) plus any
     // method-level `where` constraints.
-    let methodConstraints (key: string) (vars: string list) : TraitConstraint list =
+    let methodConstraints (key: Name) (vars: Name list) : TraitConstraint list =
         match traitMethodOf registry key with
         | Some(traitName, methodName) when Set.contains key env.TraitMethodNames && not vars.IsEmpty ->
             let memberWheres =
@@ -297,8 +299,8 @@ let private fitsFor
             :: memberWheres
         | _ -> []
 
-    let fits (key: string) (Scheme(vars, constraints, schemeType)) =
-        let flex = vars |> List.map (fun v -> v, TVar(flexMark + v)) |> Map.ofList
+    let fits (key: Name) (Scheme(vars, constraints, schemeType)) =
+        let flex = vars |> List.map (fun v -> v, TVar(Name.ofString(flexMark + Name.text v))) |> Map.ofList
         let own (t: HMType) = substTypeVars flex (applied Map.empty t)
 
         match meet registry (Some Map.empty) t (own schemeType) with
@@ -333,11 +335,11 @@ let private fitsFor
     |> List.choose (fun (key, binding) ->
         match writtenAs key with
         | Some written when
-            key <> "_"
-            && not (Set.contains key Naming.eqPrivateBindings)
+            key <> (Name.ofString "_")
+            && not (Set.contains (Name.text key) Naming.eqPrivateBindings)
             && not (Map.containsKey key env.DeprecatedNames)
             && not (isOpenCaseName key)
-            && not (Diagnostics.isPoisoned key)
+            && not (Diagnostics.isPoisoned (Name.text key))
             && (not localOnly || isLocal key binding)
             ->
             let (Scheme(vars, _, schemeType)) = binding.Scheme
@@ -371,15 +373,15 @@ let private constructorsOf (h: Hole) (t: HMType) : string list =
     let registry = h.Env.Registry
     let spellings = spellingsOf registry
 
-    let written (key: string) =
+    let written (key: Name) : string =
         match Map.tryFind key spellings with
-        | Some visible -> visible
+        | Some visible -> Name.text visible
         | None ->
-            match Naming.typeKeyParts key with
+            match Naming.typeKeyParts (Name.text key) with
             | Some(_, bare) -> bare
-            | None -> key
+            | None -> Name.text key
 
-    let applied (key: string) (arity: int) =
+    let applied (key: Name) (arity: int) =
         if arity = 0 then written key else "(" + written key + String.replicate arity " _" + ")"
 
     let rec deref t =
@@ -398,18 +400,18 @@ let private constructorsOf (h: Hole) (t: HMType) : string list =
         match Map.tryFind name registry.Unions, Map.tryFind name registry.Records, Map.tryFind name registry.Newtypes with
         | Some(_, cases), _, _ -> cases |> List.map (fun (c, payloads) -> applied c payloads.Length)
         | _, Some(_, fields), _ ->
-            [ "(" + written name + (fields |> List.map (fun (f, _) -> " (" + f + " _)") |> String.concat "") + ")" ]
+            [ "(" + written name + (fields |> List.map (fun (f, _) -> " (" + Name.text f + " _)") |> String.concat "") + ")" ]
         | _, _, Some _ -> [ applied name 1 ]
         | _ ->
             match name with
-            | "Option" -> [ "(Some _)"; "None" ]
-            | "Result" -> [ "(Ok _)"; "(Err _)" ]
+            | (Name.Is "Option") -> [ "(Some _)"; "None" ]
+            | (Name.Is "Result") -> [ "(Ok _)"; "(Err _)" ]
             | _ -> []
     | _ -> []
 
 /// Formats the error message for a hole, including its location, expected type,
 /// relevant trait constraints from `waiting`, and matching bindings in scope.
-let describe (clrHolds: string -> HMType -> bool) (waiting: (string * HMType) list) (h: Hole) : string =
+let describe (clrHolds: Name -> HMType -> bool) (waiting: (Name * HMType) list) (h: Hole) : string =
     let registry = h.Env.Registry
 
     let settled (t: HMType) =
@@ -431,7 +433,7 @@ let describe (clrHolds: string -> HMType -> bool) (waiting: (string * HMType) li
 
     let asked =
         List.zip waiting shown.Tail
-        |> List.map (fun ((traitName, _), at) -> $"(%s{Naming.showTraitName traitName} %s{at})")
+        |> List.map (fun ((traitName, _), at) -> $"(%s{Naming.showTraitName (Name.text traitName)} %s{at})")
         |> List.distinct
 
     let what =
@@ -470,16 +472,16 @@ let describe (clrHolds: string -> HMType -> bool) (waiting: (string * HMType) li
         f
             { Range = h.Range
               Type = shown.Head
-              Fits = fits
+              Fits = fits |> List.map Name.text
               Constructors = constructorsOf h t
               Parameters = parameters t })
 
     let fitsLine =
-        let named = fits |> List.truncate fitsShown |> String.concat ", "
+        let named = fits |> List.truncate fitsShown |> List.map Name.text |> String.concat ", "
 
         match fits.Length - fitsShown with
         | _ when fits.IsEmpty -> ""
         | more when more > 0 -> $"\n  Bindings in scope that fit: %s{named}, and %d{more} more."
         | _ -> $"\n  Bindings in scope that fit: %s{named}."
 
-    $"Hole at %s{formatPos h.Range}: '%s{h.Written}' stands for %s{what}.%s{fitsLine}"
+    $"Hole at %s{formatPos h.Range}: '%s{Name.text h.Written}' stands for %s{what}.%s{fitsLine}"

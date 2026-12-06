@@ -46,14 +46,14 @@ type MetaVar =
             | _ -> invalidArg "obj" "not a MetaVar"
 
 and HMType =
-    | TCon of string * HMType list
+    | TCon of Name * HMType list
     /// Parameters, return type, and whether calling it is a yield point.
     | TFun of HMType list * HMType * Effect
     | TTuple of HMType list
-    | TVar of string
+    | TVar of Name
     | TMeta of MetaVar
     // TraitName * AssociatedTypeName * Implementor
-    | TAssoc of string * string * HMType
+    | TAssoc of Name * Name * HMType
     /// A number type with a unit other than 1. Built only by `tnum`.
     | TNum of HMType * Units.UnitTerm
 
@@ -126,9 +126,9 @@ let tnum (carrier: HMType) (unit: Units.UnitTerm) : HMType =
         | _ -> TNum(carrier, unit)
 
 /// The unit variables a type mentions.
-let rec unitVarsOf (t: HMType) : string list =
+let rec unitVarsOf (t: HMType) : Name list =
     match t with
-    | TNum(carrier, unit) -> Units.vars (Units.prune unit) @ unitVarsOf carrier
+    | TNum(carrier, unit) -> (Units.vars (Units.prune unit) |> List.map Name.ofString) @ unitVarsOf carrier
     | TCon(_, args)
     | TTuple args -> List.collect unitVarsOf args
     | TFun(args, ret, _) -> List.collect unitVarsOf (ret :: args)
@@ -321,7 +321,8 @@ let arrowHead (eff: Effect) : string =
 /// `int count<T_c, T_c_item>(Foldable<T_c, T_c_item> dict, T_c c)`.
 /// `Lowering` injects the parameter and `Codegen` spells the projection with it,
 /// so both have to agree on the name.
-let assocTypeVar (implVar: string) (assocName: string) = $"%s{implVar}_%s{assocName}"
+let assocTypeVar (implVar: Name) (assocName: Name) =
+    Name.ofString $"%s{Name.text implVar}_%s{Name.text assocName}"
 
 module TypeConstants =
     [<Literal>]
@@ -403,10 +404,10 @@ module TypeConstants =
     [<Literal>]
     let UnitName = "Unit"
 
-    let intType = TCon(Int32Name, [])
-    let stringType = TCon(StringName, [])
-    let clrStringType = TCon(ClrStringName, [])
-    let boolType = TCon(BooleanName, [])
+    let intType = TCon(Name.ofString Int32Name, [])
+    let stringType = TCon(Name.ofString StringName, [])
+    let clrStringType = TCon(Name.ofString ClrStringName, [])
+    let boolType = TCon(Name.ofString BooleanName, [])
     /// The **interop** void: an expression that yields no C# value at all.
     ///
     /// Reachable only from `mapClrType`, from the statement-shaped forms
@@ -418,27 +419,27 @@ module TypeConstants =
     /// - A type variable can be bound to it, as in `(Some (.Dispose s))`.
     ///   `Codegen` spells it `Bjoml.Unit` as a type argument, and emits the
     ///   expression as a statement whose value is the unit.
-    let voidType = TCon(VoidName, [])
+    let voidType = TCon(Name.ofString VoidName, [])
 
-    let unitType = TCon(UnitName, [])
-    let objType = TCon(ObjectName, [])
-    let keywordType = TCon(KeywordName, [])
-    let symbolType = TCon(SymbolName, [])
-    let charType = TCon(CharName, [])
+    let unitType = TCon(Name.ofString UnitName, [])
+    let objType = TCon(Name.ofString ObjectName, [])
+    let keywordType = TCon(Name.ofString KeywordName, [])
+    let symbolType = TCon(Name.ofString SymbolName, [])
+    let charType = TCon(Name.ofString CharName, [])
     
-    let byteType = TCon(ByteName, [])
-    let shortType = TCon(Int16Name, [])
-    let ushortType = TCon(UInt16Name, [])
-    let uintType = TCon(UInt32Name, [])
-    let longType = TCon(Int64Name, [])
-    let ulongType = TCon(UInt64Name, [])
-    let doubleType = TCon(DoubleName, [])
-    let decimalType = TCon(DecimalName, [])
-    let bigintType = TCon(BigIntegerName, [])
-    let int128Type = TCon(Int128Name, [])
-    let uint128Type = TCon(UInt128Name, [])
-    let rationalType = TCon(RationalName, [])
-    let singleType = TCon(SingleName, [])
+    let byteType = TCon(Name.ofString ByteName, [])
+    let shortType = TCon(Name.ofString Int16Name, [])
+    let ushortType = TCon(Name.ofString UInt16Name, [])
+    let uintType = TCon(Name.ofString UInt32Name, [])
+    let longType = TCon(Name.ofString Int64Name, [])
+    let ulongType = TCon(Name.ofString UInt64Name, [])
+    let doubleType = TCon(Name.ofString DoubleName, [])
+    let decimalType = TCon(Name.ofString DecimalName, [])
+    let bigintType = TCon(Name.ofString BigIntegerName, [])
+    let int128Type = TCon(Name.ofString Int128Name, [])
+    let uint128Type = TCon(Name.ofString UInt128Name, [])
+    let rationalType = TCon(Name.ofString RationalName, [])
+    let singleType = TCon(Name.ofString SingleName, [])
 
 /// A number as it is written, and as C# has to read it back.
 ///
@@ -531,8 +532,8 @@ module NumericLiteral =
     /// `decimal` and `System.Half`. A real literal can take only these.
     let holdsFraction (t: HMType) : bool =
         match settled t with
-        | TCon((TypeConstants.DoubleName | TypeConstants.DecimalName | TypeConstants.SingleName | TypeConstants.HalfName
-               | TypeConstants.RationalName), []) -> true
+        | TCon(((Name.Is TypeConstants.DoubleName) | (Name.Is TypeConstants.DecimalName) | (Name.Is TypeConstants.SingleName) | (Name.Is TypeConstants.HalfName)
+               | (Name.Is TypeConstants.RationalName)), []) -> true
         | _ -> false
 
     /// The literal without whatever suffix Bjolang wrote on it.
@@ -602,19 +603,19 @@ module NumericLiteral =
 
         match t with
         // The .NET numbers outside the eight that have a fixed range.
-        | TCon("System.SByte", []) -> range (big -128L) (big 127L)
-        | TCon("System.Int128", []) -> range (-(System.Numerics.BigInteger.Pow(two, 127))) (System.Numerics.BigInteger.Pow(two, 127) - big 1L)
-        | TCon("System.UInt128", []) -> range (big 0L) (System.Numerics.BigInteger.Pow(two, 128) - big 1L)
-        | TCon("System.IntPtr", []) -> range (big System.Int64.MinValue) (big System.Int64.MaxValue)
-        | TCon("System.UIntPtr", []) -> range (big 0L) (bigu System.UInt64.MaxValue)
-        | TCon("System.Decimal", []) -> range (-(System.Numerics.BigInteger System.Decimal.MaxValue)) (System.Numerics.BigInteger System.Decimal.MaxValue)
-        | TCon(TypeConstants.ByteName, []) -> range (big 0L) (big 255L)
-        | TCon(TypeConstants.Int16Name, []) -> range (big -32768L) (big 32767L)
-        | TCon(TypeConstants.UInt16Name, []) -> range (big 0L) (big 65535L)
-        | TCon(TypeConstants.Int32Name, []) -> range (big (int64 System.Int32.MinValue)) (big (int64 System.Int32.MaxValue))
-        | TCon(TypeConstants.UInt32Name, []) -> range (big 0L) (big (int64 System.UInt32.MaxValue))
-        | TCon(TypeConstants.Int64Name, []) -> range (big System.Int64.MinValue) (big System.Int64.MaxValue)
-        | TCon(TypeConstants.UInt64Name, []) -> range (big 0L) (bigu System.UInt64.MaxValue)
+        | TCon((Name.Is "System.SByte"), []) -> range (big -128L) (big 127L)
+        | TCon((Name.Is "System.Int128"), []) -> range (-(System.Numerics.BigInteger.Pow(two, 127))) (System.Numerics.BigInteger.Pow(two, 127) - big 1L)
+        | TCon((Name.Is "System.UInt128"), []) -> range (big 0L) (System.Numerics.BigInteger.Pow(two, 128) - big 1L)
+        | TCon((Name.Is "System.IntPtr"), []) -> range (big System.Int64.MinValue) (big System.Int64.MaxValue)
+        | TCon((Name.Is "System.UIntPtr"), []) -> range (big 0L) (bigu System.UInt64.MaxValue)
+        | TCon((Name.Is "System.Decimal"), []) -> range (-(System.Numerics.BigInteger System.Decimal.MaxValue)) (System.Numerics.BigInteger System.Decimal.MaxValue)
+        | TCon((Name.Is TypeConstants.ByteName), []) -> range (big 0L) (big 255L)
+        | TCon((Name.Is TypeConstants.Int16Name), []) -> range (big -32768L) (big 32767L)
+        | TCon((Name.Is TypeConstants.UInt16Name), []) -> range (big 0L) (big 65535L)
+        | TCon((Name.Is TypeConstants.Int32Name), []) -> range (big (int64 System.Int32.MinValue)) (big (int64 System.Int32.MaxValue))
+        | TCon((Name.Is TypeConstants.UInt32Name), []) -> range (big 0L) (big (int64 System.UInt32.MaxValue))
+        | TCon((Name.Is TypeConstants.Int64Name), []) -> range (big System.Int64.MinValue) (big System.Int64.MaxValue)
+        | TCon((Name.Is TypeConstants.UInt64Name), []) -> range (big 0L) (bigu System.UInt64.MaxValue)
         // A `double` holds any literal anybody writes, give or take precision,
         // and a type variable is answered at run time by `CreateChecked`.
         | _ -> None
@@ -624,9 +625,9 @@ module NumericLiteral =
     /// type, also `double` and `decimal`, whose ranges are not modelled.
     let integerRange (t: HMType) : (System.Numerics.BigInteger * System.Numerics.BigInteger) option =
         match settled t with
-        | TCon((TypeConstants.Int32Name | TypeConstants.Int64Name | TypeConstants.UInt32Name
-               | TypeConstants.UInt64Name | TypeConstants.ByteName | TypeConstants.Int16Name
-               | TypeConstants.UInt16Name), []) as t -> bounds t
+        | TCon(((Name.Is TypeConstants.Int32Name) | (Name.Is TypeConstants.Int64Name) | (Name.Is TypeConstants.UInt32Name)
+               | (Name.Is TypeConstants.UInt64Name) | (Name.Is TypeConstants.ByteName) | (Name.Is TypeConstants.Int16Name)
+               | (Name.Is TypeConstants.UInt16Name)), []) as t -> bounds t
         | _ -> None
 
     /// What an integer literal is worth, suffix and all, or `None` when it is
@@ -669,7 +670,7 @@ module NumericLiteral =
             match System.Single.TryParse(decimalDigits, styles, invariant) with
             | true, v -> not (System.Single.IsInfinity v)
             | _ -> true
-        | None when settled t = TCon(TypeConstants.HalfName, []) ->
+        | None when settled t = TCon(Name.ofString TypeConstants.HalfName, []) ->
             match System.Half.TryParse(decimalDigits, styles, invariant) with
             | true, v -> not (System.Half.IsInfinity v)
             | _ -> true
@@ -705,23 +706,23 @@ module NumericLiteral =
         // A solved metavariable is followed rather than pruned: emission has no
         // trait registry to hand, and the answer is the same.
         match settled t with
-        | TCon(TypeConstants.Int32Name, []) -> Some digits
-        | TCon(TypeConstants.Int64Name, []) -> Some(digits + "L")
-        | TCon(TypeConstants.UInt32Name, []) -> Some(digits + "u")
-        | TCon(TypeConstants.UInt64Name, []) -> Some(digits + "UL")
-        | TCon(TypeConstants.ByteName, []) -> Some $"((byte)%s{digits})"
-        | TCon(TypeConstants.Int16Name, []) -> Some $"((short)%s{digits})"
-        | TCon(TypeConstants.UInt16Name, []) -> Some $"((ushort)%s{digits})"
-        | TCon(TypeConstants.DoubleName, []) -> if real then Some digits else Some(decimalDigits + "d")
+        | TCon((Name.Is TypeConstants.Int32Name), []) -> Some digits
+        | TCon((Name.Is TypeConstants.Int64Name), []) -> Some(digits + "L")
+        | TCon((Name.Is TypeConstants.UInt32Name), []) -> Some(digits + "u")
+        | TCon((Name.Is TypeConstants.UInt64Name), []) -> Some(digits + "UL")
+        | TCon((Name.Is TypeConstants.ByteName), []) -> Some $"((byte)%s{digits})"
+        | TCon((Name.Is TypeConstants.Int16Name), []) -> Some $"((short)%s{digits})"
+        | TCon((Name.Is TypeConstants.UInt16Name), []) -> Some $"((ushort)%s{digits})"
+        | TCon((Name.Is TypeConstants.DoubleName), []) -> if real then Some digits else Some(decimalDigits + "d")
         // C# has a decimal literal, so a decimal is a constant, and a pattern.
-        | TCon(TypeConstants.DecimalName, []) -> Some(decimalDigits + "m")
+        | TCon((Name.Is TypeConstants.DecimalName), []) -> Some(decimalDigits + "m")
         // C# has a literal for a `float` too, so it is not parsed at run time.
-        | TCon(TypeConstants.SingleName, []) -> Some(decimalDigits + "f")
+        | TCon((Name.Is TypeConstants.SingleName), []) -> Some(decimalDigits + "f")
         // A .NET number C# has no literal for. A value that fits in a `long`
         // or a `ulong` is converted from one, which every such type allows and
         // the JIT folds. A larger one is parsed, once per evaluation: C# has
         // no other way to write it.
-        | TCon(TypeConstants.RationalName, []) when exactValues.ContainsKey text ->
+        | TCon((Name.Is TypeConstants.RationalName), []) when exactValues.ContainsKey text ->
             let n, d = exactValues[text]
             let inLong (v: System.Numerics.BigInteger) =
                 v >= System.Numerics.BigInteger System.Int64.MinValue && v <= System.Numerics.BigInteger System.Int64.MaxValue
@@ -734,26 +735,26 @@ module NumericLiteral =
             let invariant = "System.Globalization.CultureInfo.InvariantCulture"
 
             if real then
-                Some $"%s{name}.Parse(\"%s{digits}\", %s{invariant})"
+                Some $"%s{Name.text name}.Parse(\"%s{digits}\", %s{invariant})"
             else
                 match value digits with
                 | Some v when v >= System.Numerics.BigInteger System.Int64.MinValue
                               && v <= System.Numerics.BigInteger System.Int64.MaxValue ->
-                    Some $"((%s{name})(%s{v.ToString()}L))"
+                    Some $"((%s{Name.text name})(%s{v.ToString()}L))"
                 | Some v when v >= System.Numerics.BigInteger.Zero
                               && v <= System.Numerics.BigInteger System.UInt64.MaxValue ->
-                    Some $"((%s{name})(%s{v.ToString()}UL))"
-                | Some v -> Some $"%s{name}.Parse(\"%s{v.ToString()}\", %s{invariant})"
+                    Some $"((%s{Name.text name})(%s{v.ToString()}UL))"
+                | Some v -> Some $"%s{Name.text name}.Parse(\"%s{v.ToString()}\", %s{invariant})"
                 | None -> None
         | _ -> None
 
     /// Is this a numeric type that a C# `case` label can hold a constant of?
     let isBuiltinNumeric (t: HMType) : bool =
         match settled t with
-        | TCon((TypeConstants.Int32Name | TypeConstants.Int64Name | TypeConstants.UInt32Name
-               | TypeConstants.UInt64Name | TypeConstants.ByteName | TypeConstants.Int16Name
-               | TypeConstants.UInt16Name | TypeConstants.DoubleName | TypeConstants.DecimalName
-               | TypeConstants.SingleName), []) -> true
+        | TCon(((Name.Is TypeConstants.Int32Name) | (Name.Is TypeConstants.Int64Name) | (Name.Is TypeConstants.UInt32Name)
+               | (Name.Is TypeConstants.UInt64Name) | (Name.Is TypeConstants.ByteName) | (Name.Is TypeConstants.Int16Name)
+               | (Name.Is TypeConstants.UInt16Name) | (Name.Is TypeConstants.DoubleName) | (Name.Is TypeConstants.DecimalName)
+               | (Name.Is TypeConstants.SingleName)), []) -> true
         | _ -> false
 
     /// Is this a type a number can have?
@@ -775,7 +776,7 @@ module NumericLiteral =
 /// signature may say `StreamWriter` while the emitted C# says
 /// `System.IO.StreamWriter`.
 type ClrClassInfo =
-    { Alias: string
+    { Alias: Name
       ClrName: string
       /// The alias's type parameters, for a .NET *generic* type.
       ///
@@ -783,7 +784,7 @@ type ClrClassInfo =
       /// type constructor of this arity rather than as a type: `(Stack %a)` means
       /// `Stack<T_a>`, and `Stack` written bare is an arity error like any
       /// other.
-      TypeParams: string list
+      TypeParams: Name list
       /// The declared constructor signature, if one was written. It is checked
       /// against the overload reflection picks rather than used instead of it.
       CtorType: HMType option
@@ -852,7 +853,7 @@ type ExternOuts =
 
 /// A .NET member bound as a first-class Bjolang function by `import/extern`.
 type ClrExternInfo =
-    { Alias: string
+    { Alias: Name
       /// The fully qualified name of the declaring type, e.g. `System.Console`.
       ClrType: string
       /// The member's own name: a method, or a property or field under
@@ -1022,7 +1023,7 @@ type DotNetConstructorMetadata =
 /// Declared ahead of the typed-expression chain because a `TraitRef` carries
 /// a member's instantiated constraints.
 type TraitConstraint =
-    { TraitName: string
+    { TraitName: Name
       TargetType: HMType
       /// The constrained trait's associated types, pinned by name — the
       /// `#:elem %added` of a member-level `(where (Iterable %s #:elem
@@ -1033,7 +1034,7 @@ type TraitConstraint =
       /// Each pin is an equation, `(assoc Trait name target) = type`, queued
       /// when the member is instantiated and solved when both sides have
       /// said what they are.
-      Pins: (string * HMType) list }
+      Pins: (Name * HMType) list }
 
 type TypedExpr =
     { Type: HMType
@@ -1051,24 +1052,24 @@ and TPatternNode =
     | TPString of string
     | TPChar of int
     | TPBool of bool
-    | TPKeyword of string
-    | TPSymbol of string
-    | TPIdent of string
+    | TPKeyword of Name
+    | TPSymbol of Name
+    | TPIdent of Name
     | TPList of TypedPattern list * TypedPattern option
     | TPVec of TypedPattern list * TypedPattern option
     | TPArray of TypedPattern list * TypedPattern option
     | TPTuple of TypedPattern list
-    | TPConstruct of string * TypedPattern list
+    | TPConstruct of Name * TypedPattern list
     /// `(Record (field p) ...)`: the record or struct type's key and every one
     /// of its fields, in declaration order. A field the source left out is a
     /// `TPWildcard`.
-    | TPRecord of string * (string * TypedPattern) list
+    | TPRecord of Name * (Name * TypedPattern) list
     /// `(:is Clr.Type binder)`. The string is the fully qualified .NET type
     /// name, already resolved and checked against the scrutinee's type; it is
     /// emitted as a C# type pattern.
-    | TPTypeTest of string * string option
+    | TPTypeTest of string * Name option
     | TPApp of TypedExpr * TypedPattern
-    | TPAs of TypedPattern * string
+    | TPAs of TypedPattern * Name
     /// Alternatives, none of which binds. Emitted as several labels on one
     /// `switch` section, which is the shape Roslyn turns into a jump table.
     | TPOr of TypedPattern list
@@ -1085,30 +1086,30 @@ and TExprNode =
     | TInt of string
     | TBool of bool
     | TString of string
-    | TIdent of string * HMType list
-    | TKeyword of string
-    | TSymbol of string
+    | TIdent of Name * HMType list
+    | TKeyword of Name
+    | TSymbol of Name
     /// A Unicode scalar value, as a codepoint.
     | TChar of int
     //     name     isFun  parameters  value        rest of scope
-    | TLet of string * bool * LocalFun * TypedExpr * TypedExpr
-    | TLetRec of (string * bool * LocalFun * TypedExpr) list * TypedExpr
-    | TLetTuple of string list * TypedExpr * TypedExpr
-    | TLambda of string list * TypedExpr
+    | TLet of Name * bool * LocalFun * TypedExpr * TypedExpr
+    | TLetRec of (Name * bool * LocalFun * TypedExpr) list * TypedExpr
+    | TLetTuple of Name list * TypedExpr * TypedExpr
+    | TLambda of Name list * TypedExpr
     /// A call. For a callee with a `#:rest` parameter, the positional arguments
     /// are the mandatory ones followed by exactly one array that holds the rest
     /// arguments. Inference builds that array, so later passes never repack it.
-    | TApply of TypedExpr * TypedExpr list * (string * TypedExpr) list
+    | TApply of TypedExpr * TypedExpr list * (Name * TypedExpr) list
     | TTupleMake of TypedExpr list
     | TListMake of TypedExpr list
     | TVecMake of TypedExpr list
-    | TRecordMake of (string * TypedExpr) list
-    | TRecordUpdate of string * (string * TypedExpr) list
+    | TRecordMake of (Name * TypedExpr) list
+    | TRecordUpdate of Name * (Name * TypedExpr) list
     /// `record-set!` — a write in place to one or more mutable fields of the
     /// record a name is bound to. Always void, exactly as `set!` is.
-    | TRecordSet of string * (string * TypedExpr) list
-    | TLetMutable of string * TypedExpr * TypedExpr
-    | TSet of string * TypedExpr
+    | TRecordSet of Name * (Name * TypedExpr) list
+    | TLetMutable of Name * TypedExpr * TypedExpr
+    | TSet of Name * TypedExpr
     | TIf of TypedExpr * TypedExpr * TypedExpr
     /// A one-armed conditional: `(when cond body)`, or `(unless cond body)`
     /// when the flag is set. Always of type void — the body runs for its
@@ -1167,13 +1168,13 @@ and TExprNode =
     /// its exits jump to. The label is generated rather than taken from the
     /// name, so that two nested blocks written with the same name after a
     /// rename still have distinct exits.
-    | TWithReturn of string * TypedExpr
+    | TWithReturn of Name * TypedExpr
     /// `(ret e)` — leave the block whose label this names. `None` is `(ret)`,
     /// which only a void-typed block admits.
     ///
     /// Never yields a value, so its own type is a fresh metavariable: it stands
     /// wherever a value of any type was wanted and constrains nothing there.
-    | TReturn of string * TypedExpr option
+    | TReturn of Name * TypedExpr option
     /// `(def pattern scrutinee ...)` — the binding pattern, its scrutinee, the
     /// rest of the body it was written in, and the arms that stand in for that
     /// body when the pattern does not match.
@@ -1212,7 +1213,7 @@ and TExprNode =
     /// dispatched call has to decide whether to await before it knows which
     /// implementation it reached, which is the whole reason a trait's methods
     /// carry one colour between them.
-    | TInterfaceCall of HMType * string * HMType * TypedExpr * TypedExpr list
+    | TInterfaceCall of HMType * Name * HMType * TypedExpr * TypedExpr list
     /// A call to a trait method, with the trait recorded rather than guessed.
     ///
     /// Every downstream pass reads `TraitRef.Resolved` and none of them
@@ -1220,21 +1221,21 @@ and TExprNode =
     /// across all traits silently picks an arbitrary one when two traits share a
     /// method — which stops being hypothetical the moment `Monad.pure` and an
     /// `Applicative.pure` coexist.
-    | TTraitCall of TraitRef * TypedExpr list * (string * TypedExpr) list
+    | TTraitCall of TraitRef * TypedExpr list * (Name * TypedExpr) list
     /// `(dyn ->str 42)` — a value packed into a trait box: trait name, hole
     /// representing the erased implementor type, and the packed expression.
     ///
     /// The hole is a metavariable shared with the packed expression so that
     /// whatever binds the expression's type binds the implementation
     /// dictionary. Replaced during `Lowering` with a `Make` call.
-    | TDynPack of string * HMType * TypedExpr
+    | TDynPack of Name * HMType * TypedExpr
     | TThrow of TypedExpr
     // Lowered
     | TIsInst of TypedExpr * HMType
-    | TIsInstCase of TypedExpr * HMType * string
+    | TIsInstCase of TypedExpr * HMType * Name
     | TCast of TypedExpr * HMType
-    | TCaseCast of TypedExpr * HMType * string
-    | TGetField of TypedExpr * string
+    | TCaseCast of TypedExpr * HMType * Name
+    | TGetField of TypedExpr * Name
     | TTypeEq of TypedExpr * TypedExpr
     /// An array, from its elements: what `#[1 2 3]` is, and the `params`-style
     /// array a call packs a rest argument into.
@@ -1314,15 +1315,15 @@ and TExprNode =
         add: bool
 
 and TLoopMember =
-    { LoopName: string
+    { LoopName: Name
       /// Mutable parameter slots. A `TRecur` argument vector is positionally
       /// aligned with this list.
-      Slots: (string * HMType) list
+      Slots: (Name * HMType) list
       /// Per-iteration copies of `Slots`, parallel by index. `Body` reads these
       /// rather than the slots so that a closure escaping one iteration cannot
       /// observe the next iteration's values. When the body forms no closure,
       /// each local has its slot's name, and the body reads the slots.
-      Locals: string list
+      Locals: Name list
       RetType: HMType
       /// The colour this member is emitted in, when the group is emitted as C#
       /// local functions rather than as a `while`.
@@ -1368,11 +1369,11 @@ and TDefMatchArm =
 and LocalFun =
     { /// Every parameter, in the order the value's `TFun` lists their types:
       /// mandatory first, then keyword, then rest.
-      Params: string list
+      Params: Name list
       /// Keyword parameters with their defaults, as `TDefun` records them.
-      KeywordArgs: (string * HMType * TypedExpr) list
+      KeywordArgs: (Name * HMType * TypedExpr) list
       /// The rest parameter and its *element* type.
-      RestArg: (string * HMType) option }
+      RestArg: (Name * HMType) option }
 
 /// Which trait a `TTraitCall` invokes, and — once the solver has said so —
 /// which implementation.
@@ -1384,8 +1385,8 @@ and LocalFun =
 /// surrounding expression, anything that later pins one of them — an argument,
 /// an enclosing call, a declared return type — pins the implementation.
 and TraitRef =
-    { Trait: string
-      Method: string
+    { Trait: Name
+      Method: Name
       Holes: HMType list
       /// The method's type at this call, as instantiation left it.
       ///
@@ -1424,10 +1425,10 @@ type TraitKind =
 ///
 /// Invariant: a `TplType` never reaches `unify`, `generalize` or `Codegen`.
 type TplType =
-    | TplCon of string * TplType list
+    | TplCon of Name * TplType list
     /// The trait's constructor variable, applied to these arguments.
     | TplHole of TplType list
-    | TplVar of string
+    | TplVar of Name
     /// Carries an effect for the same reason `TFun` does: a trait method's
     /// signature is published, and an arrow inside one that lost its effect on
     /// the way through the registry would come back out as `ESync`.
@@ -1439,7 +1440,7 @@ let noParams: LocalFun = { Params = []; KeywordArgs = []; RestArg = None }
 
 /// Only mandatory parameters — a named `let`, a loop member, or a local `defun`
 /// that was written without keyword or rest arguments.
-let onlyParams (names: string list) : LocalFun =
+let onlyParams (names: Name list) : LocalFun =
     { Params = names; KeywordArgs = []; RestArg = None }
 
 /// The target of an `impl`, kept as a pattern rather than a bare head name.
@@ -1451,7 +1452,7 @@ let onlyParams (names: string list) : LocalFun =
 ///     (impl (Monad (List %a))      ...)   Ctor = "List",   FixedPrefix = []
 ///     (impl (Monad (Result %e %a)) ...)   Ctor = "Result", FixedPrefix = ['e]
 type ImplTarget =
-    { Ctor: string
+    { Ctor: Name
       /// The key the implementation is filed under: see `implKey`.
       Key: string
       /// For `(impl (Eq Banana) #:via int)`, the type whose implementation
@@ -1509,24 +1510,25 @@ let ProcedureCtor = "Procedure"
 ///
 /// Arity is part of the key because a pair and a triple are different types
 /// needing different implementations.
-let tupleCtor (arity: int) = $"Tuple%d{arity}"
+let tupleCtor (arity: int) : Name = Name.ofString $"Tuple%d{arity}"
 
-let isTupleCtor (ctor: string) =
+let isTupleCtor (ctor: Name) =
+    let ctor = Name.text ctor
     ctor.StartsWith "Tuple" && ctor.Length > 5 && ctor.Substring 5 |> Seq.forall System.Char.IsDigit
 
 /// The key an implementation target is filed under, or `None` for a target no
 /// implementation may be written at.
-let implCtorKey (targetType: HMType) : string option =
+let implCtorKey (targetType: HMType) : Name option =
     match targetType with
     | TCon(name, _) -> Some name
-    | TVar _ -> Some BlanketCtor
+    | TVar _ -> Some(Name.ofString BlanketCtor)
     | TTuple args -> Some(tupleCtor args.Length)
     | _ -> None
 
 /// The key of an implementation whose target is the head `ctor` applied to
 /// distinct type variables: the head's key itself. Most implementations are
 /// of this kind, and their C# names are the head's.
-let genericImplKey (ctor: string) = ctor
+let genericImplKey (ctor: Name) : string = Name.text ctor
 
 /// The key an implementation is filed under in `ImplTargets`,
 /// `Implementations` and `InlineMethods`, and that `TraitRef.Resolved` names.
@@ -1564,19 +1566,19 @@ let implKey (targetType: HMType) : string option =
                         numbering <- Map.add v n numbering
                         $"%%%d{n}"
                 | TMeta { Value = Some inner } -> text inner
-                | TCon(name, []) -> name
-                | TCon(name, xs) -> "(" + String.concat " " (name :: List.map text xs) + ")"
-                | TTuple xs -> "(" + String.concat " " (tupleCtor xs.Length :: List.map text xs) + ")"
+                | TCon(name, []) -> Name.text name
+                | TCon(name, xs) -> "(" + String.concat " " (Name.text name :: List.map text xs) + ")"
+                | TTuple xs -> "(" + String.concat " " (Name.text (tupleCtor xs.Length) :: List.map text xs) + ")"
                 | TFun(xs, ret, _) -> "(-> " + String.concat " " (List.map text (xs @ [ ret ])) + ")"
-                | TAssoc(traitName, assocName, inner) -> $"(assoc %s{traitName} %s{assocName} %s{text inner})"
+                | TAssoc(traitName, assocName, inner) -> $"(assoc %s{Name.text traitName} %s{Name.text assocName} %s{text inner})"
                 | other -> $"%A{other}"
 
-            Some(ctor + "(" + String.concat " " (List.map text args) + ")")
+            Some(Name.text ctor + "(" + String.concat " " (List.map text args) + ")")
 
 /// A key and its arguments, put back together as the type they came from.
-let implTargetType (ctor: string) (args: HMType list) : HMType =
+let implTargetType (ctor: Name) (args: HMType list) : HMType =
     match args with
-    | [ functionType ] when ctor = ProcedureCtor -> functionType
+    | [ functionType ] when Name.text ctor = ProcedureCtor -> functionType
     | _ -> if isTupleCtor ctor then TTuple args else TCon(ctor, args)
 
 /// The head implementations are looked up by at `t`, a pruned type, and the
@@ -1584,12 +1586,12 @@ let implTargetType (ctor: string) (args: HMType list) : HMType =
 /// the function type for a function type. `None` for a type with no head yet.
 ///
 /// A number type with a unit has its carrier's implementations.
-let rec implHeadOf (t: HMType) : (string * HMType list) option =
+let rec implHeadOf (t: HMType) : (Name * HMType list) option =
     match t with
     | TNum(carrier, _) -> implHeadOf carrier
     | TCon(ctor, args) -> Some(ctor, args)
     | TTuple args -> Some(tupleCtor args.Length, args)
-    | TFun _ -> Some(ProcedureCtor, [ t ])
+    | TFun _ -> Some(Name.ofString ProcedureCtor, [ t ])
     | _ -> None
 
 type TDecl =
@@ -1600,12 +1602,12 @@ type TDecl =
     /// The resolution is `None` for an alias of a macro, which is a parse-time
     /// name with no binding behind it.
     /// TAlias (VisibleName, Resolution, Range)
-    | TAlias of string * ImportAlias option * Range
-    | TExport of string list * Range
-    | TReExport of string list * Range
-    | TModule of string * TDecl list * Range
-    | TDef of string * TypedExpr * HMType * Range
-    | TDefTuple of string list * TypedExpr * HMType * Range
+    | TAlias of Name * ImportAlias option * Range
+    | TExport of Name list * Range
+    | TReExport of Name list * Range
+    | TModule of Name * TDecl list * Range
+    | TDef of Name * TypedExpr * HMType * Range
+    | TDefTuple of Name list * TypedExpr * HMType * Range
     /// `(def pattern scrutinee)` at the top level: the pattern, the value it
     /// destructures, and every name it binds with the type it binds at.
     ///
@@ -1613,19 +1615,19 @@ type TDecl =
     /// it, because that is the list the module class is emitted from — one
     /// static field each, in this order — and a field needs a type whether or
     /// not the pattern node it came from still has one after lowering.
-    | TDefPattern of TypedPattern * TypedExpr * (string * HMType) list * Range
-    | TDefMutable of string * TypedExpr * HMType * Range
-    | TDefun of string * string list * (string * HMType) list * (string * HMType * TypedExpr) list * (string * HMType) option * HMType * Effect * TypedExpr * Range
+    | TDefPattern of TypedPattern * TypedExpr * (Name * HMType) list * Range
+    | TDefMutable of Name * TypedExpr * HMType * Range
+    | TDefun of Name * Name list * (Name * HMType) list * (Name * HMType * TypedExpr) list * (Name * HMType) option * HMType * Effect * TypedExpr * Range
     //          name     tyArgs          mandatoryArgs           keywordArgs(name,type,default)      restArg(name,elemType)       retType  effect  body       range
     | TType of TypeDef list * Range
     | TTypeRec of TypeDef list * Range
     //         name     implementorVar  kind        holeArity  assocTypes    signatures
-    | TTrait of string * string * TraitKind * int * string list * Map<string, HMType> * Range
+    | TTrait of Name * Name * TraitKind * int * Name list * Map<Name, HMType> * Range
     //        traitName  kind        holeArity  targetType  assocBindings           dictFields              methods
-    | TImpl of string * TraitKind * int * HMType * (string * HMType) list * (string * HMType) list * TDecl list * Range
+    | TImpl of Name * TraitKind * int * HMType * (Name * HMType) list * (Name * HMType) list * TDecl list * Range
     /// TExtern (VisibleName, Origin, Type, Range). The origin's module is
     /// filled in by then, so it is never `""`.
-    | TExtern of string * ImportAlias * FType * Range
+    | TExtern of Name * ImportAlias * FType * Range
     /// `(import/extern ...)` and `(import/class ...)`. Both are pure
     /// environment entries: every use site has already been resolved into a
     /// `TForeignStaticCall`, `TNewObject` or `TDotMethodCall`, so neither emits
@@ -1661,15 +1663,15 @@ let tdeclRange (decl: TDecl) : Range =
 
 type FunMeta = {
     MandatoryCount: int
-    KeywordParams: (string * HMType) list   // keyword name, type
+    KeywordParams: (Name * HMType) list   // keyword name, type
     RestParam: HMType option                // element type of rest array
 }
 
-type Scheme = Scheme of string list * TraitConstraint list * HMType
+type Scheme = Scheme of Name list * TraitConstraint list * HMType
 
 /// A scheme's variables that are types: a call's type arguments, in order.
 /// Its unit variables are quantified beside them and are no type arguments.
-let schemeTypeVars (Scheme(vars, _, t)) : string list =
+let schemeTypeVars (Scheme(vars, _, t)) : Name list =
     match unitVarsOf t with
     | [] -> vars
     | unitVars -> vars |> List.filter (fun v -> not (List.contains v unitVars))
@@ -1684,10 +1686,10 @@ type Binding = { Scheme: Scheme; IsMutable: bool }
 /// trait signature could not express.
 type InlineTemplate =
     { /// The mandatory parameters.
-      Params: string list
+      Params: Name list
       /// The keyword parameters, in the order they were declared. Empty for a
       /// trait method's template.
-      Keywords: string list
+      Keywords: Name list
       /// The default of each keyword parameter, as written, in the order of
       /// `Keywords`. A default may read the parameters before it.
       Defaults: Lazy<Expr list>
@@ -1696,7 +1698,7 @@ type InlineTemplate =
       Body: Lazy<Expr>
       /// Free name -> the name to emit for it. Computed where the origin
       /// module's environment is available, applied after inference.
-      Qualification: Map<string, string>
+      Qualification: Map<Name, Name>
       OriginModule: string
       /// Written `#:inline`: copied at every plain call that may take a copy,
       /// not only at a call given a known function. See `TraitInline`.
@@ -1726,7 +1728,7 @@ type ClrConstraintInfo =
       /// Whether the member is static is *reflected* at the declaration rather
       /// than written: it is a fact the metadata already holds, so asking the
       /// source to restate it only creates a way to be wrong.
-      Members: Map<string, ClrMemberBinding> }
+      Members: Map<Name, ClrMemberBinding> }
 
 /// What a trait method of a CLR-constraint trait compiles to.
 and ClrMemberBinding =
@@ -1738,17 +1740,17 @@ and ClrMemberBinding =
 
 // Metadata resolution callbacks
 type TraitInfo =
-    { ImplementorVar: string
-      AssociatedTypes: string list
+    { ImplementorVar: Name
+      AssociatedTypes: Name list
       /// Ordinary first-order signatures. Populated for `InterfaceTrait` only,
       /// and left exactly as it was — that path must not regress.
-      Signatures: Map<string, HMType>
+      Signatures: Map<Name, HMType>
       Kind: TraitKind
       /// How many arguments the implementor is written applied to. Zero for an
       /// `InterfaceTrait`.
       HoleArity: int
       /// Signature templates. Populated for `InlineTrait` only.
-      Templates: Map<string, TplType>
+      Templates: Map<Name, TplType>
       /// Default method bodies, by method name, as written in the `def/trait`.
       ///
       /// Untyped `DDefun`s, and deliberately never checked here. `impl`
@@ -1757,7 +1759,7 @@ type TraitInfo =
       /// of the signature. So a single default body may mean a different thing
       /// at each implementor — which is the whole point when the body resolves
       /// an overloaded foreign method from its argument types.
-      Defaults: Map<string, Decl>
+      Defaults: Map<Name, Decl>
       /// The .NET interface this trait stands for, if it stands for one.
       ///
       /// `Some` makes the trait a closed world: there is nothing to implement,
@@ -1773,7 +1775,7 @@ type TraitInfo =
       /// the trait's associated types as bare `TVar`s (`'added`), resolved to
       /// `TAssoc` projections at each use the way the signatures themselves
       /// are.
-      MemberWheres: Map<string, TraitConstraint list>
+      MemberWheres: Map<Name, TraitConstraint list>
 
       /// The trait's own `(where ...)`: the traits every implementor of this
       /// one also implements. Each target is the implementor variable,
@@ -1796,16 +1798,16 @@ type TraitInfo =
 type GrammarItem =
     | GrType of HMType
     | GrSpliceOnly of HMType
-    | GrKeyword of string
-    | GrList of string option * GrammarElement list
+    | GrKeyword of Name
+    | GrList of Name option * GrammarElement list
     | GrVec of GrammarElement list
     | GrOpt of GrammarItem
     /// The case names are keys.
-    | GrOr of (string * GrammarItem) list
-    | GrEach of (string * GrammarItem) list
+    | GrOr of (Name * GrammarItem) list
+    | GrEach of (Name * GrammarItem) list
 
 and GrammarElement =
-    { Label: string option
+    { Label: Name option
       Item: GrammarItem
       Rep: Ast.GRep
       Range: Range }
@@ -1813,7 +1815,7 @@ and GrammarElement =
 /// What a production is read as.
 type GrammarShape =
     /// A union. Each alternative is a case, by key.
-    | GsUnion of (string * GrammarItem) list
+    | GsUnion of (Name * GrammarItem) list
     /// An alias: a literal of the production is a literal of the item.
     | GsAlias of GrammarItem
     /// A record read from a nested list or vec: the item is that list.
@@ -1823,16 +1825,16 @@ type GrammarShape =
     /// `(T #:check f)`: an atom of type `T`, given to `f` when the literal is
     /// compiled. The check's binding as the code that uses the grammar reaches
     /// it, and the module that declares it.
-    | GsChecked of HMType * string * string
+    | GsChecked of HMType * Name * string
 
 /// One production of a grammar, by the key of its type.
 type GrammarProduction =
     { /// The name source wrote, for messages.
-      Name: string
+      Name: Name
       /// The grammar it is part of, as source wrote it.
-      Grammar: string
+      Grammar: Name
       /// The parameters, as `'a`.
-      TypeParams: string list
+      TypeParams: Name list
       Shape: GrammarShape
       Range: Range }
 
@@ -1858,40 +1860,40 @@ type AccessScope =
 /// - Safe to ask from several threads; `decide` may then run twice for a name.
 /// - Equality is by reference.
 [<Sealed>]
-type NameTest(decide: string -> bool) =
-    let answers = System.Collections.Concurrent.ConcurrentDictionary<string, bool>()
+type NameTest(decide: Name -> bool) =
+    let answers = System.Collections.Concurrent.ConcurrentDictionary<Name, bool>()
 
     /// Holds no name.
     static member Empty = NameTest(fun _ -> false)
 
     /// Whether the set holds `name` exactly as given.
-    member _.Contains(name: string) : bool =
+    member _.Contains(name: Name) : bool =
         answers.GetOrAdd(name, fun n -> decide n)
 
     /// Whether the set holds `name`, as it is or as written. See
     /// `Naming.namedIn`.
-    member this.Names(name: string) : bool =
-        this.Contains name || this.Contains(Naming.writtenName name)
+    member this.Names(name: Name) : bool =
+        this.Contains name || this.Contains(Name.ofString(Naming.writtenName (Name.text name)))
 
 type TraitRegistry =
-    { LocalTypes: Set<string>
-      Traits: Map<string, TraitInfo>
+    { LocalTypes: Set<Name>
+      Traits: Map<Name, TraitInfo>
       /// Method name -> owning trait. `infer` recognizes a trait method in
       /// application position through this, instead of searching every trait's
       /// signature map and taking whichever matched first.
-      TraitMethods: Map<string, string>
+      TraitMethods: Map<Name, Name>
       // Maps (TraitName * ImplKey) -> (GenericTargetType * Map<AssociatedTypeName, HMType>)
       // The GenericTargetType preserves TVars (e.g. TCon("List", [TVar "'a"]))
       // so `Unification.associatedTypeAt` can substitute them when given a
       // concrete type.
       // `ImplsByHead` finds the keys from a head.
-      Implementations: Map<string * string, HMType * Map<string, HMType>>
+      Implementations: Map<Name * string, HMType * Map<Name, HMType>>
       /// The same implementations, as target *patterns*.
-      ImplTargets: Map<string * string, ImplTarget>
+      ImplTargets: Map<Name * string, ImplTarget>
       /// The keys of the implementations of a trait at a head, by trait and
       /// head key (`implCtorKey`). A type is looked up here by its head, and
       /// the implementations found are then matched against its arguments.
-      ImplsByHead: Map<string * string, string list>
+      ImplsByHead: Map<Name * Name, string list>
       /// Blanket impls, by trait: the one that applies when the exact head
       /// constructor has none of its own.
       ///
@@ -1900,23 +1902,23 @@ type TraitRegistry =
       /// blanket — is all the overlap there is, so the "which is more specific"
       /// question that makes general specialization hard never arises: a
       /// candidate either matches the head exactly or it is the blanket.
-      BlanketImpls: Map<string, ImplTarget>
+      BlanketImpls: Map<Name, ImplTarget>
       /// Which module each trait was *declared* in: the orphan rule asks it. A
       /// trait read back from a `.dll` is registered under the module it was
       /// read from, and a facade's re-export is put back with the module that
       /// declared it (`Pipeline`).
-      TraitOrigins: Map<string, string>
+      TraitOrigins: Map<Name, string>
       /// The traits of linked modules, which this module does not import. They
       /// are registered so that a body of another module that calls one of
       /// their methods checks here, and so that their implementations are
       /// known. Source does not see them: their methods are not bound, and a
       /// rule about a method in scope does not apply to them.
-      LinkedTraits: Set<string>
+      LinkedTraits: Set<Name>
       /// Implementations read back from a compiled module whose trait is not
       /// registered yet, by trait key. `CheckDecl` checks them when the trait
       /// is registered, by an import or as a linked trait. One whose trait is
       /// never registered is not usable in this module, and is left out.
-      PendingImpls: Map<string, Decl list>
+      PendingImpls: Map<Name, Decl list>
       /// The pin equations in force while a constrained member's body is
       /// checked — the *given* equalities its `(where ...)` grants.
       ///
@@ -1930,13 +1932,13 @@ type TraitRegistry =
       ///
       /// Empty outside those bodies; matched by rigid variable name or by
       /// metavariable identity, never structurally.
-      PinnedAssocs: (string * string * HMType * HMType) list
+      PinnedAssocs: (Name * Name * HMType * HMType) list
       /// Inlineable method bodies, keyed `TraitName * MethodName * ImplKey`.
       ///
       /// The implementation is part of the key on purpose: `(TraitName,
       /// MethodName)` alone collides between `Monad for List` and `Monad for
       /// Option`, and the second registration would silently win.
-      InlineMethods: Map<string * string * string, InlineTemplate>
+      InlineMethods: Map<Name * Name * string, InlineTemplate>
       /// The bodies of constrained generic functions, keyed by name.
       ///
       /// `Monomorphise` copies one of these per ground instantiation a call
@@ -1949,21 +1951,21 @@ type TraitRegistry =
       /// whichever pass splices it: the parameter names, the untyped body, the
       /// module it was written in, and what its free names have to be emitted
       /// as there.
-      ConstrainedBodies: Map<string, InlineTemplate>
+      ConstrainedBodies: Map<Name, InlineTemplate>
       /// The copies `Monomorphise` made of functions written `#:inline`. Each
       /// copy's body is in `ConstrainedBodies` under the copy's name, and
       /// `TraitInline` copies it into each call to the copy. The function
       /// itself is not copied into its calls, which pass dictionaries.
-      InlineCopies: Set<string>
+      InlineCopies: Set<Name>
       /// This module's functions written `#:no-inline`. Their C# methods are
       /// marked `MethodImplOptions.NoInlining`, so that .NET keeps their calls
       /// calls too.
-      NotInlined: Set<string>
-      Aliases: Map<string, string list * HMType>
+      NotInlined: Set<Name>
+      Aliases: Map<Name, Name list * HMType>
       /// The `(Newtype T)` types, by key: their parameters and what each is at
       /// run time. Unlike an alias, a newtype is a type of its own to the
       /// checker; only code generation looks through it. See `eraseNewtypes`.
-      Newtypes: Map<string, string list * HMType>
+      Newtypes: Map<Name, Name list * HMType>
       /// Visible name of a value -> what it is really a spelling of: a def, a
       /// macro, a constructor or a trait method.
       ///
@@ -1977,23 +1979,23 @@ type TraitRegistry =
       /// resolution, constructor resolution and trait lookup are all handed a
       /// registry and nothing else. Not to be confused with `Aliases` above,
       /// which is the table of `type` aliases.
-      ImportAliases: Map<string, ImportAlias>
+      ImportAliases: Map<Name, ImportAlias>
       /// Visible name of a union case -> the key of every case it is a
       /// spelling of. Two unions may each have a case of one name, and
       /// `ImportAliases` keeps one of them; with two or more here, which one a
       /// use means is decided by its type (`InferExpr.caseCandidates`).
-      CaseSpellings: Map<string, string list>
+      CaseSpellings: Map<Name, Name list>
       /// Visible name of a type -> the type it is a spelling of, always with
       /// `Kind = AliasType`. Apart from `ImportAliases` because a type name is
       /// in a namespace of its own: an imported union case may have the name
       /// of an imported type, and one must not replace the other. A record or
       /// a newtype is constructed by its name, which is then also in
       /// `ImportAliases`, as an `AliasConstructor`.
-      TypeSpellings: Map<string, ImportAlias>
+      TypeSpellings: Map<Name, ImportAlias>
       /// Visible name of a trait -> the trait it is a spelling of, always
       /// with `Kind = AliasTrait`, for the same reason.
-      TraitSpellings: Map<string, ImportAlias>
-      Records: Map<string, string list * (string * HMType) list>
+      TraitSpellings: Map<Name, ImportAlias>
+      Records: Map<Name, Name list * (Name * HMType) list>
       /// Every record type declaring a given field name.
       ///
       /// A list rather than a single owner: construction names its type, but
@@ -2001,7 +2003,7 @@ type TraitRegistry =
       /// name when the target's type has not been resolved yet. Keeping only
       /// the last owner made a shared field name silently resolve to whichever
       /// type happened to be declared last.
-      RecordFields: Map<string, string list>
+      RecordFields: Map<Name, Name list>
       /// Record type -> the names of its `#:mutable` fields, in declaration
       /// order. Absent for a record that has none.
       ///
@@ -2013,32 +2015,32 @@ type TraitRegistry =
       /// list, since a positional parameter is init-only. `Records` answers
       /// "what type is this field", which is a different question consulted in
       /// unification, and none of these three want to disturb it.
-      MutableRecordFields: Map<string, string list>
+      MutableRecordFields: Map<Name, Name list>
       /// Union type name -> (type parameters, cases as (caseName, payload
       /// types)).
       ///
       /// `registerTypeDefs` registers each case as a constructor binding,
       /// which gives the constructor's type and not which cases a union has.
       /// Code generation and the exhaustiveness check need the cases.
-      Unions: Map<string, string list * (string * HMType list) list>
+      Unions: Map<Name, Name list * (Name * HMType list) list>
       /// The productions of every grammar, by the key of the type each one
       /// declares. A quoted literal where one of these types is expected is
       /// read by the production. See `InferExpr.matchGrammar`.
-      Grammars: Map<string, GrammarProduction>
+      Grammars: Map<Name, GrammarProduction>
       /// Classes brought in by `import/class`, keyed by alias.
       ///
       /// Each one is *also* registered in `Aliases`, so that a signature may
       /// name it. This map is what the expression side needs: which CLR type an
       /// alias stands for, and what its constructor is declared to throw.
-      ClrClasses: Map<string, ClrClassInfo>
+      ClrClasses: Map<Name, ClrClassInfo>
       /// Static methods brought in by `import/extern`, keyed by the Bjolang
       /// name they were bound to.
-      ClrExterns: Map<string, ClrExternInfo>
+      ClrExterns: Map<Name, ClrExternInfo>
       /// The module whose `import/extern` bound each name in `ClrExterns`:
       /// for one read from a `.dll`, the module that published it. What the
       /// REPL asks to find a foreign import's doc; nothing emitted depends on
       /// it.
-      ExternOrigins: Map<string, string>
+      ExternOrigins: Map<Name, string>
 
       /// `#:opaque` type key -> the code that may use its representation.
       ///
@@ -2049,19 +2051,19 @@ type TraitRegistry =
       /// construction, field access, pattern and exhaustiveness check on one
       /// asks `TypeEnv.representationVisible` with the module of the code doing
       /// it.
-      OpaqueTypes: Map<string, AccessScope list>
+      OpaqueTypes: Map<Name, AccessScope list>
 
       /// Type key -> the .NET exception types a value of it holds, from
       /// `#:carries` on its definition. The module's own and imported ones
       /// alike. `RaiseGraph` reads it for `raise-err` of an `Err` of the type.
-      CarriedExceptions: Map<string, string list>
+      CarriedExceptions: Map<Name, string list>
 
       /// Case key of an `#:opaque` union -> the type key it belongs to.
       ///
       /// A case is a binding like any constructor, and a reference to one has
       /// no type to ask about until it is looked up, so this is the direction
       /// the check needs.
-      OpaqueCases: Map<string, string>
+      OpaqueCases: Map<Name, Name>
 
       /// Names whose call parks the thread it runs on.
       ///
@@ -2074,7 +2076,7 @@ type TraitRegistry =
       /// dependencies as signatures, so without it `(read-line p)` inside a
       /// bjoroutine is a call to an opaque extern and the graph stops there —
       /// which is exactly the call worth reporting.
-      BlockingNames: Set<string>
+      BlockingNames: Set<Name>
 
       /// The names whose call waits for another thread: the builtins
       /// `Prelude.waitingBuiltins` names, and the imported definitions a
@@ -2082,24 +2084,24 @@ type TraitRegistry =
       /// `BlockingNames`. The check of module initialisers uses it: a module's
       /// initialiser that waits for a thread which uses the module is a
       /// deadlock.
-      WaitingNames: Set<string>
+      WaitingNames: Set<Name>
 
       /// The conditions each imported definition can raise, as a dependency
       /// published them (`RaisingDefs`), by the name the origin published.
       /// Read by `RaiseGraph`, which resolves a renamed import back through
       /// `ImportAliases`.
-      RaisingNames: Map<string, string list>
+      RaisingNames: Map<Name, string list>
 
       /// The type parameters that an imported generic function uses at run
       /// time, by index and name, keyed by the function's origin module and
       /// name. See `ClrConstraints.runTimeParams`.
-      RunTimeTypeParams: Map<string * string, (int * string) list>
+      RunTimeTypeParams: Map<string * Name, (int * Name) list>
 
       /// The functions of the module being checked whose signature has
       /// `#:non-blocking`: a call of one does not park its thread. The lint
       /// of a call that parks does not go into them, and they are not
       /// published as blocking.
-      NonBlockingNames: Set<string>
+      NonBlockingNames: Set<Name>
 
       /// The positions of the parameters that a function runs on a thread
       /// that runs no fibers, from `#:elsewhere param`.
@@ -2109,7 +2111,7 @@ type TraitRegistry =
       ///   the arguments that source wrote.
       /// - Keyed by the function's origin module and name. A function of the
       ///   module being checked has the origin module "".
-      ElsewhereParams: Map<string * string, int list>
+      ElsewhereParams: Map<string * Name, int list>
 
       /// Written name -> the name its suspending copy is emitted under, for
       /// every `defbjouble` in scope.
@@ -2120,7 +2122,7 @@ type TraitRegistry =
       /// in it too — a `defbjouble` in the prelude has to be selectable from
       /// every module that imports it, which is the whole point of the port
       /// surface being written this way.
-      DoubleDefs: Map<string, string>
+      DoubleDefs: Map<Name, Name>
 
       /// The emitted names of definitions the compiler *generated* rather than
       /// read: the suspending copy every `-?->` signature asks for.
@@ -2132,7 +2134,7 @@ type TraitRegistry =
       /// the copy. Without knowing which definitions are copies there is no way
       /// to say so, and a `defbjouble`'s hand-written half must not be told it
       /// was generated.
-      GeneratedCopies: Set<string>
+      GeneratedCopies: Set<Name>
 
       /// Of those, the ones nobody asked for by name: the copy given to a
       /// `defun` because its call graph reaches a `defbjouble`.
@@ -2143,7 +2145,7 @@ type TraitRegistry =
       /// idea, so one that cannot be coloured is dropped, and the call keeps the
       /// ordinary copy and the parking warning it already had. Erroring there
       /// would be blaming the author for a decision they did not make.
-      InferredCopies: Set<string>
+      InferredCopies: Set<Name>
 
       /// Definitions whose *signature* is written `-bjo->`, so `defbjo` was not
       /// a choice their author made.
@@ -2152,7 +2154,7 @@ type TraitRegistry =
       /// defined with `defbjo` — a `defun` there is an error. Anything asking
       /// "did this need to suspend?" has to leave those alone, or it recommends
       /// a rewrite the next pass rejects.
-      ColourDeclared: Set<string>
+      ColourDeclared: Set<Name>
 
       /// Bindings with a type parameter that none of their parameters mention.
       ///
@@ -2192,10 +2194,10 @@ type TraitRegistry =
       UnitTable: UnitTable.Table }
 
 type Env =
-    { Bindings: Map<string, Binding>
+    { Bindings: Map<Name, Binding>
       /// Local-scope overlay on top of `Bindings` inside expression bodies (`Some b`
       /// shadows with `b`; `None` hides a binding). Always empty at module level.
-      LocalBindings: Map<string, Binding option>
+      LocalBindings: Map<Name, Binding option>
       /// `Bindings` as they stood at module level, which is what an `EResolved`
       /// resolves against.
       ///
@@ -2203,18 +2205,18 @@ type Env =
       /// binder inside one — so it holds the imports, the prelude and this
       /// module's own definitions, and nothing a body binds. That is exactly
       /// the scope a name the compiler wrote was written in.
-      Resolved: Map<string, Binding>
+      Resolved: Map<Name, Binding>
       /// `FunMetas` as they stood at module level, snapshotted beside
       /// `Resolved` for the same reason: a binder drops a shadowed name's
       /// `FunMeta`, and an `EResolved` call to a `#:rest` function — the `str`
       /// of a `#"..."` under a local `str` — needs its shape back with its
       /// binding.
-      ResolvedFunMetas: Map<string, FunMeta>
+      ResolvedFunMetas: Map<Name, FunMeta>
       /// The names an enclosing compiler-written call gave their module-level
       /// binding back over a local, for the rest of that call. A name the
       /// compiler wrote inside it is still under the local in C#, and has to
       /// be spelled qualified there — see `TypeEnv.requalifyResolved`.
-      Unshadowed: Set<string>
+      Unshadowed: Set<Name>
       /// The trait method names whose binding is still the method's own.
       ///
       /// A method is bound like anything else, so a program that binds the same
@@ -2225,14 +2227,14 @@ type Env =
       ///
       /// An *inline* trait's methods are never bound at all and so are never
       /// listed. Their calls are recognised by the absence of a binding.
-      TraitMethodNames: Set<string>
+      TraitMethodNames: Set<Name>
       /// The deprecated names, each with what to write in its place, while
       /// their binding is still the deprecated one: the builtins in
       /// `Prelude.deprecatedBuiltins`, and what a `(:deprecated ...)` names,
       /// here or in a module this one imports. `addBinding` drops a name from
       /// here as it does from `TraitMethodNames`, so a program that binds the
       /// name over gets no warning for its own.
-      DeprecatedNames: Map<string, string>
+      DeprecatedNames: Map<Name, string>
       /// The trait method this declaration is the implementation of, if it is
       /// one.
       ///
@@ -2240,15 +2242,15 @@ type Env =
       /// an `impl` that binding would otherwise read as shadowing the very
       /// method being implemented. It is not: `(defun (= xs ys) ... (= (list-head
       /// xs) (list-head ys)))` compares the *elements*, and has to dispatch.
-      ImplMethod: string option
+      ImplMethod: Name option
       /// The implementations written in each module checked so far, by
       /// module, trait and implementation key (`implKey`): the type each was
       /// written for and where. An implementation that overlaps one of them
       /// is refused with its place. Imported implementations are not here;
       /// they come from metadata, not from an `impl`.
-      ImplSites: Map<string * string * string, HMType * Lexer.Range>
+      ImplSites: Map<string * Name * string, HMType * Lexer.Range>
       Registry: TraitRegistry
-      FunMetas: Map<string, FunMeta>
+      FunMetas: Map<Name, FunMeta>
       /// The module whose declarations are currently being checked.
       ///
       /// An inline template records where its body came from, because its free
@@ -2266,13 +2268,13 @@ type Env =
       /// `addBinding` removes the name from here, exactly as it removes one
       /// from `TraitMethodNames`. Binding over an escape is what shadowing one
       /// *is*, and after it the name means the new binding.
-      Escapes: Map<string, EscapeInfo> }
+      Escapes: Map<Name, EscapeInfo> }
 
 /// What a `with-return` put in scope.
 and EscapeInfo =
     { /// The label its exits jump to. Generated, not the source name: two
       /// nested blocks may be written with the same name.
-      Label: string
+      Label: Name
       /// The block's type. Every `(ret e)` unifies `e` against this.
       Result: HMType }
 
@@ -2281,7 +2283,7 @@ and EscapeInfo =
 /// one name have two keys, so neither takes the other's place; a trait
 /// registered again under its key is the same declaration, read once more
 /// through a module that passes it on.
-let addTrait (name: string) (info: TraitInfo) (env: Env) : Env =
+let addTrait (name: Name) (info: TraitInfo) (env: Env) : Env =
     let newRegistry =
         { env.Registry with
             Traits = Map.add name info env.Registry.Traits
@@ -2296,11 +2298,11 @@ let addTrait (name: string) (info: TraitInfo) (env: Env) : Env =
 /// namespace: `TypeSpellings` for a type, `TraitSpellings` for a trait,
 /// `ImportAliases` for a value. A spelling of a union case is also added to
 /// the case's candidates in `CaseSpellings`.
-let addSpelling (visible: string) (alias: ImportAlias) (registry: TraitRegistry) : TraitRegistry =
+let addSpelling (visible: Name) (alias: ImportAlias) (registry: TraitRegistry) : TraitRegistry =
     match alias.Kind with
     | AliasType -> { registry with TypeSpellings = Map.add visible alias registry.TypeSpellings }
     | AliasTrait -> { registry with TraitSpellings = Map.add visible alias registry.TraitSpellings }
-    | AliasConstructor when (Naming.unionOfCaseKey alias.OriginalName).IsSome ->
+    | AliasConstructor when (Naming.unionOfCaseKey (Name.text alias.OriginalName)).IsSome ->
         let candidates = Map.tryFind visible registry.CaseSpellings |> Option.defaultValue []
 
         { registry with
@@ -2317,37 +2319,37 @@ let addSpelling (visible: string) (alias: ImportAlias) (registry: TraitRegistry)
 /// for a method as the module binds it: `pretty_a__pretty` gives
 /// `pretty_a__Pretty` and `pretty`. A trait's signatures, templates and
 /// defaults are keyed by the second.
-let traitMethodOf (registry: TraitRegistry) (methodKey: string) : (string * string) option =
+let traitMethodOf (registry: TraitRegistry) (methodKey: Name) : (Name * Name) option =
     match Map.tryFind methodKey registry.TraitMethods with
-    | Some traitName -> Some(traitName, Naming.bareTraitName methodKey)
+    | Some traitName -> Some(traitName, Name.ofString(Naming.bareTraitName (Name.text methodKey)))
     | None -> None
 
 /// Whether `methodKey` is a method of a trait that the module has in scope:
 /// a trait it declares or imports, not one of a linked module
 /// (`LinkedTraits`).
-let isScopedTraitMethod (registry: TraitRegistry) (methodKey: string) : bool =
+let isScopedTraitMethod (registry: TraitRegistry) (methodKey: Name) : bool =
     match Map.tryFind methodKey registry.TraitMethods with
     | Some traitName -> not (Set.contains traitName registry.LinkedTraits)
     | None -> false
 
 /// The implementations of `traitName` at the head `ctor`, blanket excluded.
-let implsAtHead (registry: TraitRegistry) (traitName: string) (ctor: string) : ImplTarget list =
+let implsAtHead (registry: TraitRegistry) (traitName: Name) (ctor: Name) : ImplTarget list =
     match Map.tryFind (traitName, ctor) registry.ImplsByHead with
     | Some keys -> keys |> List.choose (fun k -> Map.tryFind (traitName, k) registry.ImplTargets)
     | None -> []
 
 /// Whether `traitName` has an implementation at the head `ctor`, blanket
 /// excluded.
-let hasImplAtHead (registry: TraitRegistry) (traitName: string) (ctor: string) : bool =
+let hasImplAtHead (registry: TraitRegistry) (traitName: Name) (ctor: Name) : bool =
     match Map.tryFind (traitName, ctor) registry.ImplsByHead with
     | Some keys -> not keys.IsEmpty
     | None -> false
 
 let addImplementation
-    (traitName: string)
+    (traitName: Name)
     (targetType: HMType)
     (implTarget: ImplTarget)
-    (assocBindings: Map<string, HMType>)
+    (assocBindings: Map<Name, HMType>)
     (env: Env)
     : Env =
     let key = implTarget.Key
@@ -2364,7 +2366,7 @@ let addImplementation
             Implementations = Map.add (traitName, key) (targetType, assocBindings) env.Registry.Implementations
             ImplTargets = Map.add (traitName, key) implTarget env.Registry.ImplTargets
             ImplsByHead =
-                if typeKey = BlanketCtor then
+                if Name.text typeKey = BlanketCtor then
                     env.Registry.ImplsByHead
                 else
                     Map.add (traitName, typeKey) atHead env.Registry.ImplsByHead
@@ -2374,7 +2376,7 @@ let addImplementation
             // which is the one resolution consults after an exact head lookup
             // misses, rather than under a head.
             BlanketImpls =
-                if typeKey = BlanketCtor then
+                if Name.text typeKey = BlanketCtor then
                     Map.add traitName implTarget env.Registry.BlanketImpls
                 else
                     env.Registry.BlanketImpls }
@@ -2382,8 +2384,8 @@ let addImplementation
     { env with Registry = newRegistry }
 
 /// The built-in unions, which keep the shapes the runtime gives them.
-let private isBuiltinUnion (unionKey: string) =
-    match unionKey with
+let private isBuiltinUnion (unionKey: Name) =
+    match Name.text unionKey with
     | "Option"
     | "Result"
     | "Syntax"
@@ -2413,7 +2415,7 @@ type StructUnionLayout =
       ValueSlots: (int * int) list
       /// Each case in declaration order, which is its tag, with the type and
       /// the slot of each of its fields.
-      Cases: (string * (HMType * StructUnionSlot) list) list }
+      Cases: (Name * (HMType * StructUnionSlot) list) list }
 
 /// The largest struct a union becomes, tag included. A struct of 16 bytes or
 /// less is returned in two registers; a larger one goes through memory, and
@@ -2425,15 +2427,15 @@ let structUnionMaxBytes = 16
 /// fixed size.
 let private structValueSize (t: HMType) : int option =
     match t with
-    | TCon(("System.Boolean" | "System.Byte" | "System.SByte"), []) -> Some 1
-    | TCon(("System.Int16" | "System.UInt16"), []) -> Some 2
-    | TCon(("System.Int32" | "System.UInt32" | "System.Single" | "Char"), []) -> Some 4
-    | TCon(("System.Int64" | "System.UInt64" | "System.Double"), []) -> Some 8
+    | TCon(((Name.Is "System.Boolean") | (Name.Is "System.Byte") | (Name.Is "System.SByte")), []) -> Some 1
+    | TCon(((Name.Is "System.Int16") | (Name.Is "System.UInt16")), []) -> Some 2
+    | TCon(((Name.Is "System.Int32") | (Name.Is "System.UInt32") | (Name.Is "System.Single") | (Name.Is "Char")), []) -> Some 4
+    | TCon(((Name.Is "System.Int64") | (Name.Is "System.UInt64") | (Name.Is "System.Double")), []) -> Some 8
     | _ -> None
 
 /// The unions that `unionKey` holds by value: those that a field of one of its
 /// cases names directly.
-let private unionFieldsOf (registry: TraitRegistry) (unionKey: string) : string list =
+let private unionFieldsOf (registry: TraitRegistry) (unionKey: Name) : Name list =
     match Map.tryFind unionKey registry.Unions with
     | Some(_, cases) ->
         cases
@@ -2446,8 +2448,8 @@ let private unionFieldsOf (registry: TraitRegistry) (unionKey: string) : string 
 
 /// Whether `unionKey` reaches itself through fields of union type. Such a
 /// union stays a class: a struct cannot contain itself.
-let private inValueCycle (registry: TraitRegistry) (unionKey: string) : bool =
-    let rec reaches (seen: Set<string>) (key: string) =
+let private inValueCycle (registry: TraitRegistry) (unionKey: Name) : bool =
+    let rec reaches (seen: Set<Name>) (key: Name) =
         unionFieldsOf registry key
         |> List.exists (fun k -> k = unionKey || (not (seen.Contains k) && reaches (seen.Add k) k))
 
@@ -2471,7 +2473,7 @@ let private inValueCycle (registry: TraitRegistry) (unionKey: string) : bool =
 /// A field of another union is an object if that union is a class. A record
 /// field or a struct union field makes the union a class, as its size is not
 /// known here.
-let rec structUnionLayout (registry: TraitRegistry) (unionKey: string) : StructUnionLayout option =
+let rec structUnionLayout (registry: TraitRegistry) (unionKey: Name) : StructUnionLayout option =
     if isBuiltinUnion unionKey then
         None
     else
@@ -2479,10 +2481,10 @@ let rec structUnionLayout (registry: TraitRegistry) (unionKey: string) : StructU
         | Some(tArgs, cases) when tArgs.IsEmpty && not (inValueCycle registry unionKey) ->
             let refKind (t: HMType) : StructUnionRef option option =
                 match t with
-                | TCon("String", []) -> Some(Some StringRef)
-                | TCon(("Symbol" | "Keyword" | "Vec" | "Array" | "System.String" | "System.Object"), _) ->
+                | TCon((Name.Is "String"), []) -> Some(Some StringRef)
+                | TCon(((Name.Is "Symbol") | (Name.Is "Keyword") | (Name.Is "Vec") | (Name.Is "Array") | (Name.Is "System.String") | (Name.Is "System.Object")), _) ->
                     Some(Some ObjectRef)
-                | TCon("List", [ _ ]) -> Some(Some ObjectRef)
+                | TCon((Name.Is "List"), [ _ ]) -> Some(Some ObjectRef)
                 | TFun _ -> Some(Some ObjectRef)
                 | TCon(k, _) when Map.containsKey k registry.Unions && not (isBuiltinUnion k) ->
                     // A class union is an object; a struct union does not fit.
@@ -2583,7 +2585,7 @@ let rec structUnionLayout (registry: TraitRegistry) (unionKey: string) : StructU
 /// declaration, so every module that imports the union agrees on it. A union
 /// that is a struct (`structUnionLayout`) has no `null` case: an empty case
 /// there is only a tag.
-let nullCaseOf (registry: TraitRegistry) (unionKey: string) : string option =
+let nullCaseOf (registry: TraitRegistry) (unionKey: Name) : Name option =
     if isBuiltinUnion unionKey || (structUnionLayout registry unionKey).IsSome then
         None
     else
@@ -2595,7 +2597,7 @@ let nullCaseOf (registry: TraitRegistry) (unionKey: string) : string option =
         | None -> None
 
 /// Whether `traitName` stands for a .NET interface, such as `Num`.
-let isClrTrait (registry: TraitRegistry) (traitName: string) : bool =
+let isClrTrait (registry: TraitRegistry) (traitName: Name) : bool =
     match Map.tryFind traitName registry.Traits with
     | Some info -> info.ClrConstraint.IsSome
     | None -> false
@@ -2620,7 +2622,7 @@ let dictionaryConstraints (registry: TraitRegistry) (target: ImplTarget) : Trait
 /// `Codegen` declares the parameters and `Lowering` passes their arguments, all
 /// from this one list, which an importer derives the same way from the
 /// exported where clause.
-let implAssocTypeArgs (registry: TraitRegistry) (target: ImplTarget) : (string * string * string) list =
+let implAssocTypeArgs (registry: TraitRegistry) (target: ImplTarget) : (Name * Name * Name) list =
     dictionaryConstraints registry target
     |> List.collect (fun c ->
         match c.TargetType, Map.tryFind c.TraitName registry.Traits with
@@ -2636,8 +2638,8 @@ let clrConstraints (registry: TraitRegistry) (target: ImplTarget) : TraitConstra
     target.Constraints |> List.filter (fun c -> isClrTrait registry c.TraitName)
 
 let addInlineTemplate
-    (traitName: string)
-    (methodName: string)
+    (traitName: Name)
+    (methodName: Name)
     (implKey: string)
     (template: InlineTemplate)
     (env: Env)
@@ -2659,7 +2661,7 @@ let addInlineTemplate
 /// then a hash of the arguments as written: `Show_List_int_1a2b3c4d`. The
 /// readable part alone could make two keys one name; the hash keeps them
 /// apart.
-let implClassName (traitName: string) (implKey: string) =
+let implClassName (traitName: string) (implKey: string) : string =
     let targetTypeName, arguments =
         match implKey.IndexOf '(' with
         | -1 -> implKey, ""
@@ -2713,16 +2715,16 @@ let implClassName (traitName: string) (implKey: string) =
 /// constrained generic function, a field of a conditional impl's class, and the
 /// reference to either from a method body. One function so that the three
 /// cannot drift apart.
-let dictParamName (traitName: string) (typeVarName: string) =
-    $"_dict_%s{traitName}_%s{typeVarName}"
+let dictParamName (traitName: Name) (typeVarName: Name) : Name =
+    Name.ofString $"_dict_%s{Name.text traitName}_%s{Name.text typeVarName}"
 
 /// The dictionary singleton of an implementation: `Foldable_Vec::Instance`.
 ///
 /// `Codegen` inserts the class's type arguments *before* the `::`, so this names
 /// a class and its static field rather than a member path — `Foldable_Vec<int>`
 /// followed by `.Instance`.
-let implSingletonName (traitName: string) (implKey: string) =
-    $"%s{implClassName traitName implKey}::Instance"
+let implSingletonName (traitName: Name) (implKey: string) : Name =
+    Name.ofString $"%s{implClassName (Name.text traitName) implKey}::Instance"
 
 /// The factory of a *conditional* implementation: `ToStr_List::Make`.
 ///
@@ -2731,14 +2733,14 @@ let implSingletonName (traitName: string) (implKey: string) =
 /// factory is a static method rather than a bare constructor so that the one
 /// name carries the class's type arguments through the `::` spelling every
 /// other landing pad already uses — `Lowering` never has to spell C#.
-let implFactoryName (traitName: string) (implKey: string) =
-    $"%s{implClassName traitName implKey}::Make"
+let implFactoryName (traitName: Name) (implKey: string) : Name =
+    Name.ofString $"%s{implClassName (Name.text traitName) implKey}::Make"
 
 /// The landing pad for an interface-trait method: the impl class's methods are
 /// instance methods, so the call goes through the singleton. `Codegen` rewrites
 /// `::` to `.`.
-let implInstanceMethodName (traitName: string) (implKey: string) (methodName: string) =
-    $"%s{implClassName traitName implKey}.Instance::%s{methodName}"
+let implInstanceMethodName (traitName: Name) (implKey: string) (methodName: Name) : Name =
+    Name.ofString $"%s{implClassName (Name.text traitName) implKey}.Instance::%s{Name.text methodName}"
 
 /// The landing pad for an inline-trait method. There is no interface and no
 /// singleton to route through, so the method is `static` and the class names it
@@ -2748,11 +2750,11 @@ let implInstanceMethodName (traitName: string) (implKey: string) (methodName: st
 /// something can be proven to need it. It costs one static method, and it is
 /// what makes the recursion guard, the occurrence-check fallback, and use of a
 /// trait method at a resolved type all work.
-let implStaticMethodName (traitName: string) (implKey: string) (methodName: string) =
-    $"%s{implClassName traitName implKey}::%s{methodName}"
+let implStaticMethodName (traitName: Name) (implKey: string) (methodName: Name) : Name =
+    Name.ofString $"%s{implClassName (Name.text traitName) implKey}::%s{Name.text methodName}"
 
 /// The landing pad for a method of `kind`.
-let landingPadName (kind: TraitKind) (traitName: string) (implKey: string) (methodName: string) =
+let landingPadName (kind: TraitKind) (traitName: Name) (implKey: string) (methodName: Name) : Name =
     match kind with
     | InterfaceTrait -> implInstanceMethodName traitName implKey methodName
     | InlineTrait -> implStaticMethodName traitName implKey methodName
@@ -2790,7 +2792,7 @@ let rec foldType (leaf: HMType -> 'a list) (t: HMType) : 'a list =
     | TNum(carrier, _) -> foldType leaf carrier
 
 /// Every type variable a type mentions, in order of first appearance.
-let typeVarsOf (t: HMType) : string list =
+let typeVarsOf (t: HMType) : Name list =
     let rec leaf t =
         match t with
         | TVar n -> [ n ]
@@ -2799,7 +2801,7 @@ let typeVarsOf (t: HMType) : string list =
 
     foldType leaf t |> List.distinct
 
-let rec substTypeVars (subst: Map<string, HMType>) (t: HMType) : HMType =
+let rec substTypeVars (subst: Map<Name, HMType>) (t: HMType) : HMType =
     match t with
     | TVar n ->
         match Map.tryFind n subst with
@@ -2815,7 +2817,7 @@ let rec substTypeVars (subst: Map<string, HMType>) (t: HMType) : HMType =
 /// `t` with each newtype in it replaced by what it wraps, at its arguments,
 /// until none is left: what the value is at run time. `newtypes` is
 /// `TraitRegistry.Newtypes`.
-let rec eraseNewtypesIn (newtypes: Map<string, string list * HMType>) (t: HMType) : HMType =
+let rec eraseNewtypesIn (newtypes: Map<Name, Name list * HMType>) (t: HMType) : HMType =
     let erase = eraseNewtypesIn newtypes
 
     match t with
@@ -2850,7 +2852,7 @@ let withSuperclasses (registry: TraitRegistry) (constraints: TraitConstraint lis
     let rec addSupers (acc: TraitConstraint list) (c: TraitConstraint) =
         match Map.tryFind c.TraitName registry.Traits with
         | Some info ->
-            let subst = Map.ofList [ "'" + info.ImplementorVar, c.TargetType ]
+            let subst = Map.ofList [ Name.ofString("'" + Name.text info.ImplementorVar), c.TargetType ]
 
             info.Superclasses
             |> List.fold
@@ -2866,7 +2868,7 @@ let withSuperclasses (registry: TraitRegistry) (constraints: TraitConstraint lis
 /// `T`, transitively, in the order `withSuperclasses` gives them. The box
 /// holds the boxed value's dictionary for each, and forwards to it, so that
 /// a `(dyn T)` is a `T` as any implementation of `T` is.
-let dynSuperclasses (registry: TraitRegistry) (info: TraitInfo) : string list =
+let dynSuperclasses (registry: TraitRegistry) (info: TraitInfo) : Name list =
     withSuperclasses registry info.Superclasses
     |> List.map (fun c -> c.TraitName)
     |> List.distinct
@@ -2921,25 +2923,25 @@ let suspendingTwinTemplate (tpl: TplType) : TplType =
 /// Associated types are statically pinned by type annotations and may appear
 /// anywhere.
 let dynSafety
-    (traitName: string)
-    (implementorVar: string)
+    (traitName: Name)
+    (implementorVar: Name)
     (kind: TraitKind)
     (clr: ClrConstraintInfo option)
-    (signatures: Map<string, HMType>)
-    (memberWheres: Map<string, TraitConstraint list>)
+    (signatures: Map<Name, HMType>)
+    (memberWheres: Map<Name, TraitConstraint list>)
     : Result<unit, string> =
 
     // A constrained member's interface slot takes a dictionary argument the
     // box's forwarding method would have to thread through. Mechanical, but
     // not built — refused for now rather than half-forwarded.
     if not (Map.isEmpty memberWheres) then
-        let named = memberWheres |> Map.toList |> List.map fst |> String.concat ", "
+        let named = memberWheres |> Map.toList |> List.map (fst >> Name.text) |> String.concat ", "
 
         Error
-            $"'%s{traitName}' gives %s{named} a where clause of its own, and a box does not yet forward the dictionary such a member takes. Dispatch through the trait unboxed instead."
+            $"'%s{Name.text traitName}' gives %s{named} a where clause of its own, and a box does not yet forward the dictionary such a member takes. Dispatch through the trait unboxed instead."
     else
 
-    let implVar = TVar("'" + implementorVar)
+    let implVar = TVar(Name.ofString("'" + Name.text implementorVar))
 
     let mentions (t: HMType) =
         t |> foldType (fun leaf -> if leaf = implVar then [ () ] else []) |> List.length
@@ -2947,20 +2949,20 @@ let dynSafety
     match kind, clr with
     | InlineTrait, _ ->
         Error
-            $"'%s{traitName}' applies its implementor, so it has no interface and no dictionary — there is nothing for a box to hold or to dispatch through."
+            $"'%s{Name.text traitName}' applies its implementor, so it has no interface and no dictionary — there is nothing for a box to hold or to dispatch through."
     | _, Some c ->
         Error
-            $"'%s{traitName}' stands for the .NET interface '%s{c.InterfaceName}', so there is nothing to box: that interface is already the erased type. Write (cast %s{c.InterfaceName} x) to erase a .NET type."
+            $"'%s{Name.text traitName}' stands for the .NET interface '%s{c.InterfaceName}', so there is nothing to box: that interface is already the erased type. Write (cast %s{c.InterfaceName} x) to erase a .NET type."
     | InterfaceTrait, None ->
 
-    let written = "%" + implementorVar
+    let written = "%" + Name.text implementorVar
 
     let offending =
         signatures
         |> Map.toList
         // Derived color twins match the shape of the original method, so filter
         // them out to report errors against the user-written signature.
-        |> List.filter (fun (name, _) -> not (Naming.isSuspendingCopy name))
+        |> List.filter (fun (name, _) -> not (Naming.isSuspendingCopy (Name.text name)))
         |> List.tryPick (fun (name, t) ->
             match t with
             | TFun(args, _, _) ->
@@ -2970,38 +2972,38 @@ let dynSafety
                 if total = 1 && receivers = 1 then None
                 elif total = 0 then
                     Some
-                        $"'%s{name}' never mentions %s{written}, so it has no receiver to dispatch on and a boxed value could not answer it"
+                        $"'%s{Name.text name}' never mentions %s{written}, so it has no receiver to dispatch on and a boxed value could not answer it"
                 elif receivers = 0 then
                     Some
-                        $"'%s{name}' mentions %s{written} only inside another type or in its result, and a box hands back no concrete type to put there"
+                        $"'%s{Name.text name}' mentions %s{written} only inside another type or in its result, and a box hands back no concrete type to put there"
                 else
                     Some
-                        $"'%s{name}' mentions %s{written} %d{total} times, and one box says nothing about another: two of them could hide two different types"
-            | _ -> Some $"'%s{name}' is not a function, so it has no parameter for the receiver")
+                        $"'%s{Name.text name}' mentions %s{written} %d{total} times, and one box says nothing about another: two of them could hide two different types"
+            | _ -> Some $"'%s{Name.text name}' is not a function, so it has no parameter for the receiver")
 
     match offending with
     | Some why ->
         Error
-            $"'%s{traitName}' cannot be boxed: %s{why}. A boxable method mentions the implementor exactly once, as one of its own parameters — which is why (-> %s{written} %s{written} bool) and (-> %s{written} %s{written}) are not."
+            $"'%s{Name.text traitName}' cannot be boxed: %s{why}. A boxable method mentions the implementor exactly once, as one of its own parameters — which is why (-> %s{written} %s{written} bool) and (-> %s{written} %s{written}) are not."
     | None -> Ok()
 
 /// Whether a box of `traitName` can carry each superclass in `superclasses`,
 /// and theirs (see `dynSuperclasses`). Each must be boxable itself, and
 /// declare no associated types, which nothing in `(dyn T ...)` pins. A
 /// superclass not known here is reported where the trait is declared.
-let superclassesBoxable (registry: TraitRegistry) (traitName: string) (superclasses: TraitConstraint list) : Result<unit, string> =
-    let shown = Naming.showTraitName traitName
+let superclassesBoxable (registry: TraitRegistry) (traitName: Name) (superclasses: TraitConstraint list) : Result<unit, string> =
+    let shown = Naming.showTraitName (Name.text traitName)
 
     withSuperclasses registry superclasses
     |> List.tryPick (fun c ->
-        let superName = Naming.showTraitName c.TraitName
+        let superName = Naming.showTraitName (Name.text c.TraitName)
 
         match Map.tryFind c.TraitName registry.Traits with
         | Some { DynSafe = Error why } ->
             Some
                 $"'%s{shown}' cannot be boxed: it requires '%s{superName}', and a box of it holds the boxed value's '%s{superName}' too, which cannot be boxed. %s{why}"
         | Some { AssociatedTypes = (_ :: _) as assocs } ->
-            let listed = assocs |> List.map (fun a -> "#:" + a) |> String.concat " "
+            let listed = assocs |> List.map (fun a -> "#:" + Name.text a) |> String.concat " "
 
             Some
                 $"'%s{shown}' cannot be boxed: it requires '%s{superName}', and a box of it holds the boxed value's '%s{superName}' too, whose associated types (%s{listed}) a (dyn %s{shown} ...) does not pin."
@@ -3029,7 +3031,7 @@ let private covers (moduleKey: string) (scope: AccessScope) =
 /// `typeKey`: construct it, read or write its fields, match its cases, and be
 /// told which cases there are. A type that is not `#:opaque` is visible to all
 /// code.
-let representationVisible (registry: TraitRegistry) (moduleKey: string) (typeKey: string) : bool =
+let representationVisible (registry: TraitRegistry) (moduleKey: string) (typeKey: Name) : bool =
     match Map.tryFind typeKey registry.OpaqueTypes with
     | None -> true
     | Some scopes -> List.exists (covers moduleKey) scopes
@@ -3045,7 +3047,7 @@ let representationVisible (registry: TraitRegistry) (moduleKey: string) (typeKey
 /// A modifier that spells an import's types its own way replaces their bare
 /// names (`Pipeline.keptTypes`), so a program that wrote the bare name is
 /// told the one it has.
-let hiddenSpellingNote (spellings: Map<string, ImportAlias>) (name: string) : string =
+let hiddenSpellingNote (spellings: Map<Name, ImportAlias>) (name: Name) : string =
     let spellings =
         spellings
         |> Map.toList
@@ -3053,10 +3055,10 @@ let hiddenSpellingNote (spellings: Map<string, ImportAlias>) (name: string) : st
             if
                 (alias.Kind = AliasType || alias.Kind = AliasConstructor)
                 && visible <> name
-                && alias.OriginalName.Contains "."
+                && (Name.text alias.OriginalName).Contains "."
             then
-                match Naming.typeKeyParts alias.OriginalName with
-                | Some(_, bare) when bare = name -> Some visible
+                match Naming.typeKeyParts (Name.text alias.OriginalName) with
+                | Some(_, bare) when bare = Name.text name -> Some visible
                 | _ -> None
             else
                 None)
@@ -3065,10 +3067,10 @@ let hiddenSpellingNote (spellings: Map<string, ImportAlias>) (name: string) : st
     match spellings with
     | [] -> ""
     | _ ->
-        let quoted = spellings |> List.map (fun s -> $"'%s{s}'") |> String.concat " or "
+        let quoted = spellings |> List.map (fun s -> $"'%s{Name.text s}'") |> String.concat " or "
         $". It is imported as %s{quoted}: the modifier that gave it that name replaces the bare one. Import the module without it as well to have both"
 
-let opaqueTypeNote (registry: TraitRegistry) (typeKey: string) : string =
+let opaqueTypeNote (registry: TraitRegistry) (typeKey: Name) : string =
     let whose =
         match Map.tryFind typeKey registry.OpaqueTypes |> Option.defaultValue [] with
         | [] -> "its own module"
@@ -3079,10 +3081,10 @@ let opaqueTypeNote (registry: TraitRegistry) (typeKey: string) : string =
                 | ScopeTree key -> $"every module under %s{key}")
             |> String.concat " and "
 
-    $"%s{Naming.showTypeName typeKey} is exported #:opaque, so its representation is visible only to the code of %s{whose}. A value of it can be held and passed on here, and built and taken apart through the functions that module exports."
+    $"%s{Naming.showTypeName (Name.text typeKey)} is exported #:opaque, so its representation is visible only to the code of %s{whose}. A value of it can be held and passed on here, and built and taken apart through the functions that module exports."
 
 /// Every type variable a template mentions, in order of first appearance.
-let templateVarsOf (tpl: TplType) : string list =
+let templateVarsOf (tpl: TplType) : Name list =
     let rec go t =
         match t with
         | TplVar n -> [ n ]

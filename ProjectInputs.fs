@@ -47,7 +47,7 @@ let loadRoots (rootsPath: string) : Paths.PackageRoot list =
 
     let entries =
         match forms with
-        | [ Ast.SList(Ast.SAtom { Token = Lexer.Symbol "roots" } :: entries, _) ] -> entries
+        | [ Ast.SList(Ast.SAtom { Token = Lexer.Symbol(Name.Is "roots") } :: entries, _) ] -> entries
         | form :: _ -> failwithf $"Invalid roots file at %s{where form}: expected one %s{shape} form."
         | [] -> failwithf $"Invalid roots file '%s{full}': it is empty, and a build needs at least the %s{shape} head."
 
@@ -58,14 +58,14 @@ let loadRoots (rootsPath: string) : Paths.PackageRoot list =
             // package. See `Paths.PackageRoot.BuiltBy`.
             let parts =
                 match entry with
-                | Ast.SList([ Ast.SAtom { Token = Lexer.Symbol "root" }
+                | Ast.SList([ Ast.SAtom { Token = Lexer.Symbol(Name.Is "root") }
                               Ast.SList(nameForms, nameRange)
                               Ast.SAtom { Token = Lexer.StringLit dir } ],
                             _) -> Some(nameForms, nameRange, dir, None)
-                | Ast.SList([ Ast.SAtom { Token = Lexer.Symbol "root" }
+                | Ast.SList([ Ast.SAtom { Token = Lexer.Symbol(Name.Is "root") }
                               Ast.SList(nameForms, nameRange)
                               Ast.SAtom { Token = Lexer.StringLit dir }
-                              Ast.SList([ Ast.SAtom { Token = Lexer.Symbol "built-by" }
+                              Ast.SList([ Ast.SAtom { Token = Lexer.Symbol(Name.Is "built-by") }
                                           Ast.SAtom { Token = Lexer.StringLit owner } ],
                                         _) ],
                             _) -> Some(nameForms, nameRange, dir, Some owner)
@@ -76,7 +76,7 @@ let loadRoots (rootsPath: string) : Paths.PackageRoot list =
                 let name =
                     nameForms
                     |> List.map (function
-                        | Ast.SAtom { Token = Lexer.Symbol s } -> s
+                        | Ast.SAtom { Token = Lexer.Symbol s } -> Name.text s
                         | bad ->
                             failwithf
                                 $"Invalid roots file at %s{where bad}: a package name is a list of plain symbols, as a module path is.")

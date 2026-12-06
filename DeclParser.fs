@@ -94,7 +94,7 @@ type ForeignImportOptions =
 let parseForeignImportClause
     (formName: string)
     (s: SExpr)
-    : string * string list * string * ForeignImportOptions * Range =
+    : Name * Name list * string * ForeignImportOptions * Range =
     let r = getRange s
 
     let malformed () : 'a =
@@ -130,7 +130,7 @@ let parseForeignImportClause
         let rec readOptions (opts: ForeignImportOptions) forms =
             match forms with
             | [] -> opts
-            | SAtom { Token = Keyword "exceptions" } :: SList(names, _) :: tail ->
+            | SAtom { Token = Keyword (Name.Is "exceptions") } :: SList(names, _) :: tail ->
                 if names.IsEmpty then
                     failwithf
                         $"Syntax error in %s{formName} at %s{Lexer.formatPos r}: #:exceptions names no exception types. Leave it off entirely to let everything propagate."
@@ -143,19 +143,19 @@ let parseForeignImportClause
                             failwithf
                                 $"Syntax error in %s{formName} at %s{Lexer.formatPos (getRange bad)}: #:exceptions takes fully qualified .NET exception type names, as in System.IO.IOException.")
 
-                readOptions { opts with Exceptions = exceptions } tail
-            | SAtom { Token = Keyword "async" } :: tail -> readOptions { opts with IsAsync = true } tail
-            | SAtom { Token = Keyword "uncancellable" } :: tail -> readOptions { opts with Uncancellable = true } tail
-            | SAtom { Token = Keyword "cancellable" } :: tail -> readOptions { opts with Cancellable = true } tail
-            | SAtom { Token = Keyword "blocking" } :: tail -> readOptions { opts with IsBlocking = true } tail
-            | SAtom { Token = Keyword "uses-type" } :: tail -> readOptions { opts with UsesType = true } tail
-            | SAtom { Token = Keyword "copy" } :: tail -> readOptions { opts with IsCopy = true } tail
-            | SAtom { Token = Keyword "get" } :: tail -> readOptions { opts with IsGet = true } tail
-            | SAtom { Token = Keyword "set" } :: tail -> readOptions { opts with IsSet = true } tail
-            | SAtom { Token = Keyword "event" } :: tail -> readOptions { opts with IsEvent = true } tail
-            | SAtom { Token = Keyword "event-remove" } :: tail -> readOptions { opts with IsEventRemove = true } tail
-            | SAtom { Token = Keyword "defect" } :: tail -> readOptions { opts with IsDefect = true } tail
-            | SAtom { Token = Keyword "raises" } :: SList(names, _) :: tail ->
+                readOptions { opts with Exceptions = exceptions |> List.map Name.text } tail
+            | SAtom { Token = Keyword (Name.Is "async") } :: tail -> readOptions { opts with IsAsync = true } tail
+            | SAtom { Token = Keyword (Name.Is "uncancellable") } :: tail -> readOptions { opts with Uncancellable = true } tail
+            | SAtom { Token = Keyword (Name.Is "cancellable") } :: tail -> readOptions { opts with Cancellable = true } tail
+            | SAtom { Token = Keyword (Name.Is "blocking") } :: tail -> readOptions { opts with IsBlocking = true } tail
+            | SAtom { Token = Keyword (Name.Is "uses-type") } :: tail -> readOptions { opts with UsesType = true } tail
+            | SAtom { Token = Keyword (Name.Is "copy") } :: tail -> readOptions { opts with IsCopy = true } tail
+            | SAtom { Token = Keyword (Name.Is "get") } :: tail -> readOptions { opts with IsGet = true } tail
+            | SAtom { Token = Keyword (Name.Is "set") } :: tail -> readOptions { opts with IsSet = true } tail
+            | SAtom { Token = Keyword (Name.Is "event") } :: tail -> readOptions { opts with IsEvent = true } tail
+            | SAtom { Token = Keyword (Name.Is "event-remove") } :: tail -> readOptions { opts with IsEventRemove = true } tail
+            | SAtom { Token = Keyword (Name.Is "defect") } :: tail -> readOptions { opts with IsDefect = true } tail
+            | SAtom { Token = Keyword (Name.Is "raises") } :: SList(names, _) :: tail ->
                 if opts.Raises <> Undeclared then
                     failwithf
                         $"Syntax error in %s{formName} at %s{Lexer.formatPos r}: #:raises and #:no-raise are written once, and not both: one says what the call can raise."
@@ -167,13 +167,13 @@ let parseForeignImportClause
                 let raised =
                     names
                     |> List.map (function
-                        | SAtom { Token = Symbol n } -> n
+                        | SAtom { Token = Symbol n } -> Name.text n
                         | bad ->
                             failwithf
                                 $"Syntax error in %s{formName} at %s{Lexer.formatPos (getRange bad)}: #:raises takes fully qualified .NET exception type names, as in System.IO.IOException.")
 
                 readOptions { opts with Raises = Raises raised } tail
-            | SAtom { Token = Keyword "no-raise" } :: tail ->
+            | SAtom { Token = Keyword (Name.Is "no-raise") } :: tail ->
                 if opts.Raises <> Undeclared then
                     failwithf
                         $"Syntax error in %s{formName} at %s{Lexer.formatPos r}: #:raises and #:no-raise are written once, and not both: one says what the call can raise."
@@ -199,7 +199,7 @@ let parseForeignImportClause
                   Raises = Undeclared }
                 optionForms
 
-        alias, typeParams, clrTarget, options, r
+        alias, typeParams, Name.text clrTarget, options, r
     | _ -> malformed ()
 
 /// Rejects the keyword combinations an accessor clause cannot mean.
@@ -325,9 +325,9 @@ let rec private parseImportForm (s: SExpr) : ImportSpec list =
 
             [ { Path = RelativePath p; Modifiers = acc } ]
 
-        | SAtom { Token = Symbol n } when not prefix.IsEmpty -> [ { Path = ModulePath(prefix @ [ n ]); Modifiers = acc } ]
+        | SAtom { Token = Symbol n } when not prefix.IsEmpty -> [ { Path = ModulePath(prefix @ [ Name.text n ]); Modifiers = acc } ]
 
-        | SList(SAtom { Token = Symbol "under" } :: rest, ur) ->
+        | SList(SAtom { Token = Symbol (Name.Is "under") } :: rest, ur) ->
             match rest with
             | [] ->
                 failwithf
@@ -338,20 +338,20 @@ let rec private parseImportForm (s: SExpr) : ImportSpec list =
             | path :: items ->
                 let shared =
                     match path with
-                    | SAtom { Token = Symbol n } -> [ n ]
-                    | SList(nodes, _) when not nodes.IsEmpty -> names nodes
+                    | SAtom { Token = Symbol n } -> [ Name.text n ]
+                    | SList(nodes, _) when not nodes.IsEmpty -> names nodes |> List.map Name.text
                     | bad ->
                         failwithf
                             $"Invalid (under ...) at %s{Lexer.formatPos (getRange bad)}: it starts with the module path its modules share, as in (under (std) hashset fmt)."
 
                 items |> List.collect (fun item -> go (prefix @ shared) item acc)
 
-        | SList(SAtom { Token = Symbol head } :: inner :: rest, mr) when List.contains head importModifierHeads ->
+        | SList(SAtom { Token = Symbol head } :: inner :: rest, mr) when List.contains (Name.text head) importModifierHeads ->
             let modifier =
                 match head, rest with
-                | "only", args -> Only(names args)
-                | "except", args -> Except(names args)
-                | "rename", pairs ->
+                | (Name.Is "only"), args -> Only(names args)
+                | (Name.Is "except"), args -> Except(names args)
+                | (Name.Is "rename"), pairs ->
                     pairs
                     |> List.map (function
                         | SList([ SAtom { Token = Symbol from }; SAtom { Token = Symbol to' } ], _) -> from, to'
@@ -360,18 +360,18 @@ let rec private parseImportForm (s: SExpr) : ImportSpec list =
                                 $"Invalid (rename ...) clause at %s{Lexer.formatPos (getRange bad)}. Expected: (old-name new-name)")
                     |> Rename
                 | affixForm, [ SAtom { Token = StringLit affix } ] ->
-                    let a = checkAffix affixForm affix mr
+                    let a = checkAffix (Name.text affixForm) affix mr
 
                     match affixForm with
-                    | "prefix" -> Prefix a
-                    | "postfix" -> Postfix a
-                    | "prefix-defs" -> PrefixDefs a
-                    | "postfix-defs" -> PostfixDefs a
-                    | "prefix-types" -> PrefixTypes a
+                    | (Name.Is "prefix") -> Prefix a
+                    | (Name.Is "postfix") -> Postfix a
+                    | (Name.Is "prefix-defs") -> PrefixDefs a
+                    | (Name.Is "postfix-defs") -> PostfixDefs a
+                    | (Name.Is "prefix-types") -> PrefixTypes a
                     | _ -> PostfixTypes a
                 | affixForm, _ ->
                     failwithf
-                        $"Invalid (%s{affixForm} ...) at %s{Lexer.formatPos mr}. Expected: (%s{affixForm} import \"affix\")"
+                        $"Invalid (%s{Name.text affixForm} ...) at %s{Lexer.formatPos mr}. Expected: (%s{Name.text affixForm} import \"affix\")"
 
             let specs = go prefix inner (modifier :: acc)
 
@@ -380,13 +380,13 @@ let rec private parseImportForm (s: SExpr) : ImportSpec list =
             | Except _
             | Rename _ when specs.Length > 1 ->
                 failwithf
-                    $"Invalid (%s{head} ...) at %s{Lexer.formatPos mr}: it is written around an (under ...) of several modules, and each name it lists would have to be exported by every one of them. Write it on the module it applies to, as in (under (std) (%s{head} hashset ...) fmt)."
+                    $"Invalid (%s{Name.text head} ...) at %s{Lexer.formatPos mr}: it is written around an (under ...) of several modules, and each name it lists would have to be exported by every one of them. Write it on the module it applies to, as in (under (std) (%s{Name.text head} hashset ...) fmt)."
             | _ -> specs
 
         // A bare list of symbols is a module path, and so the innermost thing
         // an import can be. Checked after `under` and the modifier heads,
         // which are lists of the same shape.
-        | SList(pathNodes, _) when not pathNodes.IsEmpty -> [ { Path = ModulePath(prefix @ names pathNodes); Modifiers = acc } ]
+        | SList(pathNodes, _) when not pathNodes.IsEmpty -> [ { Path = ModulePath(prefix @ (names pathNodes |> List.map Name.text)); Modifiers = acc } ]
 
         | _ -> failwithf $"Invalid import syntax at %s{Lexer.formatPos r}"
 
@@ -403,7 +403,7 @@ let rec flattenBegins (forms: SExpr list) : SExpr list =
     forms
     |> List.collect (fun form ->
         match stripHeadMark form with
-        | SList(SAtom { Token = Symbol "begin" } :: inner, _) -> flattenBegins inner
+        | SList(SAtom { Token = Symbol (Name.Is "begin") } :: inner, _) -> flattenBegins inner
         | other -> [ other ])
 
 /// What a declaration is, for an error message that has to say what a macro
@@ -495,14 +495,14 @@ let rejectSplicedImports (decls: Decl list) (callSite: Range) : unit =
 /// rather than half-read: it used to be accepted and silently discarded, which
 /// reads as a claim that was checked.
 let private parseDefunDecl
-    (definer: string)
-    (name: string)
+    (definer: Name)
+    (name: Name)
     (args: SExpr list)
     (rest: SExpr list)
     (r: Lexer.Range)
     : Decl list =
 
-    let colour = if definer = "defbjo" then Suspending else Ordinary
+    let colour = if Name.text definer = "defbjo" then Suspending else Ordinary
     let parsedArgs = parseDefunArgs args
     let retAnn, bodyExprs = parseDefunReturn rest
     let defun = DDefun(name, parsedArgs, withParameters [] parsedArgs r (fun () -> parseBody bodyExprs r), colour, r)
@@ -514,7 +514,7 @@ let private parseDefunDecl
 
         let refuse (what: string) =
             failwithf
-                $"Invalid signature on '%s{name}' at %s{where}: %s{what} Write a (: %s{name} ...) beside the definition instead."
+                $"Invalid signature on '%s{Name.text name}' at %s{where}: %s{what} Write a (: %s{Name.text name} ...) beside the definition instead."
 
         // A keyword or a rest parameter has nowhere to write its type — the
         // argument grammar gives one a default expression and the other a bare
@@ -524,8 +524,8 @@ let private parseDefunDecl
             match a with
             | MandatoryArg _ -> ()
             | KeywordArg(kw, _) ->
-                refuse $"the keyword parameter '#:%s{kw}' has nowhere to write its type."
-            | RestArg restName -> refuse $"the rest parameter '%s{restName}' has nowhere to write its type."
+                refuse $"the keyword parameter '#:%s{Name.text kw}' has nowhere to write its type."
+            | RestArg restName -> refuse $"the rest parameter '%s{Name.text restName}' has nowhere to write its type."
 
         let mandatory =
             parsedArgs
@@ -536,7 +536,7 @@ let private parseDefunDecl
         match mandatory |> List.tryFind (snd >> Option.isNone) with
         | Some(bare, _) ->
             failwithf
-                $"Invalid signature on '%s{name}' at %s{where}: the return type is written here but the parameter '%s{bare}' has no type. Give every parameter one — (: %s{bare} <type>) — or drop the return type and write a (: %s{name} ...) beside the definition."
+                $"Invalid signature on '%s{Name.text name}' at %s{where}: the return type is written here but the parameter '%s{Name.text bare}' has no type. Give every parameter one — (: %s{Name.text bare} <type>) — or drop the return type and write a (: %s{Name.text name} ...) beside the definition."
         | None ->
             // A trait constraint has nowhere to go in this form either, so a
             // constrained generic still writes its signature separately. The
@@ -560,7 +560,7 @@ let private parseWhereConstraints (what: string) (constraintExprs: SExpr list) (
         | SList(StrippedSymbol traitName :: varExpr :: pinItems, cr) ->
             let varName =
                 match varExpr with
-                | SAtom { Token = QuotedSymbol v } -> "'" + v
+                | SAtom { Token = QuotedSymbol v } -> Name.ofString("'" + Name.text v)
                 | SAtom { Token = Symbol v } -> v
                 | _ -> refuse cr
 
@@ -588,7 +588,7 @@ let private parseUnitDecl (form: string) (rest: SExpr list) (r: Range) : UnitDec
         match s with
         | SAtom { Token = StringLit t } -> t
         | SAtom { Token = NumberLit t } -> t
-        | SList([ SAtom { Token = Symbol "quantity" }; SAtom { Token = StringLit n }; SAtom { Token = StringLit u } ], _) -> n + " " + u
+        | SList([ SAtom { Token = Symbol (Name.Is "quantity") }; SAtom { Token = StringLit n }; SAtom { Token = StringLit u } ], _) -> n + " " + u
         | _ -> fail $"(%s{form} ...) takes a string or a quantity literal, as <1000 m>"
 
     match form, rest with
@@ -596,15 +596,15 @@ let private parseUnitDecl (form: string) (rest: SExpr list) (r: Range) : UnitDec
         let rec read (baseUnit, carrier) options =
             match options with
             | [] -> baseUnit, carrier
-            | SAtom { Token = Keyword "base" } :: SAtom { Token = Symbol b } :: tail -> read (Some b, carrier) tail
-            | SAtom { Token = Keyword "carrier" } :: SAtom { Token = Symbol c } :: tail -> read (baseUnit, Some c) tail
-            | _ -> fail $"(def/dimension %s{name} ...) takes #:base unit and, optionally, #:carrier type"
+            | SAtom { Token = Keyword (Name.Is "base") } :: SAtom { Token = Symbol b } :: tail -> read (Some b, carrier) tail
+            | SAtom { Token = Keyword (Name.Is "carrier") } :: SAtom { Token = Symbol c } :: tail -> read (baseUnit, Some c) tail
+            | _ -> fail $"(def/dimension %s{Name.text name} ...) takes #:base unit and, optionally, #:carrier type"
 
         match read (None, None) options with
-        | Some b, carrier -> UDimension(name, b, carrier)
-        | None, _ -> fail $"(def/dimension %s{name} ...) has no #:base: write the base unit, as (def/dimension length #:base m)"
-    | "def/unit", [ SAtom { Token = Symbol name }; definition ] -> UUnit(name, text definition)
-    | "def/prefix", [ SAtom { Token = Symbol name }; value ] -> UPrefix(name, text value)
+        | Some b, carrier -> UDimension(Name.text name, Name.text b, carrier |> Option.map Name.text)
+        | None, _ -> fail $"(def/dimension %s{Name.text name} ...) has no #:base: write the base unit, as (def/dimension length #:base m)"
+    | "def/unit", [ SAtom { Token = Symbol name }; definition ] -> UUnit(Name.text name, text definition)
+    | "def/prefix", [ SAtom { Token = Symbol name }; value ] -> UPrefix(Name.text name, text value)
     | "def/dimension", _ -> fail "(def/dimension name #:base unit) names the dimension and its base unit"
     | "def/unit", _ -> fail "(def/unit name <value unit>) names the unit and what it is, as (def/unit km <1000 m>)"
     | _ -> fail "(def/prefix name number) names the prefix and its value, as (def/prefix k 1000)"
@@ -620,17 +620,17 @@ let rec tryParseDecl (s: SExpr) : Decl option =
     | SList([ SAtom { Token = Colon }; SAtom { Token = Symbol name }; tType ], _) ->
         Some(DSignature(name, parseType tType, [], r))
     // (: name type (where (TraitName %var) ...)) — signature with trait constraints
-    | SList(SAtom { Token = Colon } :: SAtom { Token = Symbol name } :: tType :: SList(SAtom { Token = Symbol "where" } :: constraintExprs, _) :: _, _) ->
-        Some(DSignature(name, parseType tType, parseWhereConstraints $"the signature of '%s{name}'" constraintExprs r, r))
+    | SList(SAtom { Token = Colon } :: SAtom { Token = Symbol name } :: tType :: SList(SAtom { Token = Symbol (Name.Is "where") } :: constraintExprs, _) :: _, _) ->
+        Some(DSignature(name, parseType tType, parseWhereConstraints $"the signature of '%s{Name.text name}'" constraintExprs r, r))
 
-    | SList(SAtom { Token = Symbol "import" } :: imports, _) ->
+    | SList(SAtom { Token = Symbol (Name.Is "import") } :: imports, _) ->
         Some(DImport(List.collect parseImportForm imports, r))
 
     // (:alias new-name existing-name)
     //
     // `:alias` is one `Keyword` token rather than a colon and a symbol, so this
     // is not the `(: name type)` shape above and does not compete with it.
-    | SList(SAtom { Token = Keyword "alias" } :: rest, _) ->
+    | SList(SAtom { Token = Keyword (Name.Is "alias") } :: rest, _) ->
         match rest with
         | [ SAtom { Token = Symbol newName }; SAtom { Token = Symbol oldName } ] ->
             Some(DAlias(newName, oldName, r))
@@ -639,7 +639,7 @@ let rec tryParseDecl (s: SExpr) : Decl option =
                 $"Invalid (:alias ...) at %s{Lexer.formatPos r}. Expected: (:alias new-name existing-name)"
 
     // (:deprecated old-name "use `new-name`, which ...")
-    | SList(SAtom { Token = Keyword "deprecated" } :: rest, _) ->
+    | SList(SAtom { Token = Keyword (Name.Is "deprecated") } :: rest, _) ->
         match rest with
         | [ SAtom { Token = Symbol name }; SAtom { Token = StringLit instead } ] -> Some(DDeprecated(name, instead, r))
         | _ ->
@@ -647,7 +647,7 @@ let rec tryParseDecl (s: SExpr) : Decl option =
                 $"Invalid (:deprecated ...) at %s{Lexer.formatPos r}. Expected: (:deprecated name \"what to use instead\")"
 
     // (import/extern (write-line (: System.Console.WriteLine (-> string void))) ...)
-    | SList(SAtom { Token = Symbol "import/extern" } :: clauses, _) ->
+    | SList(SAtom { Token = Symbol (Name.Is "import/extern") } :: clauses, _) ->
         if clauses.IsEmpty then
             failwithf $"Syntax error in import/extern at %s{Lexer.formatPos r}: it imports nothing."
 
@@ -662,7 +662,7 @@ let rec tryParseDecl (s: SExpr) : Decl option =
                 // that is where a generic method's arguments are solved from.
                 if not typeParams.IsEmpty then
                     failwithf
-                        $"Syntax error in import/extern at %s{Lexer.formatPos cr}: '%s{alias}' is written applied to type parameters, and an extern alias is a function rather than a type. A generic method's type arguments come from its declared signature — write them there, as in (-> (Set %%a) %%a (Set %%a))."
+                        $"Syntax error in import/extern at %s{Lexer.formatPos cr}: '%s{Name.text alias}' is written applied to type parameters, and an extern alias is a function rather than a type. A generic method's type arguments come from its declared signature — write them there, as in (-> (Set %%a) %%a (Set %%a))."
 
                 // A defect is a kind of exception *type*, and a member is not a
                 // type.
@@ -690,7 +690,7 @@ let rec tryParseDecl (s: SExpr) : Decl option =
         Some(DImportExtern(specs, r))
 
     // (import/class (StreamWriter (: System.IO.StreamWriter (-> string StreamWriter))) ...)
-    | SList(SAtom { Token = Symbol "import/class" } :: clauses, _) ->
+    | SList(SAtom { Token = Symbol (Name.Is "import/class") } :: clauses, _) ->
         if clauses.IsEmpty then
             failwithf $"Syntax error in import/class at %s{Lexer.formatPos r}: it imports nothing."
 
@@ -740,7 +740,7 @@ let rec tryParseDecl (s: SExpr) : Decl option =
 
         Some(DImportClass(specs, r))
 
-    | SList(SAtom { Token = Symbol "export" } :: exports, _) ->
+    | SList(SAtom { Token = Symbol (Name.Is "export") } :: exports, _) ->
         // Parse items like poop-on-you
         let exportNames =
             exports
@@ -750,7 +750,7 @@ let rec tryParseDecl (s: SExpr) : Decl option =
 
         Some(DExport(exportNames, r))
 
-    | SList(SAtom { Token = Symbol "re-export" } :: reExports, _) ->
+    | SList(SAtom { Token = Symbol (Name.Is "re-export") } :: reExports, _) ->
         let reExportNames =
             reExports
             |> List.map (function
@@ -762,13 +762,13 @@ let rec tryParseDecl (s: SExpr) : Decl option =
     // `parseDeclForms` rather than `parseDecl`: a nested module is a
     // declaration list like any other, so a `begin` or a macro splices inside
     // one exactly as it does at the top level.
-    | SList(SAtom { Token = Symbol "module" } :: SAtom { Token = Symbol name } :: body, _) ->
+    | SList(SAtom { Token = Symbol (Name.Is "module") } :: SAtom { Token = Symbol name } :: body, _) ->
         Some(DModule(name, List.collect parseDeclForms body, r))
 
-    | SList(SAtom { Token = Symbol "def" } :: SAtom { Token = Symbol name } :: [ expr ], _) ->
+    | SList(SAtom { Token = Symbol (Name.Is "def") } :: SAtom { Token = Symbol name } :: [ expr ], _) ->
         Some(DDef(name, parseExpr expr, r))
 
-    | SList(SAtom { Token = Symbol "def" } :: SList([ SAtom { Token = Colon }; SAtom { Token = Symbol name }; tType ], _) :: [ expr ], _) ->
+    | SList(SAtom { Token = Symbol (Name.Is "def") } :: SList([ SAtom { Token = Colon }; SAtom { Token = Symbol name }; tType ], _) :: [ expr ], _) ->
         Some(DDef(name, parseExpr expr, r))
 
     // `(def pattern scrutinee)` — a destructuring binding. Every name the
@@ -776,12 +776,12 @@ let rec tryParseDecl (s: SExpr) : Decl option =
     // match every value of the scrutinee's type: a failure part produces the
     // value of the body the form stands in, and the top level has no body.
     // `Exhaustiveness` is what says so, once the scrutinee has a type.
-    | SList(SAtom { Token = Symbol "def" } :: binder :: [ scrutinee ], _) when not (isPlainDefBinder binder) ->
+    | SList(SAtom { Token = Symbol (Name.Is "def") } :: binder :: [ scrutinee ], _) when not (isPlainDefBinder binder) ->
         Some(DDefPattern(parsePattern binder, parseExpr scrutinee, r))
 
     // `:default` never leaves, so it needs no body: the pattern's one name
     // becomes a definition like any other.
-    | SList(SAtom { Token = Symbol "def" } :: binder :: scrutinee :: ([ SAtom { Token = Keyword "default" }; _ ] as forms), _) ->
+    | SList(SAtom { Token = Symbol (Name.Is "def") } :: binder :: scrutinee :: ([ SAtom { Token = Keyword (Name.Is "default") }; _ ] as forms), _) ->
         match parseDefTail r binder scrutinee forms with
         | Defaults(name, bound) -> Some(DDef(name, bound, r))
         | Leaves _ -> failwith "internal error: :default read as a failure part that leaves"
@@ -792,7 +792,7 @@ let rec tryParseDecl (s: SExpr) : Decl option =
     // - one name: (def name <the def, with the name as its sequel>);
     // - several: a tuple def of them;
     // - none: a def of nothing, for the check alone.
-    | SList(SAtom { Token = Symbol "def" } :: binder :: scrutinee :: ((SAtom { Token = Keyword "panic" } :: _) as forms), _) ->
+    | SList(SAtom { Token = Symbol (Name.Is "def") } :: binder :: scrutinee :: ((SAtom { Token = Keyword (Name.Is "panic") } :: _) as forms), _) ->
         match parseDefTail r binder scrutinee forms with
         | Leaves(pattern, scrut, failure) ->
             let matched sequel = EDefMatch(pattern, scrut, failure, sequel, r)
@@ -808,32 +808,31 @@ let rec tryParseDecl (s: SExpr) : Decl option =
     // A REPL entry is a top level too. Binding a pattern that may fail at the
     // prompt is a thing to want and is not what this reports on; the REPL would
     // have to decide what the *rest of the session* is, and it does not.
-    | SList(SAtom { Token = Symbol "def" } :: _ :: _ :: _ :: _, _) ->
+    | SList(SAtom { Token = Symbol (Name.Is "def") } :: _ :: _ :: _ :: _, _) ->
         failwithf
             $"Syntax error at %s{Lexer.formatPos r}: a failure part that leaves gives the value of the body the `def` stands in, and the top level is not a body. Here a pattern has to match every value, take `:default value` for its one name, or take `:panic`. A REPL entry is a top level as well."
 
-    | SList(SAtom { Token = Symbol "def" } :: SList(names, _) :: [ expr ], _) ->
+    | SList(SAtom { Token = Symbol (Name.Is "def") } :: SList(names, _) :: [ expr ], _) ->
         let rawNames =
             names
-            |> List.map (function
-                | SAtom { Token = Symbol n } -> n
-                | SAtom { Token = Comma } -> ""
+            |> List.choose (function
+                | SAtom { Token = Symbol n } -> Some n
+                | SAtom { Token = Comma } -> None
                 | _ -> failwith "Invalid tuple def")
-            |> List.filter ((<>) "")
         let tupleNames =
             match rawNames with
-            | "Tuple" :: restNames -> restNames
+            | (Name.Is "Tuple") :: restNames -> restNames
             | _ -> rawNames
 
         Some(DDefTuple(tupleNames, parseExpr expr, r))
 
-    | SList(SAtom { Token = Symbol "def/mutable" } :: SAtom { Token = Symbol name } :: [ expr ], _) ->
+    | SList(SAtom { Token = Symbol (Name.Is "def/mutable") } :: SAtom { Token = Symbol name } :: [ expr ], _) ->
         Some(DDefMutable(name, parseExpr expr, r))
 
-    | SList(SAtom { Token = Symbol "def/mutable" } :: SList([ SAtom { Token = Colon }; SAtom { Token = Symbol name }; tType ], _) :: [ expr ], _) ->
+    | SList(SAtom { Token = Symbol (Name.Is "def/mutable") } :: SList([ SAtom { Token = Colon }; SAtom { Token = Symbol name }; tType ], _) :: [ expr ], _) ->
         Some(DDefMutable(name, parseExpr expr, r))
 
-    | SList(SAtom { Token = Symbol(("defun" | "defbjo") as definer) } :: SList(SAtom { Token = Symbol name } :: args, _) :: rest, _) ->
+    | SList(SAtom { Token = Symbol(((Name.Is "defun") | (Name.Is "defbjo")) as definer) } :: SList(SAtom { Token = Symbol name } :: args, _) :: rest, _) ->
         // The function only. A definition that carries its own types also makes
         // a signature, and one `Decl` has nowhere to put it — see
         // `tryParseDeclGroup`, which is what every caller that compiles a
@@ -842,7 +841,7 @@ let rec tryParseDecl (s: SExpr) : Decl option =
         |> List.tryPick (function
             | DDefun _ as d -> Some d
             | _ -> None)
-    | SList(SAtom { Token = Symbol "defbjouble" } :: SList(SAtom { Token = Symbol name } :: args, _) :: clauses, _) ->
+    | SList(SAtom { Token = Symbol (Name.Is "defbjouble") } :: SList(SAtom { Token = Symbol name } :: args, _) :: clauses, _) ->
         let where = Lexer.formatPos r
 
         // The two bodies, by keyword rather than by position. Order-independent
@@ -855,34 +854,34 @@ let rec tryParseDecl (s: SExpr) : Decl option =
         let clauseNamed (want: string) =
             clauses
             |> List.tryPick (function
-                | SList(SAtom { Token = Keyword k } :: body, cr) when k = want ->
+                | SList(SAtom { Token = Keyword k } :: body, cr) when Name.text k = want ->
                     Some(withParameters [] parsedArgs r (fun () -> parseBody body cr))
                 | _ -> None)
 
         for c in clauses do
             match c with
-            | SList(SAtom { Token = Keyword("sync" | "bjo") } :: _, _) -> ()
+            | SList(SAtom { Token = Keyword((Name.Is "sync") | (Name.Is "bjo")) } :: _, _) -> ()
             | _ ->
                 failwithf
-                    $"Syntax error in defbjouble '%s{name}' at %s{where}: every clause is (#:sync body...) or (#:bjo body...), and this is neither."
+                    $"Syntax error in defbjouble '%s{Name.text name}' at %s{where}: every clause is (#:sync body...) or (#:bjo body...), and this is neither."
 
         match clauseNamed "sync", clauseNamed "bjo" with
         | Some syncBody, Some bjoBody -> Some(DDefDouble(name, parsedArgs, syncBody, bjoBody, r))
         | None, _ ->
             failwithf
-                $"Syntax error in defbjouble '%s{name}' at %s{where}: it has no (#:sync ...) body. A defbjouble is written when the two colours call *different* .NET methods, so both halves have to be here. If there is only one implementation, this is a defun."
+                $"Syntax error in defbjouble '%s{Name.text name}' at %s{where}: it has no (#:sync ...) body. A defbjouble is written when the two colours call *different* .NET methods, so both halves have to be here. If there is only one implementation, this is a defun."
         | _, None ->
             failwithf
-                $"Syntax error in defbjouble '%s{name}' at %s{where}: it has no (#:bjo ...) body. A defbjouble is written when the two colours call *different* .NET methods, so both halves have to be here. If there is only one implementation, this is a defun."
+                $"Syntax error in defbjouble '%s{Name.text name}' at %s{where}: it has no (#:bjo ...) body. A defbjouble is written when the two colours call *different* .NET methods, so both halves have to be here. If there is only one implementation, this is a defun."
 
-    | SList(SAtom { Token = Symbol "type" } :: typeDefs, _) -> Some(DType(List.map parseTypeDef typeDefs, r))
+    | SList(SAtom { Token = Symbol (Name.Is "type") } :: typeDefs, _) -> Some(DType(List.map parseTypeDef typeDefs, r))
 
-    | SList(SAtom { Token = Symbol("def/dimension" | "def/unit" | "def/prefix" as form) } :: rest, _) ->
-        Some(DUnitDecl(parseUnitDecl form rest r, r))
+    | SList(SAtom { Token = Symbol((Name.Is "def/dimension") | (Name.Is "def/unit") | (Name.Is "def/prefix") as form) } :: rest, _) ->
+        Some(DUnitDecl(parseUnitDecl (Name.text form) rest r, r))
 
-    | SList(SAtom { Token = Symbol "type-rec" } :: typeDefs, _) -> Some(DTypeRec(List.map parseTypeDef typeDefs, r))
+    | SList(SAtom { Token = Symbol (Name.Is "type-rec") } :: typeDefs, _) -> Some(DTypeRec(List.map parseTypeDef typeDefs, r))
 
-    | SList (SAtom { Token = Symbol "def/trait" } ::
+    | SList (SAtom { Token = Symbol (Name.Is "def/trait") } ::
              SList (SAtom { Token = Symbol traitName } :: [ implementorSpec ], _) ::
              body, r) ->
 
@@ -895,17 +894,17 @@ let rec tryParseDecl (s: SExpr) : Decl option =
             | SList (SAtom { Token = QuotedSymbol v } :: holeArgs, hr) ->
                 if holeArgs.IsEmpty then
                     failwithf
-                        $"Syntax error in def/trait '%s{traitName}' at %s{Lexer.formatPos hr}: (%%%s{v}) applies the implementor to nothing. Write %%%s{v} instead."
+                        $"Syntax error in def/trait '%s{Name.text traitName}' at %s{Lexer.formatPos hr}: (%%%s{Name.text v}) applies the implementor to nothing. Write %%%s{Name.text v} instead."
                 for a in holeArgs do
                     match a with
                     | SAtom { Token = QuotedSymbol _ } -> ()
                     | _ ->
                         failwithf
-                            $"Syntax error in def/trait '%s{traitName}' at %s{Lexer.formatPos hr}: the implementor may only be applied to type variables."
+                            $"Syntax error in def/trait '%s{Name.text traitName}' at %s{Lexer.formatPos hr}: the implementor may only be applied to type variables."
                 v, holeArgs.Length
             | _ ->
                 failwithf
-                    $"Syntax error in def/trait '%s{traitName}': expected (%s{traitName} %%c) or (%s{traitName} (%%m %%a))."
+                    $"Syntax error in def/trait '%s{Name.text traitName}': expected (%s{Name.text traitName} %%c) or (%s{Name.text traitName} (%%m %%a))."
 
         let mutable assocTypes = []
         let mutable signatures = []
@@ -918,12 +917,12 @@ let rec tryParseDecl (s: SExpr) : Decl option =
             match item with
             // Match: (where (Eq %a)) — the traits every implementor of this one
             // also implements.
-            | SList (SAtom { Token = Symbol "where" } :: constraintExprs, wr) ->
+            | SList (SAtom { Token = Symbol (Name.Is "where") } :: constraintExprs, wr) ->
                 if not superclasses.IsEmpty then
                     failwithf
-                        $"Syntax error in def/trait '%s{traitName}' at %s{Lexer.formatPos wr}: a trait has one where clause. Write every trait it requires in it."
+                        $"Syntax error in def/trait '%s{Name.text traitName}' at %s{Lexer.formatPos wr}: a trait has one where clause. Write every trait it requires in it."
 
-                superclasses <- parseWhereConstraints $"def/trait '%s{traitName}'" constraintExprs wr
+                superclasses <- parseWhereConstraints $"def/trait '%s{Name.text traitName}'" constraintExprs wr
 
             // Match: (#:clr-constraint (System.Numerics.INumber %a))
             //
@@ -931,23 +930,23 @@ let rec tryParseDecl (s: SExpr) : Decl option =
             // one, so that reading it needs no lookahead and the `def/trait`
             // head — which is matched at exactly two elements — is untouched.
             // `(#:name type)` in an arrow type is the same shape.
-            | SList (SAtom { Token = Keyword "clr-constraint" } :: rest, cr) ->
+            | SList (SAtom { Token = Keyword (Name.Is "clr-constraint") } :: rest, cr) ->
                 if clrConstraint.IsSome then
                     failwithf
-                        $"Syntax error in def/trait '%s{traitName}' at %s{Lexer.formatPos cr}: a trait stands for at most one .NET interface."
+                        $"Syntax error in def/trait '%s{Name.text traitName}' at %s{Lexer.formatPos cr}: a trait stands for at most one .NET interface."
 
                 match rest with
                 | [ SList (SAtom { Token = Symbol ifaceName } :: ifaceArgs, _) ] ->
-                    clrConstraint <- Some(ifaceName, ifaceArgs |> List.map parseType)
+                    clrConstraint <- Some(Name.text ifaceName, ifaceArgs |> List.map parseType)
                 // A non-generic interface may be written bare, since there are
                 // no arguments to parenthesize it around.
-                | [ SAtom { Token = Symbol ifaceName } ] -> clrConstraint <- Some(ifaceName, [])
+                | [ SAtom { Token = Symbol ifaceName } ] -> clrConstraint <- Some(Name.text ifaceName, [])
                 | _ ->
                     failwithf
-                        $"Syntax error in def/trait '%s{traitName}' at %s{Lexer.formatPos cr}: #:clr-constraint takes one fully qualified .NET interface, applied to the arguments it is implemented at, as in (#:clr-constraint (System.Numerics.INumber %%%s{implementorVar}))."
+                        $"Syntax error in def/trait '%s{Name.text traitName}' at %s{Lexer.formatPos cr}: #:clr-constraint takes one fully qualified .NET interface, applied to the arguments it is implemented at, as in (#:clr-constraint (System.Numerics.INumber %%%s{Name.text implementorVar}))."
 
             // Match: (type 'item)
-            | SList (SAtom { Token = Symbol "type" } :: SAtom { Token = QuotedSymbol assocName } :: [], _) ->
+            | SList (SAtom { Token = Symbol (Name.Is "type") } :: SAtom { Token = QuotedSymbol assocName } :: [], _) ->
                 assocTypes <- assocName :: assocTypes
 
             // Match: (: methodName signatureExpr #:clr-member Abs)
@@ -956,15 +955,15 @@ let rec tryParseDecl (s: SExpr) : Decl option =
             // a trait that stands for one, and checked against the interface at
             // inference; here it is only read.
             | SList (SAtom { Token = Colon } :: SAtom { Token = Symbol methodName } :: typeExpr
-                     :: SAtom { Token = Keyword "clr-member" } :: SAtom { Token = Symbol memberName } :: [], _) ->
+                     :: SAtom { Token = Keyword (Name.Is "clr-member") } :: SAtom { Token = Symbol memberName } :: [], _) ->
                 signatures <- (methodName, parseType typeExpr, []) :: signatures
-                clrMembers <- (methodName, memberName) :: clrMembers
+                clrMembers <- (methodName, Name.text memberName) :: clrMembers
 
             // Match: (: methodName signatureExpr (where ...)) — a member with
             // constraints of its own, each associated type pinned by keyword.
             // See `MemberConstraint` and `parseMemberWhere`.
             | SList (SAtom { Token = Colon } :: SAtom { Token = Symbol methodName } :: typeExpr
-                     :: SList (SAtom { Token = Symbol "where" } :: constraintExprs, wr) :: [], _) ->
+                     :: SList (SAtom { Token = Symbol (Name.Is "where") } :: constraintExprs, wr) :: [], _) ->
                 signatures <- (methodName, parseType typeExpr, parseMemberWhere traitName constraintExprs wr) :: signatures
 
             // Match: (: methodName signatureExpr)
@@ -975,14 +974,14 @@ let rec tryParseDecl (s: SExpr) : Decl option =
             // any impl that does not write this method itself. The signature is
             // still declared separately: a default supplies the *body*, and the
             // type it is checked at comes from the impl, not from here.
-            | SList (SAtom { Token = Symbol "defun" } :: _, _) as defunExpr ->
+            | SList (SAtom { Token = Symbol (Name.Is "defun") } :: _, _) as defunExpr ->
                 defaults <- parseDecl defunExpr :: defaults
 
             // A suspending default body, for a method the trait declares
             // `-bjo->`. A default is spliced into each impl as source and
             // checked there, so its definer meets the trait's arrow by the same
             // route a hand-written method's does, and needs no check here.
-            | SList (SAtom { Token = Symbol "defbjo" } :: _, _) as defbjoExpr ->
+            | SList (SAtom { Token = Symbol (Name.Is "defbjo") } :: _, _) as defbjoExpr ->
                 defaults <- parseDecl defbjoExpr :: defaults
 
             // A macro, which is how a `derive`-style transformer writes a
@@ -996,11 +995,11 @@ let rec tryParseDecl (s: SExpr) : Decl option =
                     | DDefun _ -> defaults <- d :: defaults
                     | other ->
                         failwithf
-                            $"Syntax error in def/trait '%s{traitName}' at %s{Lexer.formatPos mr}: the macro '%s{h}' produced %s{declKindName other}, and a trait body holds (type ...), (: ...) and (defun ...) — a default method body is the only one of those a macro can write."
+                            $"Syntax error in def/trait '%s{Name.text traitName}' at %s{Lexer.formatPos mr}: the macro '%s{Name.text h}' produced %s{declKindName other}, and a trait body holds (type ...), (: ...) and (defun ...) — a default method body is the only one of those a macro can write."
 
             | _ ->
                 failwithf
-                    $"Syntax error in def/trait '%s{traitName}' at %s{Lexer.formatPos (getRange item)}: Expected (where ...), (type ...), (: ...), (defun ...), (#:clr-constraint ...), a (begin ...) of those, or a macro producing default method bodies."
+                    $"Syntax error in def/trait '%s{Name.text traitName}' at %s{Lexer.formatPos (getRange item)}: Expected (where ...), (type ...), (: ...), (defun ...), (#:clr-constraint ...), a (begin ...) of those, or a macro producing default method bodies."
 
         let clrSpec =
             clrConstraint
@@ -1010,14 +1009,14 @@ let rec tryParseDecl (s: SExpr) : Decl option =
 
     // Parse: (impl (Eq Banana) #:via int), and the same with impl/extern, as
     // metadata writes it. See `DImplVia`.
-    | SList (SAtom { Token = Symbol("impl" | "impl/extern" as head) } ::
+    | SList (SAtom { Token = Symbol((Name.Is "impl") | (Name.Is "impl/extern") as head) } ::
              SList (StrippedSymbol traitName :: targetTypeExpr :: [], _) ::
-             SAtom { Token = Keyword "via" } :: rest, r) ->
+             SAtom { Token = Keyword (Name.Is "via") } :: rest, r) ->
         match rest with
-        | [ viaTypeExpr ] -> Some(DImplVia(traitName, parseType targetTypeExpr, parseType viaTypeExpr, (head = "impl/extern"), r))
+        | [ viaTypeExpr ] -> Some(DImplVia(traitName, parseType targetTypeExpr, parseType viaTypeExpr, (Name.text head = "impl/extern"), r))
         | _ ->
             failwithf
-                $"Syntax error in impl for '%s{traitName}' at %s{Lexer.formatPos r}: an implementation #:via a type is all there is to it, as in (impl (%s{traitName} Banana) #:via int)."
+                $"Syntax error in impl for '%s{Name.text traitName}' at %s{Lexer.formatPos r}: an implementation #:via a type is all there is to it, as in (impl (%s{Name.text traitName} Banana) #:via int)."
 
     // Parse: (impl (TraitName (Vec 'a)) (type 'item 'a) (defun (get v i) ...))
     //
@@ -1025,7 +1024,7 @@ let rec tryParseDecl (s: SExpr) : Decl option =
     // template that writes `(impl (Eq ,name) ...)` — which is what a
     // `derive` macro does — constructs the trait name and so has it renamed,
     // and a trait is not a binding for the mark to be resolving.
-    | SList (SAtom { Token = Symbol "impl" } ::
+    | SList (SAtom { Token = Symbol (Name.Is "impl") } ::
              SList (StrippedSymbol traitName :: targetTypeExpr :: [], _) ::
              body, r) ->
 
@@ -1044,25 +1043,25 @@ let rec tryParseDecl (s: SExpr) : Decl option =
             // selector rather than a binding.
             match stripMethodName (stripHeadMark item) with
             // Match: (type 'item targetType)
-            | SList (SAtom { Token = Symbol "type" } :: SAtom { Token = QuotedSymbol assocName } :: boundTypeExpr :: [], _) ->
+            | SList (SAtom { Token = Symbol (Name.Is "type") } :: SAtom { Token = QuotedSymbol assocName } :: boundTypeExpr :: [], _) ->
                 assocBindings <- (assocName, parseType boundTypeExpr) :: assocBindings
 
             // Match: (where (TraitName %var) ...) — a conditional impl. The
             // clause is read exactly as a signature's, so the two spellings
             // cannot drift.
-            | SList (SAtom { Token = Symbol "where" } :: constraintExprs, wr) ->
-                for c in parseWhereConstraints $"the impl for '%s{traitName}'" constraintExprs wr do
+            | SList (SAtom { Token = Symbol (Name.Is "where") } :: constraintExprs, wr) ->
+                for c in parseWhereConstraints $"the impl for '%s{Name.text traitName}'" constraintExprs wr do
                     constraints <- c :: constraints
 
             // Match: (: methodName (where ...)) — the impl-side repetition of
             // a member-level where clause, required beside a hand-written
             // body for a constrained member. See `DImpl`.
             | SList (SAtom { Token = Colon } :: SAtom { Token = Symbol methodName }
-                     :: SList (SAtom { Token = Symbol "where" } :: constraintExprs, wr) :: [], _) ->
+                     :: SList (SAtom { Token = Symbol (Name.Is "where") } :: constraintExprs, wr) :: [], _) ->
                 methodWheres <- (methodName, parseMemberWhere traitName constraintExprs wr) :: methodWheres
 
             // Match: (defun ...)
-            | SList (SAtom { Token = Symbol "defun" } :: _, _) as defunExpr ->
+            | SList (SAtom { Token = Symbol (Name.Is "defun") } :: _, _) as defunExpr ->
                 methods <- parseDecl defunExpr :: methods
 
             // A method that suspends, which the trait's signature has to have
@@ -1070,7 +1069,7 @@ let rec tryParseDecl (s: SExpr) : Decl option =
             // `DImpl` rather than here: this is the only place an impl method
             // names a colour, and the trait it belongs to is not in scope until
             // inference.
-            | SList (SAtom { Token = Symbol "defbjo" } :: _, _) as defbjoExpr ->
+            | SList (SAtom { Token = Symbol (Name.Is "defbjo") } :: _, _) as defbjoExpr ->
                 methods <- parseDecl defbjoExpr :: methods
 
             // The `derive` case: one macro call standing for the methods of a
@@ -1081,11 +1080,11 @@ let rec tryParseDecl (s: SExpr) : Decl option =
                     | DDefun _ -> methods <- d :: methods
                     | other ->
                         failwithf
-                            $"Syntax error in impl for '%s{traitName}' at %s{Lexer.formatPos mr}: the macro '%s{h}' produced %s{declKindName other}, and an implementation holds methods."
+                            $"Syntax error in impl for '%s{Name.text traitName}' at %s{Lexer.formatPos mr}: the macro '%s{Name.text h}' produced %s{declKindName other}, and an implementation holds methods."
 
             | _ ->
                 failwithf
-                    $"Syntax error in impl for '%s{traitName}' at %s{Lexer.formatPos (getRange item)}: Expected (type ...), (where ...), (defun ...), a (begin ...) of those, or a macro producing methods."
+                    $"Syntax error in impl for '%s{Name.text traitName}' at %s{Lexer.formatPos (getRange item)}: Expected (type ...), (where ...), (defun ...), a (begin ...) of those, or a macro producing methods."
 
         Some(
             DImpl(
@@ -1104,17 +1103,17 @@ let rec tryParseDecl (s: SExpr) : Decl option =
     // The bodyless counterpart of `impl`, emitted into a library's export
     // metadata so that whoever imports it can resolve the trait's associated
     // types and dispatch to the impl class compiled into that assembly.
-    | SList (SAtom { Token = Symbol "impl/extern" } ::
+    | SList (SAtom { Token = Symbol (Name.Is "impl/extern") } ::
              SList (SAtom { Token = Symbol traitName } :: targetTypeExpr :: [], _) ::
              body, r) ->
 
         let assocBindings =
             body
             |> List.choose (function
-                | SList (SAtom { Token = Symbol "type" } :: SAtom { Token = QuotedSymbol assocName } :: boundTypeExpr :: [], _) ->
+                | SList (SAtom { Token = Symbol (Name.Is "type") } :: SAtom { Token = QuotedSymbol assocName } :: boundTypeExpr :: [], _) ->
                     Some(assocName, parseType boundTypeExpr)
-                | SList (SAtom { Token = Symbol "where" } :: _, _) -> None
-                | _ -> failwithf $"Syntax error in impl/extern for '%s{traitName}': Expected (type ...) or (where ...).")
+                | SList (SAtom { Token = Symbol (Name.Is "where") } :: _, _) -> None
+                | _ -> failwithf $"Syntax error in impl/extern for '%s{Name.text traitName}': Expected (type ...) or (where ...).")
 
         // A conditional impl's `(where ...)` has to cross the module boundary
         // with it: the importing side is where the dictionary for
@@ -1123,8 +1122,8 @@ let rec tryParseDecl (s: SExpr) : Decl option =
         let constraints =
             body
             |> List.collect (function
-                | SList (SAtom { Token = Symbol "where" } :: constraintExprs, wr) ->
-                    parseWhereConstraints $"impl/extern for '%s{traitName}'" constraintExprs wr
+                | SList (SAtom { Token = Symbol (Name.Is "where") } :: constraintExprs, wr) ->
+                    parseWhereConstraints $"impl/extern for '%s{Name.text traitName}'" constraintExprs wr
                 | _ -> [])
 
         Some(DImplExtern(traitName, parseType targetTypeExpr, assocBindings, constraints, r))
@@ -1157,13 +1156,13 @@ and tryParseDeclGroup (s: SExpr) : Decl list option =
     match stripHeadMark s with
     // A marker in the old place, straight after the head of a definition.
     // Markers are part of the signature now, at its end.
-    | SList(SAtom { Token = Symbol("defun" | "defbjo" | "defbjouble") }
+    | SList(SAtom { Token = Symbol((Name.Is "defun") | (Name.Is "defbjo") | (Name.Is "defbjouble")) }
             :: SList(SAtom { Token = Symbol name } :: _, _)
             :: SAtom { Token = Keyword marker; Range = mr }
             :: _,
-            _) when signatureMarkers.Contains marker ->
+            _) when signatureMarkers.Contains(Name.text marker) ->
         failwithf
-            $"Syntax error at %s{Lexer.formatPos mr}: #:%s{marker} goes at the end of the signature of '%s{name}', not on its definition: (: %s{name} type #:%s{marker}), or (: type #:%s{marker}) directly above the definition."
+            $"Syntax error at %s{Lexer.formatPos mr}: #:%s{Name.text marker} goes at the end of the signature of '%s{Name.text name}', not on its definition: (: %s{Name.text name} type #:%s{Name.text marker}), or (: type #:%s{Name.text marker}) directly above the definition."
 
     // `(: name type marker...)`: a signature that ends with markers.
     // - Each marker is its own declaration, as the type checker reads it:
@@ -1184,12 +1183,12 @@ and tryParseDeclGroup (s: SExpr) : Decl list option =
 
         match names |> List.countBy id |> List.tryFind (fun (_, n) -> n > 1) with
         | Some(m, _) ->
-            failwithf $"Syntax error at %s{Lexer.formatPos r}: the signature of '%s{name}' has #:%s{m} more than one time."
+            failwithf $"Syntax error at %s{Lexer.formatPos r}: the signature of '%s{Name.text name}' has #:%s{m} more than one time."
         | None -> ()
 
         if List.contains "inline" names && List.contains "no-inline" names then
             failwithf
-                $"Syntax error at %s{Lexer.formatPos r}: the signature of '%s{name}' has #:inline and #:no-inline. A function is one or the other."
+                $"Syntax error at %s{Lexer.formatPos r}: the signature of '%s{Name.text name}' has #:inline and #:no-inline. A function is one or the other."
 
         let markerDecls =
             markers
@@ -1200,9 +1199,9 @@ and tryParseDeclGroup (s: SExpr) : Decl list option =
                 | "non-blocking" -> DNonBlocking(name, mr)
                 | "elsewhere" ->
                     failwithf
-                        $"Syntax error at %s{Lexer.formatPos mr}: #:elsewhere names a parameter of '%s{name}', the one that is run on another thread: (: %s{name} type #:elsewhere parameter)."
+                        $"Syntax error at %s{Lexer.formatPos mr}: #:elsewhere names a parameter of '%s{Name.text name}', the one that is run on another thread: (: %s{Name.text name} type #:elsewhere parameter)."
                 | m when m.StartsWith elsewhereMarkerPrefix ->
-                    DElsewhere(name, m.Substring elsewhereMarkerPrefix.Length, mr)
+                    DElsewhere(name, Name.ofString(m.Substring elsewhereMarkerPrefix.Length), mr)
                 | _ -> DNoInline(name, mr))
 
         match tryParseDecl bare with
@@ -1211,20 +1210,20 @@ and tryParseDeclGroup (s: SExpr) : Decl list option =
             failwithf
                 $"Syntax error at %s{Lexer.formatPos r}: a signature with markers is written (: name type marker ...), or (: type marker ...) directly above the definition."
 
-    | SList(SAtom { Token = Symbol(("defun" | "defbjo") as definer) } :: SList(SAtom { Token = Symbol name } :: args, _) :: rest, _) ->
+    | SList(SAtom { Token = Symbol(((Name.Is "defun") | (Name.Is "defbjo")) as definer) } :: SList(SAtom { Token = Symbol name } :: args, _) :: rest, _) ->
         Some(parseDefunDecl definer name args rest (getRange s))
 
     // `(def (: name Type marker) value)`: a def takes no markers.
-    | SList(SAtom { Token = Symbol("def" | "def/mutable" as definer) } :: (SList(SAtom { Token = Colon } :: _, _) as sigForm) :: _, _)
+    | SList(SAtom { Token = Symbol((Name.Is "def") | (Name.Is "def/mutable") as definer) } :: (SList(SAtom { Token = Colon } :: _, _) as sigForm) :: _, _)
         when not (List.isEmpty (snd (splitSignatureMarkers sigForm))) ->
         let m, mr = List.head (snd (splitSignatureMarkers sigForm))
-        failwithf $"Syntax error at %s{Lexer.formatPos mr}: a %s{definer} takes no markers, and #:%s{m} is one. Markers are for the signature of a function."
+        failwithf $"Syntax error at %s{Lexer.formatPos mr}: a %s{Name.text definer} takes no markers, and #:%s{m} is one. Markers are for the signature of a function."
 
     // `(def (: name Type) value)` is the definition and its signature, which
     // is what gives the value its type, a union literal included.
-    | SList(SAtom { Token = Symbol(("def" | "def/mutable") as definer) } :: SList([ SAtom { Token = Colon }; SAtom { Token = Symbol name }; tType ], _) :: [ expr ], r) ->
+    | SList(SAtom { Token = Symbol(((Name.Is "def") | (Name.Is "def/mutable")) as definer) } :: SList([ SAtom { Token = Colon }; SAtom { Token = Symbol name }; tType ], _) :: [ expr ], r) ->
         let definition =
-            if definer = "def" then DDef(name, parseExpr expr, r)
+            if Name.text definer = "def" then DDef(name, parseExpr expr, r)
             else DDefMutable(name, parseExpr expr, r)
 
         Some [ DSignature(name, parseType tType, [], r); definition ]
@@ -1238,7 +1237,7 @@ and tryParseDeclGroup (s: SExpr) : Decl list option =
     // ordering `def*` gives inside a body is the declaration order it has here,
     // and a later clause reads an earlier clause's binders because module-level
     // definitions see one another anyway.
-    | SList(SAtom { Token = Symbol "def*" } :: clauseForms, r) ->
+    | SList(SAtom { Token = Symbol (Name.Is "def*") } :: clauseForms, r) ->
         if clauseForms.IsEmpty then
             failwithf
                 $"Syntax error at %s{Lexer.formatPos r}: expected (def* (pattern scrutinee) ...). A def* clause is always parenthesised, including when there is only one."
@@ -1250,7 +1249,7 @@ and tryParseDeclGroup (s: SExpr) : Decl list option =
 
                 match clause with
                 | SList((_ :: _ :: _) as clauseParts, _) ->
-                    let asDef = SList(SAtom { Token = Symbol "def"; Range = cr } :: clauseParts, cr)
+                    let asDef = SList(SAtom { Token = Symbol (Name.ofString "def"); Range = cr } :: clauseParts, cr)
 
                     match tryParseDeclGroup asDef with
                     | Some ds -> ds
@@ -1278,7 +1277,7 @@ and tryParseDeclGroup (s: SExpr) : Decl list option =
         |> function
             | [] -> ()
             | repeated ->
-                let names = String.concat ", " repeated
+                let names = repeated |> List.map Name.text |> String.concat ", "
 
                 failwithf
                     $"Syntax error at %s{Lexer.formatPos r}: %s{names} is bound by more than one clause of this def*, and all of them are in scope below it. Bind it once."
@@ -1287,8 +1286,8 @@ and tryParseDeclGroup (s: SExpr) : Decl list option =
 
     // A marker in the old place, straight after the name: `(: name #:sync type)`.
     | SList(SAtom { Token = Colon } :: SAtom { Token = Symbol name } :: SAtom { Token = Keyword marker; Range = mr } :: _, _)
-        when signatureMarkers.Contains marker ->
-        markerAfterNameError name marker mr
+        when signatureMarkers.Contains(Name.text marker) ->
+        markerAfterNameError name (Name.text marker) mr
 
     | _ -> tryParseDecl s |> Option.map List.singleton
 
@@ -1323,13 +1322,13 @@ and parseDeclForms (s: SExpr) : Decl list =
     // A grammar declares its types and its rules. Module metadata publishes the
     // types as ordinary declarations, and the rules with `#:rules-only`, so
     // that an importer does not declare the types twice.
-    | SList(SAtom { Token = Symbol "def/grammar" } :: SAtom { Token = Keyword "rules-only" } :: head :: forms, r) ->
+    | SList(SAtom { Token = Symbol (Name.Is "def/grammar") } :: SAtom { Token = Keyword (Name.Is "rules-only") } :: head :: forms, r) ->
         let g = Grammar.parse true head forms r
         [ DGrammar(g, r) ]
-    | SList(SAtom { Token = Symbol "def/grammar" } :: head :: forms, r) ->
+    | SList(SAtom { Token = Symbol (Name.Is "def/grammar") } :: head :: forms, r) ->
         let g = Grammar.parse false head forms r
         [ DTypeRec(Grammar.deriveTypes g, r); DGrammar(g, r) ]
-    | SList([ SAtom { Token = Symbol "def/grammar" } ], r) ->
+    | SList([ SAtom { Token = Symbol (Name.Is "def/grammar") } ], r) ->
         failwithf $"Grammar Error at %s{Lexer.formatPos r}: def/grammar needs a name and its productions."
     // `def/pattern` is the same declaration in the other table. Its transformer
     // is invoked when the name heads a *pattern*, and what it answers is read
@@ -1345,7 +1344,7 @@ and parseDeclForms (s: SExpr) : Decl list =
     // `#name` — a spelling no source identifier can have, so the prelude's
     // `#map` sits beside its `map`. `DHashMacro` carries the bare name, which
     // is what the table is keyed on and what an import modifier prefixes.
-    | SList(SAtom { Token = Symbol(("def/macro" | "def/pattern" | "def/loop-clause" | "def/acc-clause" | "def/hash-extend") as definer) } :: SList(head, _) :: body,
+    | SList(SAtom { Token = Symbol(((Name.Is "def/macro") | (Name.Is "def/pattern") | (Name.Is "def/loop-clause") | (Name.Is "def/acc-clause") | (Name.Is "def/hash-extend")) as definer) } :: SList(head, _) :: body,
             r) ->
         let name, argNames =
             match head with
@@ -1356,27 +1355,27 @@ and parseDeclForms (s: SExpr) : Decl list =
                         | SAtom { Token = Symbol a } -> a
                         | bad ->
                             failwithf
-                                $"Invalid %s{definer} parameter at %s{Lexer.formatPos (getRange bad)}. A transformer takes exactly three plain parameters: the form, inject and compare.")
+                                $"Invalid %s{Name.text definer} parameter at %s{Lexer.formatPos (getRange bad)}. A transformer takes exactly three plain parameters: the form, inject and compare.")
 
                 name, args
             | _ ->
                 failwithf
-                    $"Invalid %s{definer} at %s{Lexer.formatPos r}. Expected (%s{definer} (name form inject compare) body...)"
+                    $"Invalid %s{Name.text definer} at %s{Lexer.formatPos r}. Expected (%s{Name.text definer} (name form inject compare) body...)"
 
         if argNames.Length <> 3 then
             failwithf
-                $"Invalid %s{definer} '%s{name}' at %s{Lexer.formatPos r}: a transformer takes exactly three parameters — the form, inject and compare — and this one takes %d{argNames.Length}."
+                $"Invalid %s{Name.text definer} '%s{Name.text name}' at %s{Lexer.formatPos r}: a transformer takes exactly three parameters — the form, inject and compare — and this one takes %d{argNames.Length}."
 
         if body.IsEmpty then
-            failwithf $"Invalid %s{definer} '%s{name}' at %s{Lexer.formatPos r}: it has no body."
+            failwithf $"Invalid %s{Name.text definer} '%s{Name.text name}' at %s{Lexer.formatPos r}: it has no body."
 
         let transformerName, marker =
             match definer with
-            | "def/macro" -> name, DMacro(name, r)
-            | "def/pattern" -> name, DPatternMacro(name, r)
-            | "def/loop-clause" -> name, DClauseMacro(name, r)
-            | "def/acc-clause" -> name, DAccMacro(name, r)
-            | _ -> "#" + name, DHashMacro(name, r)
+            | (Name.Is "def/macro") -> name, DMacro(name, r)
+            | (Name.Is "def/pattern") -> name, DPatternMacro(name, r)
+            | (Name.Is "def/loop-clause") -> name, DClauseMacro(name, r)
+            | (Name.Is "def/acc-clause") -> name, DAccMacro(name, r)
+            | _ -> Name.ofString("#" + Name.text name), DHashMacro(name, r)
 
         [ DSignature(transformerName, macroTransformerType r, [], r)
           DDefun(
@@ -1388,13 +1387,13 @@ and parseDeclForms (s: SExpr) : Decl list =
           )
           marker ]
 
-    | SList(SAtom { Token = Symbol(("def/macro" | "def/pattern" | "def/loop-clause" | "def/acc-clause" | "def/hash-extend") as definer) } :: _, r) ->
+    | SList(SAtom { Token = Symbol(((Name.Is "def/macro") | (Name.Is "def/pattern") | (Name.Is "def/loop-clause") | (Name.Is "def/acc-clause") | (Name.Is "def/hash-extend")) as definer) } :: _, r) ->
         failwithf
-            $"Invalid %s{definer} at %s{Lexer.formatPos r}. Expected (%s{definer} (name form inject compare) body...)"
+            $"Invalid %s{Name.text definer} at %s{Lexer.formatPos r}. Expected (%s{Name.text definer} (name form inject compare) body...)"
 
     // Each step removes one wrapper, so the form count strictly decreases and
     // arbitrary nesting flattens.
-    | SList(SAtom { Token = Symbol "begin" } :: inner, _) -> List.collect parseDeclForms (nameSignatures inner)
+    | SList(SAtom { Token = Symbol (Name.Is "begin") } :: inner, _) -> List.collect parseDeclForms (nameSignatures inner)
 
     | other ->
         match tryParseDeclGroup other with

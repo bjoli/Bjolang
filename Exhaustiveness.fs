@@ -52,12 +52,12 @@ exception private Undecidable
 /// A head constructor of a pattern column.
 type private Ctor =
     /// A union case, `Some`/`None`, `Ok`/`Err`, or `Cons`/`Nil`.
-    | CCase of string
+    | CCase of Name
     | CBool of bool
     | CTuple of int
     /// A record or struct, the only constructor of its type. The field names
     /// are carried for spelling a counterexample.
-    | CRecord of string * string list
+    | CRecord of Name * Name list
     /// A literal of a type with no listable set of values, as written.
     | CConst of string
     /// A `Vec` or `Array` of exactly this many elements.
@@ -140,7 +140,7 @@ let private settle (registry: TraitRegistry) (t: HMType) : HMType =
         raise Undecidable
 
 /// A declared payload with the union's type arguments put in.
-let private substitute (typeParams: string list) (typeArgs: HMType list) (t: HMType) : HMType =
+let private substitute (typeParams: Name list) (typeArgs: HMType list) (t: HMType) : HMType =
     let subst =
         if typeParams.Length = typeArgs.Length then
             List.zip typeParams typeArgs |> Map.ofList
@@ -189,13 +189,13 @@ let private signatureOf (registry: TraitRegistry) (t: HMType) : Signature =
             |> Closed
         | None ->
             match name, args with
-            | TypeConstants.BooleanName, [] -> Closed [ CBool false, []; CBool true, [] ]
-            | "Option", [ a ] -> Closed [ CCase "None", []; CCase "Some", [ a ] ]
-            | "Result", [ e; a ] -> Closed [ CCase "Err", [ e ]; CCase "Ok", [ a ] ]
-            | "List", [ a ] -> Closed [ CCase "Nil", []; CCase "Cons", [ a; TCon("List", [ a ]) ] ]
-            | "Vec", [ a ] -> Sequence(VecSeq, a)
-            | "Array", [ a ] -> Sequence(ArraySeq, a)
-            | TypeConstants.CharName, [] -> Ranged(System.Numerics.BigInteger.Zero, charMax, true)
+            | (Name.Is TypeConstants.BooleanName), [] -> Closed [ CBool false, []; CBool true, [] ]
+            | (Name.Is "Option"), [ a ] -> Closed [ CCase (Name.ofString "None"), []; CCase (Name.ofString "Some"), [ a ] ]
+            | (Name.Is "Result"), [ e; a ] -> Closed [ CCase (Name.ofString "Err"), [ e ]; CCase (Name.ofString "Ok"), [ a ] ]
+            | (Name.Is "List"), [ a ] -> Closed [ CCase (Name.ofString "Nil"), []; CCase (Name.ofString "Cons"), [ a; TCon(Name.ofString "List", [ a ]) ] ]
+            | (Name.Is "Vec"), [ a ] -> Sequence(VecSeq, a)
+            | (Name.Is "Array"), [ a ] -> Sequence(ArraySeq, a)
+            | (Name.Is TypeConstants.CharName), [] -> Ranged(System.Numerics.BigInteger.Zero, charMax, true)
             | _ ->
                 match NumericLiteral.integerRange (TCon(name, args)) with
                 | Some(lo, hi) -> Ranged(lo, hi, false)
@@ -232,8 +232,8 @@ let rec private normalize (pat: TypedPattern) : TypedPattern =
             | [] ->
                 match tailOpt with
                 | Some t -> normalize t
-                | None -> rebuild (TPConstruct("Nil", []))
-            | head :: rest -> rebuild (TPConstruct("Cons", [ normalize head; chain rest ]))
+                | None -> rebuild (TPConstruct(Name.ofString "Nil", []))
+            | head :: rest -> rebuild (TPConstruct(Name.ofString "Cons", [ normalize head; chain rest ]))
 
         chain items
     | TPAs(inner, _) -> normalize inner
@@ -244,7 +244,7 @@ let rec private normalize (pat: TypedPattern) : TypedPattern =
 let private rangeOf (pat: TypedPattern) : IntRange option =
     let domain =
         match NumericLiteral.settled pat.Type with
-        | TCon(TypeConstants.CharName, []) -> Some(System.Numerics.BigInteger.Zero, charMax, true)
+        | TCon((Name.Is TypeConstants.CharName), []) -> Some(System.Numerics.BigInteger.Zero, charMax, true)
         | t -> NumericLiteral.integerRange t |> Option.map (fun (lo, hi) -> lo, hi, false)
 
     let valueOf (bound: TypedPattern) =
@@ -294,7 +294,7 @@ let private numberConst (pat: TypedPattern) (text: string) : string =
     let digits = (NumericLiteral.digits text).Replace("_", "")
 
     match NumericLiteral.settled pat.Type with
-    | TCon(TypeConstants.DecimalName, []) ->
+    | TCon((Name.Is TypeConstants.DecimalName), []) ->
         match System.Decimal.TryParse(digits, System.Globalization.NumberStyles.Float, invariant) with
         // The division drops trailing zeros, which `decimal` keeps as scale.
         | true, v -> "m:" + (v / 1.0000000000000000000000000000m).ToString(invariant)
@@ -362,8 +362,8 @@ let rec private headOf (pat: TypedPattern) : Head =
     | TPInt v -> HCtor(CConst(numberConst pat v), [])
     | TPString v -> HCtor(CConst v, [])
     | TPChar c -> HCtor(CConst(string c), [])
-    | TPKeyword k -> HCtor(CConst k, [])
-    | TPSymbol s -> HCtor(CConst s, [])
+    | TPKeyword k -> HCtor(CConst(Name.text k), [])
+    | TPSymbol s -> HCtor(CConst(Name.text s), [])
     | TPTuple items -> HCtor(CTuple items.Length, items)
     | TPConstruct(name, args) -> HCtor(CCase name, args)
     | TPRecord(name, fields) -> HCtor(CRecord(name, List.map fst fields), List.map snd fields)
@@ -682,10 +682,10 @@ let rec private useful (registry: TraitRegistry) (types: HMType list) (matrix: R
 /// pinned down.
 type private Witness =
     | WAny
-    | WCase of string * Witness list
+    | WCase of Name * Witness list
     | WBool of bool
     | WTuple of Witness list
-    | WRecord of string * (string * Witness) list
+    | WRecord of Name * (Name * Witness) list
     /// Elements, and whether the last of them stands for a remainder.
     | WSeq of SeqKind * Witness list * bool
     /// A value of an integer or char column, as source writes it.
@@ -693,10 +693,10 @@ type private Witness =
 
 /// A constructor as source writes it. A declared one is keyed by the module
 /// that declared it, and the key is not a pattern anybody can write.
-let private writtenCase (name: string) =
-    match Naming.typeKeyParts name with
+let private writtenCase (name: Name) : string =
+    match Naming.typeKeyParts (Name.text name) with
     | Some(_, bare) -> bare
-    | None -> name
+    | None -> Name.text name
 
 let rec private showWitness (w: Witness) : string =
     match w with
@@ -712,7 +712,7 @@ let rec private showWitness (w: Witness) : string =
         match fields |> List.filter (fun (_, w) -> w <> WAny) with
         | [] -> writtenCase name
         | pinned ->
-            let shown = pinned |> List.map (fun (f, w) -> "(" + f + " " + showWitness w + ")")
+            let shown = pinned |> List.map (fun (f, w) -> "(" + Name.text f + " " + showWitness w + ")")
             "(" + writtenCase name + " " + String.concat " " shown + ")"
     | WSeq(kind, items, openEnded) ->
         let opening = match kind with VecSeq -> "[" | ArraySeq -> "#["
@@ -1084,7 +1084,7 @@ let rec private subsumes (p: TypedPattern) (q: TypedPattern) : bool =
     | TPRecord(n, pf), TPRecord(m, qf) ->
         n = m && List.map fst pf = List.map fst qf && all2 (List.map snd pf) (List.map snd qf)
     | TPInt a, TPInt b
-    | TPString a, TPString b
+    | TPString a, TPString b -> a = b
     | TPKeyword a, TPKeyword b
     | TPSymbol a, TPSymbol b -> a = b
     | TPChar a, TPChar b -> a = b
@@ -1186,7 +1186,7 @@ let private checkDefMatch
         if not arms.IsEmpty && (missing registry [ scrutinee ] [ binderRow ]).IsNone then
             let what =
                 match binder.Node with
-                | TPIdent name -> $"`%s{name}` is a plain variable and"
+                | TPIdent name -> $"`%s{Name.text name}` is a plain variable and"
                 | TPWildcard -> "a wildcard"
                 | _ -> "this pattern"
 

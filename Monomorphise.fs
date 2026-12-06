@@ -75,7 +75,9 @@ let private sanitize (s: string) =
 /// that: the name is derived from this table on both the definition and every
 /// call site in the same compilation, so nothing depends on the spelling beyond
 /// being able to read a stack trace.
-let private shortName (name: string) =
+let private shortName (name: Name) =
+    let name = Name.text name
+
     match name with
     | _ when name = TypeConstants.Int32Name -> "int"
     | _ when name = TypeConstants.StringName -> "string"
@@ -124,11 +126,11 @@ let rec private typeKey (t: HMType) : string option =
 ///
 /// The hash is over the whole key and the readable part is only a hint, so two
 /// instantiations that agree on their last segments still get distinct names.
-let private copyName (name: string) (keys: string list) =
+let private copyName (name: Name) (keys: string list) : Name =
     let joined = String.concat "__" keys
 
     if joined.Length <= 40 then
-        Naming.specializedCopy name joined
+        Name.ofString(Naming.specializedCopy (Name.text name) joined)
     else
 
     let lastSegment (k: string) =
@@ -139,7 +141,7 @@ let private copyName (name: string) (keys: string list) =
     let hint = keys |> List.map lastSegment |> String.concat "_"
     let hint = if hint.Length > 24 then hint.Substring(0, 24) else hint
 
-    Naming.specializedCopy name (hint + "_" + stableHash joined)
+    Name.ofString(Naming.specializedCopy (Name.text name) (hint + "_" + stableHash joined))
 
 // ---------------------------------------------------------------------------
 // Spelling a ground type back as a surface type
@@ -160,7 +162,7 @@ let private spellGround (registry: TraitRegistry) (r: Lexer.Range) (t: HMType) :
 let private bareVar = AlphaRename.bareVar
 
 /// Replaces the type variables of a type with what a call site gave them.
-let rec private substHM (subst: Map<string, HMType>) (t: HMType) : HMType =
+let rec private substHM (subst: Map<Name, HMType>) (t: HMType) : HMType =
     match t with
     | TVar n -> Map.tryFind (bareVar n) subst |> Option.defaultValue t
     | TCon(n, args) -> TCon(n, args |> List.map (substHM subst))
@@ -182,7 +184,7 @@ let rec private substHM (subst: Map<string, HMType>) (t: HMType) : HMType =
 let private specialiseType
     (registry: TraitRegistry)
     (r: Lexer.Range)
-    (subst: Map<string, HMType>)
+    (subst: Map<Name, HMType>)
     (ft: FType)
     : FType option =
     let resolved = Annotations.resolveTypeAnnotation registry ft |> substHM subst
@@ -199,14 +201,14 @@ let private specialiseType
 /// module the body is re-checked under, and the qualification its free names
 /// are rewritten with afterwards.
 type private Candidate =
-    { Name: string
+    { Name: Name
       Signature: FType
       Args: DefunArg list
       /// An imported one is read when a copy of it is made: see
       /// `Pipeline.inlineImplDecl`.
       Body: Lazy<Expr>
       Origin: string option
-      Qualification: Map<string, string>
+      Qualification: Map<Name, Name>
       SigRange: Lexer.Range
       DefRange: Lexer.Range
       /// Written `#:inline`. A copy of it is copied into each call in turn
@@ -218,7 +220,7 @@ type private Candidate =
 let rec private mentionsPolyArrow (ft: FType) : bool =
     match ft with
     | TName _ -> false
-    | TApp("-?->", _, _) -> true
+    | TApp((Name.Is "-?->"), _, _) -> true
     | TApp(_, args, _) -> args |> List.exists mentionsPolyArrow
     | TArrow(mandatory, keywords, restOpt, ret, _, _) ->
         (mandatory @ (keywords |> List.map snd) @ Option.toList restOpt @ [ ret ])
@@ -229,7 +231,7 @@ let rec private mentionsPolyArrow (ft: FType) : bool =
 /// Such a constraint costs nothing to leave in place — the runtime already
 /// specialises a generic method over a value type and devirtualises through the
 /// bound — so a function constrained only by these has nothing to gain here.
-let private isClrConstraint (registry: TraitRegistry) (traitName: string) =
+let private isClrConstraint (registry: TraitRegistry) (traitName: Name) =
     match Map.tryFind traitName registry.Traits with
     | Some info -> info.ClrConstraint.IsSome
     | None -> false
@@ -241,7 +243,7 @@ let private isClrConstraint (registry: TraitRegistry) (traitName: string) =
 /// it written them itself.
 let private eligible
     (env: Env)
-    (name: string)
+    (name: Name)
     (ftype: FType)
     (constraints: MemberConstraint list)
     (args: DefunArg list)
@@ -250,7 +252,7 @@ let private eligible
     constraints
     |> List.exists (fun c ->
         not (isClrConstraint env.Registry (TypeEnv.originalTraitName env.Registry c.MCTrait)))
-    && name <> "main"
+    && Name.text name <> "main"
     // A `-?->` promises a second body, and the twin is generated inside
     // `checkDeclGroup` — so it is not among the declarations read here, and a
     // copy of the ordinary half alone would be a name `selectDoubles` cannot
@@ -268,11 +270,11 @@ let private eligible
 /// The declarations of the module being compiled, and its name.
 let private ownModule (decls: Decl list) : string * Decl list =
     match List.tryLast decls with
-    | Some(DModule(name, inner, _)) -> name, inner
+    | Some(DModule(name, inner, _)) -> Name.text name, inner
     | _ -> "", decls
 
 /// The definitions written in this module that a copy may be made from.
-let private localCandidates (env: Env) (decls: Decl list) : Map<string, Candidate> =
+let private localCandidates (env: Env) (decls: Decl list) : Map<Name, Candidate> =
     let _, moduleDecls = ownModule decls
 
     let signatures =
@@ -323,7 +325,7 @@ let private localCandidates (env: Env) (decls: Decl list) : Map<string, Candidat
             AlphaRename.freeNames (Set.ofList (mandatoryNames c.Args)) c.Body.Value
             |> Set.filter (fun n -> n <> name && Map.containsKey n found))
 
-    let inCycle (start: string) =
+    let inCycle (start: Name) =
         let rec walk seen frontier =
             if Set.contains start frontier then
                 true
@@ -348,7 +350,7 @@ let private localCandidates (env: Env) (decls: Decl list) : Map<string, Candidat
 ///
 /// A local definition of the same name wins. Shadowing an import is what a
 /// module is entitled to do, and the local body is the one its calls mean.
-let private importedCandidates (env: Env) (local: Map<string, Candidate>) (decls: Decl list) : Map<string, Candidate> =
+let private importedCandidates (env: Env) (local: Map<Name, Candidate>) (decls: Decl list) : Map<Name, Candidate> =
     if Map.isEmpty env.Registry.ConstrainedBodies then
         Map.empty
     else
@@ -384,7 +386,7 @@ let private importedCandidates (env: Env) (local: Map<string, Candidate>) (decls
         | _ -> None)
     |> Map.ofList
 
-let private candidates (env: Env) (decls: Decl list) : Map<string, Candidate> =
+let private candidates (env: Env) (decls: Decl list) : Map<Name, Candidate> =
     let local = localCandidates env decls
 
     importedCandidates env local decls
@@ -396,17 +398,17 @@ let private candidates (env: Env) (decls: Decl list) : Map<string, Candidate> =
 
 /// One instantiation a call site asked for.
 type private Demand =
-    { Callee: string
-      CopyName: string
+    { Callee: Name
+      CopyName: Name
       /// The scheme's variables, in order, and what this call gave them.
-      Bindings: (string * HMType) list }
+      Bindings: (Name * HMType) list }
 
 /// What copy, if any, this callee at these type arguments asks for.
 ///
 /// One definition, asked twice: once to find out which copies to make and once
 /// to point the calls at them. Two walks that decided this differently would
 /// mean a call to a copy that was never generated, or a copy nothing calls.
-let private demandOf (env: Env) (cands: Map<string, Candidate>) (name: string) (tArgs: HMType list) : Demand option =
+let private demandOf (env: Env) (cands: Map<Name, Candidate>) (name: Name) (tArgs: HMType list) : Demand option =
     let ground (t: HMType) =
         let pruned = prune env.Registry t
         List.isEmpty (freeVars env.Registry pruned) && List.isEmpty (freeTVars env.Registry pruned)
@@ -416,12 +418,12 @@ let private demandOf (env: Env) (cands: Map<string, Candidate>) (name: string) (
     // is what the second and later rounds see. The qualifier is checked against
     // the candidate's own origin rather than dropped, so that a local function
     // of the same name is not copied in its place.
-    let bare = Naming.writtenName name
+    let bare = Name.ofString(Naming.writtenName (Name.text name))
 
     let named (cand: Candidate) =
         name = bare
         || (match cand.Origin with
-            | Some origin -> Naming.qualifiedBinding origin bare = name
+            | Some origin -> Naming.qualifiedBinding origin (Name.text bare) = Name.text name
             | None -> false)
 
     // An import this module hid is a candidate under its qualified spelling
@@ -460,7 +462,7 @@ let private demandOf (env: Env) (cands: Map<string, Candidate>) (name: string) (
         let atCall =
             List.zip schemeVars resolved |> List.map (fun (v, t) -> bareVar v, t) |> Map.ofList
 
-        let rec satisfiable (traitName: string) (t: HMType) =
+        let rec satisfiable (traitName: Name) (t: HMType) =
             isClrConstraint env.Registry traitName
             || (match implFor env.Registry traitName t with
                 | Some(target, subst) ->
@@ -489,8 +491,8 @@ let private demandOf (env: Env) (cands: Map<string, Candidate>) (name: string) (
 /// A mention that is not a call is passed over. `Lowering` eta-expands one back
 /// into call position and supplies its dictionary there, so it is correct as it
 /// stands; specialising it is a separate rewrite at a different node.
-let private collect (env: Env) (cands: Map<string, Candidate>) (decls: TDecl list) : Map<string, Demand> =
-    let step (acc: Map<string, Demand list>) (expr: TypedExpr) =
+let private collect (env: Env) (cands: Map<Name, Candidate>) (decls: TDecl list) : Map<Name, Demand> =
+    let step (acc: Map<Name, Demand list>) (expr: TypedExpr) =
         match expr.Node with
         | TApply({ Node = TIdent(name, tArgs) }, _, _) ->
             match demandOf env cands name tArgs with
@@ -580,7 +582,7 @@ let private generate
         // its body calls itself by the bare name it was written with.
         let renamed =
             AlphaRename.renameFree
-                (Map.ofList [ cand.Name, demand.CopyName; Naming.writtenName cand.Name, demand.CopyName ])
+                (Map.ofList [ cand.Name, demand.CopyName; Name.ofString(Naming.writtenName (Name.text cand.Name)), demand.CopyName ])
                 cand.Body.Value
 
         let body =
@@ -655,7 +657,7 @@ let private generate
         Some({ checked' with CurrentModule = env.CurrentModule }, typed)
     with ex ->
         Diagnostics.warn
-            $"could not specialise '%s{cand.Name}' at %s{Lexer.formatPos cand.DefRange}: %s{ex.Message}. Calls to it keep passing a dictionary."
+            $"could not specialise '%s{Name.text cand.Name}' at %s{Lexer.formatPos cand.DefRange}: %s{ex.Message}. Calls to it keep passing a dictionary."
 
         None
 
@@ -668,7 +670,7 @@ let private generate
 /// The callee's node keeps the type it already had: instantiation left it as
 /// the arrow at exactly these type arguments, which is the copy's own type. The
 /// type arguments themselves go, the copy having no parameters to take them.
-let private redirect (env: Env) (cands: Map<string, Candidate>) (made: Map<string, Demand>) (expr: TypedExpr) : TypedExpr =
+let private redirect (env: Env) (cands: Map<Name, Candidate>) (made: Map<Name, Demand>) (expr: TypedExpr) : TypedExpr =
     match expr.Node with
     | TApply(({ Node = TIdent(name, tArgs) } as target), args, kwArgs) ->
         match demandOf env cands name tArgs with
@@ -706,9 +708,9 @@ let rec private appendToLastModule (generated: TDecl list) (decls: TDecl list) :
 /// both sides of the boundary. It costs one map entry to leave it in and a case
 /// to take it out.
 let private publish
-    (moduleOf: Map<string, string * string>)
+    (moduleOf: Map<Name, string * Name>)
     (ownModuleName: string)
-    (cands: Map<string, Candidate>)
+    (cands: Map<Name, Candidate>)
     (env: Env)
     : Env =
     let bodies =
@@ -789,7 +791,7 @@ let private budgetFloor = 4000
 let run
     (optimize: bool)
     (env: Env)
-    (moduleOf: Map<string, string * string>)
+    (moduleOf: Map<Name, string * Name>)
     (decls: Decl list)
     (typed: TDecl list)
     : Env * TDecl list =
@@ -840,7 +842,7 @@ let run
                         // optimisation and not a failure.
                         if not exhausted then
                             Diagnostics.warn
-                                $"specialising '%s{demand.Callee}' would take this module past its budget of %d{budget} nodes of generated code. It and the calls after it keep passing a dictionary."
+                                $"specialising '%s{Name.text demand.Callee}' would take this module past its budget of %d{budget} nodes of generated code. It and the calls after it keep passing a dictionary."
 
                         env, made, fresh, spent, true
                     else
