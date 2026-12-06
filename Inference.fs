@@ -203,7 +203,7 @@ let private notInferableFrom
     (inferableFrom: Name -> HMType list -> HMType list option)
     (name: Name)
     : bool =
-    match Map.tryFind name env.Bindings with
+    match NameMap.tryFind name env.Bindings with
     | None -> false
     // Nothing quantified, so no variable for a parameter to miss: most
     // bindings, and this returns before any set is built for them.
@@ -250,7 +250,7 @@ let private returnOnlyGenerics (env: Env) : NameTest =
 /// array.
 let private keywordOnlyGenerics (env: Env) (returnOnly: NameTest) : NameTest =
     NameTest(notInferableFrom env (fun name args ->
-        match Map.tryFind name env.FunMetas with
+        match NameMap.tryFind name env.FunMetas with
         | Some meta when not meta.KeywordParams.IsEmpty && not (returnOnly.Contains name) ->
             let mandatory = args |> List.truncate meta.MandatoryCount
             let rest = if meta.RestParam.IsSome && not args.IsEmpty then [ List.last args ] else []
@@ -267,7 +267,7 @@ let private keywordOnlyGenerics (env: Env) (returnOnly: NameTest) : NameTest =
 let private lambdaOnlyGenerics (env: Env) (returnOnly: NameTest) : NameTest =
     NameTest(notInferableFrom env (fun name args ->
         let takesDictionary =
-            match Map.tryFind name env.Bindings with
+            match NameMap.tryFind name env.Bindings with
             | Some binding ->
                 let (Scheme(_, constraints, _)) = binding.Scheme
 
@@ -465,7 +465,7 @@ let private withCurrentBodies (pairs: System.Collections.Generic.Dictionary<Lazy
         { env with
             Registry =
                 { env.Registry with
-                    InlineMethods = env.Registry.InlineMethods |> Map.map (fun _ t -> swap t) } }
+                    InlineMethods = env.Registry.InlineMethods |> ChampMap.map (fun _ t -> swap t) } }
 
 /// The top-level modules, checked one at a time, in order, as
 /// `checkDeclGroup` checks a group of modules: none of its passes before or

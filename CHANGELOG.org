@@ -3,6 +3,62 @@
 
 What each change guarantees, and what it leaves open.
 
+* The environments and the trait registry are CHAMP maps, and type checking allocates less
+
+- *~vendor/Map~ is bjoli/Map, a persistent CHAMP map, built with the
+  compiler.* It is taken at 8b2fad8, with one change: a write over an
+  existing key compares the old and new value by reference when the value
+  is a reference type. The default equality of an F# record such as
+  ~Binding~ is deep, and every overwrite paid for it.
+  - ~build_compiler.sh~ rebuilds the compiler when ~vendor/~ changes.
+- *~NameMap~ is a CHAMP map keyed by names, and ~ChampMap~ one keyed by
+  anything with an ~IEquatable~.* Both are in ~NameMap.fs~, with the
+  functions of F#'s ~Map~ module that the compiler uses.
+  - ~Env.Bindings~, ~Resolved~, ~FunMetas~ and ~ResolvedFunMetas~ are
+    ~NameMap~s.
+  - ~TraitRegistry~'s ~Implementations~, ~ImplTargets~, ~ImplsByHead~ and
+    ~InlineMethods~ are ~ChampMap~s keyed by the struct records in
+    ~TypedAST.RegistryKey~.
+  - A map's iteration order follows its keys' hashes. Every output that
+    iterates one already sorts by text, and the "Name order" phase of
+    ~run_tests.py~ checks it.
+- *Passes that rewrite or search a tree allocate only for what changes.*
+  - ~Hygiene~'s renaming returns a node unchanged when nothing in it is
+    renamed, and does no lookup with an empty substitution.
+  - ~Unification.instantiate~ keeps its bound variables in arrays, and
+    rebuilds a type only where a variable is substituted.
+  - ~addBinding~ and ~addLocalBinding~ remove a name from
+    ~TraitMethodNames~, ~DeprecatedNames~ and ~Escapes~ only when it is
+    there.
+  - ~Simplify~ asks whether a pattern binds a name without listing the
+    pattern's names.
+  - ~ColourTwins.expandReachingDefuns~ uses mutable sets, and returns the
+    declarations unchanged when no function reaches a suspending one.
+  - ~Pipeline~ builds a module's view of a single import without merging,
+    and removes duplicate spellings with hash sets.
+  - ~TraitInline~'s copy key is a class with an ~IEquatable~, which a
+    dictionary compares without boxing.
+  - ~Naming.flatPrefix~ and ~typePrefix~ are cached by module key.
+- *~generalize~ builds the held metavariable and unit sets only when the
+  type has a cell deeper than the current level.* Building them reads every
+  open obligation, and most types have no such cell.
+- Nothing changes in behaviour. The C# and ~.bjoi~ of ~lib/~ and ~bjo/~
+  are byte-identical to the previous commit's in both name orders, and the
+  full suite passes.
+- Measured against the previous commit (alternated; median of 5 in
+  process, 7 through the server):
+
+| input            | wall, in process | allocated | through the server |
+|------------------+------------------+-----------+--------------------|
+| ~bjo/format.bjo~ | +0.6%            | -12.6%    | -11.6%             |
+| ~bjo/*.bjo~      | -7.9%            | -14.5%    | -11.7%             |
+| ~lib/std~        | -5.0%            | -11.9%    | -13.4%             |
+
+- Open: with ~int<name>~ keys, F#'s ~Map~ lookups were already about 2% of
+  a ~lib/std~ check's CPU, so the CHAMP maps alone were neutral in time.
+  The gain comes from allocating less. GC pauses are still about 17% of a
+  ~lib/std~ check's wall time.
+
 * The lexer interns a name without making a string for it
 
 - *~Name.ofSpan~ interns a span of characters.* It looks the span up

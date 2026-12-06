@@ -952,7 +952,7 @@ let private refuseUndecidedObligations (env: Env) : unit =
             let written =
                 obligationCandidates env.Registry traitName ground
                 |> List.map (fun (target, _) ->
-                    match Map.tryFind (RegistryKey.impl traitName target.Key) env.Registry.Implementations with
+                    match ChampMap.tryFind (RegistryKey.impl traitName target.Key) env.Registry.Implementations with
                     | Some(written, _) -> "'" + DotNetInterop.showType written + "'"
                     | None -> "'" + target.Key + "'")
                 |> String.concat " and "
@@ -1528,7 +1528,7 @@ let internal usesColour (env: Env) (name: Name) (body: TypedExpr) : bool =
     let declaredParams (callee: TypedExpr) =
         match callee.Node with
         | TIdent(n, _) ->
-            match Map.tryFind n env.Bindings with
+            match NameMap.tryFind n env.Bindings with
             | Some b ->
                 let (Scheme(_, _, t)) = b.Scheme
 

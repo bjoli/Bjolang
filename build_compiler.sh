@@ -64,17 +64,18 @@ portable_rid() {
     echo "$os-$arch"
 }
 
-# Anything the compiler is built from that is newer than it. The runtime's C#
-# counts: the compiler project references it, and every compiled program runs
-# against it. `obj` and `bin` are skipped, because a build writes generated C#
-# into them and would make the compiler stale the moment it was built.
+# Anything the compiler is built from that is newer than it. The C# of the
+# runtime and of vendor/ counts: the compiler project references both, and
+# every compiled program runs against the runtime. `obj` and `bin` are
+# skipped, because a build writes generated C# into them and would make the
+# compiler stale the moment it was built.
 is_stale() {
     [ -f "$COMPILER_DLL" ] || return 0
 
     [ -n "$(find "$ROOT" -maxdepth 1 \( -name '*.fs' -o -name '*.fsi' -o -name '*.fsproj' \) \
                  -newer "$COMPILER_DLL" -print -quit)" ] && return 0
 
-    [ -n "$(find "$ROOT/BjolangRuntime" \( -name '*.cs' -o -name '*.csproj' \) \
+    [ -n "$(find "$ROOT/BjolangRuntime" "$ROOT/vendor" \( -name '*.cs' -o -name '*.csproj' \) \
                  -not -path '*/obj/*' -not -path '*/bin/*' -newer "$COMPILER_DLL" -print -quit)" ] &&
         return 0
 

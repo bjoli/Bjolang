@@ -335,7 +335,7 @@ let rec private callsColourChosenDouble (env: Env) (expr: TypedExpr) : bool =
 /// dictionary: C# has the constraint as a `where` clause, and a copy at a
 /// type that satisfies it needs nothing either.
 let private onlyClrConstraints (env: Env) (name: Name) : bool =
-    match Map.tryFind name env.Bindings with
+    match NameMap.tryFind name env.Bindings with
     | Some { Scheme = Scheme(_, constraints, _) } ->
         constraints
         |> List.forall (fun c -> isClrTrait env.Registry (TypeEnv.originalTraitName env.Registry c.TraitName))
@@ -415,7 +415,7 @@ let publishBodies
         |> Set.ofList
 
     let unconstrained (name: Name) =
-        match Map.tryFind name env.Bindings with
+        match NameMap.tryFind name env.Bindings with
         | Some { Scheme = Scheme(_, [], _) } -> true
         | _ -> false
 
@@ -672,7 +672,7 @@ let private landingPad (env: Env) (tref: TraitRef) (implKey: string) (tyArgs: HM
     // constraint at the type the call is made at. So is a `#:via` impl, which
     // has no class: its dictionary is the via type's.
     let conditional =
-        match Map.tryFind (RegistryKey.impl tref.Trait implKey) env.Registry.ImplTargets with
+        match ChampMap.tryFind (RegistryKey.impl tref.Trait implKey) env.Registry.ImplTargets with
         | Some target -> target.Via.IsSome || not target.Constraints.IsEmpty
         | None -> false
 
@@ -728,7 +728,7 @@ let private functionTypes (binding: Binding option) (tArgs: HMType list) : CallT
 /// what `TraitRef.Resolved` holds: the types of the implementation's type
 /// variables, in the order of `Traits.instantiateImplPrefix`.
 let private implTypes (env: Env) (traitName: Name) (implKey: string) (tyArgs: HMType list) : CallTypes =
-    match Map.tryFind (RegistryKey.impl traitName implKey) env.Registry.ImplTargets with
+    match ChampMap.tryFind (RegistryKey.impl traitName implKey) env.Registry.ImplTargets with
     | Some target ->
         let vars = target.FixedPrefix |> List.collect typeVarsOf |> List.distinct
 
@@ -842,7 +842,7 @@ let private groundCopy (expr: TypedExpr) : bool =
 
 /// What a kept copy is kept by: the template, the colour of the call, and
 /// every type the check of the copy starts from, each ground.
-[<Struct; CustomEquality; NoComparison>]
+[<CustomEquality; NoComparison>]
 type private CopyKey =
     { Key: string
       Template: InlineTemplate
@@ -851,15 +851,21 @@ type private CopyKey =
       Types: HMType list
       Keywords: Name list }
 
+    member k.Equals(o: CopyKey) =
+        not (obj.ReferenceEquals(o, null))
+        && k.Key = o.Key
+        && obj.ReferenceEquals(k.Template, o.Template)
+        && obj.ReferenceEquals(k.Env, o.Env)
+        && k.Suspending = o.Suspending
+        && k.Keywords = o.Keywords
+        && k.Types = o.Types
+
+    interface System.IEquatable<CopyKey> with
+        member k.Equals(o: CopyKey) = k.Equals(o)
+
     override k.Equals(other: obj) =
         match other with
-        | :? CopyKey as o ->
-            k.Key = o.Key
-            && obj.ReferenceEquals(k.Template, o.Template)
-            && obj.ReferenceEquals(k.Env, o.Env)
-            && k.Suspending = o.Suspending
-            && k.Keywords = o.Keywords
-            && k.Types = o.Types
+        | :? CopyKey as o -> k.Equals(o)
         | _ -> false
 
     override k.GetHashCode() =
@@ -892,7 +898,7 @@ let private checkCopy
     //    cannot recover a meaning the splice already destroyed.
     //    A `(by-colour ...)` takes the body of the colour of the call: its
     //    `#:sync` one, unless the call is a bjoroutine's.
-    let isBound (n: Name) = Map.containsKey n env.Bindings
+    let isBound (n: Name) = NameMap.containsKey n env.Bindings
 
     let body =
         AlphaRename.reachHidden isBound tpl.Qualification (ColourTwins.resolveIn suspending tpl.Body.Value)
@@ -1142,7 +1148,7 @@ let rec private inlineExpr (ctx: Ctx) (expr: TypedExpr) : TypedExpr =
                 if Name.text tref.Trait = "Written" || Name.text tref.Trait = "Displayed" then
                     None
                 else
-                    Map.tryFind (RegistryKey.inlined tref.Trait tref.Method implKey) ctx.Env.Registry.InlineMethods
+                    ChampMap.tryFind (RegistryKey.inlined tref.Trait tref.Method implKey) ctx.Env.Registry.InlineMethods
 
             // A suspending method is never spliced, and the reason is not the
             // splice itself — it is that splicing dissolves the *call*, and the
@@ -1382,9 +1388,9 @@ and private inlineFunctionCall
     // A spliced body calls a function by its qualified name, which is not a
     // key in `Bindings`; the name the function was written as is.
     let binding =
-        match Map.tryFind name ctx.Env.Bindings, origin with
+        match NameMap.tryFind name ctx.Env.Bindings, origin with
         | Some b, _ -> Some b
-        | None, Some(_, original) -> Map.tryFind original ctx.Env.Bindings
+        | None, Some(_, original) -> NameMap.tryFind original ctx.Env.Bindings
         | None, None -> None
 
     let unconstrained =
@@ -1465,7 +1471,7 @@ and private inlineOptedIn
         // it is called at known types: the copy is checked again at them, and
         // what the constraints promise holds there.
         let unconstrained =
-            match Map.tryFind name ctx.Env.Bindings with
+            match NameMap.tryFind name ctx.Env.Bindings with
             | Some { Scheme = Scheme(_, [], _) } -> true
             | Some _ -> onlyClrConstraints ctx.Env name && isGround (prune ctx.Env.Registry callee.Type)
             | None -> false
@@ -1488,7 +1494,7 @@ and private inlineOptedIn
                 | TIdent(_, tArgs) -> tArgs
                 | _ -> []
 
-            let types = functionTypes (Map.tryFind name ctx.Env.Bindings) tArgs
+            let types = functionTypes (NameMap.tryFind name ctx.Env.Bindings) tArgs
             Some(spliceTemplate ctx key $"'%s{Name.text name}'" tpl args kwArgs call (OptedIn suspending) types (fun () -> call))
         else
             Some call
@@ -1664,7 +1670,7 @@ let rec private inlineDecl (ctx: Ctx) (decl: TDecl) : TDecl =
         // A splice is checked again in a body, so under the pins the body was
         // checked under: those of the where clause.
         let ctx =
-            match Map.tryFind (RegistryKey.impl traitName key) ctx.Env.Registry.ImplTargets with
+            match ChampMap.tryFind (RegistryKey.impl traitName key) ctx.Env.Registry.ImplTargets with
             | Some target -> { ctx with Env = withPinsOf target.Constraints ctx.Env }
             | None -> ctx
 
@@ -1700,7 +1706,7 @@ let rec private inlineDecl (ctx: Ctx) (decl: TDecl) : TDecl =
         // A splice is checked again in the body, so under the pins the body
         // was checked under.
         let env =
-            match Map.tryFind name ctx.Env.Bindings with
+            match NameMap.tryFind name ctx.Env.Bindings with
             | Some { Scheme = Scheme(_, constraints, _) } -> withPinsOf constraints ctx.Env
             | None -> ctx.Env
 
@@ -1821,7 +1827,7 @@ let run (optimize: bool) (env: Env) (moduleOf: Map<Name, string * Name>) (decls:
             moduleOf
             |> Map.toList
             |> List.choose (fun (visible, origin) ->
-                match Map.tryFind visible env.Bindings with
+                match NameMap.tryFind visible env.Bindings with
                 | Some { IsMutable = true } -> Some origin
                 | _ -> None)
 

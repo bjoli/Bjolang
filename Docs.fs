@@ -306,13 +306,13 @@ let private isPrelude (moduleKey: string) =
 /// parameters have no names, so it is described as an `import/extern` written
 /// with a type is: the doc names the arguments, and the check counts them.
 let private builtinKind (name: Name) : Kind option =
-    Map.tryFind name Prelude.prelude.Bindings
+    NameMap.tryFind name Prelude.prelude.Bindings
     |> Option.map (fun binding ->
         let (Scheme(vars, _, t)) = binding.Scheme
 
         match t with
         | TFun(args, ret, _) ->
-            let meta = Map.tryFind name Prelude.prelude.FunMetas
+            let meta = NameMap.tryFind name Prelude.prelude.FunMetas
 
             let count =
                 match meta with
@@ -663,7 +663,7 @@ let private checkEntry (env: Env) (moduleKey: string) (localNames: Set<string>) 
                 let n = Name.ofString n
 
                 let known =
-                    Map.containsKey n env.Bindings
+                    NameMap.containsKey n env.Bindings
                     || Set.contains n env.TraitMethodNames
                     // A method is bound under its key, and `n` may be the
                     // bare spelling of one.
@@ -1130,7 +1130,7 @@ let publish (decls: Decl list) (entries: Entry list) (raised: Map<string, Map<st
                         match Map.tryFind (Name.ofString n) signatures, kind with
                         | Some t, ("function" | "value") -> [ $"(signature %s{quoted (typeText t)})" ]
                         | None, ("function" | "value") when builtin.IsSome ->
-                            Map.tryFind (Name.ofString n) Prelude.prelude.Bindings
+                            NameMap.tryFind (Name.ofString n) Prelude.prelude.Bindings
                             |> Option.map (fun b ->
                                 let (Scheme(_, _, t)) = b.Scheme
                                 $"(signature %s{quoted (DotNetInterop.showType t)})")
@@ -1213,7 +1213,7 @@ let check
                     | None when isPrelude moduleKey && (builtinKind (Name.ofString n)).IsSome -> n, (builtinKind (Name.ofString n)).Value
                     | None when Set.contains n readers ->
                         n, KRefused $"#%s{n} is a reader extension, documented as (:doc %s{n} #:reader ...)."
-                    | None when Map.containsKey (Name.ofString n) env.Bindings || Macro.isMacro (Name.ofString n) || typeKnown env moduleKey n ->
+                    | None when NameMap.containsKey (Name.ofString n) env.Bindings || Macro.isMacro (Name.ofString n) || typeKnown env moduleKey n ->
                         n, KRefused $"%s{n} is defined in another module, and its doc is there."
                     | None -> n, KRefused $"nothing named %s{n} is defined in this module."
 

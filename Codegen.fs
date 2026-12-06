@@ -340,7 +340,7 @@ type CodegenContext = {
     /// one's, are keyword and rest ones, by name. A call is written from it:
     /// the flat arrow alone cannot tell a rest array from a last parameter
     /// that is an array.
-    FunMetas: Map<Name, FunMeta>
+    FunMetas: NameMap<FunMeta>
     /// Does the enclosing C# method return `void`?
     ///
     /// Only a function whose *inferred* return type came from a statement-shaped
@@ -1916,7 +1916,7 @@ let rec private funArgTypes (t: HMType) : HMType list option =
 /// A module function's `FunMeta` answers it outright, and is asked first: a
 /// function whose last mandatory parameter and last keyword parameter are
 /// both arrays looks, by its type, as if it had a rest parameter.
-let private calleeHasRest (funMetas: Map<Name, FunMeta>) (target: TypedExpr) (args: TypedExpr list) : bool =
+let private calleeHasRest (funMetas: NameMap<FunMeta>) (target: TypedExpr) (args: TypedExpr list) : bool =
     let isArray t =
         match t with
         | TCon ((Name.Is "Array"), _) -> true
@@ -8074,7 +8074,7 @@ let private materializableImpl
     (typeKey: Name)
     (typeArity: int)
     : bool =
-    match Map.tryFind (RegistryKey.impl traitName (genericImplKey typeKey)) registry.ImplTargets with
+    match ChampMap.tryFind (RegistryKey.impl traitName (genericImplKey typeKey)) registry.ImplTargets with
     | Some target ->
         let vars =
             target.FixedPrefix
@@ -8227,7 +8227,7 @@ let private materializedReceiver
     : string =
     let implKey = genericImplKey typeKey
 
-    match Map.tryFind (RegistryKey.impl traitName implKey) registry.ImplTargets with
+    match ChampMap.tryFind (RegistryKey.impl traitName implKey) registry.ImplTargets with
     | Some target when not target.Constraints.IsEmpty -> materializedFieldName traitName
     | _ -> $"%s{implClassName (sanitizeName traitName) implKey}%s{tyArgs}.Instance"
 
@@ -8378,7 +8378,7 @@ let private materializedSupport
         materializedTraits
         |> List.filter (fun t -> materializableImpl registry t typeKey typeArgs.Length)
         |> List.choose (fun t ->
-            match Map.tryFind (RegistryKey.impl t implKey) registry.ImplTargets with
+            match ChampMap.tryFind (RegistryKey.impl t implKey) registry.ImplTargets with
             | Some target when not target.Constraints.IsEmpty -> Some(t, target)
             | _ -> None)
 
@@ -9438,7 +9438,7 @@ let rec generateDecl (ctx: CodegenContext) (decl: TDecl) : unit =
         // Then one for each associated type of a dictionary the class holds,
         // in the order `Lowering.buildEvidence` passes them.
         let assocParamVars =
-            match Map.tryFind (RegistryKey.impl traitName key) ctx.Registry.ImplTargets with
+            match ChampMap.tryFind (RegistryKey.impl traitName key) ctx.Registry.ImplTargets with
             | Some target -> implAssocTypeArgs ctx.Registry target |> List.map (fun (_, v, a) -> assocTypeVar v a)
             | None -> []
 
@@ -9469,7 +9469,7 @@ let rec generateDecl (ctx: CodegenContext) (decl: TDecl) : unit =
         // A `(where (Num %a))` is a C# `where` clause on the class, which every
         // method body reads `%a`'s members through.
         let whereStr =
-            match Map.tryFind (RegistryKey.impl traitName key) ctx.Registry.ImplTargets with
+            match ChampMap.tryFind (RegistryKey.impl traitName key) ctx.Registry.ImplTargets with
             | Some target -> clrWhereClauses ctx.Registry (clrConstraints ctx.Registry target)
             | None -> ""
 
@@ -10123,7 +10123,7 @@ let private builtinBindings: Set<Name> = Prelude.builtinNames
 let private clrConstraintClauses (env: Env) (decls: TDecl list) : Map<Name, string> =
     let fromTraits =
         env.Bindings
-        |> Map.map (fun _ binding ->
+        |> NameMap.map (fun _ binding ->
             let (Scheme(_, constraints, _)) = binding.Scheme
             clrWhereBounds env.Registry constraints)
 
@@ -10143,11 +10143,11 @@ let private clrConstraintClauses (env: Env) (decls: TDecl list) : Map<Name, stri
 
                 typeParamName p, text))
 
-    Seq.append (Map.keys fromTraits) (Map.keys inferred)
+    Seq.append (NameMap.keys fromTraits) (Map.keys inferred)
     |> Seq.distinct
     |> Seq.choose (fun name ->
         let all =
-            (Map.tryFind name fromTraits |> Option.defaultValue [])
+            (NameMap.tryFind name fromTraits |> Option.defaultValue [])
             @ (Map.tryFind name inferred |> Option.defaultValue [])
 
         if all.IsEmpty then None else Some(name, formatWhere all))
@@ -10395,7 +10395,7 @@ let generateProgram
           InSeq = false
           Registry = registry
           ClrConstraints = clrConstraintClauses env decls
-          FunMetas = Map.fold (fun acc k v -> Map.add k v acc) env.ResolvedFunMetas env.FunMetas
+          FunMetas = NameMap.fold (fun acc k v -> NameMap.add k v acc) env.ResolvedFunMetas env.FunMetas
           ReturnsVoid = false
           OwnStatement = false
           VectorLoops = System.Collections.Generic.Dictionary()

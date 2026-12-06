@@ -1,0 +1,17 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+    <!-- A persistent hash map (CHAMP), vendored from https://github.com/bjoli/Map
+         at 8b2fad86b91bd5ae2a6b9630b87cf664862a52dd (2026-11-12). The compiler
+         uses it for its environments keyed by `Name` (see NameMap.fs).
+
+         Changed from upstream: a write over an existing key compares the old
+         and new value by reference when the value is a reference type
+         (`SameValue` in Common.cs). -->
+    <PropertyGroup>
+        <TargetFramework>net11.0</TargetFramework>
+        <ImplicitUsings>enable</ImplicitUsings>
+        <Nullable>enable</Nullable>
+        <NuGetAudit>false</NuGetAudit>
+    </PropertyGroup>
+
+</Project>

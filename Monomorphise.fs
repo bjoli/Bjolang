@@ -442,7 +442,7 @@ let private demandOf (env: Env) (cands: Map<Name, Candidate>) (name: Name) (tArg
     | Some cand when key = bare && not (named cand) -> None
     | Some _ ->
 
-    match Map.tryFind key env.Bindings with
+    match NameMap.tryFind key env.Bindings with
     | Some binding ->
         let (Scheme(_, constraints, _)) = binding.Scheme
         let schemeVars = schemeTypeVars binding.Scheme
@@ -592,7 +592,7 @@ let private generate
                 cand.Body.Value
 
         let body =
-            AlphaRename.reachHidden (fun n -> Map.containsKey n env.Bindings) cand.Qualification renamed
+            AlphaRename.reachHidden (fun n -> NameMap.containsKey n env.Bindings) cand.Qualification renamed
 
         // A variable that cannot be spelled is left as written; the copy then
         // fails to check and is declined, as any other unspellable type is.

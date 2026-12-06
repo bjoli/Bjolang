@@ -703,13 +703,14 @@ let private shieldLocal (name: Name) (env: Env) (args: Expr list) : Env * Expr l
     else
         let hidden = Name.ofString $"%s{Name.text name} (local)"
         let carry (m: Map<Name, 'v>) = match Map.tryFind name m with Some v -> Map.add hidden v m | None -> m
+        let carryNames (m: NameMap<'v>) = match NameMap.tryFind name m with Some v -> NameMap.add hidden v m | None -> m
 
         { env with
             LocalBindings =
                 match local with
                 | Some b -> Map.add hidden (Some b) env.LocalBindings
                 | None -> env.LocalBindings
-            FunMetas = carry env.FunMetas
+            FunMetas = carryNames env.FunMetas
             Escapes = carry env.Escapes },
         args |> List.map (AlphaRename.renameFree (Map.ofList [ name, hidden ])),
         AlphaRename.applyQualification (Map.ofList [ hidden, name ])
@@ -837,12 +838,12 @@ and private resolveAliasedHead (env: Env) (expr: Expr) : Expr =
             elif obj.ReferenceEquals(env.Bindings, env.Resolved) then
                 match Map.tryFind name env.LocalBindings with
                 | Some(Some here) ->
-                    match Map.tryFind name env.Resolved with
+                    match NameMap.tryFind name env.Resolved with
                     | Some atModule -> not (obj.ReferenceEquals(here, atModule))
                     | None -> true
                 | _ -> false
             else
-                match tryFindBinding name env, Map.tryFind name env.Resolved with
+                match tryFindBinding name env, NameMap.tryFind name env.Resolved with
                 | Some here, Some atModule -> not (obj.ReferenceEquals(here, atModule))
                 | Some _, None -> true
                 | None, _ -> false
@@ -1068,7 +1069,7 @@ and private inferNode (env: Env) (expr: Expr) : HMType * TypedExpr =
     // as a name, and the rewritten call does not match here again.
     | EApp(EResolved(name, mr), [ where; (EIdent _ as value) ], r) when
         name = defPanicName
-        && Map.containsKey (Name.ofString "written") env.Resolved
+        && NameMap.containsKey (Name.ofString "written") env.Resolved
         && (match Map.tryFind (Name.ofString "written") env.Registry.TraitMethods with
             | Some traitName -> Naming.showTraitName (Name.text traitName) = "Written"
             | None -> false)
@@ -2156,7 +2157,7 @@ and private inferTraitMethodCall (env: Env) (methodKey: Name) (args: Expr list) 
     let namesKeywordFunction (arg: Expr) =
         match arg with
         | EIdent(name, _) ->
-            match Map.tryFind name env.FunMetas with
+            match NameMap.tryFind name env.FunMetas with
             | Some meta -> not meta.KeywordParams.IsEmpty
             | None -> false
         | _ -> false
@@ -2915,7 +2916,7 @@ and private inferApply (env: Env) (args: Expr list) (r: Range) : HMType * TypedE
                 $"Type Error at %s{where}: 'apply' needs a named function as its first argument. Whether a parameter is a #:rest one belongs to a function's declaration rather than to its type, so a computed function carries nothing that says how to spread into it."
 
     let meta =
-        match Map.tryFind calleeName env.FunMetas with
+        match NameMap.tryFind calleeName env.FunMetas with
         | Some m when m.RestParam.IsSome -> m
         | _ ->
             failwithf
@@ -3066,7 +3067,7 @@ and private inferGeneralApp (env: Env) (target: Expr) (args: Expr list) (r: Rang
     // Look up FunMeta if the target is a known identifier
     let funMeta =
         match target with
-        | EIdent(name, _) -> Map.tryFind name env.FunMetas
+        | EIdent(name, _) -> NameMap.tryFind name env.FunMetas
         | _ -> None
 
     let isDeclaredKw kwName =
@@ -3605,7 +3606,7 @@ and private inferLet (tail: Env -> Expr -> HMType * TypedExpr) (env: Env) (name:
     // resolve against and is checked against the flat arrow instead.
     let localEnv =
         match shape with
-        | Some s -> { localEnv with FunMetas = Map.add name s.Meta localEnv.FunMetas }
+        | Some s -> { localEnv with FunMetas = NameMap.add name s.Meta localEnv.FunMetas }
         | None -> localEnv
 
     let bodyType, typedBody = tail localEnv body
@@ -3891,7 +3892,7 @@ and private inferLetRec (tail: Env -> Expr -> HMType * TypedExpr) (env: Env) (bi
         List.fold2
             (fun (acc: Env) shape (n, _) ->
                 match shape with
-                | Some(s: LocalFunShape) -> { acc with FunMetas = Map.add n s.Meta acc.FunMetas }
+                | Some(s: LocalFunShape) -> { acc with FunMetas = NameMap.add n s.Meta acc.FunMetas }
                 | None -> acc)
             start
             shapes
@@ -4653,7 +4654,7 @@ and private inferAtParam (env: Env) (paramTy: HMType) (arg: Expr) : HMType * Typ
     | _ -> infer env arg
 
 and private keywordFreeReference (env: Env) (expected: HMType) (name: Name) (r: Range) : (HMType * TypedExpr) option =
-    match Map.tryFind name env.FunMetas, prune env.Registry expected with
+    match NameMap.tryFind name env.FunMetas, prune env.Registry expected with
     | Some meta, TFun(expectedParams, _, _) when
         not meta.KeywordParams.IsEmpty
         && expectedParams.Length = meta.MandatoryCount

@@ -2813,7 +2813,7 @@ let private checkEntryPoint (env: TypedAST.Env) (decls: Decl list) : unit =
                 | _ -> None)
         | _ -> None
 
-    match definedHere, Map.tryFind (Name.ofString "main") env.Bindings with
+    match definedHere, NameMap.tryFind (Name.ofString "main") env.Bindings with
     | Some r, Some binding ->
         let (TypedAST.Scheme(_, constraints, t)) = binding.Scheme
         let actual = Unification.prune env.Registry t
@@ -3816,24 +3816,60 @@ let loadModuleGraph
 
     /// The view of `m` reached by `edgeList`. See `ModuleView`.
     let makeView (m: LoadedModule) (edgeList: EdgeRecord list) : ModuleView =
-        let indexed = edgeList |> List.indexed
+        let merged, typeSpellings, byOriginal, keptKeys =
+            match edgeList with
+            | [ (renaming, types, kept, _) ] ->
+                let entries = Name.entriesByText renaming
+                let merged = entries |> List.map (fun (original, visible) -> original, visible, 0)
 
-        let merged =
-            indexed
-            |> Seq.collect (fun (i, (renaming, _, _, _)) ->
-                renaming |> Name.entriesByText |> Seq.map (fun (original, visible) -> original, visible, i))
-            |> Seq.distinctBy (fun (original, visible, _) -> original, visible)
-            |> List.ofSeq
+                let typeSpellings =
+                    let seen = System.Collections.Generic.HashSet<struct (Name * Name * AliasKind)>()
+                    let out = ResizeArray<Name * Name * AliasKind * int>(types.Length)
 
-        // The spellings for what is not a binding. They are declarations of
-        // their own rather than a rewriting, because the declaration that
-        // introduces the name has to keep it.
-        let typeSpellings =
-            indexed
-            |> Seq.collect (fun (i, (_, types, _, _)) ->
-                types |> Seq.map (fun (original, visible, kind) -> original, visible, kind, i))
-            |> Seq.distinctBy (fun (original, visible, kind, _) -> original, visible, kind)
-            |> List.ofSeq
+                    for (original, visible, kind) in types do
+                        if seen.Add(struct (original, visible, kind)) then
+                            out.Add(original, visible, kind, 0)
+
+                    Seq.toList out
+
+                let byOriginal = renaming |> Map.map (fun _ visible -> [ visible ])
+                merged, typeSpellings, byOriginal, kept
+            | _ ->
+                let seenVals = System.Collections.Generic.HashSet<struct (Name * Name)>()
+                let mergedAcc = ResizeArray<Name * Name * int>()
+                let grouped = System.Collections.Generic.Dictionary<Name, ResizeArray<Name>>()
+                let seenTypes = System.Collections.Generic.HashSet<struct (Name * Name * AliasKind)>()
+                let typeAcc = ResizeArray<Name * Name * AliasKind * int>()
+                let mutable keptKeys = Set.empty
+                let mutable i = 0
+
+                for (renaming, types, kept, _) in edgeList do
+                    for (original, visible) in Name.entriesByText renaming do
+                        if seenVals.Add(struct (original, visible)) then
+                            mergedAcc.Add(original, visible, i)
+
+                            match grouped.TryGetValue original with
+                            | true, list -> list.Add visible
+                            | false, _ ->
+                                let list = ResizeArray<Name>(2)
+                                list.Add visible
+                                grouped[original] <- list
+
+                    for (original, visible, kind) in types do
+                        if seenTypes.Add(struct (original, visible, kind)) then
+                            typeAcc.Add(original, visible, kind, i)
+
+                    if not kept.IsEmpty then
+                        keptKeys <- Set.union keptKeys kept
+
+                    i <- i + 1
+
+                let mutable byOriginal = Map.empty
+
+                for KeyValue(original, visibles) in grouped do
+                    byOriginal <- Map.add original (Seq.toList visibles) byOriginal
+
+                Seq.toList mergedAcc, Seq.toList typeAcc, byOriginal, keptKeys
 
         let valueSpellings =
             [ for (original, visible, i) in merged ->
@@ -3865,18 +3901,6 @@ let loadModuleGraph
                       | AliasMethod -> Diagnostics.ValueName
 
                   yield nameSpace, Name.text visible, m.ModuleName, readable, true, i ]
-
-        let byOriginal =
-            merged
-            |> List.groupBy (fun (original, _, _) -> original)
-            |> List.map (fun (original, g) -> original, g |> List.map (fun (_, visible, _) -> visible))
-            |> Map.ofList
-
-        // The bare names of the module's types, which the `.dll` reader
-        // offers as spellings of their keys. A bare name is kept when an
-        // edge keeps it: no edge spells the types its own way, and no
-        // `only` or `except` leaves the type out.
-        let keptKeys = edgeList |> Seq.map (fun (_, _, kept, _) -> kept) |> Set.unionMany
 
         let keptDecls =
             m.ParsedDecls
@@ -4164,7 +4188,7 @@ let private moduleOfName (decls: TypedAST.TDecl list) : Map<Name, string * Name>
 let private qualifyInlineTemplates (moduleOf: Map<Name, string * Name>) (env: TypedAST.Env) : TypedAST.Env =
     let qualified =
         env.Registry.InlineMethods
-        |> Map.map (fun _ (tpl: TypedAST.InlineTemplate) ->
+        |> ChampMap.map (fun _ (tpl: TypedAST.InlineTemplate) ->
             // A template read back from a `.dll` was qualified where it was
             // written, by a compilation that could see its module's imports,
             // and its body is not read for this: it is read when it is used.

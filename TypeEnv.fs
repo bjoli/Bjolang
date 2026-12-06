@@ -280,12 +280,12 @@ let internal shadowsModuleLevel (env: Env) (name: Name) : bool =
         match Map.tryFind name env.LocalBindings with
         | None -> false
         | Some(Some here) ->
-            match Map.tryFind name env.Resolved with
+            match NameMap.tryFind name env.Resolved with
             | Some atModule -> not (obj.ReferenceEquals(here, atModule))
             | None -> true
-        | Some None -> Map.containsKey name env.Resolved
+        | Some None -> NameMap.containsKey name env.Resolved
     else
-        match tryFindBinding name env, Map.tryFind name env.Resolved with
+        match tryFindBinding name env, NameMap.tryFind name env.Resolved with
         | Some here, Some atModule -> not (obj.ReferenceEquals(here, atModule))
         | here, atModule -> here.IsSome <> atModule.IsSome
 
@@ -699,9 +699,9 @@ let reachTraitMethods
                         | Some bOpt -> Map.add n bOpt acc.LocalBindings
                         | None -> Map.remove n acc.LocalBindings
                     FunMetas =
-                        match Map.tryFind n env.FunMetas with
-                        | Some m -> Map.add n m acc.FunMetas
-                        | None -> Map.remove n acc.FunMetas
+                        match NameMap.tryFind n env.FunMetas with
+                        | Some m -> NameMap.add n m acc.FunMetas
+                        | None -> NameMap.remove n acc.FunMetas
                     TraitMethodNames = Set.remove n acc.TraitMethodNames
                     DeprecatedNames =
                         match Map.tryFind n env.DeprecatedNames with
@@ -749,12 +749,12 @@ let internal unshadow (name: Name) (env: Env) : Env =
     // local went in, and a `#:rest` call without it is a call with the wrong
     // number of arguments.
     let env =
-        match Map.tryFind name env.ResolvedFunMetas with
-        | Some meta when Map.tryFind name env.FunMetas <> Some meta ->
-            { env with FunMetas = Map.add name meta env.FunMetas }
+        match NameMap.tryFind name env.ResolvedFunMetas with
+        | Some meta when NameMap.tryFind name env.FunMetas <> Some meta ->
+            { env with FunMetas = NameMap.add name meta env.FunMetas }
         | _ -> env
 
-    match Map.tryFind name env.Resolved with
+    match NameMap.tryFind name env.Resolved with
     | Some binding when shadowsModuleLevel env name ->
         { env with LocalBindings = Map.add name (Some binding) env.LocalBindings }
 
@@ -767,7 +767,7 @@ let internal unshadow (name: Name) (env: Env) : Env =
         shadowsModuleLevel env name
         && originalName env.Registry name <> name
         ->
-        match Map.tryFind name env.Resolved with
+        match NameMap.tryFind name env.Resolved with
         | Some binding -> { env with LocalBindings = Map.add name (Some binding) env.LocalBindings }
         | None -> removeLocalBinding name env
 

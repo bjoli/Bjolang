@@ -315,14 +315,14 @@ let emptyRegistry : TraitRegistry =
               (Name.ofString "Ordered"), bootstrapOrdered
               (Name.ofString "Integral"), bootstrapIntegral ]
       TraitMethods = Map.empty
-      Implementations = Map.empty
-      ImplTargets = Map.empty
-      ImplsByHead = Map.empty
+      Implementations = ChampMap.empty
+      ImplTargets = ChampMap.empty
+      ImplsByHead = ChampMap.empty
       BlanketImpls = Map.empty
       TraitOrigins = Map.empty
       LinkedTraits = Set.empty
       PendingImpls = Map.empty
-      InlineMethods = Map.empty
+      InlineMethods = ChampMap.empty
       ConstrainedBodies = Map.empty
       InlineCopies = Set.empty
       NotInlined = Set.empty
@@ -373,7 +373,7 @@ let deprecatedBuiltins: Map<string, string> =
           "seq-head", "use `first`, which takes any iterable and answers an Option rather than failing on an empty one" ]
 
 let prelude : Env =
-    { Bindings = Map.ofList [
+    { Bindings = NameMap.ofList [
         /// The unit value, for the one body that has to produce one without
         /// doing anything: `Discard`'s blanket implementation.
         ///
@@ -1257,15 +1257,15 @@ let prelude : Env =
       LocalBindings = Map.empty
       // Filled in by `checkDecl`, from `Bindings`, once per top-level
       // declaration. Empty here because nothing is being checked yet.
-      Resolved = Map.empty
-      ResolvedFunMetas = Map.empty
+      Resolved = NameMap.empty
+      ResolvedFunMetas = NameMap.empty
       Unshadowed = Set.empty
       TraitMethodNames = Set.empty
       DeprecatedNames = deprecatedBuiltins |> Map.toSeq |> Seq.map (fun (n, advice) -> Name.ofString n, advice) |> Map.ofSeq
       ImplMethod = None
       ImplSites = Map.empty
       Registry = emptyRegistry
-      FunMetas = Map.ofList [
+      FunMetas = NameMap.ofList [
           // The recorded element type is the declaration's own rigid variable.
           // That is fine: the call site unifies each rest slot against a *fresh*
           // meta and lets the flat unification against the instantiated function
@@ -1289,7 +1289,7 @@ let prelude : Env =
 
 /// The names already bound by `using static BjolangRuntime`.
 let builtinNames: Set<Name> =
-    prelude.Bindings |> Map.toSeq |> Seq.map fst |> Set.ofSeq
+    prelude.Bindings |> NameMap.toSeq |> Seq.map fst |> Set.ofSeq
 
 /// The builtins as Bjolang spells them, for comparing with C# member names.
 let private builtinTexts: Set<string> = builtinNames |> Set.map Name.text

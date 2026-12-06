@@ -219,26 +219,23 @@ let expandPolymorphicDefuns (decls: Decl list) : Decl list =
 /// neither can produce a wrong one, because a copy is only ever *chosen* by
 /// `selectDoubles`, which reads the real types.
 let expandReachingDefuns (registry: TraitRegistry) (decls: Decl list) : Decl list * Map<Name, Name> =
-    let signatures =
-        decls
-        |> List.choose (function
-            | DSignature(name, ftype, constraints, r) -> Some(name, (ftype, constraints, r))
-            | _ -> None)
-        |> Map.ofList
+    let signatures = System.Collections.Generic.Dictionary<Name, _>()
+
+    for d in decls do
+        match d with
+        | DSignature(name, ftype, constraints, r) -> signatures[name] <- (ftype, constraints, r)
+        | _ -> ()
 
     /// The names their signature marked `#:sync`.
     ///
     /// `#:sync` cannot be applied to definitions that explicitly declare their 
     /// own color (e.g., `defbjo` or `defbjouble`), as it would create 
     /// conflicting constraints regarding the generation of a second body.
-    let syncOnly =
-        let marked =
-            decls
-            |> List.choose (function
-                | DSyncOnly(name, r) -> Some(name, r)
-                | _ -> None)
+    let syncOnly = System.Collections.Generic.HashSet<Name>()
 
-        for (name, r) in marked do
+    for d in decls do
+        match d with
+        | DSyncOnly(name, r) ->
             let definer =
                 decls
                 |> List.tryPick (function
@@ -255,7 +252,8 @@ let expandReachingDefuns (registry: TraitRegistry) (decls: Decl list) : Decl lis
                     $"Type Error at %s{Lexer.formatPos r}: '%s{Name.text name}' is written #:sync, but it is defined with %s{d}, which is the suspending colour. #:sync suppresses the copy an ordinary defun would be given; a bjoroutine has no copy to suppress."
             | None -> ()
 
-        marked |> List.map fst |> Set.ofList
+            syncOnly.Add name |> ignore
+        | _ -> ()
 
     /// Candidates: an ordinary top-level `defun` with a signature, that is
     /// not itself a generated copy and does not already have one.
@@ -270,89 +268,107 @@ let expandReachingDefuns (registry: TraitRegistry) (decls: Decl list) : Decl lis
     /// A `#:sync` function is excluded from candidate generation entirely. 
     /// By never entering `reaching`, the async color is prevented from 
     /// propagating up its call graph.
-    let candidates =
-        decls
-        |> List.choose (function
-            | DDefun(name, args, body, Ordinary, r) when
-                not (Naming.isSuspendingCopy (Name.text name))
-                && Name.text name <> "main"
-                && not (Set.contains name syncOnly)
-                && Map.containsKey name signatures
-                && not (Map.containsKey (Naming.suspendingCopyOf name) signatures)
-                ->
-                Some(name, (args, body, r))
-            | _ -> None)
-        |> Map.ofList
+    let candidates = System.Collections.Generic.Dictionary<Name, DefunArg list * Expr * Lexer.Range>()
+
+    for d in decls do
+        match d with
+        | DDefun(name, args, body, Ordinary, r) when
+            not (Naming.isSuspendingCopy (Name.text name))
+            && Name.text name <> "main"
+            && not (syncOnly.Contains name)
+            && signatures.ContainsKey name
+            && not (signatures.ContainsKey(Naming.suspendingCopyOf name))
+            ->
+            candidates[name] <- (args, body, r)
+        | _ -> ()
 
     /// A `defbjouble` here, or one imported from a dependency. The imported
     /// half is what makes this worth doing at all: the port surface is in
     /// the prelude, so a graph seeded only locally would stop at every call
     /// worth copying.
-    let seeds =
-        decls
-        |> List.choose (function
-            | DDefDouble(name, _, _, _, _) -> Some name
-            | _ -> None)
-        |> Set.ofList
-        |> Set.union (registry.DoubleDefs |> Map.toSeq |> Seq.map fst |> Set.ofSeq)
+    let localSeeds = System.Collections.Generic.HashSet<Name>()
+
+    for d in decls do
+        match d with
+        | DDefDouble(name, _, _, _, _) -> localSeeds.Add name |> ignore
+        | _ -> ()
+
+    let isSeed (n: Name) =
+        localSeeds.Contains n || Map.containsKey n registry.DoubleDefs
 
     /// The seeds and candidates each candidate mentions. Computed once: the
     /// fixpoint below only tests membership, and only these names can be in
     /// `seeds` or `reaching`.
-    let mentions =
-        candidates
-        |> Map.map (fun _ (_, body, _) ->
-            let mutable found = Set.empty
+    let mentions = ResizeArray<Name * ResizeArray<Name>>(candidates.Count)
+    let reaching = System.Collections.Generic.HashSet<Name>()
+
+    for KeyValue(name, (_, body, _)) in candidates do
+        if containsByColour body then
+            reaching.Add name |> ignore
+        else
+            let found = ResizeArray<Name>()
+            let seen = System.Collections.Generic.HashSet<Name>()
 
             Ast.freeNamesWith
                 (fun n _ _ ->
-                    if Set.contains n seeds || Map.containsKey n candidates then
-                        found <- Set.add n found)
+                    if (isSeed n || candidates.ContainsKey n) && seen.Add n then
+                        found.Add n)
                 false
                 Set.empty
                 body
 
-            found)
+            mentions.Add(name, found)
 
     // Two points, so a round that adds nothing is the fixpoint and no SCC
     // decomposition is needed — the same argument `EffectGraph` makes.
     // A body that writes a `(by-colour ...)` has two bodies already, one per
     // copy, so it needs its copy whatever it calls.
-    let mutable reaching =
-        candidates
-        |> Map.filter (fun _ (_, body, _) -> containsByColour body)
-        |> Map.keys
-        |> Set.ofSeq
-
     let mutable changed = true
 
     while changed do
         changed <- false
 
-        for KeyValue(name, mentioned) in mentions do
-            if not (Set.contains name reaching) then
-                let hits =
-                    mentioned
-                    |> Set.exists (fun n -> Set.contains n seeds || Set.contains n reaching)
+        for i = 0 to mentions.Count - 1 do
+            let name, mentioned = mentions[i]
+
+            if not (reaching.Contains name) then
+                let mutable hits = false
+                let mutable j = 0
+
+                while j < mentioned.Count && not hits do
+                    let n = mentioned[j]
+
+                    if isSeed n || reaching.Contains n then
+                        hits <- true
+
+                    j <- j + 1
 
                 if hits then
-                    reaching <- Set.add name reaching
+                    reaching.Add name |> ignore
                     changed <- true
 
-    let expanded =
-        decls
-        |> List.collect (fun d ->
-            match d with
-            | DDefun(name, args, body, Ordinary, r) when Set.contains name reaching ->
-                let twin = Naming.suspendingCopyOf name
-                let ftype, constraints, sigRange = Map.find name signatures
+    if reaching.Count = 0 then
+        decls, Map.empty
+    else
+        let expanded =
+            decls
+            |> List.collect (fun d ->
+                match d with
+                | DDefun(name, args, body, Ordinary, r) when reaching.Contains name ->
+                    let twin = Naming.suspendingCopyOf name
+                    let ftype, constraints, sigRange = signatures[name]
 
-                // The *same* signature, unrepainted: `DDefun(..., Suspending,
-                // ...)` recolours the outer arrow on its own, and unlike a
-                // `-?->` there is no parameter whose colour changes.
-                [ d
-                  DSignature(twin, ftype, constraints, sigRange)
-                  DDefun(twin, args, callingItself name body, Suspending, r) ]
-            | _ -> [ d ])
+                    // The *same* signature, unrepainted: `DDefun(..., Suspending,
+                    // ...)` recolours the outer arrow on its own, and unlike a
+                    // `-?->` there is no parameter whose colour changes.
+                    [ d
+                      DSignature(twin, ftype, constraints, sigRange)
+                      DDefun(twin, args, callingItself name body, Suspending, r) ]
+                | _ -> [ d ])
 
-    expanded, (reaching |> Seq.map (fun n -> n, Naming.suspendingCopyOf n) |> Map.ofSeq)
+        let mutable twins = Map.empty
+
+        for n in reaching do
+            twins <- Map.add n (Naming.suspendingCopyOf n) twins
+
+        expanded, twins

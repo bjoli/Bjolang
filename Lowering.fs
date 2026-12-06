@@ -43,9 +43,9 @@ let unqualify (name: Name) : Name =
 /// where an import this module hid is bound (see `Pipeline.applyDefRenaming`),
 /// and then the name with its qualifier taken off.
 let private bindingOf (env: Env) (name: Name) : Binding option =
-    match Map.tryFind name env.Bindings with
+    match NameMap.tryFind name env.Bindings with
     | Some b -> Some b
-    | None -> Map.tryFind (unqualify name) env.Bindings
+    | None -> NameMap.tryFind (unqualify name) env.Bindings
 
 /// The type of a dictionary for `traitName` at `implType`.
 ///
@@ -128,7 +128,7 @@ let checkImplClrConstraints
 /// routes through one does not exist for it. A `#:via` one has no class at
 /// all; its dictionary is the via type's, which `buildEvidence` builds.
 let isConditional (env: Env) (traitName: Name) (implKey: string) =
-    match Map.tryFind (RegistryKey.impl traitName implKey) env.Registry.ImplTargets with
+    match ChampMap.tryFind (RegistryKey.impl traitName implKey) env.Registry.ImplTargets with
     | Some target -> target.Via.IsSome || not (dictionaryConstraints env.Registry target).IsEmpty
     | None -> false
 
@@ -745,7 +745,7 @@ module DictionaryLowering =
             // to look up here. It also has nothing to look up *for*: an inline
             // trait carries no dictionaries.
             let constraints =
-                match Map.tryFind name env.Bindings with
+                match NameMap.tryFind name env.Bindings with
                 | Some binding ->
                     let (Scheme(_, cs, _)) = binding.Scheme
                     cs
@@ -823,7 +823,7 @@ module DictionaryLowering =
             // The bodies were checked with the pins of the where clause in
             // force, and the evidence built in them is read with them too.
             let env =
-                match implKey targetType |> Option.bind (fun k -> Map.tryFind (RegistryKey.impl traitName k) env.Registry.ImplTargets) with
+                match implKey targetType |> Option.bind (fun k -> ChampMap.tryFind (RegistryKey.impl traitName k) env.Registry.ImplTargets) with
                 | Some target -> withPinsOf target.Constraints env
                 | None -> env
 

@@ -491,10 +491,35 @@ let private renameWith
 
         args', subst'
 
-    and go (subst: Map<Name, Name>) (e: Expr) : Expr =
-        let sub = go subst
-        let reference n = Map.tryFind n subst |> Option.defaultValue n
+    and reference (subst: Map<Name, Name>) (n: Name) : Name =
+        if subst.IsEmpty then
+            n
+        else
+            match Map.tryFind n subst with
+            | Some m -> m
+            | None -> n
 
+    and mapExprsCoW (subst: Map<Name, Name>) (xs: Expr list) : Expr list =
+        match xs with
+        | [] -> []
+        | h :: t ->
+            let h' = go subst h
+            let t' = mapExprsCoW subst t
+            if obj.ReferenceEquals(h', h) && obj.ReferenceEquals(t', t) then xs else h' :: t'
+
+    and mapFieldsCoW (subst: Map<Name, Name>) (xs: (Name * Expr) list) : (Name * Expr) list =
+        match xs with
+        | [] -> []
+        | ((k, v) as h) :: t ->
+            let v' = go subst v
+            let t' = mapFieldsCoW subst t
+
+            if obj.ReferenceEquals(v', v) && obj.ReferenceEquals(t', t) then
+                xs
+            else
+                (if obj.ReferenceEquals(v', v) then h else k, v') :: t'
+
+    and go (subst: Map<Name, Name>) (e: Expr) : Expr =
         match e with
         | EInt _
         | EString _
@@ -504,15 +529,29 @@ let private renameWith
         | EResolved _
         | EQuotedSymbol _
         | EKeyword _ -> e
-        | EIdent(n, r) when Set.contains n resolved && Map.containsKey n subst -> EResolved(subst[n], r)
-        | EIdent(n, r) -> EIdent(reference n, r)
-        | ETuple(items, r) -> ETuple(List.map sub items, r)
-        | EApp(EIdent(n, ir), args, r) when Set.contains n resolved && Map.containsKey n subst ->
-            EApp(EResolved(subst[n], ir), List.map sub args, r)
-        | EApp(target, args, r) -> EApp(sub target, List.map sub args, r)
-        | ECast(t, v, r) -> ECast(t, sub v, r)
+        | EIdent(n, r) ->
+            if subst.IsEmpty then
+                e
+            else
+                match Map.tryFind n subst with
+                | Some m -> if Set.contains n resolved then EResolved(m, r) else if m = n then e else EIdent(m, r)
+                | None -> e
+        | ETuple(items, r) ->
+            let items' = mapExprsCoW subst items
+            if obj.ReferenceEquals(items', items) then e else ETuple(items', r)
+        | EApp(EIdent(n, ir), args, r) when not subst.IsEmpty && Set.contains n resolved && Map.containsKey n subst ->
+            EApp(EResolved(subst[n], ir), mapExprsCoW subst args, r)
+        | EApp(target, args, r) ->
+            let target' = go subst target
+            let args' = mapExprsCoW subst args
+            if obj.ReferenceEquals(target', target) && obj.ReferenceEquals(args', args) then e else EApp(target', args', r)
+        | ECast(t, v, r) ->
+            let v' = go subst v
+            if obj.ReferenceEquals(v', v) then e else ECast(t, v', r)
         // Trait name is a selector, not a binding, so it is not renamed.
-        | EDynPack(traitName, v, r) -> EDynPack(traitName, sub v, r)
+        | EDynPack(traitName, v, r) ->
+            let v' = go subst v
+            if obj.ReferenceEquals(v', v) then e else EDynPack(traitName, v', r)
 
         | ELet(n, isFun, args, ann, value, body, r) ->
             // A function-shaped `let` is never self-recursive: `LetRecify` emits
@@ -541,34 +580,62 @@ let private renameWith
             ELetRec(bindings', go groupSubst body, r)
 
         | ELetTuple(names, value, body, r) ->
-            let value' = sub value
+            let value' = go subst value
             let names', bodySubst = bind names subst
             ELetTuple(names', value', go bodySubst body, r)
 
         | ELetMutable(n, ann, value, body, r) ->
-            let value' = sub value
+            let value' = go subst value
             let names', bodySubst = bind [ n ] subst
             ELetMutable(List.head names', ann, value', go bodySubst body, r)
 
-        | ESet(n, value, r) -> ESet(reference n, sub value, r)
-        | EIf(c, t, f, r) -> EIf(sub c, sub t, sub f, r)
-        | EWhen(c, b, neg, r) -> EWhen(sub c, sub b, neg, r)
+        | ESet(n, value, r) ->
+            let n' = reference subst n
+            let value' = go subst value
+            if n' = n && obj.ReferenceEquals(value', value) then e else ESet(n', value', r)
+        | EIf(c, t, f, r) ->
+            let c' = go subst c
+            let t' = go subst t
+            let f' = go subst f
+            if obj.ReferenceEquals(c', c) && obj.ReferenceEquals(t', t) && obj.ReferenceEquals(f', f) then e else EIf(c', t', f', r)
+        | EWhen(c, b, neg, r) ->
+            let c' = go subst c
+            let b' = go subst b
+            if obj.ReferenceEquals(c', c) && obj.ReferenceEquals(b', b) then e else EWhen(c', b', neg, r)
 
         | EFun(args, body, colour, r) ->
             let args', bodySubst = bind args subst
             EFun(args', go bodySubst body, colour, r)
 
-        | ERecordUpdate(n, fields, r) -> ERecordUpdate(reference n, fields |> List.map (fun (k, v) -> k, sub v), r)
-        | ERecordSet(n, fields, r) -> ERecordSet(reference n, fields |> List.map (fun (k, v) -> k, sub v), r)
-        | EGetField(target, f, r) -> EGetField(sub target, f, r)
-        | EList(items, r) -> EList(List.map sub items, r)
-        | EVec(items, r) -> EVec(List.map sub items, r)
-        | EArray(items, r) -> EArray(List.map sub items, r)
+        | ERecordUpdate(n, fields, r) ->
+            let n' = reference subst n
+            let fields' = mapFieldsCoW subst fields
+            if n' = n && obj.ReferenceEquals(fields', fields) then e else ERecordUpdate(n', fields', r)
+        | ERecordSet(n, fields, r) ->
+            let n' = reference subst n
+            let fields' = mapFieldsCoW subst fields
+            if n' = n && obj.ReferenceEquals(fields', fields) then e else ERecordSet(n', fields', r)
+        | EGetField(target, f, r) ->
+            let target' = go subst target
+            if obj.ReferenceEquals(target', target) then e else EGetField(target', f, r)
+        | EList(items, r) ->
+            let items' = mapExprsCoW subst items
+            if obj.ReferenceEquals(items', items) then e else EList(items', r)
+        | EVec(items, r) ->
+            let items' = mapExprsCoW subst items
+            if obj.ReferenceEquals(items', items) then e else EVec(items', r)
+        | EArray(items, r) ->
+            let items' = mapExprsCoW subst items
+            if obj.ReferenceEquals(items', items) then e else EArray(items', r)
         // A splice binds nothing and its expression is read in the scope the
         // literal is written in, so the substitution goes straight through.
-        | ESplice(item, r) -> ESplice(sub item, r)
+        | ESplice(item, r) ->
+            let item' = go subst item
+            if obj.ReferenceEquals(item', item) then e else ESplice(item', r)
 
         | EMatch(target, clauses, r) ->
+            let sub = go subst
+
             EMatch(
                 sub target,
                 clauses
@@ -580,14 +647,31 @@ let private renameWith
                 r
             )
 
-        | ETryFinally(body, cleanup, r) -> ETryFinally(sub body, sub cleanup, r)
-        | ETryCatch(body, exceptions, r) -> ETryCatch(sub body, exceptions, r)
-        | EHoist(body, r) -> EHoist(sub body, r)
-        | ESeq(body, r) -> ESeq(sub body, r)
-        | EBjo(body, kind, r) -> EBjo(sub body, kind, r)
-        | ETaskEvent(body, r) -> ETaskEvent(sub body, r)
-        | EYield(v, r) -> EYield(sub v, r)
-        | EYieldFrom(s, r) -> EYieldFrom(sub s, r)
+        | ETryFinally(body, cleanup, r) ->
+            let body' = go subst body
+            let cleanup' = go subst cleanup
+            if obj.ReferenceEquals(body', body) && obj.ReferenceEquals(cleanup', cleanup) then e else ETryFinally(body', cleanup', r)
+        | ETryCatch(body, exceptions, r) ->
+            let body' = go subst body
+            if obj.ReferenceEquals(body', body) then e else ETryCatch(body', exceptions, r)
+        | EHoist(body, r) ->
+            let body' = go subst body
+            if obj.ReferenceEquals(body', body) then e else EHoist(body', r)
+        | ESeq(body, r) ->
+            let body' = go subst body
+            if obj.ReferenceEquals(body', body) then e else ESeq(body', r)
+        | EBjo(body, kind, r) ->
+            let body' = go subst body
+            if obj.ReferenceEquals(body', body) then e else EBjo(body', kind, r)
+        | ETaskEvent(body, r) ->
+            let body' = go subst body
+            if obj.ReferenceEquals(body', body) then e else ETaskEvent(body', r)
+        | EYield(v, r) ->
+            let v' = go subst v
+            if obj.ReferenceEquals(v', v) then e else EYield(v', r)
+        | EYieldFrom(s, r) ->
+            let s' = go subst s
+            if obj.ReferenceEquals(s', s) then e else EYieldFrom(s', r)
 
         | EWithReturn(name, body, r) ->
             let renamed, bodySubst = bind [ name ] subst

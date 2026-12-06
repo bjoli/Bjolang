@@ -1877,21 +1877,26 @@ type NameTest(decide: Name -> bool) =
 
 /// The keys of the `TraitRegistry` maps that are keyed by more than one part.
 ///
-/// - Records and not tuples, for speed: F# compares a tuple's fields through
-///   `obj`, which boxes each name on every comparison. A record's compiled
-///   comparison compares a name as an int.
-/// - Records compare by their ids, so iterating a map keyed by them follows id
-///   order, not text order. Sort by text before output (see `Name`).
+/// - Struct records and not tuples, for speed. The maps are `ChampMap`s,
+///   which hash and compare a key through its `IEquatable`. F# generates that
+///   for a struct record, and it compares a name as an int. A tuple compares
+///   its fields through `obj`, which boxes each name.
+/// - A key's hash includes the hash of its string, which .NET randomizes per
+///   process. Iterating a map keyed by these follows no stable order: sort by
+///   text before output (see `Name`).
 [<RequireQualifiedAccess>]
 module RegistryKey =
     /// An implementation: its trait and its impl key (`implKey`).
+    [<Struct>]
     type Impl = { Trait: Name; Key: string }
 
     /// The implementations of a trait at a head: the trait and the head key
     /// (`implCtorKey`).
+    [<Struct>]
     type Head = { Trait: Name; Head: Name }
 
     /// The inline template of one method of one implementation.
+    [<Struct>]
     type Inline = { Trait: Name; Method: Name; Key: string }
 
     let impl (traitName: Name) (key: string) : Impl = { Trait = traitName; Key = key }
@@ -1913,13 +1918,13 @@ type TraitRegistry =
       // so `Unification.associatedTypeAt` can substitute them when given a
       // concrete type.
       // `ImplsByHead` finds the keys from a head.
-      Implementations: Map<RegistryKey.Impl, HMType * Map<Name, HMType>>
+      Implementations: ChampMap<RegistryKey.Impl, HMType * Map<Name, HMType>>
       /// The same implementations, as target *patterns*.
-      ImplTargets: Map<RegistryKey.Impl, ImplTarget>
+      ImplTargets: ChampMap<RegistryKey.Impl, ImplTarget>
       /// The keys of the implementations of a trait at a head, by trait and
       /// head key (`implCtorKey`). A type is looked up here by its head, and
       /// the implementations found are then matched against its arguments.
-      ImplsByHead: Map<RegistryKey.Head, string list>
+      ImplsByHead: ChampMap<RegistryKey.Head, string list>
       /// Blanket impls, by trait: the one that applies when the exact head
       /// constructor has none of its own.
       ///
@@ -1964,7 +1969,7 @@ type TraitRegistry =
       /// The implementation is part of the key on purpose: `(TraitName,
       /// MethodName)` alone collides between `Monad for List` and `Monad for
       /// Option`, and the second registration would silently win.
-      InlineMethods: Map<RegistryKey.Inline, InlineTemplate>
+      InlineMethods: ChampMap<RegistryKey.Inline, InlineTemplate>
       /// The bodies of constrained generic functions, keyed by name.
       ///
       /// `Monomorphise` copies one of these per ground instantiation a call
@@ -2220,7 +2225,7 @@ type TraitRegistry =
       UnitTable: UnitTable.Table }
 
 type Env =
-    { Bindings: Map<Name, Binding>
+    { Bindings: NameMap<Binding>
       /// Local-scope overlay on top of `Bindings` inside expression bodies (`Some b`
       /// shadows with `b`; `None` hides a binding). Always empty at module level.
       LocalBindings: Map<Name, Binding option>
@@ -2231,13 +2236,13 @@ type Env =
       /// binder inside one — so it holds the imports, the prelude and this
       /// module's own definitions, and nothing a body binds. That is exactly
       /// the scope a name the compiler wrote was written in.
-      Resolved: Map<Name, Binding>
+      Resolved: NameMap<Binding>
       /// `FunMetas` as they stood at module level, snapshotted beside
       /// `Resolved` for the same reason: a binder drops a shadowed name's
       /// `FunMeta`, and an `EResolved` call to a `#:rest` function — the `str`
       /// of a `#"..."` under a local `str` — needs its shape back with its
       /// binding.
-      ResolvedFunMetas: Map<Name, FunMeta>
+      ResolvedFunMetas: NameMap<FunMeta>
       /// The names an enclosing compiler-written call gave their module-level
       /// binding back over a local, for the rest of that call. A name the
       /// compiler wrote inside it is still under the local in C#, and has to
@@ -2276,7 +2281,7 @@ type Env =
       /// they come from metadata, not from an `impl`.
       ImplSites: Map<string * Name * string, HMType * Lexer.Range>
       Registry: TraitRegistry
-      FunMetas: Map<Name, FunMeta>
+      FunMetas: NameMap<FunMeta>
       /// The module whose declarations are currently being checked.
       ///
       /// An inline template records where its body came from, because its free
@@ -2360,14 +2365,14 @@ let isScopedTraitMethod (registry: TraitRegistry) (methodKey: Name) : bool =
 
 /// The implementations of `traitName` at the head `ctor`, blanket excluded.
 let implsAtHead (registry: TraitRegistry) (traitName: Name) (ctor: Name) : ImplTarget list =
-    match Map.tryFind (RegistryKey.head traitName ctor) registry.ImplsByHead with
-    | Some keys -> keys |> List.choose (fun k -> Map.tryFind (RegistryKey.impl traitName k) registry.ImplTargets)
+    match ChampMap.tryFind (RegistryKey.head traitName ctor) registry.ImplsByHead with
+    | Some keys -> keys |> List.choose (fun k -> ChampMap.tryFind (RegistryKey.impl traitName k) registry.ImplTargets)
     | None -> []
 
 /// Whether `traitName` has an implementation at the head `ctor`, blanket
 /// excluded.
 let hasImplAtHead (registry: TraitRegistry) (traitName: Name) (ctor: Name) : bool =
-    match Map.tryFind (RegistryKey.head traitName ctor) registry.ImplsByHead with
+    match ChampMap.tryFind (RegistryKey.head traitName ctor) registry.ImplsByHead with
     | Some keys -> not keys.IsEmpty
     | None -> false
 
@@ -2382,20 +2387,20 @@ let addImplementation
     let typeKey = implTarget.Ctor
 
     let atHead =
-        match Map.tryFind (RegistryKey.head traitName typeKey) env.Registry.ImplsByHead with
+        match ChampMap.tryFind (RegistryKey.head traitName typeKey) env.Registry.ImplsByHead with
         | Some keys when List.contains key keys -> keys
         | Some keys -> keys @ [ key ]
         | None -> [ key ]
 
     let newRegistry =
         { env.Registry with
-            Implementations = Map.add (RegistryKey.impl traitName key) (targetType, assocBindings) env.Registry.Implementations
-            ImplTargets = Map.add (RegistryKey.impl traitName key) implTarget env.Registry.ImplTargets
+            Implementations = ChampMap.add (RegistryKey.impl traitName key) (targetType, assocBindings) env.Registry.Implementations
+            ImplTargets = ChampMap.add (RegistryKey.impl traitName key) implTarget env.Registry.ImplTargets
             ImplsByHead =
                 if Name.text typeKey = BlanketCtor then
                     env.Registry.ImplsByHead
                 else
-                    Map.add (RegistryKey.head traitName typeKey) atHead env.Registry.ImplsByHead
+                    ChampMap.add (RegistryKey.head traitName typeKey) atHead env.Registry.ImplsByHead
             // A blanket is registered under the sentinel key like any other
             // impl — so that serialization, associated-type resolution and the
             // inline templates all treat it uniformly — and in its own map,
@@ -2673,7 +2678,7 @@ let addInlineTemplate
     { env with
         Registry =
             { env.Registry with
-                InlineMethods = Map.add (RegistryKey.inlined traitName methodName implKey) template env.Registry.InlineMethods } }
+                InlineMethods = ChampMap.add (RegistryKey.inlined traitName methodName implKey) template env.Registry.InlineMethods } }
 
 /// The C# class an implementation is emitted as, from its key (`implKey`).
 ///

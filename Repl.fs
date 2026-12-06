@@ -603,7 +603,7 @@ let private entrySource
 /// Both are "this was done, not computed", and echoing a rendering of one is
 /// noise.
 let private producesAValue (env: TypedAST.Env) =
-    match Map.tryFind (Name.ofString valueName) env.Bindings with
+    match NameMap.tryFind (Name.ofString valueName) env.Bindings with
     | None -> false
     | Some binding ->
         let (TypedAST.Scheme(_, _, t)) = binding.Scheme
@@ -1071,7 +1071,7 @@ let private visibleNames (state: State) : Visible list =
         let signatureOf (text: string) =
             let name = Name.ofString text
 
-            match Map.tryFind name env.Bindings with
+            match NameMap.tryFind name env.Bindings with
             | Some b ->
                 let (TypedAST.Scheme(_, _, t)) = b.Scheme
                 Some(DotNetInterop.showType t)

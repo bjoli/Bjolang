@@ -270,7 +270,7 @@ let private fitsFor
     let isLocal (key: Name) (binding: Binding) =
         not (Set.contains key declaring.Value)
         && env.ImplMethod <> Some key
-        && (match Map.tryFind key env.Resolved with
+        && (match NameMap.tryFind key env.Resolved with
             | Some atModule -> not (obj.ReferenceEquals(binding, atModule))
             | None -> true)
 
@@ -326,12 +326,12 @@ let private fitsFor
             |> Map.fold
                 (fun acc k v ->
                     match v with
-                    | Some b -> Map.add k b acc
-                    | None -> Map.remove k acc)
+                    | Some b -> NameMap.add k b acc
+                    | None -> NameMap.remove k acc)
                 env.Bindings
 
     allBindings
-    |> Map.toList
+    |> NameMap.toList
     |> List.choose (fun (key, binding) ->
         match writtenAs key with
         | Some written when

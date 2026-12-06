@@ -455,16 +455,29 @@ let isStdModuleKey (key: string) =
 /// declaration and an illegal *part* of one — the impl class generated
 /// beside it came out as `Trait_@lock__Locked`, which does not parse. Same
 /// reasoning as `keywordParamName` above.
+let private flatPrefixCache =
+    System.Collections.Concurrent.ConcurrentDictionary<string, string>(StringComparer.Ordinal)
+
+let private typePrefixCache =
+    System.Collections.Concurrent.ConcurrentDictionary<string, string>(StringComparer.Ordinal)
+
 let private flatPrefix (moduleKey: string) =
-    (sanitizeIdent (moduleNameOfPath moduleKey)).TrimStart('@') + "__"
+    flatPrefixCache.GetOrAdd(
+        moduleKey,
+        fun key -> (sanitizeIdent (moduleNameOfPath key)).TrimStart('@') + "__"
+    )
 
 let private typePrefix (moduleKey: string) =
-    let flat = flatPrefix moduleKey
+    typePrefixCache.GetOrAdd(
+        moduleKey,
+        fun key ->
+            let flat = flatPrefix key
 
-    if isModuleKey moduleKey then
-        namespaceOfKey moduleKey + "." + flat
-    else
-        flat
+            if isModuleKey key then
+                namespaceOfKey key + "." + flat
+            else
+                flat
+    )
 
 let typeKey (moduleKey: string) (typeName: string) : string =
     if moduleKey = "" then
@@ -523,7 +536,8 @@ let bareTypeName (moduleName: string) (key: string) : string =
 
             // A case key: the union's name, `.`, and the case's prefixed name.
             match rest.LastIndexOf '.' with
-            | i when i > 0 && rest.Substring(i + 1).StartsWith(flat, StringComparison.Ordinal) -> rest.Substring(i + 1 + flat.Length)
+            | i when i > 0 && rest.AsSpan(i + 1).StartsWith(flat.AsSpan(), StringComparison.Ordinal) ->
+                rest.Substring(i + 1 + flat.Length)
             | _ -> rest
         else
             key

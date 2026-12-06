@@ -39,7 +39,7 @@ open Bjolang
 /// The REPL writes back exactly what was inferred, which is what makes an entry
 /// mean what the same lines in a file would.
 let signatureText (env: TypedAST.Env) (name: Name) (t: TypedAST.HMType) : string =
-    match Map.tryFind name env.FunMetas, t with
+    match NameMap.tryFind name env.FunMetas, t with
     | Some meta, TypedAST.TFun(argTypes, ret, eff) when
         not meta.KeywordParams.IsEmpty || meta.RestParam.IsSome
         ->
@@ -81,7 +81,7 @@ let private constraintText (c: TypedAST.TraitConstraint) : string =
 /// The whole `(: name type (where ...))` form for a checked binding, or nothing
 /// if there is no binding of that name to read a type off.
 let signatureForm (env: TypedAST.Env) (name: Name) : string option =
-    Map.tryFind name env.Bindings
+    NameMap.tryFind name env.Bindings
     |> Option.map (fun b ->
         let (TypedAST.Scheme(_, constraints, t)) = b.Scheme
 
@@ -337,7 +337,7 @@ let metadata
     /// published, because an importer that does not have it makes a call.
     let reachableFromBody (n: Name) =
         List.contains n exports
-        || match Map.tryFind n env.Bindings with
+        || match NameMap.tryFind n env.Bindings with
            | Some b ->
                let (TypedAST.Scheme(_, constraints, t)) = b.Scheme
 
@@ -399,7 +399,7 @@ let metadata
             env.ImplSites
             |> Map.toList
             |> List.choose (fun ((m, traitName, key), _) ->
-                match Map.tryFind (TypedAST.RegistryKey.impl traitName key) env.Registry.ImplTargets with
+                match ChampMap.tryFind (TypedAST.RegistryKey.impl traitName key) env.Registry.ImplTargets with
                 | Some { Via = Some _ } when m = Naming.moduleKeyOfPath inputFilePath -> Some(TypedAST.RegistryKey.impl traitName key)
                 | _ -> None)
             |> Set.ofList
@@ -464,7 +464,7 @@ let metadata
     // `iterable-end`, also lets `Simplify` remove the loop guard that calls it.
     let inlineTemplatesToExport =
         env.Registry.InlineMethods
-        |> Map.toList
+        |> ChampMap.toList
         |> List.map (fun (key: TypedAST.RegistryKey.Inline, tpl) -> (key.Trait, key.Method, key.Key), tpl)
         |> List.sortBy (fun ((traitName, m, implKey), _) -> Name.text traitName, Name.text m, implKey)
         |> List.filter (fun ((traitName, _, implKey), (tpl: TypedAST.InlineTemplate)) ->
@@ -508,7 +508,7 @@ let metadata
             publishable |> Map.filter (fun name _ -> List.contains name exports)
 
         let unconstrainedHere (name: Name) =
-            match Map.tryFind name env.Bindings with
+            match NameMap.tryFind name env.Bindings with
             | Some { Scheme = TypedAST.Scheme(_, [], _) } -> true
             | _ -> false
 
@@ -560,7 +560,7 @@ let metadata
                 let original = Name.ofString original
                 let qualified = Naming.qualifiedBindingOf home original
 
-                if Map.containsKey qualified env.Bindings then
+                if NameMap.containsKey qualified env.Bindings then
                     Some(original, qualified)
                 else
                     match Map.tryFind original env.Registry.ImportAliases with
@@ -578,8 +578,8 @@ let metadata
         |> List.filter (fun (n, _) ->
             not (List.contains n exports) && not (Set.contains n exportedTraitMethods))
         |> List.choose (fun (n, qualified) ->
-            if Map.containsKey n env.Bindings then Some(n, n)
-            elif Map.containsKey qualified env.Bindings then Some(n, qualified)
+            if NameMap.containsKey n env.Bindings then Some(n, n)
+            elif NameMap.containsKey qualified env.Bindings then Some(n, qualified)
             else None)
         |> List.distinctBy fst
 
@@ -720,7 +720,7 @@ let metadata
 
         let body = AlphaRename.keyChosenCases chosen body
         let body = AlphaRename.renameFree (bodyExternSubst (Set.ofList parameters) body) body
-        AlphaRename.keyTypeSpellings valueKeyOf typeKeyOf traitKeyOf (fun n -> Map.containsKey n env.Bindings) parameters body
+        AlphaRename.keyTypeSpellings valueKeyOf typeKeyOf traitKeyOf (fun n -> NameMap.containsKey n env.Bindings) parameters body
 
     // A trait's defaults are published with it, and are spliced into an
     // importing module's own implementations, so they are bodies in
@@ -1001,7 +1001,7 @@ let metadata
                     |> String.concat " "
 
                 let whereStr =
-                    match Map.tryFind (TypedAST.RegistryKey.impl traitName implKey) env.Registry.ImplTargets with
+                    match ChampMap.tryFind (TypedAST.RegistryKey.impl traitName implKey) env.Registry.ImplTargets with
                     | Some target when not target.Constraints.IsEmpty ->
                         let parts =
                                                     target.Constraints |> List.map constraintText |> String.concat " "
@@ -1009,7 +1009,7 @@ let metadata
                         " (where " + parts + ")"
                     | _ -> ""
 
-                match Map.tryFind (TypedAST.RegistryKey.impl traitName implKey) env.Registry.ImplTargets with
+                match ChampMap.tryFind (TypedAST.RegistryKey.impl traitName implKey) env.Registry.ImplTargets with
                 // Everything else about one is the via type's, and is worked
                 // out again where it is read.
                 | Some { Via = Some via } ->
@@ -1190,7 +1190,7 @@ let metadata
                 | _ -> exportedDefAs name name false
 
             and exportedDefAs (name: Name) (key: Name) (implicit: bool) : ModuleMetadata.ExportedDef<string> option =
-                Map.tryFind key env.Bindings
+                NameMap.tryFind key env.Bindings
                 |> Option.map (fun b ->
                     let (TypedAST.Scheme(_, constraints, t)) = b.Scheme
 
@@ -1301,7 +1301,7 @@ let metadata
             let reExportedTypes =
                 reExports
                 |> List.filter (fun n ->
-                    not (Map.containsKey n env.Bindings)
+                    not (NameMap.containsKey n env.Bindings)
                     && not (Set.contains n exportedTraitMethods)
                     // An extern alias crosses as its import (`externDecls`).
                     && not (Set.contains n exportedExternAliases))
@@ -1527,7 +1527,7 @@ let metadata
             // going to be exported.
             let implEntries =
                 env.Registry.Implementations
-                |> Map.toList
+                |> ChampMap.toList
                 |> List.map (fun (key: TypedAST.RegistryKey.Impl, entry) -> (key.Trait, key.Key), entry)
                 |> List.sortBy (fun ((traitName, implKey), _) -> Name.text traitName, implKey)
                 // Auto-generated trait implementations for dynamic types (`DynImpl`)
@@ -1535,7 +1535,7 @@ let metadata
                 // from the trait definition, and importing modules re-register
                 // them automatically when reading back the trait.
                 |> List.filter (fun ((traitName, implKey), _) ->
-                    match Map.tryFind (TypedAST.RegistryKey.impl traitName implKey) env.Registry.ImplTargets with
+                    match ChampMap.tryFind (TypedAST.RegistryKey.impl traitName implKey) env.Registry.ImplTargets with
                     | Some target -> not (Naming.isDynType (Name.text target.Ctor))
                     | None -> true)
                 |> List.filter (fun ((traitName, implKey), _) ->
@@ -1559,7 +1559,7 @@ let metadata
                 // so that one comes first: each after the one it is via.
                 |> List.sortBy (fun ((traitName, implKey), _) ->
                     let rec steps (key: string) (seen: Set<string>) =
-                        match Map.tryFind (TypedAST.RegistryKey.impl traitName key) env.Registry.ImplTargets with
+                        match ChampMap.tryFind (TypedAST.RegistryKey.impl traitName key) env.Registry.ImplTargets with
                         | Some { Via = Some via } when not (Set.contains key seen) ->
                             match Unification.implFor env.Registry traitName via with
                             | Some(target, _) -> 1 + steps target.Key (Set.add key seen)

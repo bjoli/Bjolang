@@ -170,7 +170,7 @@ let private mutableReason (registry: TraitRegistry) (t: HMType) : string option 
 /// environment, which says whether an imported name is a `def/mutable`.
 let private reasons
     (registry: TraitRegistry)
-    (bindings: Map<Name, Binding>)
+    (bindings: NameMap<Binding>)
     (locals: Set<Name>)
     (ownDefs: Set<Name>)
     (hoist: TypedExpr)
@@ -204,7 +204,7 @@ let private reasons
                     $"it cannot assign the local `%s{written n}`: the form runs in a method of its own, where that local does not exist."
             | TIdent(n, _) when free n && Set.contains n ownDefs ->
                 let isMutable =
-                    match Map.tryFind n bindings with
+                    match NameMap.tryFind n bindings with
                     | Some b -> b.IsMutable
                     | None -> false
 
@@ -217,7 +217,7 @@ let private reasons
                         $"def:%s{Name.text n}"
                         $"it cannot read `%s{written n}`, a def of this module: the form may run while the module is still being initialised, before `%s{written n}` has its value. Move the def to another module, or hoist the expression it is defined by instead."
             | TIdent(n, _) when free n && not (Set.contains n locals) ->
-                match Map.tryFind n bindings with
+                match NameMap.tryFind n bindings with
                 | Some b when b.IsMutable ->
                     add
                         $"def:%s{Name.text n}"
@@ -297,7 +297,7 @@ let private report (range: Range) (lines: string list) =
 
 /// Checks every hoisted form in `decls`, reporting each one that cannot be
 /// hoisted as an error of its own.
-let run (registry: TraitRegistry) (bindings: Map<Name, Binding>) (decls: TDecl list) : unit =
+let run (registry: TraitRegistry) (bindings: NameMap<Binding>) (decls: TDecl list) : unit =
     let checkExpr (ownDefs: Set<Name>) (locals: Set<Name>) (expr: TypedExpr) =
         expr
         |> walk

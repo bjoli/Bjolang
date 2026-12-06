@@ -58,30 +58,100 @@ let private kwDefaults (expr: TypedExpr) : TypedExpr list =
     | TLetRec(bindings, _) -> bindings |> List.collect (fun (_, _, fn, _) -> ofFun fn)
     | _ -> []
 
+/// Checks whether `pat` binds `name` without allocating an intermediate list.
+let rec private patternBinds (name: Name) (pat: TypedPattern) : bool =
+    let rec anyIn (pats: TypedPattern list) =
+        match pats with
+        | [] -> false
+        | h :: t -> patternBinds name h || anyIn t
+
+    let rec anyField (fields: (Name * TypedPattern) list) =
+        match fields with
+        | [] -> false
+        | (_, p) :: t -> patternBinds name p || anyField t
+
+    match pat.Node with
+    | TPWildcard
+    | TPInt _
+    | TPString _
+    | TPChar _
+    | TPBool _
+    | TPKeyword _
+    | TPSymbol _
+    | TPCompare _ -> false
+    | TPIdent n -> n = name
+    | TPTypeTest(_, binder) ->
+        match binder with
+        | Some n -> n = name
+        | None -> false
+    | TPList(items, tailOpt)
+    | TPVec(items, tailOpt)
+    | TPArray(items, tailOpt) ->
+        anyIn items
+        || (match tailOpt with
+            | Some t -> patternBinds name t
+            | None -> false)
+    | TPTuple items
+    | TPConstruct(_, items)
+    | TPOr items
+    | TPAnd items -> anyIn items
+    | TPRecord(_, fields) -> anyField fields
+    | TPApp(_, inner) -> patternBinds name inner
+    | TPAs(inner, n) -> n = name || patternBinds name inner
+
 /// Whether `fn` binds `name` as a parameter.
 let private funBinds (name: Name) (fn: LocalFun) : bool =
+    let rec hasKw (kws: (Name * _ * _) list) =
+        match kws with
+        | [] -> false
+        | (n, _, _) :: t -> n = name || hasKw t
+
     List.contains name fn.Params
-    || fn.KeywordArgs |> List.exists (fun (n, _, _) -> n = name)
-    || fn.RestArg |> Option.exists (fun (n, _) -> n = name)
+    || hasKw fn.KeywordArgs
+    || (match fn.RestArg with
+        | Some(n, _) -> n = name
+        | None -> false)
 
 /// Whether `expr` binds `name` at its own node.
 let private bindsHere (name: Name) (expr: TypedExpr) : bool =
     match expr.Node with
     | TLet(n, _, fn, _, _) -> n = name || funBinds name fn
-    | TLetRec(bindings, _) -> bindings |> List.exists (fun (n, _, fn, _) -> n = name || funBinds name fn)
+    | TLetRec(bindings, _) ->
+        let rec loop bs =
+            match bs with
+            | [] -> false
+            | (n, _, fn, _) :: t -> n = name || funBinds name fn || loop t
+
+        loop bindings
     | TLetTuple(names, _, _) -> List.contains name names
     | TLetMutable(n, _, _) -> n = name
     | TLambda(args, _) -> List.contains name args
-    | TMatch(_, clauses) -> clauses |> List.exists (fun c -> List.contains name (AlphaRename.patternNames c.Pattern))
+    | TMatch(_, clauses) ->
+        let rec loop cs =
+            match cs with
+            | [] -> false
+            | (c: TMatchClause) :: t -> patternBinds name c.Pattern || loop t
+
+        loop clauses
     | TDefMatch(binder, _, _, arms) ->
-        List.contains name (AlphaRename.patternNames binder)
-        || arms |> List.exists (fun a -> List.contains name (AlphaRename.patternNames a.Pattern))
+        let rec loop (as': TDefMatchArm list) =
+            match as' with
+            | [] -> false
+            | a :: t -> patternBinds name a.Pattern || loop t
+
+        patternBinds name binder || loop arms
     | TLoop(members, _) ->
-        members
-        |> List.exists (fun m ->
-            m.LoopName = name
-            || m.Slots |> List.exists (fun (n, _) -> n = name)
-            || List.contains name m.Locals)
+        let rec hasSlot (slots: (Name * _) list) =
+            match slots with
+            | [] -> false
+            | (n, _) :: t -> n = name || hasSlot t
+
+        let rec loop (ms: TLoopMember list) =
+            match ms with
+            | [] -> false
+            | m :: t -> m.LoopName = name || hasSlot m.Slots || List.contains name m.Locals || loop t
+
+        loop members
     | _ -> false
 
 /// Whether some node in `expr` binds `name`.

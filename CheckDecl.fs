@@ -392,7 +392,7 @@ let registerTypeDefs (isRec: bool) (typeDefs: TypeDef list) (env: Env) : Env * T
             DotNetInterop.newtypeKeys.TryAdd(td.Name, ()) |> ignore
 
             finalBindings <-
-                Map.add td.Name { Scheme = Scheme(tArgs, [], tfun [ underlying ] parentType); IsMutable = false } finalBindings
+                NameMap.add td.Name { Scheme = Scheme(tArgs, [], tfun [ underlying ] parentType); IsMutable = false } finalBindings
         | Record(fields, _) ->
             let resolvedFields = fields |> List.map (fun f -> f.Name, resolveTypeAnnotation finalRegistry f.Type)
 
@@ -453,7 +453,7 @@ let registerTypeDefs (isRec: bool) (typeDefs: TypeDef list) (env: Env) : Env * T
                         Scheme(schemeArgs, [], parentType)
                     else
                         Scheme(schemeArgs, [], tfun resolvedArgs parentType)
-                finalBindings <- Map.add caseName { Scheme = consScheme; IsMutable = false } finalBindings
+                finalBindings <- NameMap.add caseName { Scheme = consScheme; IsMutable = false } finalBindings
                 caseTable <- caseTable @ [ (caseName, resolvedArgs) ]
 
             finalRegistry <- { finalRegistry with Unions = Map.add td.Name (tArgs, caseTable) finalRegistry.Unions }
@@ -739,7 +739,7 @@ let private refuseOverlap (env: Env) (traitName: Name) (typeKey: Name) (targetTy
         | _ -> ()
     else
         for other in implsAtHead env.Registry traitName typeKey |> List.filter (fun o -> not (isThisOne o.Key)) do
-            let otherType = fst env.Registry.Implementations[RegistryKey.impl traitName other.Key]
+            let otherType = fst (ChampMap.find (RegistryKey.impl traitName other.Key) env.Registry.Implementations)
 
             match patternsOverlap otherType targetType with
             | Some _ when other.Key = implKeyOfTarget -> refuse otherType other.Key "Remove one of them."
@@ -1347,7 +1347,7 @@ and private checkDef (env: Env) (sigs: Sigs) (name: Name) (expr: Expr) (r: Range
                     keywords |> List.map (fun (n, ft) -> n, resolveTypeAnnotation env.Registry ft)
                   RestParam = restOpt |> Option.map (resolveTypeAnnotation env.Registry) }
 
-            { newEnv with FunMetas = Map.add name funMeta newEnv.FunMetas }
+            { newEnv with FunMetas = NameMap.add name funMeta newEnv.FunMetas }
         | _ -> newEnv
 
     newEnv, Map.remove name sigs, [ TDef(name, typedExpr, exprType, r) ]
@@ -1635,7 +1635,7 @@ and private checkDefun (env: Env) (sigs: Sigs) (decl: Decl) (name: Name) (defunA
             else
                 bound
 
-        { bound with FunMetas = Map.add name funMeta bound.FunMetas }
+        { bound with FunMetas = NameMap.add name funMeta bound.FunMetas }
 
     /// The colour a `-?->` parameter has *inside this body*.
     ///
@@ -1862,7 +1862,7 @@ and private checkDefun (env: Env) (sigs: Sigs) (decl: Decl) (name: Name) (defunA
     // The pins hold in this body only.
     let finalEnv =
         { finalEnv with
-            FunMetas = Map.add name funMeta finalEnv.FunMetas
+            FunMetas = NameMap.add name funMeta finalEnv.FunMetas
             Registry = { finalEnv.Registry with PinnedAssocs = outerPins } }
 
     let finalEnv =
@@ -2142,8 +2142,8 @@ and private checkModule (env: Env) (sigs: Sigs) (moduleName: Name) (decls: Decl 
         definedHere
         |> List.fold
             (fun acc (visible, qualifiedSpelling) ->
-                match Map.tryFind visible finalEnv.Bindings with
-                | Some binding -> Map.add qualifiedSpelling binding acc
+                match NameMap.tryFind visible finalEnv.Bindings with
+                | Some binding -> NameMap.add qualifiedSpelling binding acc
                 | None -> acc)
             finalEnv.Bindings
 
@@ -2155,8 +2155,8 @@ and private checkModule (env: Env) (sigs: Sigs) (moduleName: Name) (decls: Decl 
         definedHere
         |> List.fold
             (fun acc (visible, qualifiedSpelling) ->
-                match Map.tryFind visible finalEnv.FunMetas with
-                | Some meta -> Map.add qualifiedSpelling meta acc
+                match NameMap.tryFind visible finalEnv.FunMetas with
+                | Some meta -> NameMap.add qualifiedSpelling meta acc
                 | None -> acc)
             finalEnv.FunMetas
 
@@ -2204,7 +2204,7 @@ and private checkAlias (env: Env) (sigs: Sigs) (newName: Name) (oldName: Name) (
         failwithf
             $"Alias Error: '%s{Name.text oldName}' at %s{where} is a constructor, and (:alias ...) makes a second spelling of a def or a macro. A constructor follows its type: import its module with (prefix-types ...) to change what it is called."
 
-    match Map.tryFind oldName env.Bindings with
+    match NameMap.tryFind oldName env.Bindings with
     | Some binding ->
         // Resolved through the table, so a chain of facades flattens here
         // rather than at every use. An origin module of `""` means "look it
@@ -2229,8 +2229,8 @@ and private checkAlias (env: Env) (sigs: Sigs) (newName: Name) (oldName: Name) (
                             ImportAliases = Map.add newName resolution env.Registry.ImportAliases } }
 
         let newEnv =
-            match Map.tryFind oldName env.FunMetas with
-            | Some meta -> { newEnv with FunMetas = Map.add newName meta newEnv.FunMetas }
+            match NameMap.tryFind oldName env.FunMetas with
+            | Some meta -> { newEnv with FunMetas = NameMap.add newName meta newEnv.FunMetas }
             | None -> newEnv
 
         newEnv, sigs, [ TAlias(newName, Some resolution, r) ]
@@ -2823,8 +2823,8 @@ and private checkImportExtern (env: Env) (sigs: Sigs) (specs: ExternImportSpec l
         |> List.fold
             (fun (acc: Env) info ->
                 { acc with
-                    Bindings = Map.remove info.Alias acc.Bindings
-                    FunMetas = Map.remove info.Alias acc.FunMetas
+                    Bindings = NameMap.remove info.Alias acc.Bindings
+                    FunMetas = NameMap.remove info.Alias acc.FunMetas
                     TraitMethodNames = Set.remove info.Alias acc.TraitMethodNames
                     Registry =
                         { acc.Registry with
@@ -2883,7 +2883,7 @@ and private checkReExport (env: Env) (sigs: Sigs) (names: Name list) (r: Range) 
         | Some alias when
             alias.Kind = AliasMethod
             && (Set.contains alias.OriginalName env.TraitMethodNames
-                || Map.containsKey alias.OriginalName env.Bindings)
+                || NameMap.containsKey alias.OriginalName env.Bindings)
             ->
             match Map.tryFind alias.OriginalName env.Registry.TraitMethods with
             | Some traitKey when Naming.traitKey env.CurrentModule (Naming.bareTraitName (Name.text traitKey)) = Name.text traitKey ->
@@ -2903,7 +2903,7 @@ and private checkReExport (env: Env) (sigs: Sigs) (names: Name list) (r: Range) 
     let isExternAlias (name: Name) = Map.containsKey name env.Registry.ClrExterns
 
     for name in names do
-        if not (Map.containsKey name env.Bindings) && not (isTraitMethodSpelling name) && not (isExternAlias name) then
+        if not (NameMap.containsKey name env.Bindings) && not (isTraitMethodSpelling name) && not (isExternAlias name) then
             let keyed = originalTypeName env.Registry name
 
             if Set.contains keyed env.Registry.LocalTypes then
@@ -3004,7 +3004,7 @@ and private checkExtern (env: Env) (sigs: Sigs) (name: Name) (declaredOrigin: Im
                     keywords |> List.map (fun (n, ft) -> n, resolveTypeAnnotation env.Registry ft)
                   RestParam = restOpt |> Option.map (resolveTypeAnnotation env.Registry) }
 
-            { newEnv with FunMetas = Map.add name funMeta newEnv.FunMetas }
+            { newEnv with FunMetas = NameMap.add name funMeta newEnv.FunMetas }
         | _ -> newEnv
 
     newEnv, sigs, [ TExtern(name, origin, ftype, r) ]
@@ -4796,7 +4796,7 @@ and internal checkDeclGroup
                                 keywords |> List.map (fun (n, ft) -> n, resolveTypeAnnotationEarly acc.Registry ft)
                               RestParam = restOpt |> Option.map (resolveTypeAnnotationEarly acc.Registry) }
 
-                        { bound with FunMetas = Map.add name funMeta bound.FunMetas }
+                        { bound with FunMetas = NameMap.add name funMeta bound.FunMetas }
                     | _ -> bound)
             env
 
@@ -4860,7 +4860,7 @@ and internal checkDeclGroup
         declaredNames d
         |> List.fold
             (fun (acc: Env) name ->
-                if Map.containsKey name acc.Bindings then
+                if NameMap.containsKey name acc.Bindings then
                     acc
                 else
                     addBinding name { Scheme = Scheme([ (Name.ofString "a") ], [], TVar (Name.ofString "a")); IsMutable = false } acc)
@@ -4976,7 +4976,7 @@ and internal checkDeclGroup
             | Some defined when Map.containsKey n declaredFunctions && not (Set.contains n forwardDeclared) ->
                 failwithf
                     $"Type Error at %s{Lexer.formatPos r}: `%s{Name.text n}` is used above its definition at %s{Lexer.formatPos defined}, and has no type signature. A function without one is in scope from its definition down: move the definition up, or give the function a signature."
-            | Some defined when not (Set.contains n forwardDeclared) && Map.containsKey n env.Bindings ->
+            | Some defined when not (Set.contains n forwardDeclared) && NameMap.containsKey n env.Bindings ->
                 let where =
                     if defined = declRange d then
                         "is read by its own definition"
@@ -5149,7 +5149,7 @@ and internal checkDeclGroup
             (fun (acc: Env) d ->
                 match d with
                 | DDeprecated(name, instead, r) ->
-                    if not (Map.containsKey name acc.Bindings) then
+                    if not (NameMap.containsKey name acc.Bindings) then
                         failwithf
                             $"Type Error at %s{Lexer.formatPos r}: (:deprecated %s{Name.text name} ...) names nothing this module binds."
 
@@ -5197,7 +5197,7 @@ and internal checkDeclGroup
         match Map.tryFind traitName registry.Traits with
         | Some info when not info.Superclasses.IsEmpty ->
             let givens =
-                match implKey targetType |> Option.bind (fun k -> Map.tryFind (RegistryKey.impl traitName k) registry.ImplTargets) with
+                match implKey targetType |> Option.bind (fun k -> ChampMap.tryFind (RegistryKey.impl traitName k) registry.ImplTargets) with
                 | Some target -> target.Constraints
                 | None -> []
 

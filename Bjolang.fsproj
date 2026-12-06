@@ -27,6 +27,7 @@
         <Compile Include="Compilation.fs"/>
         <!-- The type of names, which nearly every file uses. -->
         <Compile Include="Name.fs"/>
+        <Compile Include="NameMap.fs"/>
         <Compile Include="Paths.fs"/>
         <Compile Include="AtomicFile.fs"/>
         <Compile Include="ModuleLock.fs"/>
@@ -226,6 +227,8 @@
              beside the compiler does not match that shape. Generated programs
              therefore still link the canonical build. -->
         <ProjectReference Include="BjolangRuntime/BjolangRuntime.csproj" />
+        <!-- A persistent hash map, for `NameMap`. See vendor/Map/Map.csproj. -->
+        <ProjectReference Include="vendor/Map/Map.csproj" />
     </ItemGroup>
 
 </Project>

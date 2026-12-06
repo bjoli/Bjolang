@@ -135,18 +135,18 @@ let tryFindBinding (name: Name) (env: Env) : Binding option =
     if not env.LocalBindings.IsEmpty then
         match Map.tryFind name env.LocalBindings with
         | Some bOpt -> bOpt
-        | None -> Map.tryFind name env.Bindings
+        | None -> NameMap.tryFind name env.Bindings
     else
-        Map.tryFind name env.Bindings
+        NameMap.tryFind name env.Bindings
 
 /// Returns true if `name` is bound in `env` (locally or at module level).
 let containsBinding (name: Name) (env: Env) : bool =
     if not env.LocalBindings.IsEmpty then
         match Map.tryFind name env.LocalBindings with
         | Some bOpt -> bOpt.IsSome
-        | None -> Map.containsKey name env.Bindings
+        | None -> NameMap.containsKey name env.Bindings
     else
-        Map.containsKey name env.Bindings
+        NameMap.containsKey name env.Bindings
 
 /// and "this name is not yours to write".
 let lookup (env: Env) (name: Name) : Binding =
@@ -184,32 +184,56 @@ let lookup (env: Env) (name: Name) : Binding =
 /// immediately after calling this; `DDefun` and `DDef` both do.
 let addBinding (name: Name) (binding: Binding) (env: Env) : Env =
     { env with
-        Bindings = Map.add name binding env.Bindings
-        FunMetas = if env.FunMetas.IsEmpty then env.FunMetas else Map.remove name env.FunMetas
+        Bindings = NameMap.add name binding env.Bindings
+        FunMetas = if env.FunMetas.IsEmpty then env.FunMetas else NameMap.remove name env.FunMetas
         // Whatever this name meant, it now means this. A trait method is bound
         // like anything else, so binding over one is what shadowing it *is*,
         // and the call site has to stop dispatching on the trait.
-        TraitMethodNames = if env.TraitMethodNames.IsEmpty then env.TraitMethodNames else Set.remove name env.TraitMethodNames
-        DeprecatedNames = if env.DeprecatedNames.IsEmpty then env.DeprecatedNames else Map.remove name env.DeprecatedNames
+        TraitMethodNames =
+            if env.TraitMethodNames.IsEmpty || not (Set.contains name env.TraitMethodNames) then
+                env.TraitMethodNames
+            else
+                Set.remove name env.TraitMethodNames
+        DeprecatedNames =
+            if env.DeprecatedNames.IsEmpty || not (Map.containsKey name env.DeprecatedNames) then
+                env.DeprecatedNames
+            else
+                Map.remove name env.DeprecatedNames
         // And the same for a `with-return` escape, for the same reason. This is
         // the whole of what makes `ret` "bound in the ordinary value namespace"
         // true rather than merely claimed: shadowing it needs no rule of its
         // own, because binding a name already means this.
-        Escapes = if env.Escapes.IsEmpty then env.Escapes else Map.remove name env.Escapes }
+        Escapes =
+            if env.Escapes.IsEmpty || not (Map.containsKey name env.Escapes) then
+                env.Escapes
+            else
+                Map.remove name env.Escapes }
 
 /// Introduces a local binding in `env.LocalBindings`, leaving the large module-level
 /// `env.Bindings` map untouched.
 let addLocalBinding (name: Name) (binding: Binding) (env: Env) : Env =
     { env with
         LocalBindings = Map.add name (Some binding) env.LocalBindings
-        FunMetas = if env.FunMetas.IsEmpty then env.FunMetas else Map.remove name env.FunMetas
-        TraitMethodNames = if env.TraitMethodNames.IsEmpty then env.TraitMethodNames else Set.remove name env.TraitMethodNames
-        DeprecatedNames = if env.DeprecatedNames.IsEmpty then env.DeprecatedNames else Map.remove name env.DeprecatedNames
-        Escapes = if env.Escapes.IsEmpty then env.Escapes else Map.remove name env.Escapes }
+        FunMetas = if env.FunMetas.IsEmpty then env.FunMetas else NameMap.remove name env.FunMetas
+        TraitMethodNames =
+            if env.TraitMethodNames.IsEmpty || not (Set.contains name env.TraitMethodNames) then
+                env.TraitMethodNames
+            else
+                Set.remove name env.TraitMethodNames
+        DeprecatedNames =
+            if env.DeprecatedNames.IsEmpty || not (Map.containsKey name env.DeprecatedNames) then
+                env.DeprecatedNames
+            else
+                Map.remove name env.DeprecatedNames
+        Escapes =
+            if env.Escapes.IsEmpty || not (Map.containsKey name env.Escapes) then
+                env.Escapes
+            else
+                Map.remove name env.Escapes }
 
 /// Hides `name` in local scope without modifying `env.Bindings`.
 let removeLocalBinding (name: Name) (env: Env) : Env =
-    if Map.containsKey name env.Bindings then
+    if NameMap.containsKey name env.Bindings then
         { env with LocalBindings = Map.add name None env.LocalBindings }
     elif Map.containsKey name env.LocalBindings then
         { env with LocalBindings = Map.remove name env.LocalBindings }
@@ -427,7 +451,7 @@ and associatedTypeAt (registry: TraitRegistry) (traitName: Name) (assocName: Nam
     match implsFor registry traitName implementor (fun _ _ -> true) with
     | [] -> NoImplementation
     | [ target, subst ] ->
-        match Map.tryFind (RegistryKey.impl traitName target.Key) registry.Implementations with
+        match ChampMap.tryFind (RegistryKey.impl traitName target.Key) registry.Implementations with
         | Some(_, assocs) ->
             match Map.tryFind assocName assocs with
             | Some t -> Resolved(substTypeVars subst t)
@@ -447,7 +471,7 @@ let implFor (registry: TraitRegistry) (traitName: Name) (t: HMType) : (ImplTarge
         let written =
             several
             |> List.map (fun (target, _) ->
-                match Map.tryFind (RegistryKey.impl traitName target.Key) registry.Implementations with
+                match ChampMap.tryFind (RegistryKey.impl traitName target.Key) registry.Implementations with
                 | Some(written, _) -> "'" + DotNetInterop.showType written + "'"
                 | None -> "'" + target.Key + "'")
             |> String.concat " and "
@@ -565,44 +589,89 @@ let withoutPins (registry: TraitRegistry) : TraitRegistry =
     else
         { registry with PinnedAssocs = [] }
 
+/// Returns true if `t` contains any `TNum` node.
+let rec private containsTNum (t: HMType) : bool =
+    match t with
+    | TNum _ -> true
+    | TFun(args, ret, _) -> List.exists containsTNum args || containsTNum ret
+    | TCon(_, args)
+    | TTuple args -> List.exists containsTNum args
+    | TAssoc(_, _, impl) -> containsTNum impl
+    | TMeta m ->
+        match m.Value with
+        | Some inner -> containsTNum inner
+        | None -> false
+    | _ -> false
+
+/// Maps `f` over `xs`, returning `xs` unchanged if every element is reference-equal.
+let rec private mapListCoW (f: 'a -> 'a) (xs: 'a list) : 'a list =
+    match xs with
+    | [] -> []
+    | h :: t ->
+        let h' = f h
+        let t' = mapListCoW f t
+        if obj.ReferenceEquals(h', h) && obj.ReferenceEquals(t', t) then xs else h' :: t'
+
 let instantiate
     (registry: TraitRegistry)
     (Scheme(boundVars, constraints, t))
     : HMType * HMType list * TraitConstraint list =
-    let boundVars = List.distinct boundVars
-
     // The pins of the body being checked do not reach into a scheme. They
     // are matched by the name of a rigid variable, and a scheme's variables
     // are its own: `Iterable`'s methods are written over its `%s`, and a
     // function's pin on its own `%s` would otherwise rewrite them.
     let registry = withoutPins registry
 
-    let boundSubst =
-        boundVars |> List.map (fun name -> name, freshMeta ()) |> Map.ofList
+    // Deduplicate bound variables while preserving declaration order.
+    let boundNames, boundMetas =
+        match boundVars with
+        | [] -> [||], [||]
+        | [ v ] -> [| v |], [| freshMeta () |]
+        | _ ->
+            let names = ResizeArray<Name>(4)
+            let metas = ResizeArray<HMType>(4)
+
+            for v in boundVars do
+                let mutable seen = false
+
+                for i = 0 to names.Count - 1 do
+                    if names[i] = v then
+                        seen <- true
+
+                if not seen then
+                    names.Add v
+                    metas.Add(freshMeta ())
+
+            names.ToArray(), metas.ToArray()
 
     // Positionally aligned with the scheme's own variable list, which is what a
     // caller needs to answer "what was `'c` instantiated to here?" — the
-    // dictionary a trait constraint requires is chosen by that answer. Taking
-    // them out of the map instead ordered them alphabetically, so `fold`'s
-    // ['col; 'acc] came back as ['acc; 'col].
-    // A bound variable that stands for a unit becomes a fresh unit cell. It
-    // is no type argument: `boundFreshTypes` leaves it out, as a `TDefun`'s
-    // type arguments do.
-    let unitVars = unitVarsOf t
+    // dictionary a trait constraint requires is chosen by that answer.
+    // A bound variable that stands for a unit becomes a fresh unit cell and is
+    // omitted from `boundFreshTypes`.
+    let unitSubstByText, boundFreshTypes =
+        if boundNames.Length = 0 then
+            Map.empty, []
+        elif not (containsTNum t) then
+            Map.empty, Array.toList boundMetas
+        else
+            let unitVars = unitVarsOf t
 
-    let unitSubst =
-        boundVars
-        |> List.filter (fun v -> List.contains v unitVars)
-        |> List.map (fun v -> v, Units.ofAtom (Units.UMeta(Units.freshCell currentLevel.Value)))
-        |> Map.ofList
+            if unitVars.IsEmpty then
+                Map.empty, Array.toList boundMetas
+            else
+                let mutable byText = Map.empty
+                let freshTypes = ResizeArray<HMType>(boundNames.Length)
 
-    let unitSubstByText =
-        unitSubst |> Map.toSeq |> Seq.map (fun (v, u) -> Name.text v, u) |> Map.ofSeq
+                for i = 0 to boundNames.Length - 1 do
+                    let v = boundNames[i]
 
-    let boundFreshTypes =
-        boundVars
-        |> List.filter (fun v -> not (unitSubst.ContainsKey v))
-        |> List.map (fun name -> Map.find name boundSubst)
+                    if List.contains v unitVars then
+                        byText <- Map.add (Name.text v) (Units.ofAtom (Units.UMeta(Units.freshCell currentLevel.Value))) byText
+                    else
+                        freshTypes.Add boundMetas[i]
+
+                byText, Seq.toList freshTypes
 
     /// The one cell every `EPoly` in this signature becomes, made on demand.
     ///
@@ -629,29 +698,68 @@ let instantiate
         | other -> other
 
     let rec walk node =
-        match prune registry node with
+        let pruned = prune registry node
+
+        match pruned with
         | TVar name ->
-            match Map.tryFind name boundSubst with
-            | Some fresh -> fresh
-            | None -> node
-        | TFun(args, ret, eff) -> TFun(List.map walk args, walk ret, effectFor eff)
-        | TCon(name, args) -> TCon(name, List.map walk args)
-        | TTuple args -> TTuple(List.map walk args)
-        | TAssoc(tName, aName, impl) -> TAssoc(tName, aName, walk impl)
-        | TNum(carrier, unit) -> tnum (walk carrier) (Units.substVars unitSubstByText unit)
+            let mutable found = Unchecked.defaultof<HMType>
+            let mutable i = 0
+
+            while i < boundNames.Length && obj.ReferenceEquals(found, null) do
+                if boundNames[i] = name then
+                    found <- boundMetas[i]
+                i <- i + 1
+
+            if obj.ReferenceEquals(found, null) then node else found
+        | TFun(args, ret, eff) ->
+            let args' = mapListCoW walk args
+            let ret' = walk ret
+            let eff' = effectFor eff
+
+            if obj.ReferenceEquals(args', args) && obj.ReferenceEquals(ret', ret) && obj.ReferenceEquals(eff', eff) then
+                pruned
+            else
+                TFun(args', ret', eff')
+        | TCon(name, args) ->
+            if args.IsEmpty then
+                pruned
+            else
+                let args' = mapListCoW walk args
+                if obj.ReferenceEquals(args', args) then pruned else TCon(name, args')
+        | TTuple args ->
+            let args' = mapListCoW walk args
+            if obj.ReferenceEquals(args', args) then pruned else TTuple args'
+        | TAssoc(tName, aName, impl) ->
+            let impl' = walk impl
+            if obj.ReferenceEquals(impl', impl) then pruned else TAssoc(tName, aName, impl')
+        | TNum(carrier, unit) ->
+            let carrier' = walk carrier
+            let unit' = if unitSubstByText.IsEmpty then unit else Units.substVars unitSubstByText unit
+
+            if obj.ReferenceEquals(carrier', carrier) && obj.ReferenceEquals(unit', unit) then
+                pruned
+            else
+                tnum carrier' unit'
         | _ -> node
 
     let instantiatedType = walk t
 
     let instantiatedConstraints =
-        constraints
-        |> List.map (fun c ->
-            { c with
-                TargetType = walk c.TargetType
-                // A member constraint's pins instantiate under the same
-                // substitution as the type they constrain, or the equation
-                // they carry would relate variables of two different calls.
-                Pins = c.Pins |> List.map (fun (name, t) -> name, walk t) })
+        if constraints.IsEmpty then
+            []
+        else
+            constraints
+            |> List.map (fun c ->
+                { c with
+                    TargetType = walk c.TargetType
+                    // A member constraint's pins instantiate under the same
+                    // substitution as the type they constrain, or the equation
+                    // they carry would relate variables of two different calls.
+                    Pins =
+                        if c.Pins.IsEmpty then
+                            c.Pins
+                        else
+                            c.Pins |> List.map (fun (name, t) -> name, walk t) })
 
     instantiatedType, boundFreshTypes, instantiatedConstraints
 
@@ -1343,19 +1451,22 @@ let scopedTypeVars = Compilation.Per<Set<Name>>((fun () -> Set.empty))
 /// binding — prelude and all imports included — once per binding that
 /// was generalized, meaning O(environment) per binding and quadratic over a
 /// module. This only touches `t`.
-let private generalizeWith (held: Set<int>) (scoped: Set<Name>) (env: Env) (t: HMType) : Scheme =
+///
+/// `held` is forced only when `t` has a cell deeper than the current level:
+/// building it reads every open obligation, and most types have no such cell.
+let private generalizeWith (held: Lazy<Set<int>>) (scoped: Set<Name>) (env: Env) (t: HMType) : Scheme =
     let tFv = freeVars env.Registry t |> List.distinct
 
     let generalizable =
         tFv
-        |> List.filter (fun m -> m.Level > currentLevel.Value && not (Set.contains m.Id held))
+        |> List.filter (fun m -> m.Level > currentLevel.Value && not (Set.contains m.Id held.Value))
 
     // A cell held back is monomorphic: it belongs to the level the binding
     // ends up at, as if the environment held it. Left at the inner level, the
     // next sibling binding, checked one level in, found it above its own
     // level and quantified it, and that rewrote this binding's type too.
     for m in tFv do
-        if m.Level > currentLevel.Value && Set.contains m.Id held then
+        if m.Level > currentLevel.Value && Set.contains m.Id held.Value then
             m.Level <- currentLevel.Value
     
     // Find all explicitly named TVars that are already in the type
@@ -1374,12 +1485,12 @@ let private generalizeWith (held: Set<int>) (scoped: Set<Name>) (env: Env) (t: H
     // Unit cells as type cells: deeper than the binding, a unit variable.
     // Unit variables are in the scheme's list with the type variables, and
     // erasure removes them from what C# sees.
-    let heldUnits = heldUnitIds ()
+    let heldUnits = lazy (heldUnitIds ())
 
     let unitCells =
         unitCellsOf env.Registry t
         |> List.distinctBy (fun c -> c.UId)
-        |> List.filter (fun c -> c.ULevel > currentLevel.Value && not (Set.contains c.UId heldUnits))
+        |> List.filter (fun c -> c.ULevel > currentLevel.Value && not (Set.contains c.UId heldUnits.Value))
 
     let unitNames = unitCells |> List.map (fun _ -> Gensym.fresh "'u")
 
@@ -1395,7 +1506,7 @@ let private generalizeWith (held: Set<int>) (scoped: Set<Name>) (env: Env) (t: H
 
 /// Generalizes a top-level binding: anything an unresolved *inline*-trait
 /// obligation is watching stays monomorphic, and everything else is quantified.
-let generalize (env: Env) (t: HMType) : Scheme = generalizeWith (heldMetaIds ()) Set.empty env t
+let generalize (env: Env) (t: HMType) : Scheme = generalizeWith (lazy (heldMetaIds ())) Set.empty env t
 
 /// The cells of `t` as C# sees them. A newtype is its representation, so a
 /// cell that only a newtype's type arguments hold, as the tag of an `(Id %a)`
@@ -1439,4 +1550,4 @@ let generalizeLocal (env: Env) (t: HMType) : Scheme =
             |> Set.ofList
         | _ -> Set.empty
 
-    generalizeWith (Set.unionMany [ heldMetaIds (); heldLocalMetaIds (); resultOnly ]) scopedTypeVars.Value env t
+    generalizeWith (lazy (Set.unionMany [ heldMetaIds (); heldLocalMetaIds (); resultOnly ])) scopedTypeVars.Value env t
