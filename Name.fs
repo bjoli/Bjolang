@@ -104,6 +104,18 @@ module Name =
                     ids[text] <- name
                     name)
 
+    /// Looks up `ids` by a span of characters, without making a string.
+    let private spans = ids.GetAlternateLookup<System.ReadOnlySpan<char>>()
+
+    /// Returns the name whose text is `text`, interning it if it is new.
+    ///
+    /// - Allocates a string only for a text the process has not seen.
+    /// - Otherwise as `ofString`.
+    let ofSpan (text: System.ReadOnlySpan<char>) : Name =
+        let mutable id = Unchecked.defaultof<Name>
+
+        if spans.TryGetValue(text, &id) then id else ofString (text.ToString())
+
     /// Returns the text of `name`.
     let text (name: Name) : string =
         Volatile.Read(&texts.contents)[int (uint32 (int name) * unscramble)]

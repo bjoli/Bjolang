@@ -614,7 +614,7 @@ module Lexer =
                 | ':' when pos + 1 < length && isSymbolChar input[pos + 1] ->
                     let nextPos = readSymbol (pos + 1)
                     let len = nextPos - pos
-                    emit (Keyword(Name.ofString(input.Substring(pos + 1, len - 1)))) len
+                    emit (Keyword(Name.ofSpan(input.AsSpan(pos + 1, len - 1)))) len
                 | ':' -> emit Colon 1
 
                 // Spread Operator
@@ -633,7 +633,7 @@ module Lexer =
                 | '.' when pos + 1 < length && isSymbolChar input[pos + 1] ->
                     let nextPos = readSymbol (pos + 1)
                     let len = nextPos - pos
-                    emit (Symbol(Name.ofString(input.Substring(pos, len)))) len
+                    emit (Symbol(Name.ofSpan(input.AsSpan(pos, len)))) len
 
                 | '.' -> emit Dot 1
 
@@ -683,8 +683,7 @@ module Lexer =
                 | '%' when pos + 1 < length && isSymbolChar input[pos + 1] ->
                     let nextPos = readSymbol (pos + 1)
                     let len = nextPos - pos
-                    let varName = input.Substring(pos + 1, len - 1)
-                    emit (QuotedSymbol(Name.ofString varName)) len
+                    emit (QuotedSymbol(Name.ofSpan(input.AsSpan(pos + 1, len - 1)))) len
 
                 // Quote: '(1 2 3) for list literals, 'symbol for quoted symbols
                 | '\'' ->
@@ -695,8 +694,7 @@ module Lexer =
                         // Quoted symbol: 'foo
                         let nextPos = readSymbol (pos + 1)
                         let len = nextPos - pos
-                        let varName = input.Substring(pos + 1, len - 1)
-                        emit (QuotedSymbol(Name.ofString varName)) len
+                        emit (QuotedSymbol(Name.ofSpan(input.AsSpan(pos + 1, len - 1)))) len
                     else
                         emit Quote 1
                 // Numbers
@@ -752,7 +750,7 @@ module Lexer =
                     | ':' -> // Keywords (#:keyword)
                         let nextPos = readSymbol (pos + 2)
                         let len = nextPos - pos
-                        emit (Keyword(Name.ofString(input.Substring(pos + 2, len - 2)))) len
+                        emit (Keyword(Name.ofSpan(input.AsSpan(pos + 2, len - 2)))) len
 
                     | '\\' -> // Scheme character literals (#\c, #\space, #\x41)
                         let rec readCharLiteral p =
@@ -853,7 +851,7 @@ module Lexer =
                 | _ ->
                     let nextPos = readSymbol pos
                     let len = nextPos - pos
-                    emit (Symbol(Name.ofString(input.Substring(pos, len)))) len
+                    emit (Symbol(Name.ofSpan(input.AsSpan(pos, len)))) len
 
         loop 0 startLine startCol []
 

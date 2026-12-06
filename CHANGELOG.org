@@ -3,6 +3,20 @@
 
 What each change guarantees, and what it leaves open.
 
+* The lexer interns a name without making a string for it
+
+- *~Name.ofSpan~ interns a span of characters.* It looks the span up
+  through ~ConcurrentDictionary~'s alternate lookup, and allocates a string
+  only for a text the process has not seen.
+- The lexer uses it for symbols, keywords, quoted symbols and type
+  variables.
+  - On a ~lib/std~ check, the lexer allocates 2 MB of strings instead of
+    6 MB.
+- Nothing changes in behaviour. The C# and ~.bjoi~ of ~lib/~ and ~bjo/~
+  are byte-identical to the previous commit's in both name orders.
+- Open: ~Name.ofString~ is still 1.7% of a ~lib/std~ check's CPU, spread
+  over many callers (see Phase 3 in ~interned-names-plan.org~).
+
 * A name is an interned int, and no output depends on the order of the ids
 
 - *~Name~ is an ~int<name>~.* ~Name.ofString~ interns a text in a
