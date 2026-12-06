@@ -3624,12 +3624,14 @@ let rec generateExpr (ctx: CodegenContext) (expr: TypedExpr) : unit =
                     // is exactly where C# infers rather than being told.
                     append ctx (asDelegate $"({argsStr}) => ({typeStr})new {typeStr}.{declaredTypeName name}({argsStr})")
                 | _ ->
-                    append ctx $"({typeStr})new {typeStr}.{declaredTypeName name}()"
+                    // In parentheses, as in `generateApply`: `emitReceiver`
+                    // writes a name bare.
+                    append ctx $"(({typeStr})new {typeStr}.{declaredTypeName name}())"
             else
                 // Enum cases with no arguments (like `None` or `True`) are treated as constant values,
                 // not function calls. Therefore, we have to enforce their types right here, because
                 // they bypass the normal function application logic (`generateApply`).
-                append ctx $"({typeStr}){typeStr}.{declaredTypeName name}.Instance"
+                append ctx $"(({typeStr}){typeStr}.{declaredTypeName name}.Instance)"
         | None ->
             let targetName = qualifiedName ctx name
             match exprType with
@@ -4867,11 +4869,14 @@ and private generateApply
         // then could not convert the resulting `SchemeList<Msg.Job>`, because
         // C#'s generics are invariant. `(wrap ev (fun (j) (Job j)))` is the
         // same shape, and it is the idiomatic way to write a `choose` branch.
-        append ctx $"({typeStr})new {typeStr}.{declaredTypeName name}("
+        //
+        // In parentheses, because `emitReceiver` writes an application bare:
+        // `(T)new T.Case(x).Range` casts the `Range`, not the case.
+        append ctx $"(({typeStr})new {typeStr}.{declaredTypeName name}("
         for i, emit in List.indexed (prepareOperands ctx args |> liftedOperands target args) do
             if i > 0 then append ctx ", "
             emit ctx
-        append ctx ")"
+        append ctx "))"
 
     // Unary operators. `(- x)` and `(/ x)` desugar to `negate` and `recip` in
     // the parser, so by the time codegen runs an arithmetic operator is always

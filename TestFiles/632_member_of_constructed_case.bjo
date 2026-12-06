@@ -1,0 +1,18 @@
+(import (std prelude))
+(import (std simpletest))
+
+;; A member of a union case constructed in place, `(.Member (Case x))`. The
+;; construction is emitted as a cast to the union, `(Syntax)new
+;; Syntax.SSym(x)`, which has to be in parentheses: without them C# reads
+;; `.Member` as part of the cast's operand. `Syntax` is a runtime union, and
+;; a .NET member can be used on it.
+
+(defun (main args)
+  (expect "a property of a case with a field"
+          (.-StartLine (.-Range (SSym 'y)))
+          0)
+  (expect "a method of a case with a field" (.ToString (SInt "12")) "12")
+  (expect "a method of a list of cases"
+          (.ToString (SList (list (SSym 'f) (SStr "a"))))
+          "(f \"a\")")
+  0)

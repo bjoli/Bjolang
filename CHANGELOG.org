@@ -3,6 +3,21 @@
 
 What each change guarantees, and what it leaves open.
 
+* A member of a union case constructed in place compiles
+
+- *A union case construction is emitted in parentheses:
+  ~((Syntax)new Syntax.SSym(x))~.* ~emitReceiver~ writes an application
+  or a name as a receiver without parentheses, so
+  ~(.-Range (SSym 'y))~ was ~(Syntax)new Syntax.SSym(y).Range~, which C#
+  reads as a cast of the ~Range~. C# rejected it with CS0030.
+  - The same holds for a case without fields named as a value, and for the
+    ~.Instance~ form. A case that is ~null~ at run time already had its
+    parentheses.
+  - Only a .NET union, such as the runtime's ~Syntax~, can be a receiver.
+    A union a program declares cannot.
+  - ~TestFiles/632_member_of_constructed_case.bjo~ covers a property and
+    methods of constructed ~Syntax~ cases.
+
 * .NET members that take or return a symbol or a keyword can be imported
 
 - *A .NET ~Symbol~ or ~Keyword~ in a member's signature is Bjolang's
