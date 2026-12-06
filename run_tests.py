@@ -1694,6 +1694,95 @@ def run_server_matches_alone():
 
     return "serversame", s_total, s_failed, s_failures
 
+def run_name_order():
+    # A name in the compiler is the id it was interned under (Name.fs), and a
+    # map or set keyed by names iterates in id order: the order the process
+    # happened to intern them in. No output may depend on that order.
+    # BJOLANG_NAME_ORDER=scrambled multiplies every id by an odd constant,
+    # which changes the order and nothing else, so each compile here must give
+    # the same bytes in both modes:
+    # - the libraries under lib/, by a graph build: each assembly, each .bjoi
+    #   and what the build said;
+    # - the error and warning tests and a sample of the numbered tests, in one
+    #   batch: each file's exit code, diagnostics and C#.
+    # A difference is an output site that iterates names in id order. It
+    # should sort them by text (Name.entriesByText, Name.sortByText).
+    # - In one directory for both modes: a module's C# namespace depends on
+    #   its directory.
+    # - BJOLANG_SERVE=0, so that no server of either mode is shared.
+    work = LOG_DIR / "name-order"
+    shutil.rmtree(work, ignore_errors=True)
+    outputs = (".out.cs", ".exe", ".dll", ".bjoi", ".pdb", ".runtimeconfig.json", ".deps.json", ".bjobuild")
+    shutil.copytree("lib", work / "lib",
+                     ignore=shutil.ignore_patterns(*["*" + ext for ext in outputs]))
+    (work / "tests").mkdir()
+
+    def standalone(path):
+        text = Path(path).read_text()
+        return '(import "' not in text and '(include "' not in text and '"../' not in text
+
+    eligible = [f for f in bjo_files if standalone(f)]
+    sample = eligible[::max(1, len(eligible) // 40)]
+    copies = []
+    for f in [f for f in all_error_files + all_warning_files if standalone(f)] + sample:
+        copy = work / "tests" / Path(f).name
+        shutil.copy(f, copy)
+        copies.append(copy)
+    list_file = work / "tests.files"
+    list_file.write_text("\n".join(str(c) for c in copies) + "\n")
+
+    def clean():
+        for f in work.rglob("*"):
+            if f.is_file() and any(f.name.endswith(ext) for ext in outputs):
+                f.unlink()
+
+    def compile_all(mode):
+        env = dict(os.environ, BJOLANG_SERVE="0", BJOLANG_LIB=str((work / "lib").resolve()))
+        env.pop("BJOLANG_NAME_ORDER", None)
+        if mode:
+            env["BJOLANG_NAME_ORDER"] = mode
+        clean()
+        results = {}
+        report = work / "tests.report"
+        COMPILER_SLOTS.acquire(1)
+        try:
+            graph = subprocess.run(["dotnet", str(COMPILER_DLL), "--build-graph", str(work / "lib")],
+                                   env=env, capture_output=True, text=True)
+            report.unlink(missing_ok=True)
+            subprocess.run(["dotnet", str(COMPILER_DLL), "--batch", "--emit-cs-beside",
+                            "--files-from", str(list_file), "--report", str(report)],
+                           env=env, capture_output=True, text=True)
+        finally:
+            COMPILER_SLOTS.release()
+        # The graph's workers run in parallel, so its lines are compared as a
+        # set, without the ones that say a worker waited for another.
+        said = sorted(l for l in (graph.stdout + graph.stderr).splitlines() if not l.startswith("Waiting"))
+        results["the graph build's output"] = (graph.returncode, said)
+        for f in sorted((work / "lib").rglob("*")):
+            if f.suffix in (".dll", ".bjoi"):
+                results[str(f.relative_to(work))] = hashlib.md5(f.read_bytes()).hexdigest()
+        if report.exists():
+            for line in report.read_text().splitlines():
+                if line.strip():
+                    entry = json.loads(line)
+                    results[Path(entry["file"]).name] = (entry["status"], entry["output"])
+        for c in copies:
+            cs = c.with_suffix(".out.cs")
+            results[c.name + " C#"] = cs.read_text() if cs.exists() else None
+        return results
+
+    normal = compile_all(None)
+    scrambled = compile_all("scrambled")
+    clean()
+
+    total, failed, failures = 0, 0, []
+    for key in sorted(set(normal) | set(scrambled)):
+        total += 1
+        if normal.get(key) != scrambled.get(key):
+            failed += 1
+            failures.append(f"{key}: differs when names are interned in another order")
+    return "nameorder", total, failed, failures
+
 def run_staleness():
     STALE_DIR = LOG_DIR / "staleness"
     s_total, s_failed = 0, 0
@@ -2261,6 +2350,7 @@ if not PROGRAMS_ONLY:
     start_phase("Checking that a batch compiles each file as it compiles alone...", run_batch_matches_alone)
     if os.name != "nt":
         start_phase("Checking that a compile server compiles each file as it compiles alone...", run_server_matches_alone)
+    start_phase("Checking that output does not depend on the order names were interned in...", run_name_order)
     start_phase("Checking that a changed dependency is rebuilt...", run_staleness)
     start_phase("Checking --check...", run_check_tests)
     start_phase("Checking debug symbols...", run_pdb_tests)
@@ -2381,6 +2471,8 @@ batchsame_total = batchsame_failed = 0
 batchsame_failures = []
 serversame_total = serversame_failed = 0
 serversame_failures = []
+nameorder_total = nameorder_failed = 0
+nameorder_failures = []
 stale_total = stale_failed = 0
 check_total = check_failed = 0
 pdb_total = pdb_failed = 0
@@ -2446,6 +2538,13 @@ for future in as_completed(phases):
             print(f"  [{GREEN}PASS{NC}] a compile server compiles each file as it does alone")
         else:
             for f in serversame_failures:
+                print(f"  [{RED}FAIL{NC}] {f}")
+    elif name == "nameorder":
+        nameorder_total, nameorder_failed, nameorder_failures = total, failed, failures
+        if failed == 0:
+            print(f"  [{GREEN}PASS{NC}] the output does not depend on the order names were interned in")
+        else:
+            for f in nameorder_failures:
                 print(f"  [{RED}FAIL{NC}] {f}")
     elif name == "staleness":
         stale_total, stale_failed, stale_failures = total, failed, failures
@@ -2527,6 +2626,8 @@ if batchsame_total > 0:
     print(f"Batch = alone:      {batchsame_total - batchsame_failed}/{batchsame_total} files compile as they do alone")
 if serversame_total > 0:
     print(f"Server = alone:     {serversame_total - serversame_failed}/{serversame_total} files compile as they do alone")
+if nameorder_total > 0:
+    print(f"Name order:         {nameorder_total - nameorder_failed}/{nameorder_total} outputs are the same in either order")
 if stale_total > 0:
     print(f"Staleness:          {stale_total - stale_failed}/{stale_total} rebuilt as expected")
 if check_total > 0:
@@ -2559,6 +2660,7 @@ print_failures("Unit Solver Failures", units_failures)
 print_failures("Reproducibility Failures", repro_failures)
 print_failures("Batch Versus Alone Failures", batchsame_failures)
 print_failures("Server Versus Alone Failures", serversame_failures)
+print_failures("Name Order Failures", nameorder_failures)
 print_failures("Staleness Failures", stale_failures)
 print_failures("Codegen Test Failures", codegen_failures)
 print_failures("--check Failures", check_failures)
@@ -2568,7 +2670,7 @@ print_failures("(std read) Failures", read_failures)
 print_failures("Package Failures", package_failures)
 print_failures("Graph Build Failures", graph_failures)
 
-if (error_failed or codegen_failed or repl_failed or units_failed or repro_failed or batchsame_failed or serversame_failed or stale_failed or warning_failed or raises_failed or check_failed or pdb_failed or signal_failed or read_failed or package_failed or graph_failed) and not compiled_failed and not run_failed:
+if (error_failed or codegen_failed or repl_failed or units_failed or repro_failed or batchsame_failed or serversame_failed or nameorder_failed or stale_failed or warning_failed or raises_failed or check_failed or pdb_failed or signal_failed or read_failed or package_failed or graph_failed) and not compiled_failed and not run_failed:
     sys.exit(1)
     
 if compiled_failed or run_failed:

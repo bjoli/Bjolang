@@ -146,6 +146,7 @@ let collectTraitConstraints (env: Env) (body: TypedExpr) : TraitConstraint list 
 
     TypeVisitor.foldExpr step Set.empty body
     |> Set.toList
+    |> List.sortBy (fun (traitName, varName) -> Name.text traitName, Name.text varName)
     |> List.map (fun (traitName, varName) ->
         { TraitName = traitName; TargetType = TVar varName; Pins = [] })
 
@@ -1011,7 +1012,7 @@ and private checkPatternNode
                 let typed, binders = checkPattern env expectedType alt
 
                 if not (Map.isEmpty binders) then
-                    let names = binders |> Map.toList |> List.map (fst >> Name.text) |> String.concat ", "
+                    let names = binders |> Map.keys |> Name.sortByText |> List.map Name.text |> String.concat ", "
 
                     failwithf
                         $"Pattern Error at %s{Lexer.formatPos typed.Range}: this alternative binds %s{names}, and one of several alternatives cannot. Only one of them runs, so a name bound here has no value on the arms reached through the others."

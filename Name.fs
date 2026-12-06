@@ -19,30 +19,47 @@ type name
 
 /// A name in the compiler: a binding, a type, a trait, a field or a module.
 ///
-/// - Built with `BJOLANG_NAME_CHECK=true`, a name is an `int<name>`: the id of its
-///   text in a process-wide table. Two names are equal when their ids are.
-///   F# then rejects every place where a name and a string are mixed.
-/// - Otherwise a name is its text, a `string`. This is the type while the
-///   compiler is converted (interned-names-plan.org, Phase 1).
-/// - `Name.ofString` and `Name.text` convert between the two in both builds.
-#if NAME_CHECK
+/// - A name is an `int<name>`: the id of its text in a process-wide table.
+///   Two names are equal when their ids are. F# rejects every place where a
+///   name and a string are mixed.
+/// - `Name.ofString` interns a text and `Name.text` returns it.
+/// - The unit is erased at run time, so `{name}` in an interpolated string,
+///   `string name` and `+` on two names compile and work on the id. Write
+///   `%s{Name.text name}`, which does not compile with a name.
+/// - Names compare and hash by id, so a `Map` or `Set` keyed by names
+///   iterates in the order the names were interned, not in text order. No
+///   output may depend on that order: an output site that iterates names
+///   sorts them by text (`Name.entriesByText`, `Name.sortByText`).
+///   `BJOLANG_NAME_ORDER=scrambled` checks this (see `scramble` below).
 type Name = int<name>
-#else
-type Name = string
-#endif
 
 /// Converts between names and their text.
 [<RequireQualifiedAccess>]
 module Name =
-#if NAME_CHECK
     open System.Collections.Concurrent
     open System.Threading
+
+    /// The multiplier that turns a dense index into an id, and its inverse
+    /// modulo 2^32.
+    ///
+    /// - Normally both are 1: the id is the index.
+    /// - With `BJOLANG_NAME_ORDER=scrambled`, the id is the index times an odd
+    ///   constant. That is a bijection, so ids stay distinct and 0 stays 0, but
+    ///   their order, and their hash, are unrelated to intern order. Output
+    ///   that differs between the two modes depends on id order.
+    /// - Read once per process. The server treats the variable as part of its
+    ///   identity, so a server never mixes the two modes.
+    let private scramble, private unscramble =
+        if System.Environment.GetEnvironmentVariable "BJOLANG_NAME_ORDER" = "scrambled" then
+            0x9E3779B1u, 0x0E8B2F51u
+        else
+            1u, 1u
 
     /// The id of each text interned so far.
     let private ids = ConcurrentDictionary<string, Name>(System.StringComparer.Ordinal)
 
-    /// The text of each id. Id 0 has no text, so that a zeroed name is never
-    /// a real one.
+    /// The text of each index. Index 0 has no text, so that a zeroed name is
+    /// never a real one.
     ///
     /// - Written only under `gate`. Replaced by a larger copy when full, and
     ///   the copy is published with a volatile write.
@@ -55,8 +72,8 @@ module Name =
 
     /// Returns the name whose text is `text`, interning it if it is new.
     ///
-    /// - A lookup takes no lock. Only a new text takes `gate`, so that ids
-    ///   stay dense.
+    /// - A lookup takes no lock. Only a new text takes `gate`, so that the
+    ///   indexes stay dense.
     /// - Safe to call from any thread.
     let ofString (text: string) : Name =
         match ids.TryGetValue text with
@@ -66,29 +83,30 @@ module Name =
                 match ids.TryGetValue text with
                 | true, id -> id
                 | _ ->
-                    let id = next
+                    let index = next
                     let current = texts.Value
 
                     let table =
-                        if id < current.Length then
+                        if index < current.Length then
                             current
                         else
                             let grown = Array.zeroCreate<string> (current.Length * 2)
                             Array.blit current 0 grown 0 current.Length
                             grown
 
-                    table[id] <- text
+                    table[index] <- text
 
                     if not (obj.ReferenceEquals(table, current)) then
                         Volatile.Write(&texts.contents, table)
 
-                    next <- id + 1
-                    let name = LanguagePrimitives.Int32WithMeasure<name> id
+                    next <- index + 1
+                    let name = LanguagePrimitives.Int32WithMeasure<name>(int (uint32 index * scramble))
                     ids[text] <- name
                     name)
 
     /// Returns the text of `name`.
-    let text (name: Name) : string = Volatile.Read(&texts.contents)[int name]
+    let text (name: Name) : string =
+        Volatile.Read(&texts.contents)[int (uint32 (int name) * unscramble)]
 
     /// Returns the name whose text is `text`, if one has been interned. Does
     /// not intern it: for a lookup of text that may be no name at all.
@@ -96,21 +114,23 @@ module Name =
         match ids.TryGetValue text with
         | true, id -> ValueSome id
         | _ -> ValueNone
-#else
-    /// Returns the name whose text is `text`.
-    let inline ofString (text: string) : Name = text
-
-    /// Returns the text of `name`.
-    let inline text (name: Name) : string = name
-
-    /// Returns the name whose text is `text`, if one has been interned. Does
-    /// not intern it: for a lookup of text that may be no name at all.
-    let inline tryFind (text: string) : Name voption = ValueSome text
-#endif
 
     /// Returns the text of `name`. For the debugger's immediate window, where
-    /// a name in a `BJOLANG_NAME_CHECK` build shows as a number.
+    /// a name shows as a number.
     let show (name: Name) : string = text name
+
+    /// Returns `names` sorted by their text, in ordinal order.
+    ///
+    /// Use it where output follows the order of names: a `Set` or `Map`
+    /// keyed by names iterates in id order, which depends on what the process
+    /// interned before.
+    let sortByText (names: Name seq) : Name list =
+        names |> Seq.sortBy text |> List.ofSeq
+
+    /// Returns the entries of `map` sorted by the text of their keys. See
+    /// `sortByText`.
+    let entriesByText (map: Map<Name, 'v>) : (Name * 'v) list =
+        map |> Map.toList |> List.sortBy (fun (key, _) -> text key)
 
     /// Matches a name whose text is `expected`.
     ///

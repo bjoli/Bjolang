@@ -952,7 +952,7 @@ let private refuseUndecidedObligations (env: Env) : unit =
             let written =
                 obligationCandidates env.Registry traitName ground
                 |> List.map (fun (target, _) ->
-                    match Map.tryFind (traitName, target.Key) env.Registry.Implementations with
+                    match Map.tryFind (RegistryKey.impl traitName target.Key) env.Registry.Implementations with
                     | Some(written, _) -> "'" + DotNetInterop.showType written + "'"
                     | None -> "'" + target.Key + "'")
                 |> String.concat " and "

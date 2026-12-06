@@ -1093,9 +1093,9 @@ let private visibleNames (state: State) : Visible list =
         // own names. A type's original name is its key, which carries the
         // module it was declared in; its doc is under the name alone.
         let bindings =
-            Map.toList env.Registry.ImportAliases
-            @ Map.toList env.Registry.TypeSpellings
-            @ Map.toList env.Registry.TraitSpellings
+            Name.entriesByText env.Registry.ImportAliases
+            @ Name.entriesByText env.Registry.TypeSpellings
+            @ Name.entriesByText env.Registry.TraitSpellings
             |> List.choose (fun (name, alias) ->
                 match alias.Kind with
                 | AliasConstructor -> None
@@ -1111,7 +1111,7 @@ let private visibleNames (state: State) : Visible list =
         // module whose `import/extern` it was.
         let externs =
             env.Registry.ExternOrigins
-            |> Map.toList
+            |> Name.entriesByText
             |> List.choose (fun (name, origin) -> imported origin (Name.text name) (Name.text name))
 
         let macros =
@@ -1124,7 +1124,7 @@ let private visibleNames (state: State) : Visible list =
             state.Entries
             |> List.collect (fun e ->
                 e.Provides
-                |> Set.toList
+                |> Name.sortByText
                 |> List.map (fun name ->
                     { Name = Name.text name
                       Original = Name.text name
@@ -1145,9 +1145,9 @@ let private visibleNames (state: State) : Visible list =
                 imported origin bare bare)
 
         let traits =
-            (env.Registry.Traits |> Map.toList |> List.choose (fun (t, _) -> traitOf t t))
+            (env.Registry.Traits |> Name.entriesByText |> List.choose (fun (t, _) -> traitOf t t))
             @ (env.TraitMethodNames
-               |> Set.toList
+               |> Name.sortByText
                |> List.choose (fun m -> Map.tryFind m env.Registry.TraitMethods |> Option.bind (fun t -> traitOf t m)))
 
         // The builtins are documented in the prelude, which is where their
@@ -1157,7 +1157,7 @@ let private visibleNames (state: State) : Visible list =
 
         let builtins =
             Prelude.builtinNames
-            |> Set.toList
+            |> Name.sortByText
             |> List.map (fun name ->
                 { Name = Name.text name
                   Original = Name.text name

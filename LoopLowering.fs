@@ -947,7 +947,7 @@ let escapingNames (members: TLoopMember list) (body: TypedExpr) : Name list =
     let names = members |> List.map (fun m -> m.LoopName) |> Set.ofList
 
     members
-    |> List.collect (fun m -> referencedNames m.Body |> Set.intersect names |> Set.toList)
+    |> List.collect (fun m -> referencedNames m.Body |> Set.intersect names |> Name.sortByText)
     |> List.distinct
 
 /// `aliasFor` supplies the extra name a trait-`impl` method answers to.

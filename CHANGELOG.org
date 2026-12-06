@@ -3,6 +3,46 @@
 
 What each change guarantees, and what it leaves open.
 
+* A name is an interned int, and no output depends on the order of the ids
+
+- *~Name~ is an ~int<name>~.* ~Name.ofString~ interns a text in a
+  process-wide table and returns its id; ~Name.text~ returns the text.
+  - Names compare and hash as ints.
+  - The unit is erased at run time, so ~{name}~, ~string name~ and ~+~ on
+    two names compile and act on the id. Write ~%s{Name.text name}~.
+  - The ~BJOLANG_NAME_CHECK~ build is removed: ~Name~ is now distinct from
+    ~string~ in every build.
+- *A ~Map~ or ~Set~ keyed by names iterates in id order, which depends on
+  what the process interned before.* Every site whose output, fresh names
+  or first-reported error follow that order sorts by text first
+  (~Name.entriesByText~, ~Name.sortByText~).
+  - The sites fixed: hole fits, ~Monomorphise~'s copies, default and trait
+    member order, the lists in a ~.bjoi~, the auto-export message,
+    ~raisingDefs~, and the order lazy template bodies are first parsed in.
+  - Text order is ordinal, which is the order Phase 1 iterated in. The C#
+    and ~.bjoi~ of ~lib/~ and ~bjo/~ are byte-identical to the previous
+    commit's.
+- *~BJOLANG_NAME_ORDER=scrambled~ checks this.* Ids are then the index
+  times an odd constant, so their order and hash are unrelated to intern
+  order.
+  - ~run_tests.py~ has a "Name order" phase. It compiles ~lib/~, the error
+    and warning tests and a sample of the numbered tests in both modes, and
+    requires the same C#, ~.dll~ and ~.bjoi~ bytes, and diagnostics.
+  - A server started in one mode is not used by a client in the other.
+- *The trait registry's compound keys are records.*
+  ~TypedAST.RegistryKey~ keys ~Implementations~, ~ImplTargets~,
+  ~ImplsByHead~ and ~InlineMethods~. F# compares a tuple's fields through
+  ~obj~, which boxes a name on every comparison.
+- Measured against the previous commit (details in
+  ~interned-names-plan.org~):
+  - allocation is 2–3% lower for ~bjo/format.bjo~, ~bjo/*.bjo~ and
+    ~lib/std~;
+  - wall time is unchanged within about ±3%, in process and through the
+    server.
+- Open: the faster lookups do not show in wall time yet. ~Name.ofString~
+  costs 1.6% of a ~lib/std~ check, from fresh names, the lexer and passes
+  that build names from text.
+
 * Every string in the compiler that is a name has the type ~Name~
 
 - *A name has its own type.* ~Name.fs~ defines ~Name~, with ~Name.ofString~

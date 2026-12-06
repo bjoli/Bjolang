@@ -1250,10 +1250,10 @@ let rec serializeTplType (implementorVar: string) (t: TplType) : string =
 let rec serializeFType (ft: Ast.FType) : string =
     match ft with
     | Ast.TName(n, _) -> Name.text n
-    | Ast.TApp(n, args, _) -> $"({n} " + String.concat " " (List.map serializeFType args) + ")"
+    | Ast.TApp(n, args, _) -> $"(%s{Name.text n} " + String.concat " " (List.map serializeFType args) + ")"
     | Ast.TArrow(mandatory, keywords, restOpt, ret, colour, _) ->
         let mandatoryStrs = mandatory |> List.map serializeFType
-        let keywordStrs = keywords |> List.map (fun (n, t) -> $"(#:{n} {serializeFType t})")
+        let keywordStrs = keywords |> List.map (fun (n, t) -> $"(#:%s{Name.text n} {serializeFType t})")
         let restStrs = match restOpt with Some t -> [$"#:rest {serializeFType t}"] | None -> []
         let allParts = mandatoryStrs @ keywordStrs @ restStrs @ [serializeFType ret]
         // The head carries the colour, and it is the only place it can: an
@@ -3570,8 +3570,8 @@ let rec generateExpr (ctx: CodegenContext) (expr: TypedExpr) : unit =
         | (Name.Is "Ok")
         | (Name.Is "Err") when not (Map.containsKey name ctx.UnionCases) ->
             match exprType with
-            | TFun (_, retType, _) -> append ctx (asDelegate $"(arg0) => {typeToString retType}.{name}(arg0)")
-            | _ -> append ctx $"{typeToString expr.Type}.{name}"
+            | TFun (_, retType, _) -> append ctx (asDelegate $"(arg0) => {typeToString retType}.%s{Name.text name}(arg0)")
+            | _ -> append ctx $"{typeToString expr.Type}.%s{Name.text name}"
         // A case of a struct union, here or imported: a static member of the
         // struct.
         | _ when
@@ -4912,7 +4912,7 @@ and private generateApply
         let emitters = prepareOperands ctx args
         append ctx "("
         emitters[0] ctx
-        append ctx $" {name} "
+        append ctx $" %s{Name.text name} "
         emitters[1] ctx
         append ctx ")"
 
@@ -8074,7 +8074,7 @@ let private materializableImpl
     (typeKey: Name)
     (typeArity: int)
     : bool =
-    match Map.tryFind (traitName, genericImplKey typeKey) registry.ImplTargets with
+    match Map.tryFind (RegistryKey.impl traitName (genericImplKey typeKey)) registry.ImplTargets with
     | Some target ->
         let vars =
             target.FixedPrefix
@@ -8227,7 +8227,7 @@ let private materializedReceiver
     : string =
     let implKey = genericImplKey typeKey
 
-    match Map.tryFind (traitName, implKey) registry.ImplTargets with
+    match Map.tryFind (RegistryKey.impl traitName implKey) registry.ImplTargets with
     | Some target when not target.Constraints.IsEmpty -> materializedFieldName traitName
     | _ -> $"%s{implClassName (sanitizeName traitName) implKey}%s{tyArgs}.Instance"
 
@@ -8378,7 +8378,7 @@ let private materializedSupport
         materializedTraits
         |> List.filter (fun t -> materializableImpl registry t typeKey typeArgs.Length)
         |> List.choose (fun t ->
-            match Map.tryFind (t, implKey) registry.ImplTargets with
+            match Map.tryFind (RegistryKey.impl t implKey) registry.ImplTargets with
             | Some target when not target.Constraints.IsEmpty -> Some(t, target)
             | _ -> None)
 
@@ -8636,7 +8636,7 @@ let private generateDynTrio
     /// Deconstructs a trait method into the information needed across the three dynamic classes.
     let methods =
         signatures
-        |> Map.toList
+        |> Name.entriesByText
         |> List.choose (fun (mName, mType) ->
             match mType with
             | TFun(args, ret, eff) ->
@@ -8670,7 +8670,7 @@ let private generateDynTrio
         let own = Name.ofString("'" + Name.text info.ImplementorVar)
 
         info.Signatures
-        |> Map.toList
+        |> Name.entriesByText
         |> List.choose (fun (mName, mType) ->
             let clashing =
                 collectTypeVars mType
@@ -9207,7 +9207,7 @@ let rec generateDecl (ctx: CodegenContext) (decl: TDecl) : unit =
         appendLine ctx $"public static class %s{clrHelperClassName (Name.text name)} {{"
 
         withIndent ctx (fun ctx ->
-            for KeyValue(mName, mType) in signatures do
+            for mName, mType in Name.entriesByText signatures do
                 match Map.tryFind mName clr.Members, mType with
                 | Some binding, TFun(argTypes, retType, _) ->
                     // A method may be generic in its own right; anything beyond
@@ -9301,9 +9301,7 @@ let rec generateDecl (ctx: CodegenContext) (decl: TDecl) : unit =
                 | Some info -> info.MemberWheres
                 | None -> Map.empty
 
-            for kvp in signatures do
-                let mName = kvp.Key
-                let mType = kvp.Value
+            for mName, mType in Name.entriesByText signatures do
 
                 // The dictionary parameter types, in the trait's own variable
                 // space: the constrained variable is a method generic, a pin
@@ -9351,11 +9349,11 @@ let rec generateDecl (ctx: CodegenContext) (decl: TDecl) : unit =
                         mType, dictParamTypes, methodVars
                     else
                         let renameSubst =
-                            methodVars |> List.map (fun v -> v, TVar(v + (Name.ofString "__w"))) |> Map.ofList
+                            methodVars |> List.map (fun v -> v, TVar(Name.ofString (Name.text v + "__w"))) |> Map.ofList
 
                         substTypeVars renameSubst mType,
                         dictParamTypes |> List.map (substTypeVars renameSubst),
-                        methodVars |> List.map (fun v -> v + (Name.ofString "__w"))
+                        methodVars |> List.map (fun v -> Name.ofString (Name.text v + "__w"))
 
                 let methodTyParamsStr =
                     if methodVars.IsEmpty then ""
@@ -9440,7 +9438,7 @@ let rec generateDecl (ctx: CodegenContext) (decl: TDecl) : unit =
         // Then one for each associated type of a dictionary the class holds,
         // in the order `Lowering.buildEvidence` passes them.
         let assocParamVars =
-            match Map.tryFind (traitName, key) ctx.Registry.ImplTargets with
+            match Map.tryFind (RegistryKey.impl traitName key) ctx.Registry.ImplTargets with
             | Some target -> implAssocTypeArgs ctx.Registry target |> List.map (fun (_, v, a) -> assocTypeVar v a)
             | None -> []
 
@@ -9471,7 +9469,7 @@ let rec generateDecl (ctx: CodegenContext) (decl: TDecl) : unit =
         // A `(where (Num %a))` is a C# `where` clause on the class, which every
         // method body reads `%a`'s members through.
         let whereStr =
-            match Map.tryFind (traitName, key) ctx.Registry.ImplTargets with
+            match Map.tryFind (RegistryKey.impl traitName key) ctx.Registry.ImplTargets with
             | Some target -> clrWhereClauses ctx.Registry (clrConstraints ctx.Registry target)
             | None -> ""
 

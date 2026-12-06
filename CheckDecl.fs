@@ -261,20 +261,21 @@ let registerTypeDefs (isRec: bool) (typeDefs: TypeDef list) (env: Env) : Env * T
             let tbl = System.Collections.Generic.Dictionary<Name, Name>()
             let modPrefix = Naming.typeKey env.CurrentModule ""
 
-            for kv in finalRegistry.Unions do
-                let unionKey = kv.Key
-
+            // A bare case name two unions share goes to the union whose key
+            // sorts first by text, whatever order the map iterates in.
+            for KeyValue(unionKey, union) in finalRegistry.Unions do
                 if
                     env.CurrentModule = ""
                     || (Name.text unionKey).StartsWith(modPrefix, System.StringComparison.Ordinal)
                 then
                     if key (Name.ofString(Naming.bareTypeName env.CurrentModule (Name.text unionKey))) = unionKey then
-                        let _, cases = kv.Value
+                        let _, cases = union
 
                         for c, _ in cases do
                             let bare = Name.ofString(Naming.bareTypeName env.CurrentModule (Name.text c))
-                            if not (tbl.ContainsKey bare) then
-                                tbl[bare] <- unionKey
+                            match tbl.TryGetValue bare with
+                            | true, other when System.String.CompareOrdinal(Name.text other, Name.text unionKey) <= 0 -> ()
+                            | _ -> tbl[bare] <- unionKey
 
             tbl
 
@@ -738,7 +739,7 @@ let private refuseOverlap (env: Env) (traitName: Name) (typeKey: Name) (targetTy
         | _ -> ()
     else
         for other in implsAtHead env.Registry traitName typeKey |> List.filter (fun o -> not (isThisOne o.Key)) do
-            let otherType = fst env.Registry.Implementations[(traitName, other.Key)]
+            let otherType = fst env.Registry.Implementations[RegistryKey.impl traitName other.Key]
 
             match patternsOverlap otherType targetType with
             | Some _ when other.Key = implKeyOfTarget -> refuse otherType other.Key "Remove one of them."
@@ -3025,7 +3026,7 @@ and private attachPending (env: Env) (sigs: Sigs) (decls: TDecl list) : Env * Si
                         PendingImpls = Map.fold (fun pending key _ -> Map.remove key pending) env.Registry.PendingImpls ready } }
 
         ready
-        |> Map.toList
+        |> Name.entriesByText
         |> List.collect snd
         |> List.fold
             (fun (env, sigs, decls) impl ->
@@ -3293,7 +3294,7 @@ and private checkTrait (env: Env) (sigs: Sigs) (traitName: Name) (implementorVar
                     // Refused, so the wrong program is an error instead.
                     let coloured =
                         cInfo.Signatures
-                        |> Map.toList
+                        |> Name.entriesByText
                         |> List.filter (fun (n, _) -> not (Naming.isSuspendingCopy (Name.text n)))
                         |> List.tryPick (fun (n, t) ->
                             match t with
@@ -3382,8 +3383,8 @@ and private checkTrait (env: Env) (sigs: Sigs) (traitName: Name) (implementorVar
 
     let methodNames =
         match kind with
-        | InterfaceTrait -> hmSignatures |> Map.toList |> List.map (fst >> methodKey)
-        | InlineTrait -> templates |> Map.toList |> List.map (fst >> methodKey)
+        | InterfaceTrait -> hmSignatures |> Map.keys |> Seq.map methodKey |> List.ofSeq
+        | InlineTrait -> templates |> Map.keys |> Seq.map methodKey |> List.ofSeq
 
     // A method name identifies its trait, and that is the *only* thing that
     // can: nothing at a call site says which trait `pure` came from. Two
@@ -3392,12 +3393,22 @@ and private checkTrait (env: Env) (sigs: Sigs) (traitName: Name) (implementorVar
     // to whichever was registered last. Two modules' traits never meet here:
     // their methods have two keys, and a use of the bare name that both
     // imports offer is refused as ambiguous.
-    for m in methodNames do
-        match Map.tryFind m newEnv.Registry.TraitMethods with
-        | Some owner when owner <> traitName ->
-            failwithf
-                $"Type Error at %s{Lexer.formatPos r}: trait '%s{Naming.showTraitName (Name.text traitName)}' declares a method '%s{Naming.showTraitName (Name.text m)}', but '%s{Naming.showTraitName (Name.text owner)}' already does. A call site says nothing about which trait a method name belongs to, so the two are indistinguishable. Rename one of them."
-        | _ -> ()
+    //
+    // The first clash by text is the one reported.
+    let clashes =
+        methodNames
+        |> List.filter (fun m ->
+            match Map.tryFind m newEnv.Registry.TraitMethods with
+            | Some owner -> owner <> traitName
+            | None -> false)
+
+    match Name.sortByText clashes with
+    | m :: _ ->
+        let owner = Map.find m newEnv.Registry.TraitMethods
+
+        failwithf
+            $"Type Error at %s{Lexer.formatPos r}: trait '%s{Naming.showTraitName (Name.text traitName)}' declares a method '%s{Naming.showTraitName (Name.text m)}', but '%s{Naming.showTraitName (Name.text owner)}' already does. A call site says nothing about which trait a method name belongs to, so the two are indistinguishable. Rename one of them."
+    | [] -> ()
 
     let newEnv =
         { newEnv with
@@ -3652,7 +3663,7 @@ and private checkImpl (naming: TraitNaming) (env: Env) (sigs: Sigs) (traitName: 
 
     let inheritedMethods =
         traitInfo.Defaults
-        |> Map.toList
+        |> Name.entriesByText
         |> List.filter (fun (name, _) -> not (Set.contains name definedMethodNames))
         |> List.map snd
 
@@ -3664,7 +3675,7 @@ and private checkImpl (naming: TraitNaming) (env: Env) (sigs: Sigs) (traitName: 
     // impl reader then sees is a method that takes evidence. The trait's
     // own clause stays the authority for what is *checked*; the
     // repetition has to name the same traits.
-    for name in definedMethodNames do
+    for name in Name.sortByText definedMethodNames do
         let traitWheres =
             Map.tryFind name traitInfo.MemberWheres |> Option.defaultValue []
 
@@ -3775,20 +3786,23 @@ and private checkImpl (naming: TraitNaming) (env: Env) (sigs: Sigs) (traitName: 
     // Ensure all required methods from the trait are implemented
     let requiredMethods =
         match traitInfo.Kind with
-        | InlineTrait -> traitInfo.Templates |> Map.toList |> List.map fst
-        | InterfaceTrait -> traitInfo.Signatures |> Map.toList |> List.map fst
+        | InlineTrait -> Map.keys traitInfo.Templates
+        | InterfaceTrait -> Map.keys traitInfo.Signatures
 
-    for requiredMethod in requiredMethods do
-        let isImplemented =
+    // The first missing method by text is the one reported.
+    let missingMethods =
+        requiredMethods
+        |> Seq.filter (fun requiredMethod ->
             methods
             |> List.exists (function
                 | DDefun(name, _, _, _, _) -> name = requiredMethod
                 | _ -> false)
+            |> not)
 
-        if not isImplemented then
-            failwithf
-                "Implementation of trait '%s' is missing required method '%s' at %s"
-                (Name.text traitName) (Name.text requiredMethod) (Lexer.formatPos r)
+    if not (Seq.isEmpty missingMethods) then
+        failwithf
+            "Implementation of trait '%s' is missing required method '%s' at %s"
+            (Name.text traitName) (Name.text (List.head (Name.sortByText missingMethods))) (Lexer.formatPos r)
 
     // Register every method as an inline template — interface traits
     // included. A statically resolvable call is inlined whatever the kind of
@@ -4009,7 +4023,7 @@ and private checkImplMethod
                 |> List.distinct
                 |> List.filter (fun v ->
                     not (Set.contains v sigVars) && not (Map.containsKey v substitutions))
-                |> List.map (fun v -> v, TVar(v + (Name.ofString "__mw")))
+                |> List.map (fun v -> v, TVar(Name.ofString (Name.text v + "__mw")))
                 |> Map.ofList
 
             raw
@@ -5176,12 +5190,14 @@ and internal checkDeclGroup
     for traitName, targetType, r in
         finalEnv.ImplSites
         |> Map.toList
-        |> List.choose (fun ((m, traitName, _), (targetType, r)) ->
-            if m = finalEnv.CurrentModule then Some(traitName, targetType, r) else None) do
+        |> List.choose (fun ((m, traitName, target), (targetType, r)) ->
+            if m = finalEnv.CurrentModule then Some((Name.text traitName, target), (traitName, targetType, r)) else None)
+        |> List.sortBy fst
+        |> List.map snd do
         match Map.tryFind traitName registry.Traits with
         | Some info when not info.Superclasses.IsEmpty ->
             let givens =
-                match implKey targetType |> Option.bind (fun k -> Map.tryFind (traitName, k) registry.ImplTargets) with
+                match implKey targetType |> Option.bind (fun k -> Map.tryFind (RegistryKey.impl traitName k) registry.ImplTargets) with
                 | Some target -> target.Constraints
                 | None -> []
 

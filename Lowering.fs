@@ -128,7 +128,7 @@ let checkImplClrConstraints
 /// routes through one does not exist for it. A `#:via` one has no class at
 /// all; its dictionary is the via type's, which `buildEvidence` builds.
 let isConditional (env: Env) (traitName: Name) (implKey: string) =
-    match Map.tryFind (traitName, implKey) env.Registry.ImplTargets with
+    match Map.tryFind (RegistryKey.impl traitName implKey) env.Registry.ImplTargets with
     | Some target -> target.Via.IsSome || not (dictionaryConstraints env.Registry target).IsEmpty
     | None -> false
 
@@ -823,7 +823,7 @@ module DictionaryLowering =
             // The bodies were checked with the pins of the where clause in
             // force, and the evidence built in them is read with them too.
             let env =
-                match implKey targetType |> Option.bind (fun k -> Map.tryFind (traitName, k) env.Registry.ImplTargets) with
+                match implKey targetType |> Option.bind (fun k -> Map.tryFind (RegistryKey.impl traitName k) env.Registry.ImplTargets) with
                 | Some target -> withPinsOf target.Constraints env
                 | None -> env
 

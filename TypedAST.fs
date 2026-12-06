@@ -1875,6 +1875,32 @@ type NameTest(decide: Name -> bool) =
     member this.Names(name: Name) : bool =
         this.Contains name || this.Contains(Name.ofString(Naming.writtenName (Name.text name)))
 
+/// The keys of the `TraitRegistry` maps that are keyed by more than one part.
+///
+/// - Records and not tuples, for speed: F# compares a tuple's fields through
+///   `obj`, which boxes each name on every comparison. A record's compiled
+///   comparison compares a name as an int.
+/// - Records compare by their ids, so iterating a map keyed by them follows id
+///   order, not text order. Sort by text before output (see `Name`).
+[<RequireQualifiedAccess>]
+module RegistryKey =
+    /// An implementation: its trait and its impl key (`implKey`).
+    type Impl = { Trait: Name; Key: string }
+
+    /// The implementations of a trait at a head: the trait and the head key
+    /// (`implCtorKey`).
+    type Head = { Trait: Name; Head: Name }
+
+    /// The inline template of one method of one implementation.
+    type Inline = { Trait: Name; Method: Name; Key: string }
+
+    let impl (traitName: Name) (key: string) : Impl = { Trait = traitName; Key = key }
+
+    let head (traitName: Name) (head: Name) : Head = { Trait = traitName; Head = head }
+
+    let inlined (traitName: Name) (methodName: Name) (key: string) : Inline =
+        { Trait = traitName; Method = methodName; Key = key }
+
 type TraitRegistry =
     { LocalTypes: Set<Name>
       Traits: Map<Name, TraitInfo>
@@ -1887,13 +1913,13 @@ type TraitRegistry =
       // so `Unification.associatedTypeAt` can substitute them when given a
       // concrete type.
       // `ImplsByHead` finds the keys from a head.
-      Implementations: Map<Name * string, HMType * Map<Name, HMType>>
+      Implementations: Map<RegistryKey.Impl, HMType * Map<Name, HMType>>
       /// The same implementations, as target *patterns*.
-      ImplTargets: Map<Name * string, ImplTarget>
+      ImplTargets: Map<RegistryKey.Impl, ImplTarget>
       /// The keys of the implementations of a trait at a head, by trait and
       /// head key (`implCtorKey`). A type is looked up here by its head, and
       /// the implementations found are then matched against its arguments.
-      ImplsByHead: Map<Name * Name, string list>
+      ImplsByHead: Map<RegistryKey.Head, string list>
       /// Blanket impls, by trait: the one that applies when the exact head
       /// constructor has none of its own.
       ///
@@ -1938,7 +1964,7 @@ type TraitRegistry =
       /// The implementation is part of the key on purpose: `(TraitName,
       /// MethodName)` alone collides between `Monad for List` and `Monad for
       /// Option`, and the second registration would silently win.
-      InlineMethods: Map<Name * Name * string, InlineTemplate>
+      InlineMethods: Map<RegistryKey.Inline, InlineTemplate>
       /// The bodies of constrained generic functions, keyed by name.
       ///
       /// `Monomorphise` copies one of these per ground instantiation a call
@@ -2334,14 +2360,14 @@ let isScopedTraitMethod (registry: TraitRegistry) (methodKey: Name) : bool =
 
 /// The implementations of `traitName` at the head `ctor`, blanket excluded.
 let implsAtHead (registry: TraitRegistry) (traitName: Name) (ctor: Name) : ImplTarget list =
-    match Map.tryFind (traitName, ctor) registry.ImplsByHead with
-    | Some keys -> keys |> List.choose (fun k -> Map.tryFind (traitName, k) registry.ImplTargets)
+    match Map.tryFind (RegistryKey.head traitName ctor) registry.ImplsByHead with
+    | Some keys -> keys |> List.choose (fun k -> Map.tryFind (RegistryKey.impl traitName k) registry.ImplTargets)
     | None -> []
 
 /// Whether `traitName` has an implementation at the head `ctor`, blanket
 /// excluded.
 let hasImplAtHead (registry: TraitRegistry) (traitName: Name) (ctor: Name) : bool =
-    match Map.tryFind (traitName, ctor) registry.ImplsByHead with
+    match Map.tryFind (RegistryKey.head traitName ctor) registry.ImplsByHead with
     | Some keys -> not keys.IsEmpty
     | None -> false
 
@@ -2356,20 +2382,20 @@ let addImplementation
     let typeKey = implTarget.Ctor
 
     let atHead =
-        match Map.tryFind (traitName, typeKey) env.Registry.ImplsByHead with
+        match Map.tryFind (RegistryKey.head traitName typeKey) env.Registry.ImplsByHead with
         | Some keys when List.contains key keys -> keys
         | Some keys -> keys @ [ key ]
         | None -> [ key ]
 
     let newRegistry =
         { env.Registry with
-            Implementations = Map.add (traitName, key) (targetType, assocBindings) env.Registry.Implementations
-            ImplTargets = Map.add (traitName, key) implTarget env.Registry.ImplTargets
+            Implementations = Map.add (RegistryKey.impl traitName key) (targetType, assocBindings) env.Registry.Implementations
+            ImplTargets = Map.add (RegistryKey.impl traitName key) implTarget env.Registry.ImplTargets
             ImplsByHead =
                 if Name.text typeKey = BlanketCtor then
                     env.Registry.ImplsByHead
                 else
-                    Map.add (traitName, typeKey) atHead env.Registry.ImplsByHead
+                    Map.add (RegistryKey.head traitName typeKey) atHead env.Registry.ImplsByHead
             // A blanket is registered under the sentinel key like any other
             // impl — so that serialization, associated-type resolution and the
             // inline templates all treat it uniformly — and in its own map,
@@ -2647,7 +2673,7 @@ let addInlineTemplate
     { env with
         Registry =
             { env.Registry with
-                InlineMethods = Map.add (traitName, methodName, implKey) template env.Registry.InlineMethods } }
+                InlineMethods = Map.add (RegistryKey.inlined traitName methodName implKey) template env.Registry.InlineMethods } }
 
 /// The C# class an implementation is emitted as, from its key (`implKey`).
 ///
@@ -2935,7 +2961,7 @@ let dynSafety
     // box's forwarding method would have to thread through. Mechanical, but
     // not built — refused for now rather than half-forwarded.
     if not (Map.isEmpty memberWheres) then
-        let named = memberWheres |> Map.toList |> List.map (fst >> Name.text) |> String.concat ", "
+        let named = memberWheres |> Map.keys |> Name.sortByText |> List.map Name.text |> String.concat ", "
 
         Error
             $"'%s{Name.text traitName}' gives %s{named} a where clause of its own, and a box does not yet forward the dictionary such a member takes. Dispatch through the trait unboxed instead."
@@ -2957,29 +2983,36 @@ let dynSafety
 
     let written = "%" + Name.text implementorVar
 
+    /// Why the method `name` of type `t` cannot be boxed, if it cannot.
+    let unboxable (name: Name) (t: HMType) : string option =
+        match t with
+        | TFun(args, _, _) ->
+            let total = mentions t
+            let receivers = args |> List.filter ((=) implVar) |> List.length
+
+            if total = 1 && receivers = 1 then None
+            elif total = 0 then
+                Some
+                    $"'%s{Name.text name}' never mentions %s{written}, so it has no receiver to dispatch on and a boxed value could not answer it"
+            elif receivers = 0 then
+                Some
+                    $"'%s{Name.text name}' mentions %s{written} only inside another type or in its result, and a box hands back no concrete type to put there"
+            else
+                Some
+                    $"'%s{Name.text name}' mentions %s{written} %d{total} times, and one box says nothing about another: two of them could hide two different types"
+        | _ -> Some $"'%s{Name.text name}' is not a function, so it has no parameter for the receiver"
+
+    // The first offending method by text is the one reported.
     let offending =
         signatures
         |> Map.toList
         // Derived color twins match the shape of the original method, so filter
         // them out to report errors against the user-written signature.
         |> List.filter (fun (name, _) -> not (Naming.isSuspendingCopy (Name.text name)))
-        |> List.tryPick (fun (name, t) ->
-            match t with
-            | TFun(args, _, _) ->
-                let total = mentions t
-                let receivers = args |> List.filter ((=) implVar) |> List.length
-
-                if total = 1 && receivers = 1 then None
-                elif total = 0 then
-                    Some
-                        $"'%s{Name.text name}' never mentions %s{written}, so it has no receiver to dispatch on and a boxed value could not answer it"
-                elif receivers = 0 then
-                    Some
-                        $"'%s{Name.text name}' mentions %s{written} only inside another type or in its result, and a box hands back no concrete type to put there"
-                else
-                    Some
-                        $"'%s{Name.text name}' mentions %s{written} %d{total} times, and one box says nothing about another: two of them could hide two different types"
-            | _ -> Some $"'%s{Name.text name}' is not a function, so it has no parameter for the receiver")
+        |> List.choose (fun (name, t) -> unboxable name t |> Option.map (fun why -> Name.text name, why))
+        |> List.sortBy fst
+        |> List.tryHead
+        |> Option.map snd
 
     match offending with
     | Some why ->
@@ -3050,7 +3083,7 @@ let representationVisible (registry: TraitRegistry) (moduleKey: string) (typeKey
 let hiddenSpellingNote (spellings: Map<Name, ImportAlias>) (name: Name) : string =
     let spellings =
         spellings
-        |> Map.toList
+        |> Name.entriesByText
         |> List.choose (fun (visible, alias) ->
             if
                 (alias.Kind = AliasType || alias.Kind = AliasConstructor)

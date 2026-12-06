@@ -2261,14 +2261,18 @@ and private buildGroup
             let name = userLoopName.Value
             let body = fns.Body exprs cr
 
-            let aliases =
+            // In the order of the slots' text, which is the order the fresh
+            // names are drawn and the bindings are nested in.
+            let aliasList =
                 Set.intersect (Set.ofList (edgeBinders body)) (Set.ofList (slotNames level))
-                |> Seq.map (fun n -> n, Gensym.fresh (Name.text n))
-                |> Map.ofSeq
+                |> Name.sortByText
+                |> List.map (fun n -> n, Gensym.fresh (Name.text n))
 
-            Map.foldBack
-                (fun slot alias acc -> ELet(alias, false, [], None, EIdent(slot, cr), acc, cr))
-                aliases
+            let aliases = Map.ofList aliasList
+
+            List.foldBack
+                (fun (slot, alias) acc -> ELet(alias, false, [], None, EIdent(slot, cr), acc, cr))
+                aliasList
                 (continueEdge aliases level name body cr)
 
         // A body, as a `let`'s is: a `def` in it scopes over the forms after

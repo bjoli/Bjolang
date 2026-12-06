@@ -319,11 +319,17 @@ let private localCandidates (env: Env) (decls: Decl list) : Map<Name, Candidate>
     // rather than their own, so a copy of one would still call the generic
     // other — which is the `CS7036` that direct recursion used to give. The
     // group wants specialising together; until it is, neither member is.
+    //
+    // In the order of the names' text: an imported body is parsed when it is
+    // first read, and parsing draws fresh names.
     let calls =
         found
-        |> Map.map (fun name c ->
+        |> Name.entriesByText
+        |> List.map (fun (name, c) ->
+            name,
             AlphaRename.freeNames (Set.ofList (mandatoryNames c.Args)) c.Body.Value
             |> Set.filter (fun n -> n <> name && Map.containsKey n found))
+        |> Map.ofList
 
     let inCycle (start: Name) =
         let rec walk seen frontier =
@@ -830,9 +836,12 @@ let run
             env, made, generated
         else
 
+        // In the order of the copies' text, not of their ids: the budget is
+        // spent in this order, and the copies are emitted in it.
         let env, made, fresh, spent, exhausted =
             wanted
             |> Map.toList
+            |> List.sortBy (fun (copyName, _) -> Name.text copyName)
             |> List.fold
                 (fun (env, made, fresh, spent, exhausted) (copyName, demand) ->
                     if exhausted || spent > budget then

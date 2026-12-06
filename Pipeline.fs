@@ -719,7 +719,7 @@ let private defRenaming
                 surface.Constructors
                 |> List.tryPick (fun (n, key) -> if n = name then Map.tryFind key surface.TypeOfCase else None)
                 |> Option.bind (fun key ->
-                    surface.Types |> Map.tryFindKey (fun _ k -> k = key))
+                    surface.Types |> Name.entriesByText |> List.tryPick (fun (n, k) -> if k = key then Some n else None))
 
             match owner with
             | Some typeName ->
@@ -838,13 +838,13 @@ let private typeRenaming
     // The middle one is only here to answer "did a modifier change anything",
     // which is what decides whether a spelling is produced at all.
     let start =
-        (surface.Types |> Map.toList |> List.map (fun (n, key) -> key, n, n, AliasType))
+        (surface.Types |> Name.entriesByText |> List.map (fun (n, key) -> key, n, n, AliasType))
         @ (surface.Constructors |> List.map (fun (n, key) -> key, n, n, AliasConstructor))
-        @ (surface.Traits |> Map.toList |> List.map (fun (n, key) -> key, n, n, AliasTrait))
+        @ (surface.Traits |> Name.entriesByText |> List.map (fun (n, key) -> key, n, n, AliasTrait))
         // A method is prefixed with the trait it belongs to. Dispatch resolves
         // through the original, so a systematic prefix costs nothing — which is
         // the reason rule 4 refuses an individual rename and points here.
-        @ (surface.TraitMethods |> Map.toList |> List.map (fun (m, (key, _)) -> key, m, m, AliasMethod))
+        @ (surface.TraitMethods |> Name.entriesByText |> List.map (fun (m, (key, _)) -> key, m, m, AliasMethod))
 
     // The type's own name, for a type and for one of its constructors: what
     // `only` and `except` name.
@@ -984,7 +984,7 @@ let private offeredNames
 
     let defs =
         renaming
-        |> Map.toList
+        |> Name.entriesByText
         |> List.map (fun (original, visible) ->
             let thing = Map.tryFind original origins |> Option.defaultValue (moduleName + "::" + Name.text original)
             Diagnostics.ValueName, Name.text visible, thing, provider, false)
@@ -993,7 +993,7 @@ let private offeredNames
 
     let bare =
         (surface.Types
-         |> Map.toList
+         |> Name.entriesByText
          |> List.filter (fun (_, key) -> Set.contains key kept)
          |> List.map (fun (n, key) -> Diagnostics.TypeName, Name.text n, Name.text key, provider, true))
         @ (surface.Constructors
@@ -1001,11 +1001,11 @@ let private offeredNames
            |> List.map (fun (n, key) -> Diagnostics.ValueName, Name.text n, Name.text key, provider, true))
         // A trait and its methods, which arrive with the module.
         @ (surface.Traits
-           |> Map.toList
+           |> Name.entriesByText
            |> List.filter (fun (_, key) -> Set.contains key kept)
            |> List.map (fun (n, key) -> Diagnostics.TraitName, Name.text n, Name.text key, provider, true))
         @ (surface.TraitMethods
-           |> Map.toList
+           |> Name.entriesByText
            |> List.filter (fun (_, (key, _)) -> Set.contains key kept)
            |> List.map (fun (n, (key, _)) -> Diagnostics.ValueName, Name.text n, Name.text key, provider, true))
 
@@ -1031,18 +1031,18 @@ let private reExportableNames
     (modifiers: ImportModifier list)
     : Name list =
     let kept = keptSpellings surface modifiers
-    let defs = renaming |> Map.toList |> List.map snd
-    let hashes = hashRenaming surface modifiers |> Map.toList |> List.map snd
+    let defs = renaming |> Name.entriesByText |> List.map snd
+    let hashes = hashRenaming surface modifiers |> Name.entriesByText |> List.map snd
 
     let types =
         surface.Types
-        |> Map.toList
+        |> Name.entriesByText
         |> List.filter (fun (_, key) -> Set.contains key kept)
         |> List.map fst
 
     let methods =
         surface.TraitMethods
-        |> Map.toList
+        |> Name.entriesByText
         |> List.filter (fun (_, (key, _)) -> Set.contains key kept)
         |> List.map fst
 
@@ -1115,7 +1115,18 @@ let private withheldNames
             let (_, surface, _) = List.head group
             let kept = group |> List.map (fun (_, s, ms) -> keptSpellings s ms) |> Set.unionMany
             let provider = Naming.moduleNameOfPath moduleName
-            let typeName (key: Name) = surface.Types |> Map.tryFindKey (fun _ k -> k = key) |> Option.map Name.text
+            // Each key's spelling, the first by text where a key has several.
+            let spellingOfKey =
+                lazy
+                    surface.Types
+                    |> Map.fold
+                        (fun acc n key ->
+                            match Map.tryFind key acc with
+                            | Some other when System.String.CompareOrdinal(Name.text other, Name.text n) <= 0 -> acc
+                            | _ -> Map.add key n acc)
+                        Map.empty
+
+            let typeName (key: Name) = Map.tryFind key spellingOfKey.Value |> Option.map Name.text
 
             let types =
                 surface.Types
@@ -1196,9 +1207,9 @@ let private plainNamesOf (decls: Decl list) (surface: ImportSurface) (renaming: 
         |> List.choose (fun n -> Map.tryFind n renaming)
 
     bindings
-    @ (surface.Types |> Map.toList |> List.map fst)
+    @ (surface.Types |> Map.keys |> Name.sortByText)
     @ (surface.Constructors |> List.map fst)
-    @ (surface.TraitMethods |> Map.toList |> List.map fst)
+    @ (surface.TraitMethods |> Map.keys |> Name.sortByText)
 
 /// The imported macros a module's `(export ...)` or `(re-export ...)` names,
 /// by kind, and the declarations without them.
@@ -1247,7 +1258,7 @@ let private takeMacroExports (own: Set<Name>) (plain: Set<Name>) (decls: Decl li
         macros @ patterns @ hashes @ clauses @ accs
         |> List.collect (fun (_, binding) ->
             binding.Exports
-            |> Map.toList
+            |> Name.entriesByText
             |> List.map (fun (name, home) -> (if home = "" then binding.ModuleName else home), name))
         |> List.distinct
 
@@ -3810,7 +3821,7 @@ let loadModuleGraph
         let merged =
             indexed
             |> Seq.collect (fun (i, (renaming, _, _, _)) ->
-                renaming |> Map.toSeq |> Seq.map (fun (original, visible) -> original, visible, i))
+                renaming |> Name.entriesByText |> Seq.map (fun (original, visible) -> original, visible, i))
             |> Seq.distinctBy (fun (original, visible, _) -> original, visible)
             |> List.ofSeq
 

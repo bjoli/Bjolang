@@ -672,7 +672,7 @@ let private landingPad (env: Env) (tref: TraitRef) (implKey: string) (tyArgs: HM
     // constraint at the type the call is made at. So is a `#:via` impl, which
     // has no class: its dictionary is the via type's.
     let conditional =
-        match Map.tryFind (tref.Trait, implKey) env.Registry.ImplTargets with
+        match Map.tryFind (RegistryKey.impl tref.Trait implKey) env.Registry.ImplTargets with
         | Some target -> target.Via.IsSome || not target.Constraints.IsEmpty
         | None -> false
 
@@ -728,7 +728,7 @@ let private functionTypes (binding: Binding option) (tArgs: HMType list) : CallT
 /// what `TraitRef.Resolved` holds: the types of the implementation's type
 /// variables, in the order of `Traits.instantiateImplPrefix`.
 let private implTypes (env: Env) (traitName: Name) (implKey: string) (tyArgs: HMType list) : CallTypes =
-    match Map.tryFind (traitName, implKey) env.Registry.ImplTargets with
+    match Map.tryFind (RegistryKey.impl traitName implKey) env.Registry.ImplTargets with
     | Some target ->
         let vars = target.FixedPrefix |> List.collect typeVarsOf |> List.distinct
 
@@ -769,11 +769,13 @@ let private spliceTypes (env: Env) (r: Lexer.Range) (types: CallTypes) (parts: A
             else
                 None)
 
+    // In the order of the variables' text, which is the order the fresh
+    // names are drawn in.
     let own =
         written
-        |> Seq.filter (fun v -> not (Set.contains v types.Known))
-        |> Seq.map (fun v -> v, Ast.TName(Gensym.fresh ("'" + Name.text v), at))
-        |> List.ofSeq
+        |> Name.sortByText
+        |> List.filter (fun v -> not (Set.contains v types.Known))
+        |> List.map (fun v -> v, Ast.TName(Gensym.fresh ("'" + Name.text v), at))
 
     Map.ofList (given @ own)
 
@@ -1040,7 +1042,7 @@ let private checkCopy
 /// `copy` with a fresh name for every binder and every parameter.
 let private renamed (copy: Copy) : Copy =
     let names =
-        copy.Roots @ (copy.Keywords |> Map.toList |> List.map snd)
+        copy.Roots @ (copy.Keywords |> Name.entriesByText |> List.map snd)
         |> List.distinct
         |> List.map (fun n -> n, Gensym.freshLike n)
         |> Map.ofList
@@ -1140,7 +1142,7 @@ let rec private inlineExpr (ctx: Ctx) (expr: TypedExpr) : TypedExpr =
                 if Name.text tref.Trait = "Written" || Name.text tref.Trait = "Displayed" then
                     None
                 else
-                    Map.tryFind (tref.Trait, tref.Method, implKey) ctx.Env.Registry.InlineMethods
+                    Map.tryFind (RegistryKey.inlined tref.Trait tref.Method implKey) ctx.Env.Registry.InlineMethods
 
             // A suspending method is never spliced, and the reason is not the
             // splice itself — it is that splicing dissolves the *call*, and the
@@ -1662,7 +1664,7 @@ let rec private inlineDecl (ctx: Ctx) (decl: TDecl) : TDecl =
         // A splice is checked again in a body, so under the pins the body was
         // checked under: those of the where clause.
         let ctx =
-            match Map.tryFind (traitName, key) ctx.Env.Registry.ImplTargets with
+            match Map.tryFind (RegistryKey.impl traitName key) ctx.Env.Registry.ImplTargets with
             | Some target -> { ctx with Env = withPinsOf target.Constraints ctx.Env }
             | None -> ctx
 

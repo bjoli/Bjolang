@@ -219,13 +219,14 @@ let private propertyDecl (registry: TraitRegistry) (clrType: string option) (mem
     let matching =
         registry.ClrExterns
         |> Map.toList
-        |> List.map snd
-        |> List.filter (fun info ->
+        |> List.filter (fun (_, info) ->
             info.MemberName = memberName
             && info.Kind = kind
             && (match clrType with
                 | Some t -> info.ClrType = t
                 | None -> info.IsInstance))
+        |> List.sortBy (fun (name, _) -> Name.text name)
+        |> List.map snd
 
     match matching with
     | [] -> None
@@ -536,7 +537,7 @@ let publishedSets (registry: TraitRegistry) (decls: TDecl list) (exported: Set<N
     let own = raisingDefinitions registry decls
 
     exported
-    |> Set.toList
+    |> Name.sortByText
     |> List.choose (fun name ->
         match Map.tryFind name own with
         | Some set -> Some(name, set |> Map.toList |> List.map fst)
@@ -581,7 +582,7 @@ let report (registry: TraitRegistry) (decls: TDecl list) : string =
 
     let bySource (m: Map<Name, 'v>) (merge: 'v -> 'v -> 'v) =
         m
-        |> Map.toList
+        |> Name.entriesByText
         |> List.fold
             (fun acc (name, v) ->
                 let key = sourceName (Name.text name)
@@ -639,7 +640,7 @@ let isUncounted (registry: TraitRegistry) (t: string) =
 /// one, with the first witness of each type.
 let private mergedBySource (sets: Map<Name, Map<string, Witness>>) : Map<string, Map<string, Witness>> =
     sets
-    |> Map.toList
+    |> Name.entriesByText
     |> List.fold
         (fun acc (name, set) ->
             let key = sourceName (Name.text name)

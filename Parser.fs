@@ -2466,7 +2466,7 @@ and parseBody (exprs: SExpr list) (fallbackRange: Range) : Expr =
         // The run ends here. A declaration that no definition used is an error,
         // because the declaration would otherwise do nothing.
         let close () =
-            match Map.toList declared with
+            match Name.entriesByText declared with
             | (name, (_, r)) :: _ ->
                 failwithf
                     $"Syntax error at %s{Lexer.formatPos r}: '%s{Name.text name}' is declared, but no definition of '%s{Name.text name}' comes after the declaration in the same run of definitions. In a body, put the declaration directly before the def, def/mutable or defun of '%s{Name.text name}'. A declaration cannot give the type of a tuple or a pattern def."

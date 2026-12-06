@@ -349,7 +349,7 @@ let private fitsFor
             | _ when fits key binding.Scheme -> Some(tier key written binding, vars.Length, written)
             | _ -> None
         | _ -> None)
-    |> List.sort
+    |> List.sortBy (fun (tier, generality, written) -> tier, generality, Name.text written)
     |> List.map (fun (_, _, written) -> written)
     |> List.distinct
 

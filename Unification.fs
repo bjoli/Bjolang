@@ -427,7 +427,7 @@ and associatedTypeAt (registry: TraitRegistry) (traitName: Name) (assocName: Nam
     match implsFor registry traitName implementor (fun _ _ -> true) with
     | [] -> NoImplementation
     | [ target, subst ] ->
-        match Map.tryFind (traitName, target.Key) registry.Implementations with
+        match Map.tryFind (RegistryKey.impl traitName target.Key) registry.Implementations with
         | Some(_, assocs) ->
             match Map.tryFind assocName assocs with
             | Some t -> Resolved(substTypeVars subst t)
@@ -447,7 +447,7 @@ let implFor (registry: TraitRegistry) (traitName: Name) (t: HMType) : (ImplTarge
         let written =
             several
             |> List.map (fun (target, _) ->
-                match Map.tryFind (traitName, target.Key) registry.Implementations with
+                match Map.tryFind (RegistryKey.impl traitName target.Key) registry.Implementations with
                 | Some(written, _) -> "'" + DotNetInterop.showType written + "'"
                 | None -> "'" + target.Key + "'")
             |> String.concat " and "

@@ -48,7 +48,7 @@ let signatureText (env: TypedAST.Env) (name: Name) (t: TypedAST.HMType) : string
 
         let keywords =
             meta.KeywordParams
-            |> List.map (fun (n, kt) -> $"(#:{n} {Codegen.serializeHMType kt})")
+            |> List.map (fun (n, kt) -> $"(#:%s{Name.text n} {Codegen.serializeHMType kt})")
 
         let rest =
             match meta.RestParam with
@@ -153,7 +153,7 @@ let metadata
                 Naming.moduleKeyOfPath (System.IO.Path.Combine(Paths.libDir, "std", "prelude", "core.bjo"))
 
             env.Registry.ImportAliases
-            |> Map.toList
+            |> Name.entriesByText
             |> List.choose (fun (visible, alias) ->
                 if alias.Kind = Bjolang.Ast.AliasDef
                    && alias.OriginModule <> ""
@@ -252,7 +252,7 @@ let metadata
         let own = Naming.moduleKeyOfPath inputFilePath
 
         env.Registry.Grammars
-        |> Map.toList
+        |> Name.entriesByText
         |> List.filter (fun (key, p) -> Naming.typeKeyOf own p.Name = key)
         |> List.groupBy (fun (_, p) -> p.Grammar)
         |> List.filter (fun (_, productions) -> productions |> List.exists (fun (_, p) -> List.contains p.Name exports))
@@ -284,7 +284,7 @@ let metadata
     /// The types this module declares and does not export, as (key, name).
     let withheld =
         Set.difference ownTypeNames exportedTypeNames
-        |> Set.toList
+        |> Name.sortByText
         |> List.map (fun n -> Naming.typeKeyOf (Naming.moduleKeyOfPath inputFilePath) n, n)
 
     let isDelimiter (c: char) =
@@ -389,7 +389,7 @@ let metadata
         |> TypedAST.collectDecls (function
             | TypedAST.TImpl(traitName, _, _, targetType, _, _, _, _) ->
                 match TypedAST.implCtorKey targetType, TypedAST.implKey targetType with
-                | Some ctor, Some key when Name.text ctor <> TypedAST.BlanketCtor -> [ traitName, key ]
+                | Some ctor, Some key when Name.text ctor <> TypedAST.BlanketCtor -> [ TypedAST.RegistryKey.impl traitName key ]
                 | _ -> []
             | _ -> [])
         |> Set.ofList
@@ -399,8 +399,8 @@ let metadata
             env.ImplSites
             |> Map.toList
             |> List.choose (fun ((m, traitName, key), _) ->
-                match Map.tryFind (traitName, key) env.Registry.ImplTargets with
-                | Some { Via = Some _ } when m = Naming.moduleKeyOfPath inputFilePath -> Some(traitName, key)
+                match Map.tryFind (TypedAST.RegistryKey.impl traitName key) env.Registry.ImplTargets with
+                | Some { Via = Some _ } when m = Naming.moduleKeyOfPath inputFilePath -> Some(TypedAST.RegistryKey.impl traitName key)
                 | _ -> None)
             |> Set.ofList
         )
@@ -465,9 +465,11 @@ let metadata
     let inlineTemplatesToExport =
         env.Registry.InlineMethods
         |> Map.toList
+        |> List.map (fun (key: TypedAST.RegistryKey.Inline, tpl) -> (key.Trait, key.Method, key.Key), tpl)
+        |> List.sortBy (fun ((traitName, m, implKey), _) -> Name.text traitName, Name.text m, implKey)
         |> List.filter (fun ((traitName, _, implKey), (tpl: TypedAST.InlineTemplate)) ->
             (Map.containsKey traitName exportedTraits
-             || Set.contains (traitName, implKey) ownImplKeys)
+             || Set.contains (TypedAST.RegistryKey.impl traitName implKey) ownImplKeys)
             && publishableBody tpl)
 
     // The body of every exported constrained generic, so that an importer can
@@ -495,8 +497,12 @@ let metadata
     // below, as any name a published body names is.
     let constrainedBodiesToExport =
         let publishable =
+            // In the order of the names' text: an imported body is parsed
+            // when it is first read, and parsing draws fresh names.
             env.Registry.ConstrainedBodies
-            |> Map.filter (fun _ (tpl: TypedAST.InlineTemplate) -> publishableBody tpl)
+            |> Name.entriesByText
+            |> List.filter (fun (_, tpl: TypedAST.InlineTemplate) -> publishableBody tpl)
+            |> Map.ofList
 
         let exported =
             publishable |> Map.filter (fun name _ -> List.contains name exports)
@@ -524,7 +530,7 @@ let metadata
                 grow (found |> List.fold (fun acc (n, t) -> Map.add n t acc) published) (List.map snd found)
 
         grow exported ((exported |> Map.toList |> List.map snd) @ (inlineTemplatesToExport |> List.map snd))
-        |> Map.toList
+        |> Name.entriesByText
 
     // A body's free variables have to be reachable from the
     // importing module, or re-inference at the splice fails and the call
@@ -564,9 +570,9 @@ let metadata
 
     let autoExportKeys =
         (inlineTemplatesToExport
-         |> List.collect (fun (_, (tpl: TypedAST.InlineTemplate)) -> Map.toList tpl.Qualification))
+         |> List.collect (fun (_, (tpl: TypedAST.InlineTemplate)) -> Name.entriesByText tpl.Qualification))
         @ (constrainedBodiesToExport
-           |> List.collect (fun (_, (tpl: TypedAST.InlineTemplate)) -> Map.toList tpl.Qualification))
+           |> List.collect (fun (_, (tpl: TypedAST.InlineTemplate)) -> Name.entriesByText tpl.Qualification))
         @ (macroScope |> List.map (fun (visible, home, original) -> visible, Naming.qualifiedBindingOf home original))
         @ reExportScope
         |> List.filter (fun (n, _) ->
@@ -645,7 +651,7 @@ let metadata
     /// `import/class` of its own under the same kind of name.
     let bodyExternSubst (bound: Set<Name>) (body: Ast.Expr) =
         AlphaRename.freeNames bound body
-        |> Set.toList
+        |> Name.sortByText
         |> List.choose (fun n ->
             if Map.containsKey n env.Registry.ClrExterns then
                 Some(n, publishedAliasOf n)
@@ -721,13 +727,13 @@ let metadata
     // exactly the same sense as a template.
     let exportedTraitDefaults =
         exportedTraits
-        |> Map.toList
-        |> List.collect (fun (_, (info: TypedAST.TraitInfo)) -> info.Defaults |> Map.toList)
+        |> Name.entriesByText
+        |> List.collect (fun (_, (info: TypedAST.TraitInfo)) -> info.Defaults |> Name.entriesByText)
 
     let externsNamedByBodies =
         (inlineTemplatesToExport
          |> List.collect (fun (_, (tpl: TypedAST.InlineTemplate)) ->
-             bodyExternSubst (Set.ofList tpl.Params) tpl.Body.Value |> Map.toList))
+             bodyExternSubst (Set.ofList tpl.Params) tpl.Body.Value |> Name.entriesByText))
         @ (constrainedBodiesToExport
            |> List.collect (fun (_, (tpl: TypedAST.InlineTemplate)) ->
                let inBody = bodyExternSubst (Set.ofList (tpl.Params @ tpl.Keywords)) tpl.Body.Value
@@ -736,13 +742,13 @@ let metadata
                    tpl.Defaults.Value
                    |> List.mapi (fun i d -> bodyExternSubst (Set.ofList (tpl.Params @ List.truncate i tpl.Keywords)) d)
 
-               (inBody :: inDefaults) |> List.collect Map.toList))
+               (inBody :: inDefaults) |> List.collect Name.entriesByText))
         @ (exportedTraitDefaults
            |> List.collect (fun (_, decl) ->
                match decl with
                | Ast.DDefun(_, args, body, _, _) ->
                    let params' = Ast.mandatoryNames args
-                   bodyExternSubst (Set.ofList params') body |> Map.toList
+                   bodyExternSubst (Set.ofList params') body |> Name.entriesByText
                | _ -> []))
         |> List.distinct
 
@@ -866,7 +872,7 @@ let metadata
                 // `resolveTemplate` refuses for a method someone wrote.
                 let published (methods: Map<Name, 'a>) =
                     methods
-                    |> Map.toList
+                    |> Name.entriesByText
                     |> List.filter (fun (mName, _) -> not (Naming.isSuspendingCopy (Name.text mName)))
 
                 let methodStrs =
@@ -926,7 +932,7 @@ let metadata
                 // own `impl`.
                 let defaultStrs =
                     info.Defaults
-                    |> Map.toList
+                    |> Name.entriesByText
                     |> List.choose (fun (mName, decl) ->
                         match decl with
                         | Ast.DDefun(_, args, body, _, _) when Codegen.isSerializableTemplate body ->
@@ -990,12 +996,12 @@ let metadata
                 =
                 let assocStrs =
                     assocMap
-                    |> Map.toList
+                    |> Name.entriesByText
                     |> List.map (fun (n, t) -> $"(type %s{quoted n} %s{Codegen.serializeHMType t})")
                     |> String.concat " "
 
                 let whereStr =
-                    match Map.tryFind (traitName, implKey) env.Registry.ImplTargets with
+                    match Map.tryFind (TypedAST.RegistryKey.impl traitName implKey) env.Registry.ImplTargets with
                     | Some target when not target.Constraints.IsEmpty ->
                         let parts =
                                                     target.Constraints |> List.map constraintText |> String.concat " "
@@ -1003,7 +1009,7 @@ let metadata
                         " (where " + parts + ")"
                     | _ -> ""
 
-                match Map.tryFind (traitName, implKey) env.Registry.ImplTargets with
+                match Map.tryFind (TypedAST.RegistryKey.impl traitName implKey) env.Registry.ImplTargets with
                 // Everything else about one is the via type's, and is worked
                 // out again where it is read.
                 | Some { Via = Some via } ->
@@ -1111,7 +1117,7 @@ let metadata
 
                 let imported =
                     env.Registry.ImportAliases
-                    |> Map.toSeq
+                    |> Name.entriesByText
                     |> Seq.filter (fun (_, alias) -> alias.Kind = Ast.AliasDef)
                     |> Seq.map (fun (_, alias) ->
                         let m = if alias.OriginModule = "" then own else alias.OriginModule
@@ -1262,7 +1268,7 @@ let metadata
                     // types.
                     let serializeField (f: Ast.RecordField) =
                         let marker = if f.Mutable then " #:mutable" else ""
-                        $"(: {f.Name} {serializeFType f.Type}{marker})"
+                        $"(: %s{Name.text f.Name} {serializeFType f.Type}{marker})"
 
                     // `Struct` and `Record` are different types on the
                     // far side, so the spelling has to survive: an
@@ -1451,7 +1457,7 @@ let metadata
             let traitDecls =
                 let dependsOn (info: TypedAST.TraitInfo) =
                     info.MemberWheres
-                    |> Map.toList
+                    |> Name.entriesByText
                     |> List.collect (fun (_, cs) -> cs |> List.map (fun c -> c.TraitName))
                     |> List.append (info.Superclasses |> List.map (fun c -> c.TraitName))
                     |> Set.ofList
@@ -1494,7 +1500,7 @@ let metadata
                             $" (:deprecated %s{Name.text key} \"%s{quotedText}\")"))
                     |> String.concat ""
 
-                order (exportedTraits |> Map.toList) Set.empty []
+                order (exportedTraits |> Name.entriesByText) Set.empty []
                 |> List.map (fun (traitName, info) -> serializeTrait traitName info + deprecations traitName info)
 
             // Implementations follow the traits they belong to: reading
@@ -1522,17 +1528,19 @@ let metadata
             let implEntries =
                 env.Registry.Implementations
                 |> Map.toList
+                |> List.map (fun (key: TypedAST.RegistryKey.Impl, entry) -> (key.Trait, key.Key), entry)
+                |> List.sortBy (fun ((traitName, implKey), _) -> Name.text traitName, implKey)
                 // Auto-generated trait implementations for dynamic types (`DynImpl`)
                 // are omitted from exported metadata. They are derived directly
                 // from the trait definition, and importing modules re-register
                 // them automatically when reading back the trait.
                 |> List.filter (fun ((traitName, implKey), _) ->
-                    match Map.tryFind (traitName, implKey) env.Registry.ImplTargets with
+                    match Map.tryFind (TypedAST.RegistryKey.impl traitName implKey) env.Registry.ImplTargets with
                     | Some target -> not (Naming.isDynType (Name.text target.Ctor))
                     | None -> true)
-                |> List.filter (fun ((traitName, _) as key, _) ->
+                |> List.filter (fun ((traitName, implKey), _) ->
                     Map.containsKey traitName exportedTraits
-                    || (Set.contains key ownImplKeys && not (Set.contains traitName ownTraitNames)))
+                    || (Set.contains (TypedAST.RegistryKey.impl traitName implKey) ownImplKeys && not (Set.contains traitName ownTraitNames)))
                 // An implementation for a type this module keeps is one no
                 // importer can reach: it has no value of the type to call it
                 // at. Every type has a `Written` one, so this is common.
@@ -1551,7 +1559,7 @@ let metadata
                 // so that one comes first: each after the one it is via.
                 |> List.sortBy (fun ((traitName, implKey), _) ->
                     let rec steps (key: string) (seen: Set<string>) =
-                        match Map.tryFind (traitName, key) env.Registry.ImplTargets with
+                        match Map.tryFind (TypedAST.RegistryKey.impl traitName key) env.Registry.ImplTargets with
                         | Some { Via = Some via } when not (Set.contains key seen) ->
                             match Unification.implFor env.Registry traitName via with
                             | Some(target, _) -> 1 + steps target.Key (Set.add key seen)
@@ -1680,7 +1688,7 @@ let metadata
 
     /// A template's qualification, as the text the metadata holds.
     let qualificationText (tpl: TypedAST.InlineTemplate) =
-        tpl.Qualification |> Map.toList |> List.map (fun (n, q) -> Name.text n, Name.text q)
+        tpl.Qualification |> Name.entriesByText |> List.map (fun (n, q) -> Name.text n, Name.text q)
 
     let inlineTemplates =
         if isLibrary then
@@ -1814,7 +1822,7 @@ let metadata
     let blockingDefs =
         EffectGraph.blockingDefinitions env.Registry typedAst
         |> Set.filter (fun n -> Set.contains n exportedNames)
-        |> Set.toList
+        |> Name.sortByText
         |> List.map Name.text
 
     // The conditions each exported name can raise, for the importer's sets.
@@ -1829,7 +1837,7 @@ let metadata
     let waitingDefs =
         EffectGraph.waitingDefinitions env.Registry typedAst
         |> Set.filter (fun n -> Set.contains n exportedNames)
-        |> Set.toList
+        |> Name.sortByText
         |> List.map Name.text
 
     // The type parameters each exported generic function uses at run time,
@@ -1862,6 +1870,7 @@ let metadata
     let elsewhereParams =
         env.Registry.ElsewhereParams
         |> Map.toList
+        |> List.sortBy (fun ((origin, n), _) -> origin, Name.text n)
         |> List.choose (fun ((origin, n), positions) ->
             if origin = "" && Set.contains n exportedNames then
                 Some(Name.text n + "|" + (positions |> List.map string |> String.concat ","))
@@ -1873,7 +1882,7 @@ let metadata
     // so this is a list of written names and nothing else.
     let doubleDefs =
         env.Registry.DoubleDefs
-        |> Map.toList
+        |> Name.entriesByText
         |> List.map fst
         |> List.filter (fun n -> Set.contains n exportedNames)
         |> List.map Name.text
@@ -1904,7 +1913,7 @@ let metadata
             let own = Naming.moduleKeyOfPath inputFilePath
 
             exportedTraits
-            |> Map.toList
+            |> Name.entriesByText
             |> List.choose (fun (traitName, _) ->
                 match Map.tryFind traitName env.Registry.TraitOrigins with
                 | Some origin when origin <> own -> Some(Name.text traitName, origin)
@@ -1923,7 +1932,7 @@ let metadata
         // writes.
         else
             env.TraitMethodNames
-            |> Set.toList
+            |> Name.sortByText
             |> List.collect (fun m ->
                 match TypedAST.traitMethodOf env.Registry m with
                 | Some(_, bare) when bare <> m -> [ Name.text m; Name.text bare ]
