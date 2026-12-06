@@ -1594,21 +1594,37 @@ def run_server_matches_alone():
             for ext in outputs:
                 c.with_suffix(ext).unlink(missing_ok=True)
 
+    def compile_one(env, c):
+        COMPILER_SLOTS.acquire(1)
+        try:
+            res = subprocess.run(["dotnet", str(COMPILER_DLL), "--emit-cs-beside", str(c)],
+                                 env=env, capture_output=True, text=True)
+        finally:
+            COMPILER_SLOTS.release()
+        built = {}
+        for ext in (".out.cs", ".exe", ".dll"):
+            f = c.with_suffix(ext)
+            if f.exists():
+                built[ext] = hashlib.md5(f.read_bytes()).hexdigest()
+        return (res.returncode, res.stdout, res.stderr, built)
+
     def compile_all(env):
         results = {}
         for c in copies:
-            COMPILER_SLOTS.acquire(1)
-            try:
-                res = subprocess.run(["dotnet", str(COMPILER_DLL), "--emit-cs-beside", str(c)],
-                                     env=env, capture_output=True, text=True)
-            finally:
-                COMPILER_SLOTS.release()
-            built = {}
-            for ext in (".out.cs", ".exe", ".dll"):
-                f = c.with_suffix(ext)
-                if f.exists():
-                    built[ext] = hashlib.md5(f.read_bytes()).hexdigest()
-            results[c.name] = (res.returncode, res.stdout, res.stderr, built)
+            results[c.name] = compile_one(env, c)
+        # The program twice more, each time with its library's and its own
+        # outputs gone, so that the library is built with it. The first of
+        # these reads the program's imports and the server caches them; the
+        # second takes them from the cache. Reading a source's imports once
+        # made names, so the second compile named things differently.
+        again = [c for c in copies if c.name.startswith("006_")]
+        if len(again) == 2:
+            main = work / "006_modules_and_input.bjo"
+            for round in (1, 2):
+                for c in again:
+                    for ext in outputs:
+                        c.with_suffix(ext).unlink(missing_ok=True)
+                results[f"{main.name} (again, {round})"] = compile_one(env, main)
         return results
 
     clean()
@@ -1620,14 +1636,14 @@ def run_server_matches_alone():
 
     s_total, s_failed = 0, 0
     s_failures = []
-    for c in copies:
+    for key in alone:
         s_total += 1
-        a, b = alone[c.name], served[c.name]
+        a, b = alone[key], served.get(key, (None, "", "", {}))
         what = [label for label, x, y in (("exit code", a[0], b[0]), ("stdout", a[1], b[1]),
                                           ("stderr", a[2], b[2]), ("output files", a[3], b[3])) if x != y]
         if what:
             s_failed += 1
-            s_failures.append(f"{c.name}: the server's {', '.join(what)} differ from a compile alone")
+            s_failures.append(f"{key}: the server's {', '.join(what)} differ from a compile alone")
 
     # A library whose recorded dependency is removed between two compiles in
     # one server. The server keeps what it read of the library, and must

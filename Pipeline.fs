@@ -2111,24 +2111,34 @@ let private factsOf (bjoPath: string) : SourceFacts =
     | true, hit when not held -> hit
     | _ ->
       Timing.phase "import: source facts" (fun () ->
-        let forms, _ = Lexer.tokenizeSource bjoPath (Paths.readSource bjoPath) |> read
-        let expanded, sources = expandIncludes [ bjoPath ] bjoPath forms
+        // Reading makes names (`&1__1` for a placeholder) and reserves the
+        // names the text holds. Whether this read happens at all depends on
+        // the cache above and on whether imports are built in parallel, so it
+        // must not change the names the compilation makes: `Gensym`'s state is
+        // put back. The facts hold no name the read made.
+        let gensymState = Gensym.snapshot ()
 
-        // The imports of the expanded forms, as `loadModuleGraph` reads them:
-        // an import written in an included file is this module's dependency.
-        let facts =
-            { Sources = sources
-              Imports = importsOf (withImplicitPrelude bjoPath expanded)
-              ImportForms =
-                expanded
-                |> List.filter (function
-                    | SList(SAtom { Token = Lexer.Symbol "import" } :: _, _) -> true
-                    | _ -> false) }
+        try
+            let forms, _ = Lexer.tokenizeSource bjoPath (Paths.readSource bjoPath) |> read
+            let expanded, sources = expandIncludes [ bjoPath ] bjoPath forms
 
-        // Not under the file's timestamp when the text was the host's: the
-        // file on disk says something else.
-        if not held then sourceFacts[key] <- facts
-        facts)
+            // The imports of the expanded forms, as `loadModuleGraph` reads them:
+            // an import written in an included file is this module's dependency.
+            let facts =
+                { Sources = sources
+                  Imports = importsOf (withImplicitPrelude bjoPath expanded)
+                  ImportForms =
+                    expanded
+                    |> List.filter (function
+                        | SList(SAtom { Token = Lexer.Symbol "import" } :: _, _) -> true
+                        | _ -> false) }
+
+            // Not under the file's timestamp when the text was the host's: the
+            // file on disk says something else.
+            if not held then sourceFacts[key] <- facts
+            facts
+        finally
+            Gensym.restore gensymState)
 
 /// An import form on one line, as source writes it, for a build record. `None`
 /// for a form holding something other than names, keywords, strings and

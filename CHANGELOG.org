@@ -3,6 +3,21 @@
 
 What each change guarantees, and what it leaves open.
 
+* A server's second build of a program names things as its first did
+
+- Fixed: reading a source file for its imports made names (~&1__1~ for a
+  placeholder) in the compilation that asked. That read happens only when
+  imports are built in parallel, and only while the imports are not cached
+  yet. So a server's second build of a program, which took them from its
+  cache, made different names than a build alone, and its ~.exe~ differed:
+  ~dynsaved__3~ for ~dynsaved__5~. Such a read now leaves ~Gensym~'s state as
+  it found it, and every build makes the same names.
+- This was why the reproducibility check in ~run_tests.py~ failed now and
+  then: one of its builds went to a running server.
+- "Server = alone" in ~run_tests.py~ builds ~006_modules_and_input.bjo~ twice
+  more through the server, its library included, and requires the output
+  of a build alone each time.
+
 * Free-name walks record only the names they are asked about
 
 - *~Ast.freeNamesWith~ counts the names in scope in one table* instead of
