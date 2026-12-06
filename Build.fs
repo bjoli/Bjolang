@@ -916,7 +916,7 @@ let compile (options: Options) (inputFilePath: string) : int =
         // a batch, a dependency, a REPL entry — and each answers for itself.
         Frameworks.startModule inputFilePath
 
-        let result = Pipeline.runFrontend (not options.Check) inputFilePath
+        let result = Timing.phase "front end (all)" (fun () -> Pipeline.runFrontend (not options.Check) inputFilePath)
 
         // Anything the frontend collected after its own last report, printed
         // before a line of C# is generated.

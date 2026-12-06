@@ -44,7 +44,9 @@ open Bjolang.TypedAST.TypeConstants
 let private typeCache = ConcurrentDictionary<string, Type option>()
 
 /// Assemblies the compiler was told about explicitly, beyond whatever the
-/// runtime has already loaded.
+/// runtime has already loaded. Read and written under its own lock:
+/// compilations in contexts of their own (`Compilation.inNew`) can resolve
+/// types at the same time.
 let private extraAssemblies = ResizeArray<Assembly>()
 
 /// The framework assemblies worth force-loading before giving up on a name.
@@ -105,15 +107,24 @@ let registerAssemblyFile (path: string) : unit =
     try
         let asm = Assembly.LoadFrom path
 
-        if not (extraAssemblies.Contains asm) then
-            extraAssemblies.Add asm
+        let added =
+            lock extraAssemblies (fun () ->
+                if extraAssemblies.Contains asm then
+                    false
+                else
+                    extraAssemblies.Add asm
+                    true)
+
+        if added then
             typeCache.Clear()
     with ex ->
         failwithf $"Interop Error: could not load the assembly '%s{path}': %s{ex.Message}"
 
 let private searchLoaded (fullName: string) : Type option =
     let loaded =
-        Seq.append (AppDomain.CurrentDomain.GetAssemblies() :> seq<Assembly>) extraAssemblies
+        Seq.append
+            (AppDomain.CurrentDomain.GetAssemblies() :> seq<Assembly>)
+            (lock extraAssemblies (fun () -> extraAssemblies.ToArray()))
 
     loaded
     |> Seq.tryPick (fun asm ->

@@ -89,7 +89,10 @@ type private Scan =
       /// .NET members called with no declaration, and where.
       Undeclared: (string * Range) list }
 
-let private typeOf = System.Collections.Generic.Dictionary<string, System.Type option>()
+/// Concurrent because it is process-wide, and compilations in contexts of
+/// their own (`Compilation.inNew`) can run at the same time.
+let private typeOf =
+    System.Collections.Concurrent.ConcurrentDictionary<string, System.Type option>()
 
 let private resolve (name: string) : System.Type option =
     match typeOf.TryGetValue name with
@@ -459,8 +462,10 @@ let rec private collectNodes (registry: TraitRegistry) (tasks: bool) (decl: TDec
 /// The module's declarations as the type checker left them, before
 /// `Monomorphise` and `TraitInline` rewrite them. Set by the pipeline. The
 /// sets are computed from these: a copy of `raise-err` at a type, with its
-/// `as-exception` spliced in, no longer says which `Err` type it raises.
-let checkedDecls: TDecl list ref = ref []
+/// `as-exception` spliced in, no longer says which `Err` type it raises. Per
+/// compilation, so that a compilation in a context of its own does not see
+/// another's.
+let checkedDecls = Compilation.Per<TDecl list>(fun () -> [])
 
 /// `raisingDefinitions`, with `tasks` as `scanBody` takes it.
 let private definitionSets (registry: TraitRegistry) (tasks: bool) (decls: TDecl list) : Map<string, Map<string, Witness>> =

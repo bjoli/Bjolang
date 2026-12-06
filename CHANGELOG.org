@@ -3,6 +3,30 @@
 
 What each change guarantees, and what it leaves open.
 
+* The compiler's process-wide caches are safe to use from several threads
+
+- *The tables that every compilation in a process shares are concurrent or
+  locked.* ~Compilation.inNew~ lets compilations run at the same time, but
+  several process-wide tables were plain ~Dictionary~ or ~HashSet~ values:
+  - ~Pipeline~: the loaded ~.dll~s, the linked declarations, the source
+    facts, the assembly paths, the current standard-library sources, and the
+    two macro tables.
+  - ~Frameworks~: the type indexes and the two assembly tables.
+  - ~RaiseGraph~'s type cache, and ~DotNetInterop~'s list of extra assemblies.
+- *A ~.dll~ is loaded for metadata under a lock,* so that each file has one
+  ~Assembly~ in the process whichever compilation loads it first.
+- *~RaiseGraph.checkedDecls~ is kept per compilation.* It was one cell for
+  the process.
+- *~BJOLANG_TIMING=1~ also reports how many exceptions were thrown, and the
+  megabytes each phase allocated* on the thread that ran it.
+- *~BJOLANG_TIMING=1~ times each part of the front end,* including the module
+  graph's parts (~graph: ...~) and the checks after type checking. The
+  ~front end (all)~ line is the sum to compare them with.
+- Nothing runs in parallel yet. A batch that checked its files on threads
+  was tried and was slower than separate processes: with one heap, the
+  garbage collector limited it. The test runner already starts one batch
+  process per chunk of files.
+
 * A ~(fun ...)~ that calls a bjoroutine, and a spawned trait call, mean the same whether or not the compiler inlines
 
 - *A ~(fun ...)~ that calls a bjoroutine takes the colour of the function it

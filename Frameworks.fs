@@ -318,19 +318,23 @@ let checkAvailable (name: string) : unit =
 // anything, and the result is cached for the life of the process.
 
 /// Full type name -> the file that defines it, per framework.
-let private indexes = Dictionary<string, Dictionary<string, string>>()
+/// Concurrent, as the two tables below are: compilations in contexts of their
+/// own (`Compilation.inNew`) can resolve types at the same time. Two threads
+/// that index one framework at once make the same index.
+let private indexes =
+    System.Collections.Concurrent.ConcurrentDictionary<string, Dictionary<string, string>>()
 
 /// Assembly file -> the framework it came from. What the naming check consults:
 /// asking whether the assembly is "already loaded" would answer differently
 /// depending on what else this process compiled first.
 let private frameworkOfFile =
-    Dictionary<string, string>(StringComparer.OrdinalIgnoreCase)
+    System.Collections.Concurrent.ConcurrentDictionary<string, string>(StringComparer.OrdinalIgnoreCase)
 
 /// Where a simple assembly name can be found, for the resolver below. A
 /// framework assembly reflected over pulls its neighbours in, and the compiler's
 /// own probing paths know nothing about them.
 let private fileOfAssemblyName =
-    Dictionary<string, string>(StringComparer.OrdinalIgnoreCase)
+    System.Collections.Concurrent.ConcurrentDictionary<string, string>(StringComparer.OrdinalIgnoreCase)
 
 let mutable private resolverInstalled = false
 
@@ -406,8 +410,7 @@ let private indexOf (framework: string) : Dictionary<string, string> =
                 for file in files do
                     let simple = Path.GetFileNameWithoutExtension file
 
-                    if not (fileOfAssemblyName.ContainsKey simple) then
-                        fileOfAssemblyName[simple] <- file
+                    fileOfAssemblyName.TryAdd(simple, file) |> ignore
 
                     try
                         for typeName in typesIn file do

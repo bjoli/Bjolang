@@ -1330,16 +1330,18 @@ let private applyDefRenaming (moduleName: string) (renaming: Map<string, string 
 // Making a macro module's dependencies loadable
 // ---------------------------------------------------------------------------
 
-/// Every Bjolang assembly this compilation knows a path for, by assembly name.
-let private assemblyPaths = System.Collections.Generic.Dictionary<string, string>()
+/// Every Bjolang assembly this process knows a path for, by assembly name.
+/// Concurrent because compilations in contexts of their own
+/// (`Compilation.inNew`) can read imports at the same time.
+let private assemblyPaths =
+    System.Collections.Concurrent.ConcurrentDictionary<string, string>()
 
 /// Nyckeln är modulens assemblynamn, inte filnamnet: två `set.dll` i olika
 /// kataloger är två poster.
 let private noteAssemblyPath (path: string) =
     let name = Naming.assemblyName path
 
-    if not (assemblyPaths.ContainsKey name) then
-        assemblyPaths[name] <- path
+    assemblyPaths.TryAdd(name, path) |> ignore
 
 /// The file a Bjolang assembly name was found at, if this process has read one
 /// by that name. What a load context outside this module resolves a reference
@@ -1350,7 +1352,10 @@ let assemblyPathOf (name: string) : string option =
     | _ -> None
 
 /// The assembly a `.dll`'s metadata and macros are read from, by path, with the
-/// timestamp of the file it was loaded from.
+/// timestamp of the file it was loaded from. Read and written under its own
+/// lock: compilations in contexts of their own (`Compilation.inNew`) can load
+/// imports at the same time, and each file must be loaded once, so that every
+/// compilation sees one assembly for it.
 let private metadataAssemblies =
     System.Collections.Generic.Dictionary<string, int64 * System.Reflection.Assembly>()
 
@@ -1409,17 +1414,18 @@ let private loadForMetadata (absPath: string) : System.Reflection.Assembly =
     let ticks = File.GetLastWriteTimeUtc(absPath).Ticks
 
     let asm =
-        match metadataAssemblies.TryGetValue absPath with
-        | true, (seen, asm) when seen = ticks -> asm
-        | known, _ ->
-            let asm =
-                if known then
-                    System.Reflection.Assembly.Load(File.ReadAllBytes absPath)
-                else
-                    System.Reflection.Assembly.LoadFile absPath
+        lock metadataAssemblies (fun () ->
+            match metadataAssemblies.TryGetValue absPath with
+            | true, (seen, asm) when seen = ticks -> asm
+            | known, _ ->
+                let asm =
+                    if known then
+                        System.Reflection.Assembly.Load(File.ReadAllBytes absPath)
+                    else
+                        System.Reflection.Assembly.LoadFile absPath
 
-            metadataAssemblies[absPath] <- (ticks, asm)
-            asm
+                metadataAssemblies[absPath] <- (ticks, asm)
+                asm)
 
     assembliesByModule[Naming.moduleKeyOfPath absPath] <- asm
     asm
@@ -1514,13 +1520,14 @@ let private installAssemblyResolver () =
 
 /// What each loaded assembly's metadata says its module's macros see as trait
 /// methods. Read from the metadata alone, so it holds across compilations.
+/// Concurrent, as `dllCache` is.
 let private macroTraitMethods =
-    System.Collections.Generic.Dictionary<System.Reflection.Assembly, Set<string>>()
+    System.Collections.Concurrent.ConcurrentDictionary<System.Reflection.Assembly, Set<string>>()
 
 /// The exports and trait methods of a module whose macro another module
-/// exports again, by its assembly.
+/// exports again, by its assembly. Concurrent, as `dllCache` is.
 let private reExportSources =
-    System.Collections.Generic.Dictionary<System.Reflection.Assembly, Map<string, string> * Set<string>>()
+    System.Collections.Concurrent.ConcurrentDictionary<System.Reflection.Assembly, Map<string, string> * Set<string>>()
 
 /// The assembly that defines a re-exported macro, with what its templates
 /// resolve against: the module's exports, as `macroBindingsOf` reads them off
@@ -1808,7 +1815,11 @@ type private CachedDll =
       /// parsed. See `reuseParsedBodies`.
       Rebuild: unit -> Decl list * (string * TypedAST.InlineTemplate) list }
 
-let private dllCache = System.Collections.Generic.Dictionary<string * int64, CachedDll>()
+/// Concurrent because compilations in contexts of their own
+/// (`Compilation.inNew`) can read imports at the same time. Two that miss at
+/// once both read the `.dll`, and the last one's entry is kept.
+let private dllCache =
+    System.Collections.Concurrent.ConcurrentDictionary<string * int64, CachedDll>()
 
 /// What one import edge makes of a loaded `.dll`: everything `loadModuleGraph`
 /// derives from the module and the import's spec, before it parses the
@@ -1889,8 +1900,9 @@ type private Linked =
 /// `cacheLoadedModules`, and for the same reason: the parse can invent names.
 /// - Every REPL entry links the prelude's dependencies. Reading their metadata
 ///   again to order them was about 1.6 ms of each entry.
+/// - Concurrent, as `dllCache` is.
 let private linkedCache =
-    System.Collections.Generic.Dictionary<string * int64, Linked * string list>()
+    System.Collections.Concurrent.ConcurrentDictionary<string * int64, Linked * string list>()
 
 // ---------------------------------------------------------------------------
 // Building an imported source module
@@ -1972,8 +1984,9 @@ let private walking = Compilation.PerSet<string>()
 let memoStandardLibrary = Compilation.Per((fun () -> false), true)
 
 /// The standard-library sources found current, while `memoStandardLibrary` is
-/// on. Per process, as `dllCache` is.
-let private currentStandardLibrary = System.Collections.Generic.HashSet<string>()
+/// on. Per process and concurrent, as `dllCache` is.
+let private currentStandardLibrary =
+    System.Collections.Concurrent.ConcurrentDictionary<string, unit>()
 
 /// Forgets which standard-library sources were found current. A server calls
 /// this before each compile: a source can change between two compiles, and
@@ -2099,7 +2112,9 @@ type private SourceFacts =
 /// roots are installed before the first file is read and never change again, so
 /// what a path resolved to and what it was called cannot go stale under a cache
 /// entry. The same holds for `dllCache` above.
-let private sourceFacts = System.Collections.Generic.Dictionary<string * int64, SourceFacts>()
+/// Concurrent, as `dllCache` is.
+let private sourceFacts =
+    System.Collections.Concurrent.ConcurrentDictionary<string * int64, SourceFacts>()
 
 let private factsOf (bjoPath: string) : SourceFacts =
     let key = bjoPath, File.GetLastWriteTimeUtc(bjoPath).Ticks
@@ -2404,7 +2419,7 @@ let rec ensureLibrary (bjoPath: string) : string =
     match Paths.builtBy bjoPath with
     | Some owner -> builtElsewhere owner bjoPath
     | None ->
-    if memoStandardLibrary.Value && currentStandardLibrary.Contains bjoPath then
+    if memoStandardLibrary.Value && currentStandardLibrary.ContainsKey bjoPath then
         dllPath
     elif not (walking.Add bjoPath) then
         dllPath
@@ -2427,7 +2442,7 @@ let rec ensureLibrary (bjoPath: string) : string =
                 buildDependency bjoPath
 
         if memoStandardLibrary.Value && isStandardLibrary bjoPath then
-            currentStandardLibrary.Add bjoPath |> ignore
+            currentStandardLibrary.TryAdd(bjoPath, ()) |> ignore
 
         built
     finally
@@ -2887,20 +2902,21 @@ let loadModuleGraph
             let parsedDecls, carriedDecls, deps, macros, patternMacros, hashMacros, clauseMacros, accMacros, assembly =
                 match cached with
                 | Some hit ->
+                  Timing.phase "graph: cached dll" (fun () ->
                     // A body parsed in one compilation is not shared with the
                     // next: see `reuseParsedBodies`.
                     let decls, facts =
                         if reuseParsedBodies.Value then
                             hit.Decls, hit.Facts
                         else
-                            let templates, bodies = hit.Rebuild ()
+                            let templates, bodies = Timing.phase "graph: rebuild templates" hit.Rebuild
                             hit.Eager @ templates, { hit.Facts with Bodies = bodies }
 
                     viewKeys[absPath] <- hit.Eager
 
                     // The link set is per compilation and the parse is not, so
                     // what was linked is replayed rather than remembered.
-                    let linkedDeps = resolveLinked absPath hit.LinkedEntries
+                    let linkedDeps = Timing.phase "graph: resolve links" (fun () -> resolveLinked absPath hit.LinkedEntries)
 
                     for path in absPath :: linkedDeps do
                         dllDeps.Add path |> ignore
@@ -2916,7 +2932,7 @@ let loadModuleGraph
 
                     InferExpr.runGrammarCheck <- runGrammarCheck
                     assembliesByModule[Naming.moduleKeyOfPath absPath] <- hit.Assembly
-                    decls, hit.Carried, [], hit.Macros, hit.PatternMacros, hit.HashMacros, hit.ClauseMacros, hit.AccMacros, Some hit.Assembly
+                    decls, hit.Carried, [], hit.Macros, hit.PatternMacros, hit.HashMacros, hit.ClauseMacros, hit.AccMacros, Some hit.Assembly)
                 | None ->
 
                 if absPath.EndsWith(".dll") then
@@ -3317,7 +3333,7 @@ let loadModuleGraph
                             absPath
 
                     let sourceCode = Paths.readSource absPath
-                    let forms, _ = Lexer.tokenizeSource absPath sourceCode |> read
+                    let forms, _ = Timing.phase "graph: read source" (fun () -> Lexer.tokenizeSource absPath sourceCode |> read)
                     // Includes are spliced before anything looks at the forms, so
                     // an included file's own imports are picked up as this
                     // module's dependencies below.
@@ -3380,7 +3396,7 @@ let loadModuleGraph
                                     | None -> ()
                                 | Error _ -> ()
 
-                            match resolveDependency absPath spec with
+                            match Timing.phase "graph: resolve imports" (fun () -> resolveDependency absPath spec) with
                             | Ok p -> Path.GetFullPath p, spec, r
                             | Error why -> failwithf $"Import Error at %s{Lexer.formatPos r}: %s{why}")
 
@@ -3448,6 +3464,7 @@ let loadModuleGraph
                                 | None -> [] }
 
                         let view =
+                          Timing.phase "graph: edge views" (fun () ->
                             if cacheLoadedModules.Value && m.Assembly.IsSome then
                                 match edgeViews.TryGetValue((dep, spec)) with
                                 | true, kept when obj.ReferenceEquals(kept.Decls, viewKeyOf m)
@@ -3462,7 +3479,7 @@ let loadModuleGraph
 
                                     made
                             else
-                                makeView ()
+                                makeView ())
 
                         for offer in view.Offers do
                             offers.Add offer
@@ -3558,11 +3575,11 @@ let loadModuleGraph
                         | w when w.IsEmpty -> Map.remove ownKey Diagnostics.withheldNames.Value
                         | w -> Map.add ownKey w Diagnostics.withheldNames.Value
 
-                    let forms = expandEverythingFrom (List.ofSeq reExportable) forms
+                    let forms = Timing.phase "graph: expand macros" (fun () -> expandEverythingFrom (List.ofSeq reExportable) forms)
 
                     let parsed =
                         try
-                            DeclParser.parseModule forms
+                            Timing.phase "graph: parse declarations" (fun () -> DeclParser.parseModule forms)
                         finally
                             Parser.currentModuleKey.Value <- outerModuleKey
 
@@ -3770,6 +3787,7 @@ let loadModuleGraph
     ///
     /// The main module has no importer and is left exactly as parsed.
     let viewOf (m: LoadedModule) : Decl list =
+      Timing.phase "graph: module views" (fun () ->
         match edges.TryGetValue m.FilePath with
         | true, edgeList ->
             let edgeList = List.ofSeq edgeList
@@ -3810,7 +3828,7 @@ let loadModuleGraph
                 |> List.map (fun (original, visible, kind, i) -> DImportAlias(visible, original, kind, positions[i]))
 
             aliasDecls @ view.Renamed
-        | _ -> m.ParsedDecls
+        | _ -> m.ParsedDecls)
 
     // The implementations of the modules this compilation links and does not
     // import. A type reaches a module through one that passes it on, and its
@@ -3887,6 +3905,7 @@ let loadModuleGraph
                 linked
 
     let linkedImpls =
+      Timing.phase "graph: linked declarations" (fun () ->
         let linked =
             dllDeps
             |> Seq.filter (fun dll -> not (Set.contains (Path.GetFullPath dll) loaded))
@@ -3895,7 +3914,7 @@ let loadModuleGraph
 
         let groups = linked |> List.map linkedGroups
 
-        (groups |> List.choose _.Traits) @ (groups |> List.choose _.Impls)
+        (groups |> List.choose _.Traits) @ (groups |> List.choose _.Impls))
 
     // The traits of the linked modules an imported assembly was built
     // against, read before its own declarations. One of its traits may
@@ -4113,8 +4132,9 @@ let runFrontend (codegen: bool) (mainFilePath: string) =
         // program wrote.
         match List.tryLast parsedModuleDecls with
         | Some(DModule(_, decls, _)) ->
-            Unused.rejectNames decls
-            Unused.warn (not TypeEnv.compilingReplEntry.Value) decls
+            Timing.phase "unused names" (fun () ->
+                Unused.rejectNames decls
+                Unused.warn (not TypeEnv.compilingReplEntry.Value) decls)
         | _ -> ()
 
         Diagnostics.progress "=== Step 2: Normalization ==="
@@ -4143,7 +4163,7 @@ let runFrontend (codegen: bool) (mainFilePath: string) =
         // about: a later import's plain `read-line` takes the name over from
         // the prelude's, and a call to it is neither to be pointed at the
         // prelude's `read-line__bjo` nor reported as parking.
-        let origins = importOrigins parsedModuleDecls
+        let origins = Timing.phase "import origins" (fun () -> importOrigins parsedModuleDecls)
 
         let stillBound (name: string, origin: string * string) =
             match Map.tryFind name origins with
@@ -4224,7 +4244,7 @@ let runFrontend (codegen: bool) (mainFilePath: string) =
         // Before anything reads `main`: the entry point is generated code's
         // caller, and a type it cannot call is a diagnostic here rather than a
         // C# error in a file nobody wrote.
-        checkEntryPoint env parsedModuleDecls
+        Timing.phase "entry point" (fun () -> checkEntryPoint env parsedModuleDecls)
 
         // Which module each top-level name belongs to. Read once: both a spliced
         // trait method and a specialised constrained body have to keep meaning
@@ -4232,22 +4252,22 @@ let runFrontend (codegen: bool) (mainFilePath: string) =
         // question.
         let moduleOf = moduleOfName typedAst
 
-        let env = qualifyInlineTemplates moduleOf env
+        let env = Timing.phase "qualify templates" (fun () -> qualifyInlineTemplates moduleOf env)
 
         // Before inlining, and deliberately: `spliceTemplate` is best-effort, so
         // a check after it would report on a spliced body but not on the same
         // body reached through a landing pad — the same program, different
         // errors depending on inliner luck. See the module docstring and §8.3.
-        MustUse.run env.Registry typedAst
+        Timing.phase "must use" (fun () -> MustUse.run env.Registry typedAst)
 
         // Beside `MustUse` and for its reason: the program as written is what
         // the reader is owed a report about, and a monomorphised copy would be
         // reported on once per instantiation under a name nobody wrote.
-        Exhaustiveness.run env.Registry typedAst
+        Timing.phase "exhaustiveness" (fun () -> Exhaustiveness.run env.Registry typedAst)
 
         // Beside them and for their reason: a hoisted form is reported on once,
         // as written, with every reason it cannot be hoisted.
-        HoistCheck.run env.Registry env.Bindings typedAst
+        Timing.phase "hoist check" (fun () -> HoistCheck.run env.Registry env.Bindings typedAst)
 
         // After type checking, which is when what a name is — and whether a
         // name in `(see ...)` exists at all — can be asked; before the gate,
@@ -4264,7 +4284,7 @@ let runFrontend (codegen: bool) (mainFilePath: string) =
             let raised =
                 if docEntries.IsEmpty then Map.empty else RaiseGraph.bySourceName env.Registry typedAst
 
-            Docs.check env moduleKey mainDecls docEntries raised
+            Timing.phase "docs" (fun () -> Docs.check env moduleKey mainDecls docEntries raised)
             Docs.published.Value <- if codegen then Docs.publish mainDecls docEntries raised else ""
         | _ -> Docs.published.Value <- ""
 
@@ -4272,7 +4292,7 @@ let runFrontend (codegen: bool) (mainFilePath: string) =
         // same kind as well: the rule is that a failure a caller can rescue is
         // a value. A deprecated function is skipped: its deprecation names
         // what to use instead.
-        for name, err, set, r in RaiseGraph.mixedFunctions env.Registry typedAst do
+        for name, err, set, r in Timing.phase "mixed raises" (fun () -> RaiseGraph.mixedFunctions env.Registry typedAst) do
             if not (Map.containsKey name env.DeprecatedNames) then
                 let types = set |> Map.toList |> List.map fst |> String.concat ", "
                 let first = set |> Map.toList |> List.head |> snd
@@ -4332,7 +4352,7 @@ let runFrontend (codegen: bool) (mainFilePath: string) =
         // The bodies of this module's functions that take a function are
         // published first, so that a call in this module can be inlined too,
         // and so that `Exports` publishes them to importers.
-        let env = TraitInline.publishBodies env moduleOf letrecifiedDecls typedAst
+        let env = Timing.phase "publish bodies" (fun () -> TraitInline.publishBodies env moduleOf letrecifiedDecls typedAst)
         let inlinedAst =
             Timing.phase "trait inline" (fun () -> TraitInline.run optimize env moduleOf typedAst)
 
@@ -4369,11 +4389,11 @@ let runFrontend (codegen: bool) (mainFilePath: string) =
         // A `(loop ...)` is a loop by construction, but promotion is a silent
         // optimization and a desugaring bug would leave real calls behind —
         // correct, and unable to iterate deeply. Checked rather than assumed.
-        LoopLowering.assertLoopsPromoted loopLoweredAst
+        Timing.phase "loop checks" (fun () -> LoopLowering.assertLoopsPromoted loopLoweredAst)
 
         // Only now is it known which named `let`s stayed functions, and an
         // escape out of one of those cannot be emitted.
-        LoopLowering.checkEscapesFromFunctions loopLoweredAst
+        Timing.phase "loop checks" (fun () -> LoopLowering.checkEscapesFromFunctions loopLoweredAst)
 
         // After loop lowering, and for that reason: whether a yield point sits
         // inside a C# member of its own is only decided once a named `let` has
@@ -4383,11 +4403,12 @@ let runFrontend (codegen: bool) (mainFilePath: string) =
         // `defbjouble` each call means — and after loop lowering, because
         // whether a call sits somewhere it may await is the same question
         // `ColourCheck` asks and has the same answer.
-        let loopLoweredAst = EffectGraph.selectDoubles env.Registry loopLoweredAst
+        let loopLoweredAst = Timing.phase "select doubles" (fun () -> EffectGraph.selectDoubles env.Registry loopLoweredAst)
 
         // Before anything reads the registry's doubles: an idle copy is neither
         // emitted nor published, so importers are not copied for it.
-        let loopLoweredAst, idleCopies = EffectGraph.pruneIdleCopies env.Registry loopLoweredAst
+        let loopLoweredAst, idleCopies =
+            Timing.phase "prune idle copies" (fun () -> EffectGraph.pruneIdleCopies env.Registry loopLoweredAst)
 
         let env =
             if idleCopies.IsEmpty then
@@ -4400,7 +4421,7 @@ let runFrontend (codegen: bool) (mainFilePath: string) =
                             GeneratedCopies = Set.difference env.Registry.GeneratedCopies idleCopies
                             InferredCopies = Set.difference env.Registry.InferredCopies idleCopies } }
 
-        ColourCheck.run env.Registry loopLoweredAst
+        Timing.phase "colour check" (fun () -> ColourCheck.run env.Registry loopLoweredAst)
 
         // Beside `ColourCheck`: whether a span is captured or held across a
         // yield point is decided by the same lowering.
@@ -4410,13 +4431,13 @@ let runFrontend (codegen: bool) (mainFilePath: string) =
         // a call or a type that breaks one is found here, not by the C#
         // compiler.
         Timing.phase "constraint check" (fun () -> ClrConstraints.run env.Registry loopLoweredAst)
-        ClrConstraints.checkUndecided env.Registry loopLoweredAst
+        Timing.phase "undecided constraints" (fun () -> ClrConstraints.checkUndecided env.Registry loopLoweredAst)
 
         // Beside `ColourCheck` and for the same reason: both are about what a
         // body does with the thread it is on, and both want the program as it
         // will be emitted. This one only warns — parking is legal, and the
         // point is that it is otherwise invisible.
-        EffectGraph.lint env.Registry loopLoweredAst
+        Timing.phase "effect lint" (fun () -> EffectGraph.lint env.Registry loopLoweredAst)
 
         // `bjo raises`: what each definition can raise, for the files it names.
         if RaiseGraph.reportFor.Contains(System.IO.Path.GetFullPath mainFilePath) then
@@ -4425,7 +4446,7 @@ let runFrontend (codegen: bool) (mainFilePath: string) =
         // A module's initialiser that waits for a thread which uses the module
         // is a deadlock, because .NET stops the thread until the initialiser
         // ends. An error, not a warning: the program cannot run.
-        EffectGraph.checkInitialisers env.Registry loopLoweredAst
+        Timing.phase "initialiser check" (fun () -> EffectGraph.checkInitialisers env.Registry loopLoweredAst)
 
         // After the checks, which describe the program as written: the
         // objects that spans are made from are kept alive while the spans
@@ -4468,7 +4489,7 @@ let runFrontend (codegen: bool) (mainFilePath: string) =
         // On the way out of every path, including this one: a compilation that
         // succeeded still has warnings to pass on, and they are collected now
         // rather than printed where they were raised.
-        Diagnostics.report ()
+        Timing.phase "report diagnostics" (fun () -> Diagnostics.report ())
         Some (env, uniquifiedAst, dllDeps, declaredMacros, declaredPatternMacros, declaredHashMacros, declaredClauseMacros, declaredAccMacros)
     with ex ->
         // Whatever ended the compilation joins what the phase gates already
