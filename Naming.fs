@@ -97,16 +97,24 @@ let private sanitized = System.Collections.Concurrent.ConcurrentDictionary<strin
 /// `#` is only ever the first character of a hash macro's transformer, `#fl`.
 let sanitizeIdent (s: string) = Cache.getOrAdd sanitized s sanitizeUncached
 
-/// The Bjolang name each C# spelling was sanitized from, for every name this
-/// process has sanitized. A spelling two names share is left out: the
-/// sanitizing is not injective, and of two names it could have been, neither
-/// is the answer. For a debugger's view of the locals, which sees only C#
-/// names; built once for a whole PDB rather than searched for each local.
+/// The Bjolang name each C# spelling was sanitized from, for every name the
+/// source of this compilation has written (`Gensym.writtenNames`). For a
+/// debugger's view of the locals, which sees only C# names; built once for a
+/// whole PDB rather than searched for each local.
+///
+/// - A spelling two names share is left out: the sanitizing is not
+///   injective, and of two names it could have been, neither is the answer.
+/// - Only this compilation's names: the names a process has sanitized depend
+///   on what it compiled before, and a PDB built from them differed between
+///   builds of the same module.
 let originals () : System.Collections.Generic.Dictionary<string, string> =
     let table = System.Collections.Generic.Dictionary<string, string>()
     let shared = System.Collections.Generic.HashSet<string>()
 
-    for KeyValue(original, emitted) in sanitized do
+    for name in Gensym.writtenNames () do
+        let original = Name.text name
+        let emitted = sanitizeIdent original
+
         if table.ContainsKey emitted then shared.Add emitted |> ignore else table[emitted] <- original
 
     for emitted in shared do

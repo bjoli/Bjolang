@@ -136,6 +136,9 @@ let isUserWritten (file: string) (name: Name) : bool =
 /// Whether source this compilation read has written `name`.
 let isWritten (name: Name) : bool = sourceNames.Contains name
 
+/// Every name source this compilation read has written.
+let writtenNames () : Name seq = sourceNames
+
 /// Identifiers that the compiler itself puts into source text before lexing
 /// it: the bindings the REPL wraps around each entry (see `Repl`).
 ///

@@ -3,6 +3,22 @@
 
 What each change guarantees, and what it leaves open.
 
+* A PDB's local names do not depend on what the process compiled before
+
+- *~Naming.originals~ maps the C# spellings of the names this compilation's
+  source wrote (~Gensym.writtenNames~), not of every name the process has
+  sanitized.* ~PdbNames~ reads a local's Bjolang name from it.
+  - A spelling two names share is left out. Which names the process had
+    sanitized depended on what its earlier compilations checked, so a graph
+    worker could write the same module's PDB, and the checksum in its
+    ~.dll~, two ways. The "Name order" phase of ~run_tests.py~ failed now
+    and then on such an assembly.
+  - A local the program wrote shows the same name as before: ~PdbNames~
+    shows only names this compilation's source wrote.
+- Measured with three graph builds of ~lib/~ at once, in rounds: before
+  this change, each such run built some assembly two ways; after it, fifteen
+  builds gave the same assemblies.
+
 * Cache hits allocate nothing
 
 - *~Cache.getOrAdd~ (~Compilation.fs~) looks up a ~ConcurrentDictionary~
