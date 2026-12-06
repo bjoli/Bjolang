@@ -4886,11 +4886,17 @@ and internal checkDeclGroup
 
         result
 
-    /// Every name a declaration's expressions read without binding, with the
-    /// occurrence's range. Parameters bind in a body and in keyword defaults.
-    let rec usesOf (d: Decl) : (string * Range) list =
+    /// Every use a declaration's expressions make of a name in `relevant`
+    /// that they do not bind, with the occurrence's range, in source order.
+    /// Parameters bind in a body and in keyword defaults.
+    ///
+    /// Only the names asked about are recorded: a pair for every name a module
+    /// read was allocated and then dropped.
+    let rec usesOf (relevant: Map<string, Range>) (d: Decl) : (string * Range) list =
         let found = ResizeArray<string * Range>()
-        let walk bound e = Ast.freeNamesWith (fun n r _ -> found.Add(n, r)) false bound e
+
+        let walk bound e =
+            Ast.freeNamesWith (fun n r _ -> if Map.containsKey n relevant then found.Add(n, r)) false bound e
 
         let walkFunction (args: DefunArg list) (bodies: Expr list) =
             let bound = Set.ofList (allArgNames args)
@@ -4912,9 +4918,9 @@ and internal checkDeclGroup
             walk Set.empty e
         | DDefun(_, args, body, _, _) -> walkFunction args [ body ]
         | DDefDouble(_, args, syncBody, bjoBody, _) -> walkFunction args [ syncBody; bjoBody ]
-        | DTrait(_, _, _, _, _, defaults, _, _, _) -> defaults |> List.iter (usesOf >> found.AddRange)
-        | DImpl(_, _, _, _, _, methods, _) -> methods |> List.iter (usesOf >> found.AddRange)
-        | DDerived inner -> found.AddRange(usesOf inner)
+        | DTrait(_, _, _, _, _, defaults, _, _, _) -> defaults |> List.iter (usesOf relevant >> found.AddRange)
+        | DImpl(_, _, _, _, _, methods, _) -> methods |> List.iter (usesOf relevant >> found.AddRange)
+        | DDerived inner -> found.AddRange(usesOf relevant inner)
         | _ -> ()
 
         List.ofSeq found
@@ -4945,7 +4951,9 @@ and internal checkDeclGroup
         let contested =
             Map.fold (fun acc n r -> Map.add n r acc) definedAfter[index] ownValue
 
-        for (n, r) in usesOf d do
+        // A declaration with nothing defined below it, and no value of its
+        // own, has no use to refuse.
+        for (n, r) in (if contested.IsEmpty then [] else usesOf contested d) do
             match Map.tryFind n contested with
             // Without a signature, nothing binds the function above its
             // definition. This covers mutual recursion too.

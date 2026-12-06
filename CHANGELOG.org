@@ -3,6 +3,17 @@
 
 What each change guarantees, and what it leaves open.
 
+* Free-name walks record only the names they are asked about
+
+- *~Ast.freeNamesWith~ counts the names in scope in one table* instead of
+  building a new set at each binder.
+- *~LetRecify~ records only the uses of its group's own names, and the
+  check for uses above a definition only the names defined below.* Both
+  recorded every name a body read and then dropped most of them.
+- A compile allocates about 1% less: ~bjo/*.bjo~ 1027 MB instead of
+  1039 MB, ~lib/std~ 2127 MB instead of 2150 MB. Wall time is unchanged
+  within noise.
+
 * Tree traversals allocate less per node
 
 - *~TypeVisitor.mapChildren~ allocates no closure for a node without a

@@ -102,15 +102,26 @@ let computeSCCs (nodes: Set<string>) (edges: Map<string, Map<string, bool>>) : S
     sccs
 
 
-/// The first use of each name `expr` makes when it is evaluated, with where it
-/// is. A use inside a lambda, a `seq` or a `bjo` waits to be called and is not
-/// one of them.
-let private unguardedUses (bound: Set<string>) (expr: Expr) : (string * Lexer.Range) list =
-    let uses = ResizeArray<string * Lexer.Range>()
-    let seen = System.Collections.Generic.HashSet<string>()
+/// The first use `expr` makes of each name in `relevant` when it is evaluated,
+/// with where it is. A use inside a lambda, a `seq` or a `bjo` waits to be
+/// called and is not one of them.
+///
+/// Only the group's own names are recorded: recording every name a body read
+/// allocated a pair for each, and the ordering rule asks about no other.
+let private unguardedUses (relevant: Set<string>) (bound: Set<string>) (expr: Expr) : (string * Lexer.Range) list =
+    let mutable uses = []
+    let mutable seen = Set.empty
 
-    freeNamesWith (fun n r guarded -> if not guarded && seen.Add n then uses.Add(n, r)) false bound expr
-    List.ofSeq uses
+    freeNamesWith
+        (fun n r guarded ->
+            if not guarded && Set.contains n relevant && not (Set.contains n seen) then
+                seen <- Set.add n seen
+                uses <- (n, r) :: uses)
+        false
+        bound
+        expr
+
+    List.rev uses
 
 /// What a binding runs when it is called: its parameters and its body. `None`
 /// for a value, whose init runs where it is written.
@@ -138,7 +149,7 @@ let private checkDefinedBeforeUse
         |> List.choose (fun (n, isFun, args, _, value) ->
             calledBody isFun args value
             |> Option.map (fun (bound, body) ->
-                n, unguardedUses bound body |> List.map fst |> List.filter (fun m -> Set.contains m nodes)))
+                n, unguardedUses nodes bound body |> List.map fst))
         |> Map.ofList
 
     // The first value a call to `f` reads that is not yet defined at `index`.
@@ -154,18 +165,17 @@ let private checkDefinedBeforeUse
         if not (Map.containsKey n called) then
             let index = Map.find n sourceIndex
 
-            for (m, r) in unguardedUses Set.empty value do
-                if Set.contains m nodes then
-                    if not (Map.containsKey m called) then
-                        if Map.find m sourceIndex >= index then
-                            failwithf
-                                $"Syntax error at %s{Lexer.formatPos r}: '%s{m}' is used before its definition. The definitions in a body run in the order they are written, so a def can only read the ones above it. Move this one below '%s{m}', or read '%s{m}' inside a function that is called later."
-                    else
-                        match readsLate index (Set.singleton m) m with
-                        | Some late ->
-                            failwithf
-                                $"Syntax error at %s{Lexer.formatPos r}: '%s{m}' is called here, before '%s{late}' is defined, and it reads '%s{late}'. The definitions in a body run in the order they are written. Move this one below '%s{late}'."
-                        | None -> ()
+            for (m, r) in unguardedUses nodes Set.empty value do
+                if not (Map.containsKey m called) then
+                    if Map.find m sourceIndex >= index then
+                        failwithf
+                            $"Syntax error at %s{Lexer.formatPos r}: '%s{m}' is used before its definition. The definitions in a body run in the order they are written, so a def can only read the ones above it. Move this one below '%s{m}', or read '%s{m}' inside a function that is called later."
+                else
+                    match readsLate index (Set.singleton m) m with
+                    | Some late ->
+                        failwithf
+                            $"Syntax error at %s{Lexer.formatPos r}: '%s{m}' is called here, before '%s{late}' is defined, and it reads '%s{late}'. The definitions in a body run in the order they are written. Move this one below '%s{late}'."
+                    | None -> ()
 
 /// Recursively optimizes ELetRec blocks into minimal ELet/ELetRec chains
 let rec letrecifyExpr (expr: Expr) : Expr =

@@ -1346,6 +1346,42 @@ let fieldOrPatternMarker = "%field-or"
 
 let patternErrorMarker = "%pattern-error"
 
+/// The names in scope during one `freeNamesWith` walk.
+///
+/// - `outer` is the caller's set, which the walk never changes.
+/// - A binder inside the walk calls `Enter` for each name it binds and
+///   `Leave` once its scope ends. Each name is counted, so a name bound twice
+///   on the way down stays bound until both binders end.
+/// - The count table is made at the first binder, so a walk that meets none
+///   allocates nothing more than this object.
+type private WalkScope(outer: Set<string>) =
+    let mutable inner: System.Collections.Generic.Dictionary<string, int> = null
+
+    member _.Contains(name: string) : bool =
+        (not (isNull inner)
+         && (match inner.TryGetValue name with
+             | true, count -> count > 0
+             | _ -> false))
+        || Set.contains name outer
+
+    member _.Enter(name: string) : unit =
+        if isNull inner then
+            inner <- System.Collections.Generic.Dictionary<string, int>()
+
+        match inner.TryGetValue name with
+        | true, count -> inner[name] <- count + 1
+        | _ -> inner[name] <- 1
+
+    member _.Leave(name: string) : unit = inner[name] <- inner[name] - 1
+
+    member this.EnterAll(names: string list) : unit =
+        for n in names do
+            this.Enter n
+
+    member this.LeaveAll(names: string list) : unit =
+        for n in names do
+            this.Leave n
+
 /// One walk over an untyped expression, calling `reference name range guarded`
 /// at every name it mentions but does not bind.
 ///
@@ -1360,9 +1396,13 @@ let patternErrorMarker = "%pattern-error"
 /// a name point at the one it means rather than at the enclosing form.
 ///
 /// Each call of `go` is a full application, and lists are iterated in loops:
-/// a closure per node was 3% of what a compile allocated.
+/// a closure per node was 3% of what a compile allocated. The names in scope
+/// are counted in one `WalkScope` rather than held in a new set at each
+/// binder.
 let freeNamesWith (reference: string -> Range -> bool -> unit) (guarded: bool) (bound: Set<string>) (expr: Expr) : unit =
-    let rec go (guarded: bool) (bound: Set<string>) (e: Expr) =
+    let scope = WalkScope bound
+
+    let rec go (guarded: bool) (e: Expr) =
         match e with
         | EInt _
         | EString _
@@ -1371,113 +1411,150 @@ let freeNamesWith (reference: string -> Range -> bool -> unit) (guarded: bool) (
         | EResolved _
         | EQuotedSymbol _
         | EKeyword _ -> ()
-        | EIdent(n, r) -> if not (Set.contains n bound) then reference n r guarded
+        | EIdent(n, r) -> if not (scope.Contains n) then reference n r guarded
         | ETuple(items, _)
         | EList(items, _)
         | EVec(items, _)
         | EArray(items, _) ->
             for item in items do
-                go guarded bound item
+                go guarded item
         // Unguarded, and in the enclosing scope: `,@xs` reads `xs` right where
         // the literal is built, binding nothing.
-        | ESplice(item, _) -> go guarded bound item
+        | ESplice(item, _) -> go guarded item
         | EApp(target, args, _) ->
-            go guarded bound target
+            go guarded target
             for arg in args do
-                go guarded bound arg
+                go guarded arg
         | ECast(_, v, _)
-        | EDynPack(_, v, _) -> go guarded bound v
+        | EDynPack(_, v, _) -> go guarded v
 
         | ELet(n, isFun, args, _, value, body, _) ->
-            go (guarded || isFun) (if isFun then Set.union bound (Set.ofList (allArgNames args)) else bound) value
-            go guarded (Set.add n bound) body
+            if isFun then
+                let parameters = allArgNames args
+                scope.EnterAll parameters
+                go true value
+                scope.LeaveAll parameters
+            else
+                go guarded value
+
+            scope.Enter n
+            go guarded body
+            scope.Leave n
 
         | ELetMono(n, value, body, _) ->
-            go guarded bound value
-            go guarded (Set.add n bound) body
+            go guarded value
+            scope.Enter n
+            go guarded body
+            scope.Leave n
 
         | ELetRec(bindings, body, _) ->
-            let inner = bindings |> List.fold (fun acc (n, _, _, _, _) -> Set.add n acc) bound
+            for (n, _, _, _, _) in bindings do
+                scope.Enter n
 
             for (_, isFun, args, _, value) in bindings do
-                go (guarded || isFun) (if isFun then Set.union inner (Set.ofList (allArgNames args)) else inner) value
+                if isFun then
+                    let parameters = allArgNames args
+                    scope.EnterAll parameters
+                    go true value
+                    scope.LeaveAll parameters
+                else
+                    go guarded value
 
-            go guarded inner body
+            go guarded body
+
+            for (n, _, _, _, _) in bindings do
+                scope.Leave n
 
         | ELetTuple(names, value, body, _) ->
-            go guarded bound value
-            go guarded (Set.union bound (Set.ofList names)) body
+            go guarded value
+            scope.EnterAll names
+            go guarded body
+            scope.LeaveAll names
 
         | ELetMutable(n, _, value, body, _) ->
-            go guarded bound value
-            go guarded (Set.add n bound) body
+            go guarded value
+            scope.Enter n
+            go guarded body
+            scope.Leave n
 
         | ESet(n, value, r) ->
-            if not (Set.contains n bound) then reference n r guarded
-            go guarded bound value
+            if not (scope.Contains n) then reference n r guarded
+            go guarded value
 
         | EIf(c, t, f, _) ->
-            go guarded bound c
-            go guarded bound t
-            go guarded bound f
+            go guarded c
+            go guarded t
+            go guarded f
         | EWhen(c, b, _, _) ->
-            go guarded bound c
-            go guarded bound b
-        | EFun(args, body, _, _) -> go true (Set.union bound (Set.ofList args)) body
+            go guarded c
+            go guarded b
+        | EFun(args, body, _, _) ->
+            scope.EnterAll args
+            go true body
+            scope.LeaveAll args
         | ERecordUpdate(n, fields, r)
         | ERecordSet(n, fields, r) ->
-            if not (Set.contains n bound) then reference n r guarded
+            if not (scope.Contains n) then reference n r guarded
             for (_, value) in fields do
-                go guarded bound value
-        | EGetField(target, _, _) -> go guarded bound target
+                go guarded value
+        | EGetField(target, _, _) -> go guarded target
 
         | EMatch(target, clauses, _) ->
-            go guarded bound target
+            go guarded target
 
             for (pat, guard, body) in clauses do
                 // A view's step is read in the enclosing scope: what the clause
                 // binds is not in scope in the expression that decides whether
                 // the clause matches at all.
                 for step in patternSteps pat do
-                    go guarded bound step
+                    go guarded step
 
-                let inner = Set.union bound (Set.ofList (patternBinders pat))
+                let binders = patternBinders pat
+                scope.EnterAll binders
+
                 match guard with
-                | Some g -> go guarded inner g
+                | Some g -> go guarded g
                 | None -> ()
 
-                go guarded inner body
+                go guarded body
+                scope.LeaveAll binders
 
         | ETryFinally(body, cleanup, _) ->
-            go guarded bound body
-            go guarded bound cleanup
-        | ETryCatch(body, _, _) -> go guarded bound body
-        | EHoist(body, _) -> go guarded bound body
+            go guarded body
+            go guarded cleanup
+        | ETryCatch(body, _, _) -> go guarded body
+        | EHoist(body, _) -> go guarded body
         // A `seq` body is deferred exactly as a lambda body is: nothing in it
         // runs until the sequence is consumed.
-        | ESeq(body, _) -> go true bound body
+        | ESeq(body, _) -> go true body
         // The operands are evaluated where the form is written; only the call
         // is deferred. Guarded all the same, because the call is.
-        | EBjo(body, _, _) -> go true bound body
-        | ETaskEvent(body, _) -> go true bound body
+        | EBjo(body, _, _) -> go true body
+        | ETaskEvent(body, _) -> go true body
         | EYield(v, _)
-        | EYieldFrom(v, _) -> go guarded bound v
+        | EYieldFrom(v, _) -> go guarded v
 
         // `ret` is an ordinary binding over the body, which is what makes
         // shadowing, unbound-name reporting and nested blocks follow the rules
         // that already exist.
-        | EWithReturn(name, body, _) -> go guarded (Set.add name bound) body
+        | EWithReturn(name, body, _) ->
+            scope.Enter name
+            go guarded body
+            scope.Leave name
 
-        | EDefMatch(binder, scrutinee, failure, sequel, r) ->
+        | EDefMatch(binder, scrutinee, failure, sequel, _) ->
             // The scrutinee and a pattern's view steps are read in the scope the
             // form began in, as they are in `EMatch` above.
             for step in patternSteps binder do
-                go guarded bound step
+                go guarded step
 
-            go guarded bound scrutinee
+            go guarded scrutinee
 
             // What the binder binds is in scope in the sequel and nowhere else.
-            go guarded (Set.union bound (Set.ofList (patternBinders binder))) sequel
+            let binders = patternBinders binder
+            scope.EnterAll binders
+            go guarded sequel
+            scope.LeaveAll binders
 
             // The failure part runs because the binder did not match, so
             // nothing the binder would have bound is in scope in it — only what
@@ -1486,15 +1563,18 @@ let freeNamesWith (reference: string -> Range -> bool -> unit) (guarded: bool) (
             | FailNone
             | FailPropagate -> ()
             | FailLeaveWith value
-            | FailDefault value -> go guarded bound value
+            | FailDefault value -> go guarded value
             | FailLeave arms ->
                 for (armPattern, armBody) in arms do
                     for step in patternSteps armPattern do
-                        go guarded bound step
+                        go guarded step
 
-                    go guarded (Set.union bound (Set.ofList (patternBinders armPattern))) armBody
+                    let armBinders = patternBinders armPattern
+                    scope.EnterAll armBinders
+                    go guarded armBody
+                    scope.LeaveAll armBinders
 
-    go guarded bound expr
+    go guarded expr
 
 /// Every name `expr` references without binding, given `bound` already in scope.
 let freeNames (bound: Set<string>) (expr: Expr) : Set<string> =
