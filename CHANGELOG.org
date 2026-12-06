@@ -3,6 +3,29 @@
 
 What each change guarantees, and what it leaves open.
 
+* The staleness check of a compile's imports reads less from disk
+
+- *A build record is read once per process while it is unchanged.*
+  ~BuildRecord~ caches each ~.bjobuild~ file with its last-write time and
+  length, and reads it again when either changes.
+  - The staleness check, ~NuGetRefs.changedSince~ and
+    ~Frameworks.declarationsChanged~ share the cached lines. Each read the
+    file on its own before.
+  - The import forms kept in a record are parsed once per cached record.
+- *Within one compile, the staleness check reads each file's timestamp
+  once.* ~Pipeline.stampOf~ caches them while ~loadModuleGraph~ resolves an
+  import.
+  - Every dependency build empties the cache, because a build writes files
+    whose times are cached. So does the parallel build of a file's imports.
+  - Outside import resolution, for example ~isCurrent~ in a graph build, the
+    check reads the disk as before.
+- *A module found current, or built, during one compile is not checked
+  again in that compile.* An import that two modules share was checked once
+  for each.
+- Measured with a warm server on ~bjo/bjo.bjo~ (18 imports, 54 modules in
+  the closure): resolving the imports took 15.4 ms and allocated 6.6 MB per
+  compile, and now takes 5.8 ms and 1.1 MB.
+
 * The compiler's process-wide caches are safe to use from several threads
 
 - *The tables that every compilation in a process shares are concurrent or

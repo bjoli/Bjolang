@@ -304,20 +304,20 @@ let appliesTo (sourceFile: string) : bool =
 /// cover the packages being removed from the manifest: then there is no
 /// directory to compare with, and the module has to be rebuilt without them.
 let changedSince (sourceFile: string) : bool =
-    let record = Path.ChangeExtension(sourceFile, ".bjobuild")
+    let record = BuildRecord.pathFor sourceFile
 
-    if not (appliesTo sourceFile) || not (File.Exists record) then
-        false
-    else
+    match (if appliesTo sourceFile then BuildRecord.linesOf sourceFile else None) with
+    | None -> false
+    | Some lines ->
         try
             let recorded =
-                File.ReadAllLines record
+                lines
                 |> Array.tryPick (fun line ->
                     if line.StartsWith("nuget ", StringComparison.Ordinal) then
                         Some(line.Substring("nuget ".Length).Trim())
                     else
                         None)
-                |> Option.map (BuildRecord.resolveIn (Path.GetDirectoryName(Path.GetFullPath record)))
+                |> Option.map (BuildRecord.resolveIn (Path.GetDirectoryName record))
 
             let normal (dir: string) =
                 Path.TrimEndingDirectorySeparator(Path.GetFullPath dir)

@@ -31,12 +31,12 @@
         <!-- Depends on nothing, and every pass may want to be measured, so it
              comes before all of them. -->
         <Compile Include="Timing.fs"/>
+        <!-- Depends on nothing. Before Frameworks, NuGetRefs and Pipeline,
+             which read build records. -->
+        <Compile Include="BuildRecord.fs"/>
         <!-- Shared frameworks. After Timing, which it measures the type index
              with, and before DotNetInterop, which resolves through it. -->
         <Compile Include="Frameworks.fs"/>
-        <!-- Depends on nothing. Before NuGetRefs and Pipeline, which read
-             build records. -->
-        <Compile Include="BuildRecord.fs"/>
         <Compile Include="NuGetRefs.fs"/>
         <Compile Include="Gensym.fs"/>
         <Compile Include="Naming.fs"/>

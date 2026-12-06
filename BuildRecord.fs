@@ -147,28 +147,77 @@ let private parse (dir: string) (lines: string seq) : Record =
         { r with
             Facts = r.Facts |> Option.map (fun (sources, imports) -> List.rev sources, List.rev imports) }
 
+/// A build record as read from disk, with the file stamp it was read at.
+type private Cached =
+    { Time: DateTime
+      Length: int64
+      Lines: string[]
+      /// The parsed record, its `Deps` in file order.
+      Parsed: Lazy<Record> }
+
+/// The records read so far, by full path. Process-wide, so that a server or a
+/// batch reads an unchanged record once rather than once per compilation that
+/// checks it.
+///
+/// - An entry holds only while the file's last-write time and length are the
+///   ones it was read at. A rewritten record differs in one of them and is
+///   read again.
+/// - The stamp is taken before the read, so the lines are never older than it.
+let private cache = Collections.Concurrent.ConcurrentDictionary<string, Cached>()
+
+/// The cache entry for the record at the full path `path`, read if it is not
+/// cached or has changed. `None` when the file does not exist or cannot be read.
+let private cachedAt (path: string) : Cached option =
+    try
+        let info = FileInfo path
+
+        if not info.Exists then
+            None
+        else
+            match cache.TryGetValue path with
+            | true, entry when entry.Time = info.LastWriteTimeUtc && entry.Length = info.Length -> Some entry
+            | _ ->
+                let lines = File.ReadAllLines path
+                let dir = Path.GetDirectoryName path
+
+                let entry =
+                    { Time = info.LastWriteTimeUtc
+                      Length = info.Length
+                      Lines = lines
+                      Parsed = lazy (let r = parse dir lines in { r with Deps = List.rev r.Deps }) }
+
+                cache[path] <- entry
+                Some entry
+    with _ ->
+        None
+
+/// The lines of the build record of `sourceOrArtefact`, as they are on disk
+/// now, with paths as written. `None` when there is no record or it cannot be
+/// read.
+let linesOf (sourceOrArtefact: string) : string[] option =
+    cachedAt (pathFor sourceOrArtefact) |> Option.map (fun entry -> entry.Lines)
+
 /// The record of the build that produced `artefact`, if that is what is on
-/// disk now: a record left from an earlier build, one whose write failed after
-/// the artefact was replaced, or one whose interface file is gone, answers
-/// nothing.
+/// disk now. Returns `None` for a record left from an earlier build, one whose
+/// write failed after the artefact was replaced, and one whose interface file
+/// is gone.
 let ofArtefact (artefact: string) : Record option =
     try
         let full = Path.GetFullPath artefact
-        let path = pathFor full
 
-        if not (File.Exists path && File.Exists full) then
-            None
-        else
-            let r = parse (Path.GetDirectoryName path) (File.ReadLines path)
+        match cachedAt (pathFor full) with
+        | Some entry when File.Exists full ->
+            let r = entry.Parsed.Value
 
             if
                 r.Output = full
                 && r.Written = Some(File.GetLastWriteTimeUtc(full).Ticks)
                 && (not r.InterfaceFile || File.Exists(Bjolang.Runtime.BjoInterfaceFile.PathFor full))
             then
-                Some { r with Deps = List.rev r.Deps }
+                Some r
             else
                 None
+        | _ -> None
     with _ ->
         None
 

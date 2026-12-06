@@ -160,13 +160,11 @@ let declaredFor (sourceFile: string) : Set<string> =
 /// The declared set a module was last built under, read back from the
 /// `framework` lines of its build record. `None` when it has no record.
 let private recordedFor (sourceFile: string) : string list option =
-    let record = Path.ChangeExtension(sourceFile, ".bjobuild")
-
-    if not (File.Exists record) then
-        None
-    else
+    match BuildRecord.linesOf sourceFile with
+    | None -> None
+    | Some lines ->
         try
-            File.ReadAllLines record
+            lines
             |> Array.choose (fun line ->
                 if line.StartsWith("framework ", StringComparison.Ordinal) then
                     Some(line.Substring("framework ".Length).Trim())

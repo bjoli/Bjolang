@@ -1924,6 +1924,48 @@ let mutable compileLibrary: string -> string =
 ///   `compileLibrary`, one at a time.
 let mutable buildImportsInParallel: string -> bool = fun _ -> false
 
+/// The last-write times that the staleness checks of the import resolution in
+/// flight have read, by path. `None` for a file that does not exist.
+///
+/// - Used only inside `withStamps`, which `loadModuleGraph` puts around each
+///   import it resolves. Outside it, `stampOf` reads the disk each time.
+/// - Emptied when the outermost `withStamps` starts and ends, and after every
+///   dependency build, because a build writes files whose times are cached.
+/// - Saves the `stat` calls that the checks of one compilation repeat: each
+///   module's check reads the compiler and runtime assemblies, and the `.dll`
+///   of every module its build linked.
+let private stamps = Compilation.PerDictionary<string, DateTime option>()
+
+/// How many `withStamps` calls are in flight in this compilation.
+let private stampDepth = Compilation.Per<int>(fun () -> 0)
+
+/// Runs `f` with `stamps` in use. See `stamps`.
+let private withStamps (f: unit -> 'T) : 'T =
+    if stampDepth.Value = 0 then stamps.Clear()
+    stampDepth.Value <- stampDepth.Value + 1
+
+    try
+        f ()
+    finally
+        stampDepth.Value <- stampDepth.Value - 1
+        if stampDepth.Value = 0 then stamps.Clear()
+
+/// The last-write time of `path`, or `None` if it does not exist. Cached in
+/// `stamps` inside `withStamps`.
+let private stampOf (path: string) : DateTime option =
+    let read () =
+        if File.Exists path then Some(File.GetLastWriteTimeUtc path) else None
+
+    if stampDepth.Value = 0 then
+        read ()
+    else
+        match stamps.TryGetValue path with
+        | true, stamp -> stamp
+        | _ ->
+            let stamp = read ()
+            stamps[path] <- stamp
+            stamp
+
 /// How many `compileLibrary` calls are running in this process, one inside
 /// another. Not reset by `Session`, so a nested compilation sees the count of
 /// the one that started it.
@@ -1945,7 +1987,11 @@ let private buildImportsFirst () : bool =
     match parallelRoot.Value with
     | Some root when dependencyBuilds.Value = 0 ->
         parallelRoot.Value <- None
-        buildImportsInParallel root
+
+        try
+            buildImportsInParallel root
+        finally
+            stamps.Clear()
     | _ -> false
 
 /// `compileLibrary`, counted in `dependencyBuilds`.
@@ -1957,6 +2003,7 @@ let private buildDependency (bjoPath: string) : string =
         compileLibrary bjoPath
     finally
         dependencyBuilds.Value <- dependencyBuilds.Value - 1
+        stamps.Clear()
 
 /// The modules the staleness walk in flight has already decided about.
 ///
@@ -1964,6 +2011,24 @@ let private buildDependency (bjoPath: string) : string =
 /// remembered between two builds in one process: what a `.dll`'s timestamp says
 /// is only true until something rebuilds it, and a REPL rebuilds things.
 let private walking = Compilation.PerSet<string>()
+
+/// The modules that `ensureLibrary` found current, or built, since the module
+/// graph of this compilation started loading.
+///
+/// - A module found current stays current for the rest of the compilation.
+///   Everything it imports was current when it was found, and a compilation
+///   builds only a module that is out of date. So nothing that it reaches is
+///   rebuilt after it.
+/// - Without this, each import of a file started a walk of its own, and a
+///   module two imports share was checked again for each, with a `stat` of
+///   each file in its closure. An import of 18 modules of one project spent
+///   about 15 ms on it in each compile of a server.
+/// - Emptied by `loadModuleGraph`, which every compilation runs first. A batch
+///   compiles each input whether or not it is current, so what one input found
+///   current does not hold for the next. A dependency build empties it too;
+///   that costs only walks, and what it then finds current is current for the
+///   compilation that started it as well.
+let private currentThisCompile = Compilation.PerSet<string>()
 
 /// Whether a standard-library module that a staleness walk found current stays
 /// current for the rest of this process. Off for a build, on for a REPL and
@@ -2193,25 +2258,45 @@ let factLines (bjoPath: string) : string list =
     else
         []
 
+/// The import forms and imports parsed from the import texts of a build
+/// record, keyed on the record's list of texts. `BuildRecord` returns the same
+/// list while the record on disk is unchanged, so each record is parsed once.
+/// The entry also holds the source path the texts were parsed for.
+let private recordedImports =
+    System.Runtime.CompilerServices.ConditionalWeakTable<string list, string * SExpr list * (ImportSpec * Lexer.Range) list>()
+
 /// `bjoPath`'s facts as its build record kept them, when the record can be
 /// trusted for them: it is the record of the `.dll` on disk, which is `built`,
 /// and no file of the closure is newer than it or held by a host. A file of
 /// the closure can only change by being written, and a written one is newer,
 /// so the closure and its import forms are what they were when it was built.
+///
+/// The import forms are parsed once per record that `BuildRecord` has cached:
+/// `recordedImports` keys them on the record's own list of import texts.
 let private recordedFacts (bjoPath: string) (built: DateTime) (record: BuildRecord.Record option) : SourceFacts option =
     match record |> Option.bind (fun r -> r.Facts) with
     | Some(sources, importTexts) when
         not sources.IsEmpty
         && sources
            |> List.forall (fun s ->
-               not (Paths.sourceOverrides.Value.ContainsKey s) && File.Exists s && File.GetLastWriteTimeUtc s <= built)
+               not (Paths.sourceOverrides.Value.ContainsKey s)
+               && (match stampOf s with
+                   | Some t -> t <= built
+                   | None -> false))
         ->
         try
-            let forms = importTexts |> List.collect (fun text -> Lexer.tokenize bjoPath text |> read |> fst)
+            let forms, imports =
+                match recordedImports.TryGetValue importTexts with
+                | true, (path, forms, imports) when path = bjoPath -> forms, imports
+                | _ ->
+                    let forms = importTexts |> List.collect (fun text -> Lexer.tokenize bjoPath text |> read |> fst)
+                    let imports = importsOf (withImplicitPrelude bjoPath forms)
+                    recordedImports.AddOrUpdate(importTexts, (bjoPath, forms, imports))
+                    forms, imports
 
             Some
                 { Sources = Set.ofList sources
-                  Imports = importsOf (withImplicitPrelude bjoPath forms)
+                  Imports = imports
                   ImportForms = forms }
         with _ ->
             None
@@ -2257,16 +2342,13 @@ let private upToDateAgainst (resolve: ImportSpec -> Result<string, string>) (bjo
 
     let compilerBuilt =
         let loc = Paths.compilerAssembly.Value
-        if loc <> "" && File.Exists loc then File.GetLastWriteTimeUtc loc else DateTime.MinValue
+        if loc <> "" then defaultArg (stampOf loc) DateTime.MinValue else DateTime.MinValue
 
     /// The runtime assemblies, for the reason the compiler is an input: a
     /// library is compiled against their API, and one rebuilt on its own may
     /// no longer have a member the library calls.
     let runtimeBuilt =
-        Paths.runtimeAssemblies
-        |> List.filter File.Exists
-        |> List.map File.GetLastWriteTimeUtc
-        |> List.fold max DateTime.MinValue
+        Paths.runtimeAssemblies |> List.choose stampOf |> List.fold max DateTime.MinValue
 
     /// What the packages of this build declare. An input like the compiler
     /// itself: a framework taken out of a manifest has to make the modules
@@ -2274,23 +2356,21 @@ let private upToDateAgainst (resolve: ImportSpec -> Result<string, string>) (bjo
     /// error instead of quietly staying built.
     let declarationsWritten =
         match Frameworks.declarationFilePath () with
-        | Some path when Frameworks.appliesTo bjoPath && File.Exists path -> File.GetLastWriteTimeUtc path
+        | Some path when Frameworks.appliesTo bjoPath -> defaultArg (stampOf path) DateTime.MinValue
         | _ -> DateTime.MinValue
 
     // The restored NuGet packages, for the same reason.
     let packagesWritten =
         if NuGetRefs.appliesTo bjoPath then
             NuGetRefs.listFiles ()
-            |> List.filter File.Exists
-            |> List.map File.GetLastWriteTimeUtc
+            |> List.choose stampOf
             |> List.fold max DateTime.MinValue
         else
             DateTime.MinValue
 
     // Every library has an interface file. Without it, nothing can import it.
-    File.Exists dllPath
-    && File.Exists(Bjolang.Runtime.BjoInterfaceFile.PathFor dllPath)
-    && (let built = File.GetLastWriteTimeUtc dllPath
+    match stampOf dllPath with
+    | Some built when (stampOf (Bjolang.Runtime.BjoInterfaceFile.PathFor dllPath)).IsSome ->
         let record = BuildRecord.ofArtefact dllPath
 
         let facts =
@@ -2301,14 +2381,16 @@ let private upToDateAgainst (resolve: ImportSpec -> Result<string, string>) (bjo
         /// A linked module that was rebuilt after this one is still no reason
         /// to rebuild this one if its interface is the one this build saw.
         let unchanged (dep: string) =
-            File.Exists dep
-            && (File.GetLastWriteTimeUtc dep <= built
+            match stampOf dep with
+            | None -> false
+            | Some depBuilt ->
+                depBuilt <= built
                 || (match record with
                     | Some r ->
                         match Map.tryFind (Path.GetFullPath dep) r.InterfaceOf with
                         | Some seen -> BuildRecord.interfaceOf dep = Some seen
                         | None -> false
-                    | None -> false))
+                    | None -> false)
 
         // Everything the build linked, not only what it imports: with early
         // cutoff a module between the two can stay as it was while one below
@@ -2349,7 +2431,7 @@ let private upToDateAgainst (resolve: ImportSpec -> Result<string, string>) (bjo
         // touching it, so the comparison above cannot see it. This one
         // reads what the module was built under and compares the sets.
         && not (Frameworks.declarationsChanged bjoPath)
-        && facts.Sources |> Set.forall (fun src -> File.GetLastWriteTimeUtc src <= built)
+        && facts.Sources |> Set.forall (fun src -> stampOf src |> Option.forall (fun t -> t <= built))
         // The implicit prelude edge counts as much as a written one:
         // a module that never names the prelude is still compiled
         // against its metadata.
@@ -2366,7 +2448,8 @@ let private upToDateAgainst (resolve: ImportSpec -> Result<string, string>) (bjo
                 // "up to date" here would leave a broken import
                 // undetected for as long as the stale `.dll` survives.
                 | Error _ -> false))
-        && linkedModules |> List.forall unchanged)
+        && linkedModules |> List.forall unchanged
+    | _ -> false
 
 /// The `.dll` for an imported `.bjo`, built if there is not a current one.
 ///
@@ -2421,6 +2504,8 @@ let rec ensureLibrary (bjoPath: string) : string =
     | None ->
     if memoStandardLibrary.Value && currentStandardLibrary.ContainsKey bjoPath then
         dllPath
+    elif currentThisCompile.Contains bjoPath then
+        dllPath
     elif not (walking.Add bjoPath) then
         dllPath
     else
@@ -2444,6 +2529,7 @@ let rec ensureLibrary (bjoPath: string) : string =
         if memoStandardLibrary.Value && isStandardLibrary bjoPath then
             currentStandardLibrary.TryAdd(bjoPath, ()) |> ignore
 
+        currentThisCompile.Add bjoPath |> ignore
         built
     finally
         // Only the walk that started it forgets, so that everything one build
@@ -2763,6 +2849,8 @@ let loadModuleGraph
     // import of this file in parallel. See `buildImportsFirst`.
     if dependencyBuilds.Value = 0 then
         parallelRoot.Value <- Some(Path.GetFullPath mainFilePath)
+
+    currentThisCompile.Clear()
 
     // Unconditionally, not only when something publishes a macro: the expander
     // is also what reports a macro used in the module that defines it.
@@ -3396,7 +3484,7 @@ let loadModuleGraph
                                     | None -> ()
                                 | Error _ -> ()
 
-                            match Timing.phase "graph: resolve imports" (fun () -> resolveDependency absPath spec) with
+                            match Timing.phase "graph: resolve imports" (fun () -> withStamps (fun () -> resolveDependency absPath spec)) with
                             | Ok p -> Path.GetFullPath p, spec, r
                             | Error why -> failwithf $"Import Error at %s{Lexer.formatPos r}: %s{why}")
 
