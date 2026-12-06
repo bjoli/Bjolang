@@ -91,8 +91,7 @@ let private referenceTo (path: string) : MetadataReference option =
         let key = path, File.GetLastWriteTimeUtc(path).Ticks
 
         Some(
-            references.GetOrAdd(
-                key,
+            Cache.getOrAdd references key (
                 fun _ ->
                     if isInstalled path then
                         MetadataReference.CreateFromFile path :> MetadataReference

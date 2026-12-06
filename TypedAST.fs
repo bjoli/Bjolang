@@ -1868,7 +1868,7 @@ type NameTest(decide: Name -> bool) =
 
     /// Whether the set holds `name` exactly as given.
     member _.Contains(name: Name) : bool =
-        answers.GetOrAdd(name, fun n -> decide n)
+        Cache.getOrAdd answers name decide
 
     /// Whether the set holds `name`, as it is or as written. See
     /// `Naming.namedIn`.

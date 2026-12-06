@@ -89,8 +89,7 @@ let private loads = ConcurrentDictionary<string, Assembly option>()
 ///   (`registerAssemblyFile`) is found by `searchLoaded`, which is what the
 ///   load is for.
 let private tryLoad (name: string) : Assembly option =
-    loads.GetOrAdd(
-        name,
+    Cache.getOrAdd loads name (
         fun name ->
             try
                 Some(Assembly.Load(AssemblyName name))
@@ -213,8 +212,7 @@ let private assemblyLocations = ConcurrentDictionary<Assembly, string>()
 
 /// The file `asm` was loaded from, or "" for one with no file.
 let private locationOf (asm: Assembly) : string =
-    assemblyLocations.GetOrAdd(
-        asm,
+    Cache.getOrAdd assemblyLocations asm (
         fun asm ->
             try
                 asm.Location
@@ -228,7 +226,7 @@ let private assemblyFrameworks = ConcurrentDictionary<Assembly, string option>()
 
 /// The shared framework `asm` was loaded from, or `None`.
 let private frameworkOfAssembly (asm: Assembly) : string option =
-    assemblyFrameworks.GetOrAdd(asm, fun asm -> Frameworks.frameworkOfAssemblyFile (locationOf asm))
+    Cache.getOrAdd assemblyFrameworks asm (fun asm -> Frameworks.frameworkOfAssemblyFile (locationOf asm))
 
 /// Records that this module resolved a type out of a shared framework, which is
 /// what makes the framework part of what the module needs at run time.
@@ -1023,8 +1021,7 @@ let rec tryClrTypeOf (t: HMType) : Type option =
 let isClrNumber (t: HMType) : bool =
     match pruneLocal t with
     | TCon(name, []) as t ->
-        clrNumbers.GetOrAdd(
-            name,
+        Cache.getOrAdd clrNumbers name (
             fun _ ->
                 match tryClrTypeOf t, tryResolveGenericInterface "System.Numerics.INumber" 1 with
                 | Some clrType, Some definition ->

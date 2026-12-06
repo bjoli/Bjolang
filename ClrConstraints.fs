@@ -163,11 +163,10 @@ let private checkCall
 
 /// For a generic .NET type by its Bjolang name and arity: its definition, when
 /// some parameter of it is constrained. Most are not, and are passed over.
-let private constrainedDefinitions = ConcurrentDictionary<string * int, Type option>()
+let private constrainedDefinitions = ConcurrentDictionary<struct (string * int), Type option>()
 
 let private constrainedDefinition (name: string) (arity: int) : Type option =
-    constrainedDefinitions.GetOrAdd(
-        (name, arity),
+    Cache.getOrAdd constrainedDefinitions (struct (name, arity)) (
         fun _ ->
             if not (name.Contains '.') || Naming.isModuleKey name then
                 None

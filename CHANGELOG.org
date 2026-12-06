@@ -3,6 +3,24 @@
 
 What each change guarantees, and what it leaves open.
 
+* Cache hits allocate nothing
+
+- *~Cache.getOrAdd~ (~Compilation.fs~) looks up a ~ConcurrentDictionary~
+  before it adds.* ~GetOrAdd~ called from F# with a lambda allocates a
+  delegate on every call, hits included. The compiler's eleven process-wide
+  caches use ~Cache.getOrAdd~.
+  - On a race two threads may both make the value. One is kept and both
+    callers receive it, as with ~GetOrAdd~.
+- *The ~SpanCheck~ and ~ClrConstraints~ caches are keyed by struct tuples.*
+  A ~string * int~ key boxes its ~int~ when it is hashed.
+- Measured with ~--check~ against the previous commit, median of 7:
+
+  | input             | wall clock | allocated |
+  |-------------------+------------+-----------|
+  | ~bjo/format.bjo~  | -2.5%      | -5.8%     |
+  | ~bjo/*.bjo~       | -2.4%      | -3.6%     |
+  | ~lib/std/*.bjo~   | +0.3%      | -2.6%     |
+
 * The environments and the trait registry are CHAMP maps, and type checking allocates less
 
 - *~vendor/Map~ is bjoli/Map, a persistent CHAMP map, built with the

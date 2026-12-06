@@ -255,3 +255,21 @@ module Compilation =
             f ()
         finally
             flow.Value <- outer
+
+/// Reads and fills process-wide caches.
+[<RequireQualifiedAccess>]
+module Cache =
+    /// Returns the value cached for `key`, making it with `make` on a miss.
+    ///
+    /// - A hit allocates nothing. `ConcurrentDictionary.GetOrAdd` called from
+    ///   F# with a lambda allocates a delegate on every call, hits included.
+    /// - On a race two threads may both run `make`. One result is kept and
+    ///   both callers receive it, as with `GetOrAdd`.
+    let inline getOrAdd
+        (cache: System.Collections.Concurrent.ConcurrentDictionary<'k, 'v>)
+        (key: 'k)
+        ([<InlineIfLambda>] make: 'k -> 'v)
+        : 'v =
+        match cache.TryGetValue key with
+        | true, value -> value
+        | _ -> cache.GetOrAdd(key, make (key))

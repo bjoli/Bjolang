@@ -44,13 +44,12 @@ open System.Collections.Concurrent
 open Bjolang.Lexer
 open Bjolang.TypedAST
 
-let private refStructs = ConcurrentDictionary<string * int, bool>()
+let private refStructs = ConcurrentDictionary<struct (string * int), bool>()
 
 /// Is this type a .NET `ref struct`, as `System.Span<T>` is? Asked of the
 /// metadata, so a ref struct of any library counts.
 let private isRefStructCon (name: string) (arity: int) : bool =
-    refStructs.GetOrAdd(
-        (name, arity),
+    Cache.getOrAdd refStructs (struct (name, arity)) (
         fun _ ->
             // A Bjolang type's key is dotted too, and is not looked for in
             // the loaded assemblies, because a miss searches all of them.

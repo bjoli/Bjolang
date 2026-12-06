@@ -95,7 +95,7 @@ let private sanitized = System.Collections.Concurrent.ConcurrentDictionary<strin
 /// makes an *identifier*, and a path is a sequence of them.
 ///
 /// `#` is only ever the first character of a hash macro's transformer, `#fl`.
-let sanitizeIdent (s: string) = sanitized.GetOrAdd(s, sanitizeUncached)
+let sanitizeIdent (s: string) = Cache.getOrAdd sanitized s sanitizeUncached
 
 /// The Bjolang name each C# spelling was sanitized from, for every name this
 /// process has sanitized. A spelling two names share is left out: the
@@ -462,14 +462,12 @@ let private typePrefixCache =
     System.Collections.Concurrent.ConcurrentDictionary<string, string>(StringComparer.Ordinal)
 
 let private flatPrefix (moduleKey: string) =
-    flatPrefixCache.GetOrAdd(
-        moduleKey,
+    Cache.getOrAdd flatPrefixCache moduleKey (
         fun key -> (sanitizeIdent (moduleNameOfPath key)).TrimStart('@') + "__"
     )
 
 let private typePrefix (moduleKey: string) =
-    typePrefixCache.GetOrAdd(
-        moduleKey,
+    Cache.getOrAdd typePrefixCache moduleKey (
         fun key ->
             let flat = flatPrefix key
 
