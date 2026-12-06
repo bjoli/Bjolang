@@ -75,10 +75,12 @@
 
   ;; --- a waiter is cancelled ------------------------------------------------------
   ;; The runner is in another fiber. The waiter's deadline passes long before
-  ;; the run ends.
+  ;; the run ends. The spawned call is `force/fiber` itself: a spawn evaluates
+  ;; the operands of its call here, so `(spawn (ignore (force/fiber late)))`
+  ;; would run the force in this fiber.
   (def late (delay/fiber (pause 400) "late"))
   (with-scope
-    (spawn (ignore (force/fiber late)))
+    (spawn (force/fiber late))
     (pause 20)
     (def w0 (monotonic-ms))
     (def waited
@@ -112,7 +114,7 @@
           "timed out")
   (expect-true "so the value is still not forced" (not (fiber-lazy-forced? watched)))
   (with-scope
-    (spawn (ignore (force/fiber watched)))
+    (spawn (force/fiber watched))
     (expect "lazy-evt is ready when another fiber's force completes"
             (sync (choose (lazy-evt watched)
                           (wrap (timeout (milliseconds 2000L)) (fun (_) "timed out"))))

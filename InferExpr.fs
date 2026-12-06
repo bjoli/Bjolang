@@ -4557,8 +4557,8 @@ and private inferCheckedNode (expected: HMType) (env: Env) (expr: Expr) : HMType
         typed.Type, typed
 
     // A lambda whose parameters and result the expectation already names.
-    | EFun(args, body, colour, r), TFun(paramTys, ret, _) when List.length paramTys = List.length args ->
-        inferLambda (Some(paramTys, ret)) env args body colour r
+    | EFun(args, body, colour, r), TFun(paramTys, ret, eff) when List.length paramTys = List.length args ->
+        inferLambda (Some(paramTys, ret, eff)) env args body colour r
 
     // A form whose value is one of its tail positions passes the expectation
     // on, so `(if c '(from a) '(from b))` and a `let` body ending in a literal
@@ -4705,7 +4705,7 @@ and private keywordFreeReference (env: Env) (expected: HMType) (name: string) (r
 /// the node, and taking it from a `-bjo->` parameter instead would repaint the
 /// lambda and make the colour diagnostics wrong.
 and private inferLambda
-    (expected: (HMType list * HMType) option)
+    (expected: (HMType list * HMType * Effect) option)
     (env: Env)
     (args: string list)
     (body: Expr)
@@ -4715,10 +4715,10 @@ and private inferLambda
     let argTypes = args |> List.map (fun _ -> freshMeta ())
 
     match expected with
-    | Some(paramTys, _) -> List.iter2 (fun argTy paramTy -> unify env.Registry argTy paramTy) argTypes paramTys
+    | Some(paramTys, _, _) -> List.iter2 (fun argTy paramTy -> unify env.Registry argTy paramTy) argTypes paramTys
     | None -> ()
 
-    let expectedResult = expected |> Option.map snd
+    let expectedResult = expected |> Option.map (fun (_, ret, _) -> ret)
 
     let localEnv =
         List.zip args argTypes
@@ -4739,12 +4739,64 @@ and private inferLambda
         | Some(TMeta _) -> infer localEnv body
         | Some result -> inferChecked result localEnv body
 
-    let funType = TFun(argTypes, functionResult env bodyType expectedResult, colourEffect colour)
+    // A `(fun ...)` with a yield point in its body gets an effect cell rather
+    // than `->`. This is decided here from the body as written, not by
+    // whether inlining later reduces the lambda away:
+    //
+    // - A parameter declared `->` binds the cell to `->`, and `ColourCheck`
+    //   rejects the yield point.
+    // - A parameter declared `-bjo->` binds it to `-bjo->`.
+    // - A `-?->` parameter chains it to the callee's cell, and `EffectGraph`
+    //   grounds the chain to the colour of the member the lambda is written in.
+    //   In a bjoroutine, that selects the callee's suspending copy.
+    let effect =
+        if colour = Ordinary && hasYieldPoint typedBody then freshEffect () else colourEffect colour
+
+    let funType = TFun(argTypes, functionResult env bodyType expectedResult, effect)
 
     funType,
     { Type = funType
       Range = r
       Node = TLambda(args, typedBody) }
+
+/// Whether `body` has a yield point that runs as part of it: a call to a
+/// bjoroutine or an `#:async` import. A call to a function with two copies is
+/// not one: the lambda's keyword chooses the copy (see
+/// `warnings/lambda_colour_parks.bjo`).
+///
+/// - A lambda passed or stored as a value, a `seq`, a hoisted form and a
+///   spawned call run elsewhere, and are not searched. The operands of a
+///   spawned call are evaluated here, and are.
+/// - A named `let` loop and a local function are searched: a loop is inlined
+///   into the body, and a local function that suspends is made a bjoroutine
+///   called from it (see `EffectGraph`).
+and private hasYieldPoint (body: TypedExpr) : bool =
+    let lambdaBody (value: TypedExpr) =
+        match value.Node with
+        | TLambda(_, inner) -> hasYieldPoint inner
+        | _ -> hasYieldPoint value
+
+    match body.Node with
+    | TLet(_, true, _, value, rest) -> lambdaBody value || hasYieldPoint rest
+    | TLetRec(bindings, rest) -> bindings |> List.exists (fun (_, _, _, value) -> lambdaBody value) || hasYieldPoint rest
+    | TLambda _
+    | TSeq _
+    | THoist _ -> false
+    | TBjo(call, _) ->
+        match call.Node with
+        | TApply(callee, args, kwArgs) ->
+            (match callee.Node with
+             | TIdent _ -> false
+             | _ -> hasYieldPoint callee)
+            || List.exists hasYieldPoint args
+            || List.exists (snd >> hasYieldPoint) kwArgs
+        | TTraitCall(_, args, kwArgs) -> List.exists hasYieldPoint args || List.exists (snd >> hasYieldPoint) kwArgs
+        | _ -> false
+    | TApply(callee, _, _) when callSuspends callee.Type -> true
+    | TTraitCall(tref, _, _) when callSuspends tref.MethodType -> true
+    | TForeignStaticCall(_, _, _, Some meta)
+    | TDotMethodCall(_, _, _, Some meta) when meta.Await -> true
+    | _ -> TypeVisitor.existsChild hasYieldPoint body
 
 /// Check one element of a literal against the type its position expects.
 ///

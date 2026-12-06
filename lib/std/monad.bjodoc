@@ -111,5 +111,8 @@
     calls in monadic loops.
 
     Steps following @code{:bind}, @code{:match}, or @code{:then} compile into
-    the body of a lambda passed to @code{bind}, and therefore cannot suspend.
+    the body of a lambda passed to @code{bind}. In a bjoroutine, these steps
+    can call bjoroutines: the lambda is then suspending, the suspending copy
+    of @code{bind} is selected, and the call to @code{bind} is a yield point.
+    In an ordinary function, these steps cannot suspend.
     """))

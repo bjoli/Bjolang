@@ -126,6 +126,7 @@
         <Compile Include="Monomorphise.fs" />
         <Compile Include="EraseUnits.fs" />
         <Compile Include="VectorMarks.fs" />
+        <Compile Include="SpawnSplit.fs" />
         <Compile Include="TraitInline.fs" />
         <!-- Compiled after TraitInline because it uses the seq literals that
              pass splices in, and before the lowerings because the fused loop

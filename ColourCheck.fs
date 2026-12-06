@@ -102,7 +102,9 @@ type private Pin =
     /// Written where nothing constrains it: bound to a name, stored in a
     /// record, returned, or handed to a foreign call. There is nothing to name
     /// but the lambda itself.
-    | Unpinned
+    ///
+    /// `inBjoroutine` is as for `ByPolyParameter`.
+    | Unpinned of inBjoroutine: bool
     /// An argument to a Bjolang function whose parameter is declared `->`.
     | ByParameter of callee: string * declared: HMType
     /// An argument to a function whose parameter is declared `-?->`, which
@@ -114,9 +116,14 @@ type private Pin =
     /// `->`. The cell is still there, which is the same test `EffectGraph` uses
     /// to recognise a `-?->` at a call.
     ///
-    /// Worth its own case because it is the only one whose fix is a single word
-    /// at the site the reader is already looking at.
-    | ByPolyParameter of callee: string
+    /// Worth its own case because its fix is a single word, at the lambda or
+    /// at the definition it is written in.
+    ///
+    /// `inBjoroutine` says whether the call is in a bjoroutine's own body. A
+    /// `(fun ...)` with a yield point takes the colour of the member it is
+    /// written in (see `InferExpr.inferLambda`), so outside a bjoroutine that
+    /// member is what made it ordinary.
+    | ByPolyParameter of callee: string * inBjoroutine: bool
 
 /// Which construct between the yield point and the enclosing bjoroutine became
 /// a C# member of its own — which is the whole of why an `await` cannot be
@@ -236,12 +243,16 @@ let private explain (site: Site) : string =
     | InLambda pin ->
         let where =
             match pin with
-            | Unpinned ->
+            | Unpinned true ->
                 "It is inside an ordinary (fun ...), which is emitted as a delegate of its own, and a delegate that is not async cannot await."
+            | Unpinned false ->
+                "It is inside a (fun ...), which is emitted as a delegate of its own. A (fun ...) that calls a bjoroutine takes the colour of the function it is written in, and that function is ordinary, so the delegate is not async and cannot await."
             | ByParameter(callee, declared) ->
                 $"It is inside an ordinary (fun ...) passed to '%s{callee}', whose parameter is declared %s{DotNetInterop.showType declared} — an arrow that does not say it may suspend. So '%s{callee}' is emitted once, for the ordinary case, and the lambda handed to it has to match."
-            | ByPolyParameter callee ->
+            | ByPolyParameter(callee, true) ->
                 $"It is inside an ordinary (fun ...) passed to '%s{callee}', whose parameter is declared -?-> and so takes either colour. The lambda is what settled it: a (fun ...) is an ordinary arrow, so the ordinary copy of '%s{callee}' was chosen."
+            | ByPolyParameter(callee, false) ->
+                $"It is inside a (fun ...) passed to '%s{callee}', whose parameter is declared -?-> and so takes either colour. A (fun ...) that calls a bjoroutine takes the colour of the function it is written in, and that function is ordinary, so the ordinary copy of '%s{callee}' was chosen."
 
         let loop =
             "Write the loop instead: a (loop ...) lowers to a while in the enclosing bjoroutine, so a yield point inside one is still inside the bjoroutine."
@@ -256,11 +267,16 @@ let private explain (site: Site) : string =
         // reader is looking at. It goes first, and the loop is not offered:
         // rewriting a callback as a loop when the callback was always allowed
         // to suspend would be advice against the grain of the thing.
-        | ByPolyParameter callee ->
+        | ByPolyParameter(callee, true) ->
             lines
                 [ where
-                  $"Write (bjoroutine (x) ...) rather than (fun (x) ...), and the call means the suspending copy of '%s{callee}'. Where the lambda is not one you wrote, whatever built it decides instead — a (do ...) block builds an ordinary one." ]
-        | Unpinned -> lines [ where; loop ]
+                  $"Write (bjoroutine (x) ...) rather than (fun (x) ...), and the call means the suspending copy of '%s{callee}'." ]
+        | ByPolyParameter(_, false)
+        | Unpinned false ->
+            lines
+                [ where
+                  "Define the function it is written in with (defbjo ...), and the lambda may suspend. Note that (defbjo ...) spreads: whoever calls that function needs to be one too." ]
+        | Unpinned true -> lines [ where; loop ]
 
 /// One verdict, one reason, one answer.
 ///
@@ -290,7 +306,7 @@ let rec private checkExpr (site: Site) (expr: TypedExpr) : unit =
     // is an async lambda and may suspend, a `(fun ...)` may not — whatever it
     // is written inside. Nothing pinned this one that we can see from here;
     // the argument positions below know better and say so.
-    | TLambda(_, body) -> checkLambda Unpinned expr body
+    | TLambda(_, body) -> checkLambda (Unpinned(isAllowed site)) expr body
 
     // A `seq` body is emitted as a C# iterator, and an iterator cannot be
     // async: `yield return` and `await` are mutually exclusive in one member.
@@ -439,14 +455,14 @@ let rec private checkExpr (site: Site) (expr: TypedExpr) : unit =
                 // would have taken a suspending lambda, and the fix is to write
                 // one.
                 | TFun(_, _, ESync) -> ByParameter(callee, paramTypes[i])
-                | TFun(_, _, (EMeta _ as eff)) when pruneEffect eff = ESync -> ByPolyParameter callee
-                | _ -> Unpinned
-            | _ -> Unpinned
+                | TFun(_, _, (EMeta _ as eff)) when pruneEffect eff = ESync -> ByPolyParameter(callee, isAllowed site)
+                | _ -> Unpinned(isAllowed site)
+            | _ -> Unpinned(isAllowed site)
 
         args |> List.iteri (fun i a -> descendArg site (pinAt i) a)
         // A keyword argument's declared type is not positional in `TFun`, so
         // there is nothing here to name it by.
-        kwArgs |> List.iter (snd >> descendArg site Unpinned)
+        kwArgs |> List.iter (snd >> descendArg site (Unpinned(isAllowed site)))
 
     | _ -> TypeVisitor.iterChildren descend expr
 

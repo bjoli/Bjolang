@@ -125,20 +125,17 @@
 ;; A yield point inside a `(do ...)` block
 ;; ---------------------------------------------------------------------------
 ;;
-;; This works, and it works for a reason worth stating. `:bind` desugars to a
-;; call to `bind` with the rest of the block as a lambda — an *ordinary* lambda,
-;; which by every rule above cannot suspend. But `Option`'s `bind` mentions its
-;; continuation exactly once, so trait inlining substitutes it and beta
-;; reduction fires: by the time the colour check runs there is no lambda left,
-;; only straight-line code in this method.
+;; `:bind` desugars to a call to `bind` with the rest of the block as a
+;; `(fun ...)`. A `(fun ...)` that calls a bjoroutine takes the colour of the
+;; function it is written in, here suspending, so the call selects the
+;; suspending copy of `bind`, and the call to `bind` is a yield point.
 ;;
-;; So the answer depends on the monad, which is what the design's §8.5 says. On
-;; `List`, `bind` calls its continuation once per element, the occurrence check
-;; refuses to substitute, the lambda survives, and the same block is rejected —
-;; see `errors/bjo_in_do_over_list.bjo`.
-;;
-;; None of this was arranged. It falls out of the colour check running after
-;; inlining rather than during type checking.
+;; - The type checker decides this, so it holds whether or not trait
+;;   inlining later splices `bind` away. It used to depend on that splice:
+;;   `Option`'s `bind` was reduced to straight-line code and the block was
+;;   accepted, and `List`'s kept its lambda and the block was rejected.
+;; - It holds for every monad. On `List`, `bind` hands the continuation to
+;;   `list-map`, whose suspending copy then calls it.
 
 (: (-> int int (Option int)))
 (defun (safe-div a b)
@@ -147,6 +144,10 @@
 (: (-> int (Option int)))
 (defbjo (halve-then-double n)
   (do (:bind half (safe-div n 2)) (:return (double half))))
+
+(: (-> int (List int)))
+(defbjo (doubled-pair n)
+  (do (:bind x (Cons n (Cons (+ n 1) Nil))) (:return (double x))))
 
 ;; ---------------------------------------------------------------------------
 ;; A suspending lambda
@@ -160,6 +161,15 @@
 (defbjo (apply-bjo x)
   (let ((f (bjoroutine (n) (+ n 1))))
     (f (f x))))
+
+;; A `(fun ...)` that calls a bjoroutine takes the colour of the function it is
+;; written in. Here that is a bjoroutine, so `f` suspends, and calling it is a
+;; yield point. In an ordinary function the same lambda is rejected: see
+;; `errors/bjo_in_stored_lambda.bjo`.
+(: (-> int int))
+(defbjo (apply-fun-calling-bjo x)
+  (def f (fun (n) (double n)))
+  (f (f x)))
 
 ;; ---------------------------------------------------------------------------
 ;; The entry point may itself be a bjoroutine
@@ -190,8 +200,7 @@
   (expect "and in a (loop ...)" (list-length (double-all (list 1 2 3))) 3)
   (expect "and in a self-recursive bjoroutine" (countdown 4 0) 20)
 
-  ;; A yield point inside a `do` block over a monad whose `bind` uses its
-  ;; continuation once, so inlining leaves straight-line code behind.
+  ;; A yield point inside a `do` block.
   (expect "a yield point in a (do ...) over Option"
           (match (halve-then-double 10)
             ((Some v) (int->string v))
@@ -202,9 +211,11 @@
             ((Some v) (int->string v))
             (None "none"))
           "2")
+  (expect "a yield point in a (do ...) over List" (doubled-pair 3) (list 6 8))
 
   ;; A `(bjoroutine ...)` lambda, bound and called.
   (expect "a suspending lambda" (apply-bjo 5) 7)
+  (expect "a (fun ...) that calls a bjoroutine, bound and called" (apply-fun-calling-bjo 5) 20)
 
   ;; Across a compiled module boundary: `074_lib` published `triple` as
   ;; `(-bjo-> int int)`, and reading that back is what makes this call a yield

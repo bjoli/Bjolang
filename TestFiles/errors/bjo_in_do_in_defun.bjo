@@ -1,0 +1,27 @@
+;; A yield point inside a `(do ...)` block in an ordinary function.
+;;
+;; `:bind` desugars to a call to `bind` with the rest of the block as a
+;; `(fun ...)`. A `(fun ...)` that calls a bjoroutine takes the colour of the
+;; function it is written in, and `multi` is ordinary, so the ordinary copy of
+;; `bind` is selected and the call to `fetch` has nowhere to await. The same
+;; block in a `defbjo` is accepted: see `074_bjoroutine.bjo`.
+;;
+;; The message names the enclosing function as what made the lambda ordinary,
+;; and the fix is there, not at the lambda.
+
+;; EXPECT-ERROR: calling 'fetch' is a yield point
+;; EXPECT-ERROR: yield point is not allowed here
+;; EXPECT-ERROR: takes the colour of the function it is written in, and that function is ordinary
+;; EXPECT-ERROR: Define the function it is written in with (defbjo ...)
+
+(import (std prelude))
+(import (std monad))
+
+(: (-> int int))
+(defbjo (fetch x) (* x 2))
+
+(: (-> int (List int)))
+(defun (multi n)
+  (do (:bind x (Cons n (Cons (+ n 1) Nil))) (:return (fetch x))))
+
+(defun (main args) 0)

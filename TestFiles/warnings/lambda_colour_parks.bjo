@@ -1,8 +1,10 @@
 ;; A parking call whose cause is a lambda's keyword.
 ;;
-;; A lambda takes its colour from `fun` or `bjoroutine` and never from the body
-;; around it, so an ordinary one written inside a bjoroutine selects the parking
-;; copy of everything it reaches. The call still runs and still answers; what it
+;; A lambda that calls no bjoroutine takes its colour from `fun` or
+;; `bjoroutine` and never from the body around it, so an ordinary one written
+;; inside a bjoroutine selects the parking copy of everything it reaches. (One
+;; that calls a bjoroutine takes the colour of the function it is written in:
+;; see `074_bjoroutine.bjo`.) The call still runs and still answers; what it
 ;; does not do is release the thread, and nothing on the page says so.
 ;;
 ;; The fix is the keyword, not `(sync (blocking ...))` — so the lint says which

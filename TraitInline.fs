@@ -1226,23 +1226,34 @@ let rec private inlineExpr (ctx: Ctx) (expr: TypedExpr) : TypedExpr =
     | TSeq body -> { expr with Node = TSeq(inlineExpr { ctx with CanSuspend = false } body) }
     | THoist body -> { expr with Node = THoist(inlineExpr { ctx with CanSuspend = false } body) }
 
-    // The spawned call stays a call: its operands are evaluated in the parent,
-    // and only a call can be split from them (see `TBjo`). A copy of the body
-    // would run all of it in the child, operands included. The operands
-    // themselves are the parent's, and are inlined as anything else there is.
-    | TBjo({ Node = TApply(callee, args, kwArgs) } as call, kind) ->
-        let callee =
-            match callee.Node with
-            | TIdent _ -> callee
-            | _ -> inlineExpr ctx callee
+    // A spawned call: its operands are bound in the parent by `SpawnSplit`,
+    // which runs before this pass. A body spliced here was checked after it,
+    // so it is split now, and the result inlined.
+    //
+    // The call itself stays a call, and its operands are names. A copy of the
+    // callee's body would run all of it in the child, which is what
+    // `SpawnSplit` decided against.
+    | TBjo(body, kind) ->
+        let split = SpawnSplit.split expr
 
-        let args = args |> List.map (inlineExpr ctx)
-        let kwArgs = kwArgs |> List.map (fun (n, e) -> n, inlineExpr ctx e)
-        { expr with Node = TBjo({ call with Node = TApply(callee, args, kwArgs) }, kind) }
+        if not (obj.ReferenceEquals(split, expr)) then
+            inlineExpr ctx split
+        else
+            match body.Node with
+            | TTraitCall _ -> expr
+            | TApply(callee, args, kwArgs) ->
+                let callee =
+                    match callee.Node with
+                    | TIdent _ -> callee
+                    | _ -> inlineExpr ctx callee
 
-    // A spawned block runs on a fiber of its own. Left without bjoroutine
-    // splices, which are for a call made where it is written.
-    | TBjo(body, kind) -> { expr with Node = TBjo(inlineExpr { ctx with CanSuspend = false } body, kind) }
+                let args = args |> List.map (inlineExpr ctx)
+                let kwArgs = kwArgs |> List.map (fun (n, e) -> n, inlineExpr ctx e)
+                { expr with Node = TBjo({ body with Node = TApply(callee, args, kwArgs) }, kind) }
+            // A spawned block runs on a fiber of its own. Left without
+            // bjoroutine splices, which are for a call made where it is
+            // written.
+            | _ -> { expr with Node = TBjo(inlineExpr { ctx with CanSuspend = false } body, kind) }
 
     // The members of a group are loops: a named `let` or a `(loop ...)`.
     | TLetRec(bindings, body) ->
@@ -1311,9 +1322,9 @@ and private inlineBoundFunction (ctx: Ctx) (value: TypedExpr) : TypedExpr =
 /// only then does the call through it become a direct call or the lambda's
 /// body.
 ///
-/// A lambda with a yield point in its body is not: it is an error that
-/// `ColourCheck` reports at the lambda, and the lambda's body put into a
-/// bjoroutine would make it no error.
+/// A lambda with a yield point in its body is not. Its colour is the colour of
+/// the member it is written in, which `EffectGraph` decides after this pass,
+/// and its body put into a bjoroutine would decide it here instead.
 and private isKnownFunction (ctx: Ctx) (arg: TypedExpr) : bool =
     match arg.Node with
     | TLambda(_, body) ->

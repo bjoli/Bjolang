@@ -3,6 +3,33 @@
 
 What each change guarantees, and what it leaves open.
 
+* A ~(fun ...)~ that calls a bjoroutine, and a spawned trait call, mean the same whether or not the compiler inlines
+
+- *A ~(fun ...)~ that calls a bjoroutine takes the colour of the function it
+  is written in.* The type checker decides this from the lambda's body. In a
+  bjoroutine, such a lambda suspends, and a ~-?->~ callee it is passed to
+  selects its suspending copy. In an ordinary function, the lambda is
+  ordinary, and the call is rejected as before.
+  - Before, the colour check ran after inlining and accepted the lambda only
+    where the splice removed it. A ~(do ...)~ block with a yield point
+    compiled over ~Option~ and was rejected over ~List~. Both now compile in
+    a bjoroutine.
+  - A lambda that calls no bjoroutine still takes its colour from ~fun~ or
+    ~bjoroutine~: one that reaches a function with two copies, such as
+    ~read-line~, selects the blocking copy.
+  - The message for a lambda in an ordinary function names that function as
+    what made it ordinary, and gives ~defbjo~ as the fix.
+  - ~errors/bjo_in_do_over_list.bjo~ is now a case in ~074_bjoroutine.bjo~,
+    and ~errors/bjo_in_do_in_defun.bjo~ checks the ordinary-function case.
+    ~errors/bjo_in_stored_lambda.bjo~ checks a bound lambda in an ordinary
+    function.
+- *A spawned call to a trait method evaluates its operands in the spawning
+  fiber,* as a call to a function always did. ~SpawnSplit~ binds the
+  operands before any optimization runs. Before, ~(spawn (ignore (force x)))~
+  ran ~force~ in the new fiber where ~ignore~ was inlined, and in the
+  spawning one where it was not. ~571_lazy_fiber.bjo~ now spawns
+  ~(force/fiber late)~ itself.
+
 * A program means the same with the optimizations off
 
 - *~BJOLANG_NO_OPT=1~ turns off what only makes a program faster:*

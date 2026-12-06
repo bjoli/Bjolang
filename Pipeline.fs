@@ -4318,6 +4318,11 @@ let runFrontend (codegen: bool) (mainFilePath: string) =
         // calls that the marks are found by.
         let typedAst = Timing.phase "vector marks" (fun () -> VectorMarks.run env typedAst)
 
+        // Before `TraitInline`, which would splice a spawned trait call into a
+        // block, and after `Monomorphise`, so that its copies are split too.
+        // Not an optimization: it decides what a spawn runs in the parent.
+        let typedAst = Timing.phase "spawn operands" (fun () -> SpawnSplit.run typedAst)
+
         Diagnostics.progress "=== Step 4: Trait Inlining ==="
         // Before dictionary lowering, so that the dictionary pass sees the
         // inlined result and handles any interface-trait dispatch inside it with
