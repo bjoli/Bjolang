@@ -3,6 +3,45 @@
 
 What each change guarantees, and what it leaves open.
 
+* An import checked before in another environment is applied, not checked
+
+- *~EnvDelta~ (new) returns what checking a module changed in an
+  environment, and applies that change to another environment.*
+  - A change lists, for each field of ~Env~, ~TraitRegistry~ and
+    ~UnitTable.Table~ that is not the same object before and after, the
+    entries that differ, with their values before and after.
+  - It applies only where the environment holds the before value of every
+    entry it touches. Values compare by reference, then structurally, and
+    an inline template without its body.
+  - ~Resolved~ and ~ResolvedFunMetas~ are left as they are: each declaration
+    sets them again.
+  - The first ~diff~ raises when a record has a field ~EnvDelta~ does not
+    list.
+- *~Inference.checkModulesKept~ keeps the change of each clean check of an
+  import, and applies it when the same module is imported after other
+  modules.* Until now a module was reused only after the same modules.
+  - A kept change applies only when each trait whose registration the check
+    tested (a linked trait, the trait of an imported implementation) is
+    registered as it was.
+  - An applied module's inline templates get this compilation's bodies, as a
+    check gives them. A body made in another compilation holds that
+    compilation's fresh names.
+  - ~BJOLANG_DELTA_VERIFY=1~ checks each applied module as well, and raises
+    when the two differ. The suite passes with it.
+- *A taken module keeps the inline template bodies of the compilation that
+  checked it.* ~withCurrentBodies~ matches bodies by identity, and each check
+  wraps a body in a ~Lazy~ of its own (~ColourTwins.resolveByColour~), so it
+  finds none to replace. Left as it was.
+- Measured with ~--check~ against the previous commit, median of 7:
+
+  | input            | wall clock | allocated |
+  |------------------+------------+-----------|
+  | ~bjo/*.bjo~      | -2.6%      | -9.6%     |
+  | ~lib/std/*.bjo~  | -1.8%      | -4.7%     |
+
+  In the bjo batch 281 of the 301 imports checked again are applied. A
+  single file checks no import twice, and is unchanged.
+
 * A PDB's local names do not depend on what the process compiled before
 
 - *~Naming.originals~ maps the C# spellings of the names this compilation's

@@ -405,10 +405,58 @@ let private keptLimit = 8192
 /// - In the numbered tests, more than 32 follow some modules.
 let private keptAfterLimit = 64
 
+/// A module checked in one environment, for `EnvDelta` to apply its change
+/// in another.
+type private DeltaEntry =
+    { Checked: CheckedModule
+      /// The change checking it made. None when the change cannot be listed.
+      Delta: EnvDelta.Delta option
+      /// Each trait whose registration the check tested without changing it
+      /// (`traitTests`), and whether it was registered.
+      TraitTests: (Name * bool) array }
+
+/// The traits that checking `m` asks the registry for, and whose answer
+/// decides what the check does: a linked trait that is registered already is
+/// left as it is, and an imported implementation of a trait that is not
+/// registered waits for it (`CheckDecl.checkDeclNode`). A delta does not see
+/// these tests, because the first changes nothing.
+let rec private traitTests (m: Decl) : Name list =
+    match m with
+    | DModule(_, decls, _) -> List.collect traitTests decls
+    | DLinked(DTrait(key, _, _, _, _, _, _, _, _)) -> [ key ]
+    | DImplExtern(traitName, _, _, _, _)
+    | DImplVia(traitName, _, _, true, _) -> [ traitName ]
+    | _ -> []
+
+let private testTraits (names: Name list) (env: Env) : (Name * bool) array =
+    names |> List.map (fun name -> name, Map.containsKey name env.Registry.Traits) |> Array.ofList
+
+/// The modules earlier compilations checked, by module key, for a compilation
+/// that imports one of them after modules other than those it was checked
+/// after (see `checkModulesKept`). A cell and a setting, as `keptPaths` is.
+let private keptDeltas =
+    Compilation.Per<System.Collections.Generic.Dictionary<Name, ResizeArray<DeltaEntry>>>(
+        (fun () -> System.Collections.Generic.Dictionary<Name, ResizeArray<DeltaEntry>>()),
+        true
+    )
+
+/// How many modules `keptDeltas` holds. When one more would be kept, all are
+/// forgotten.
+let private keptDeltaCount = Compilation.Per<int ref>((fun () -> ref 0), true)
+
+let private keptDeltaLimit = 4096
+
+/// How many checks of one module `keptDeltas` holds at most: a module that
+/// different import edges rename is a different module each time. When one
+/// more would be kept, the oldest is forgotten.
+let private keptDeltasPerModule = 8
+
 /// Forgets the checked modules: for a session that loads its modules again.
 let forgetCheckedModules () =
     keptPaths.Value.Clear()
     keptCount.Value.Value <- 0
+    keptDeltas.Value.Clear()
+    keptDeltaCount.Value.Value <- 0
 
 /// Whether two declarations are equal, comparing by reference first at each
 /// module and each declaration in it.
@@ -467,6 +515,87 @@ let private withCurrentBodies (pairs: System.Collections.Generic.Dictionary<Lazy
                 { env.Registry with
                     InlineMethods = env.Registry.InlineMethods |> ChampMap.map (fun _ t -> swap t) } }
 
+/// Whether an applied change is checked against a check of the module:
+/// `BJOLANG_DELTA_VERIFY=1`. A difference raises.
+let private verifyDeltas =
+    lazy (System.Environment.GetEnvironmentVariable "BJOLANG_DELTA_VERIFY" = "1")
+
+/// `env` with each inline template that a change kept from checking `recorded`
+/// gave it, made from the same template in `current` instead.
+///
+/// - The two modules are equal by `sameDecl`, and `recordedEnv` is the
+///   environment checking `recorded` left.
+/// - A body is a `Lazy` that reads it when forced, and fresh names are made
+///   then. Forced in the compilation that checked `recorded`, it holds that
+///   compilation's names, and the output of this one would depend on which
+///   compilation checked it first.
+/// - The body is made as checking the module makes it
+///   (`ColourTwins.resolveByColour`).
+let rec private withBodiesOf (recorded: Decl) (current: Decl) (recordedEnv: Env) (env: Env) : Env =
+    match recorded, current with
+    | DModule(_, rs, _), DModule(_, cs, _) -> List.fold2 (fun env r c -> withBodiesOf r c recordedEnv env) env rs cs
+    | DInlineImpl(t, methodName, key, _, _, _, _, _), DInlineImpl _ ->
+        let registryKey = RegistryKey.inlined t methodName key
+
+        match recordedEnv.Registry.InlineMethods.TryGetValue registryKey, env.Registry.InlineMethods.TryGetValue registryKey with
+        | (true, made), (true, template) when LanguagePrimitives.PhysicalEquality made.Body template.Body ->
+            match mapDeclExprs (ColourTwins.resolveIn false) current with
+            | DInlineImpl(_, _, _, _, _, body, _, _) -> addInlineTemplate t methodName key { template with Body = body } env
+            | _ -> env
+        | _ -> env
+    | _ -> env
+
+/// Applies the change of an earlier check of `m` to `env`. Returns the entry
+/// and the environment, or None when no kept check of `m` has a change that
+/// holds in `env`.
+let private tryDelta (m: Decl) (env: Env) : (DeltaEntry * Env) option =
+    match m with
+    | DModule(name, _, _) ->
+        match keptDeltas.Value.TryGetValue name with
+        | true, entries ->
+            entries
+            |> Seq.tryPick (fun entry ->
+                if
+                    sameDecl entry.Checked.Module m
+                    && entry.TraitTests |> Array.forall (fun (name, registered) -> Map.containsKey name env.Registry.Traits = registered)
+                then
+                    match entry.Delta with
+                    | Some delta ->
+                        EnvDelta.apply delta env
+                        |> Option.map (fun applied -> entry, withBodiesOf entry.Checked.Module m entry.Checked.Env applied)
+                    | None -> None
+                else
+                    None)
+        | _ -> None
+    | _ -> None
+
+/// Keeps `kept`, a clean check of an import in `before`, for `tryDelta`.
+let private keepDelta (before: Env) (kept: CheckedModule) =
+    match kept.Module with
+    | DModule(name, _, _) ->
+        if keptDeltaCount.Value.Value >= keptDeltaLimit then
+            keptDeltas.Value.Clear()
+            keptDeltaCount.Value.Value <- 0
+
+        let entries =
+            match keptDeltas.Value.TryGetValue name with
+            | true, entries -> entries
+            | _ ->
+                let entries = ResizeArray()
+                keptDeltas.Value[name] <- entries
+                entries
+
+        if entries.Count >= keptDeltasPerModule then
+            entries.RemoveAt 0
+
+        entries.Add
+            { Checked = kept
+              Delta = EnvDelta.diff before kept.Env
+              TraitTests = testTraits (traitTests kept.Module) before }
+
+        keptDeltaCount.Value.Value <- keptDeltaCount.Value.Value + 1
+    | _ -> ()
+
 /// The top-level modules, checked one at a time, in order, as
 /// `checkDeclGroup` checks a group of modules: none of its passes before or
 /// after the fold reads a `DModule`, and the fold gives each module the
@@ -475,8 +604,15 @@ let private withCurrentBodies (pairs: System.Collections.Generic.Dictionary<Lazy
 /// Module k is taken when the start is the same, each module before it was
 /// taken, and its declarations are equal to those of a module kept after them:
 /// then the environment before it is the one it was checked in, and what
-/// checking it gave is a function of that and of its declarations. After the
-/// first module that is not taken, each is checked.
+/// checking it gave is a function of that and of its declarations.
+///
+/// After the first module that is not taken:
+/// - An import is given the change an earlier check of it made, when that
+///   change holds in the environment (`tryDelta`, `EnvDelta`). The change of
+///   each clean check of an import is kept for this (`keepDelta`).
+/// - Every other module is checked.
+/// - `BJOLANG_DELTA_VERIFY=1` checks an import that is given a change as
+///   well, and raises when the two differ.
 ///
 /// A module is kept only when checking it made no type or effect variable,
 /// reported nothing and queued nothing for `solvePending`. The ids of those
@@ -543,40 +679,97 @@ let private checkModulesKept (initialEnv: Env) (program: Decl list) : Env * TDec
 
                 go (Some n.Next) true k.Env k.Sigs (k.Typed :: acc) rest
             | None ->
-                let env = if taking then withCurrentBodies pairs env else env
-                Timing.note "Kept modules checked" 0.0
-                let metas = snapshotMetaCounter ()
-                let effects = snapshotEffectCounter ()
-                let reported = Diagnostics.collectedCount ()
-                let pending = Traits.pendingCount ()
-                let literals = TypeEnv.literalStateCount ()
-                let recorded = recordedCount ()
+                let start = if taking then withCurrentBodies pairs env else env
 
-                let (env, sigs, typed), names =
-                    Gensym.recording (fun () -> checkDeclGroup env sigs [ m ])
+                let check () =
+                    let metas = snapshotMetaCounter ()
+                    let effects = snapshotEffectCounter ()
+                    let reported = Diagnostics.collectedCount ()
+                    let pending = Traits.pendingCount ()
+                    let literals = TypeEnv.literalStateCount ()
+                    let recorded = recordedCount ()
 
-                let clean =
-                    snapshotMetaCounter () = metas
-                    && snapshotEffectCounter () = effects
-                    && Diagnostics.collectedCount () = reported
-                    && Traits.pendingCount () = pending
-                    && TypeEnv.literalStateCount () = literals
-                    && recordedCount () = recorded
-                    && not names.MadeNames
+                    let (env, newSigs, typed), names =
+                        Gensym.recording (fun () -> checkDeclGroup start sigs [ m ])
 
-                let after =
-                    match after with
-                    | Some after when clean ->
-                        keep
-                            after
-                            { Module = m
-                              Env = env
-                              Sigs = sigs
-                              Typed = typed
-                              Reserved = names.Reserved }
-                    | _ -> None
+                    let clean =
+                        snapshotMetaCounter () = metas
+                        && snapshotEffectCounter () = effects
+                        && Diagnostics.collectedCount () = reported
+                        && Traits.pendingCount () = pending
+                        && TypeEnv.literalStateCount () = literals
+                        && recordedCount () = recorded
+                        && not names.MadeNames
 
-                go after false env sigs (typed :: acc) rest
+                    { Module = m
+                      Env = env
+                      Sigs = newSigs
+                      Typed = typed
+                      Reserved = names.Reserved },
+                    clean
+
+                // Only an import: the module being compiled is not checked
+                // again by another compilation.
+                match (if rest.IsEmpty then None else tryDelta m start) with
+                | Some(entry, applied) ->
+                    Timing.note "Kept modules applied" 0.0
+
+                    for name in entry.Checked.Reserved do
+                        Gensym.reserve name
+
+                    if verifyDeltas.Value then
+                        let found, _ = check ()
+
+                        // Forced, so that a body made in another
+                        // compilation shows: its names are that one's.
+                        let bodiesDiffer =
+                            found.Env.Registry.InlineMethods
+                            |> Seq.exists (fun (KeyValue(key, t)) ->
+                                match applied.Registry.InlineMethods.TryGetValue key with
+                                | true, a -> not (Unchecked.equals a.Body.Value t.Body.Value)
+                                | _ -> false)
+
+                        let differences =
+                            EnvDelta.differences applied found.Env
+                            @ (if Unchecked.equals found.Typed entry.Checked.Typed then [] else [ "typed module" ])
+                            @ (if bodiesDiffer then [ "inline template bodies" ] else [])
+
+                        if not differences.IsEmpty then
+                            let name =
+                                match m with
+                                | DModule(n, _, _) -> Name.text n
+                                | _ -> "?"
+
+                            let fields = String.concat ", " differences
+                            failwithf $"internal: applying the change of %s{name} differs from checking it, in %s{fields}."
+
+                    let kept =
+                        { entry.Checked with
+                            Module = m
+                            Env = applied
+                            Sigs = sigs }
+
+                    let after =
+                        match after with
+                        | Some after -> keep after kept
+                        | None -> None
+
+                    go after false applied sigs (kept.Typed :: acc) rest
+                | None ->
+                    Timing.note "Kept modules checked" 0.0
+                    let kept, clean = check ()
+
+                    // A change to the signatures is not kept: an import's
+                    // check leaves them as they are.
+                    if clean && not rest.IsEmpty && LanguagePrimitives.PhysicalEquality sigs kept.Sigs then
+                        keepDelta start kept
+
+                    let after =
+                        match after with
+                        | Some after when clean -> keep after kept
+                        | _ -> None
+
+                    go after false kept.Env kept.Sigs (kept.Typed :: acc) rest
 
     go (Some roots) true initialEnv Map.empty [] program
 

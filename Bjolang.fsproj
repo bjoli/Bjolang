@@ -113,6 +113,7 @@
         <Compile Include="InferExpr.fs" />
         <Compile Include="CheckDecl.fs" />
         <!-- The entry point, and the whole-module checks that bracket it. -->
+        <Compile Include="EnvDelta.fs" />
         <Compile Include="Inference.fs" />
         <!-- Before TraitInline, so the must-use check reports on the body as
              written rather than on whatever the inliner happened to splice. -->
