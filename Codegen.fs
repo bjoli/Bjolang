@@ -2203,6 +2203,23 @@ let private caseTypeString (ctx: CodegenContext) (pat: TypedPattern) (name: Name
         | Some info -> $"{getUnionTypeString pat.Type info.ParentTypeName}.{declaredTypeName name}"
         | None -> $"{typeToString pat.Type}.{declaredTypeName name}"
 
+/// The case `e` is when `e` is a union case without fields, used as a value.
+///
+/// - `None`, a case of a struct union, a case that is `null` at run time, and
+///   a case of a declared union.
+/// - Not `Nil`, which lists compare through their own `Eq`.
+/// - Not a case that takes fields: used as a value, that has a function type.
+let private nullaryCaseOf (ctx: CodegenContext) (e: TypedExpr) : Name option =
+    let t = NumericLiteral.settled e.Type
+
+    match e.Node, t with
+    | _, TFun _ -> None
+    | TIdent((Name.Is "Nil"), _), _ -> None
+    | TIdent((Name.Is "None") as name, _), _ -> Some name
+    | TIdent(name, _), _ when (structCaseTag ctx.Registry t name).IsSome || isNullCase ctx.Registry t name -> Some name
+    | TIdent(name, _), _ when Map.containsKey name ctx.UnionCases -> Some name
+    | _ -> None
+
 /// Whether a `(:is ...)` stands anywhere in the pattern.
 let rec private holdsTypeTest (pat: TypedPattern) : bool =
     match pat.Node with
@@ -5016,6 +5033,35 @@ and private generateApply
         emitters[0] ctx
         append ctx " == "
         emitters[1] ctx
+        append ctx ")"
+
+    // `=` at a union with no `Eq` impl of its own is the blanket impl, which is
+    // `clr-equals`: `EqualityComparer<T>.Default.Equals`, an interface call.
+    // When one side is a case without fields, the comparison is a test for
+    // that case. It is written as the pattern a `match` writes for the case:
+    // a tag, a type or `null`. The case has no effect, so only the other side
+    // is evaluated.
+    | TIdent ((Name.Is "clr-equals"), _) when
+        args.Length = 2
+        && kwArgs.IsEmpty
+        && args |> List.exists (fun a -> (nullaryCaseOf ctx a).IsSome)
+        ->
+        let caseExpr, other =
+            match args with
+            | [ a; b ] when (nullaryCaseOf ctx a).IsSome -> a, b
+            | [ a; b ] -> b, a
+            | _ -> failwith "Internal error: clr-equals takes two arguments"
+
+        let pattern: TypedPattern =
+            { Type = caseExpr.Type
+              Range = caseExpr.Range
+              Node = TPConstruct((nullaryCaseOf ctx caseExpr).Value, []) }
+
+        let emitters = prepareOperands ctx [ other ]
+        append ctx "("
+        emitters[0] ctx
+        append ctx " is "
+        generatePattern ctx (ResizeArray()) pattern
         append ctx ")"
 
     | _ ->

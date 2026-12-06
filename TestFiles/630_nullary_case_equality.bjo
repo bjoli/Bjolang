@@ -1,0 +1,71 @@
+(import (std prelude))
+(import (std simpletest))
+
+;; `=` with a union case without fields on one side is a test for that case,
+;; written as the pattern a `match` writes. These are the representations a
+;; case can have at run time, and the cases the test must leave alone.
+
+;; Every case carries nothing: a struct union.
+(type (: Color (Union Red Green Blue)))
+
+;; A case too large for a struct: a class union.
+(type (: Shape (Union Dot
+                      Blank
+                      (: Box long long long))))
+
+;; `Leaf` is `null` at run time.
+(type-rec (: Tree (Union Leaf (: Branch Tree Tree))))
+
+;; A generic union.
+(type (: (Slot %a) (Union Vacant (: Filled %a %a %a))))
+
+;; A union with an `Eq` impl of its own, under which every value is equal.
+(type (: Weird (Union Wa Wb)))
+
+(impl (Eq Weird)
+  (defun (= a b)
+    #t)
+  (defun (eq-hash a)
+    0))
+
+(: (-> Color bool))
+(defun (red? c)
+  (= c Red))
+
+(: (-> Shape bool))
+(defun (blank? s)
+  (= Blank s))
+
+(: (-> Tree bool))
+(defun (leaf? t)
+  (= t Leaf))
+
+(: (-> (Slot %a) bool))
+(defun (vacant? s)
+  (= s Vacant))
+
+(defun (main args)
+  (expect-true "a struct union, the same case" (red? Red))
+  (expect-true "a struct union, another case" (not (red? Blue)))
+  (expect-true "a class union, the same case" (blank? Blank))
+  (expect-true "a class union, another case without fields" (not (blank? Dot)))
+  (expect-true "a class union, a case with fields" (not (blank? (Box 1 2 3))))
+  (expect-true "a null case, the same case" (leaf? Leaf))
+  (expect-true "a null case, another case" (not (leaf? (Branch Leaf Leaf))))
+  (expect-true "a generic union, the same case" (vacant? (cast (Slot int) Vacant)))
+  (expect-true "a generic union, another case" (not (vacant? (Filled "a" "b" "c"))))
+  (expect-true "None, the same case" (= (cast (Option int) None) None))
+  (expect-true "None, on the left" (not (= None (Some 3))))
+  (expect-true "two cases without fields" (not (= Red Green)))
+
+  ;; The other side is evaluated once.
+  (def/mutable calls 0)
+  (defun (next-color)
+    (set! calls (+ calls 1))
+    Green)
+  (expect-true "a call on the other side" (= (next-color) Green))
+  (expect "the call is made once" calls 1)
+
+  ;; A union's own `Eq` is not replaced.
+  (expect-true "an Eq impl of its own" (= Wa Wb))
+  0)

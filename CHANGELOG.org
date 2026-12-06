@@ -3,6 +3,26 @@
 
 What each change guarantees, and what it leaves open.
 
+* = against a union case without fields is a case test
+
+- *~(= x Case)~ and ~(= Case x)~ compile to ~x is <pattern>~, where
+  ~Case~ is a case without fields of a union with no ~Eq~ impl of its own.*
+  The pattern is the one a ~match~ writes for the case: a tag for a struct
+  union, a type test for a class union, and ~null~ for a case that is
+  ~null~ at run time.
+  - Before, such a comparison was ~clr-equals~:
+    ~EqualityComparer<T>.Default.Equals~, an interface call to the union's
+    ~Equals~.
+  - In the self-hosted reader (bjoc), the same change written by hand, as
+    ~match~ instead of ~=~, took reading the Bjolang tree from 42 to 31 ms.
+  - Only the other side is evaluated. The case has no effect.
+  - ~TestFiles/630_nullary_case_equality.bjo~ covers each representation,
+    a call on the other side, and a union with its own ~Eq~ impl.
+- *Left open:* ~None~ is unchanged, because ~Option~ has its own ~Eq~ impl.
+  A union that derives ~Eq~ compares through the derived impl, also
+  unchanged. That impl is inlined as a switch on each side, and the switch
+  on the constant case is folded by the JIT.
+
 * The compiler is one composite ReadyToRun image
 
 - *~build_compiler.sh~ publishes with
