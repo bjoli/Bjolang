@@ -154,6 +154,34 @@ public abstract record Syntax
     /// belonging to the call site.
     public Syntax WithOrigin(SyntaxOrigin origin) => this with { Origin = origin };
 
+    // Each of these makes a node with its range and origin in one allocation.
+    // `WithRange` and `WithOrigin` each copy the node, so a reader that sets
+    // both with them makes three.
+
+    public static Syntax SymAt(global::BjolangRuntime.Symbol s, SrcRange range, SyntaxOrigin origin) =>
+        new SSym(s) { Range = range, Origin = origin };
+
+    public static Syntax DatumAt(global::BjolangRuntime.Symbol s, SrcRange range, SyntaxOrigin origin) =>
+        new SDatum(s) { Range = range, Origin = origin };
+
+    public static Syntax IntAt(global::BjoString.Utf8String text, SrcRange range, SyntaxOrigin origin) =>
+        new SInt(text) { Range = range, Origin = origin };
+
+    public static Syntax StrAt(global::BjoString.Utf8String text, SrcRange range, SyntaxOrigin origin) =>
+        new SStr(text) { Range = range, Origin = origin };
+
+    public static Syntax CharAt(BjoChar c, SrcRange range, SyntaxOrigin origin) =>
+        new SChar(c) { Range = range, Origin = origin };
+
+    public static Syntax KeyAt(global::BjolangRuntime.Keyword k, SrcRange range, SyntaxOrigin origin) =>
+        new SKey(k) { Range = range, Origin = origin };
+
+    public static Syntax ListAt(global::SchemeList.SchemeList<Syntax> items, SrcRange range, SyntaxOrigin origin) =>
+        new SList(items) { Range = range, Origin = origin };
+
+    public static Syntax PunctAt(global::BjoString.Utf8String text, SrcRange range, SyntaxOrigin origin) =>
+        new SPunct(text) { Range = range, Origin = origin };
+
     /// The name of an identifier or a quoted symbol, or null for anything else.
     /// Used by `compare`, which is defined on identifiers only.
     public string? IdentifierName => this switch

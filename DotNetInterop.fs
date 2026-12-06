@@ -570,6 +570,11 @@ let private clrToNullary =
           // A member that returns syntax, such as `Syntax.WithRange`. `Syntax`
           // has no other spelling.
           "Bjolang.Runtime.Syntax", "Syntax"
+          // A member that takes or returns a symbol or a keyword, such as
+          // `Syntax.SymAt`. Neither has another spelling. Both are nested in
+          // the class `BjolangRuntime`, which `FullName` writes with `+`.
+          "BjolangRuntime+Symbol", "Symbol"
+          "BjolangRuntime+Keyword", "Keyword"
           // This entry earns its place the same way: a .NET method
           // *returning* a bare `Task` — which is what every middleware delegate
           // does — has to come back as the very type `(cast Task t)` names, or

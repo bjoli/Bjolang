@@ -3,6 +3,25 @@
 
 What each change guarantees, and what it leaves open.
 
+* .NET members that take or return a symbol or a keyword can be imported
+
+- *A .NET ~Symbol~ or ~Keyword~ in a member's signature is Bjolang's
+  ~Symbol~ or ~Keyword~.* Both are nested in the runtime class
+  ~BjolangRuntime~, so their .NET names are ~BjolangRuntime+Symbol~ and
+  ~BjolangRuntime+Keyword~. ~DotNetInterop.clrToNullary~ now maps those
+  names.
+  - Before, the reflected type was a type named ~BjolangRuntime.Symbol~. A
+    declared signature that wrote ~Symbol~ was rejected at every call.
+- *~Syntax~ has static factories that set the range and origin of a new
+  node in one allocation:* ~SymAt~, ~DatumAt~, ~IntAt~, ~StrAt~, ~CharAt~,
+  ~KeyAt~, ~ListAt~ and ~PunctAt~. ~WithRange~ and ~WithOrigin~ each copy
+  the node.
+  - In the self-hosted reader (bjoc), reading the Bjolang tree as ~Syntax~
+    went from 63 ms and 226 MB to 38.5 ms and 98 MB.
+- ~TestFiles/631_symbol_keyword_interop.bjo~ covers a declared symbol and
+  keyword parameter, a symbol parameter without a declaration, and a
+  symbol result.
+
 * = against a union case without fields is a case test
 
 - *~(= x Case)~ and ~(= Case x)~ compile to ~x is <pattern>~, where

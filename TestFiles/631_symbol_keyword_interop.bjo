@@ -1,0 +1,37 @@
+(import (std prelude))
+(import (std simpletest))
+
+;; A .NET member that takes or returns a symbol or a keyword is typed with
+;; Bjolang's `Symbol` and `Keyword`. Both are nested in the runtime class
+;; `BjolangRuntime`, which .NET writes `BjolangRuntime+Symbol`.
+
+(import/class
+  (SrcRange (: Bjolang.Runtime.SrcRange))
+  (SyntaxOrigin (: Bjolang.Runtime.SyntaxOrigin)))
+
+(import/extern
+  ;; Declared signatures, which have to agree with the reflected ones.
+  (sym-at (: Bjolang.Runtime.Syntax.SymAt (-> Symbol SrcRange SyntaxOrigin Syntax) #:no-raise))
+  (key-at (: Bjolang.Runtime.Syntax.KeyAt (-> Keyword SrcRange SyntaxOrigin Syntax) #:no-raise))
+  (intern-symbol (: BjolangRuntime.Symbol.Intern (-> string Symbol) #:no-raise))
+  ;; No signature: the types come from reflection alone.
+  (datum-at (: Bjolang.Runtime.Syntax.DatumAt #:no-raise)))
+
+(: (-> Syntax SrcRange))
+(defun (range-of s)
+  (.-Range s))
+
+(defun (main args)
+  (def at (range-of (SSym 'x)))
+  (match (sym-at 'here at SyntaxOrigin.CallSite)
+    ((SSym s) (expect "a symbol parameter" s 'here))
+    (_ (expect-true "a symbol parameter makes an SSym" #f)))
+  (match (key-at #:there at SyntaxOrigin.CallSite)
+    ((SKey k) (expect "a keyword parameter" k #:there))
+    (_ (expect-true "a keyword parameter makes an SKey" #f)))
+  (match (datum-at 'quoted at SyntaxOrigin.Template)
+    ((SDatum s) (expect "a symbol parameter, not declared" s 'quoted))
+    (_ (expect-true "an undeclared symbol parameter makes an SDatum" #f)))
+  (expect "a symbol result" (intern-symbol "made") 'made)
+  (expect-true "the result is interned" (= (intern-symbol "made") (string->symbol "made")))
+  0)
