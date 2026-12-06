@@ -3,6 +3,29 @@
 
 What each change guarantees, and what it leaves open.
 
+* A program means the same with the optimizations off
+
+- *~BJOLANG_NO_OPT=1~ turns off what only makes a program faster:*
+  ~Monomorphise~'s copies, ~TraitInline~'s optional splices, ~SeqFusion~ and
+  ~Simplify~. ~run_tests.py --no-opt~ compiles the tests that way, skips the
+  codegen tests, and requires every other result to be the same.
+- *~TraitInline~ always splices a call to a method of an ~InlineTrait~,*
+  such as ~Monad~'s ~bind~. A loop whose recursive call is in the
+  continuation passed to ~bind~ is a loop only after that splice.
+- Fixed, and found with the switch:
+  - A ~seql~ that a consumer stopped at a yield ended its walk with
+    ~iterable-cleanup~ instead of ~iterable-end~ when ~Simplify~ did not run.
+    Setting the yield flags is now a step of its own,
+    ~Simplify.markYieldFlags~.
+  - A local function named like a constrained top-level one was handed the
+    top-level one's dictionaries, or crashed dictionary lowering, when
+    ~Monomorphise~ made no copies. It renames such locals apart in every
+    build.
+  - A tail call in a loop's ~=>~ was a real call where the loop kept its
+    guard, and a deep recursion through it overflowed the stack. The guard's
+    ~try~ is now in tail position: every exit clears the guard before the
+    call, so a jump out of the ~try~ means the same as a call after it.
+
 * A server's second build of a program names things as its first did
 
 - Fixed: reading a source file for its imports made names (~&1__1~ for a

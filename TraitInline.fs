@@ -601,7 +601,13 @@ type private Ctx =
       /// bjoroutine, or of a lambda whose type suspends. A bjoroutine's call
       /// is spliced only here, so that the splice moves no yield point to a
       /// place `ColourCheck` would refuse it, which runs after this pass.
-      CanSuspend: bool }
+      CanSuspend: bool
+      /// Splice only what the language requires: a call to a method of an
+      /// `InlineTrait`, such as `Monad`'s `bind`. A loop whose recursive call
+      /// is in the continuation passed to `bind` is a loop only once `bind` is
+      /// spliced and the continuation reduced. Set when the optimizations are
+      /// off (`BJOLANG_NO_OPT`).
+      MandatoryOnly: bool }
 
 /// How much a declaration may grow by function splices: `GrowthFactor` times
 /// its own size, and at least `GrowthFloor` nodes, so that a small function
@@ -1160,9 +1166,15 @@ let rec private inlineExpr (ctx: Ctx) (expr: TypedExpr) : TypedExpr =
             // `list-map` at `prelude.dll:1`, naming a call the reader never
             // wrote — so it becomes the twin's landing pad instead, and the
             // refusal lands on the line that asked for it.
+            let mandatory =
+                match Map.tryFind tref.Trait ctx.Env.Registry.Traits with
+                | Some info -> info.Kind = InlineTrait
+                | None -> false
+
             match template with
             | Some tpl when
-                not (Set.contains key ctx.Active)
+                (mandatory || not ctx.MandatoryOnly)
+                && not (Set.contains key ctx.Active)
                 && tpl.Params.Length = args.Length
                 && kwArgs.IsEmpty
                 && not (callSuspends tref.MethodType)
@@ -1191,7 +1203,7 @@ let rec private inlineExpr (ctx: Ctx) (expr: TypedExpr) : TypedExpr =
         let thisPass =
             if ctx.SecondPass then not ctx.InLoop || ctx.InSplice else ctx.InLoop
 
-        if ctx.InGuard || not thisPass then call
+        if ctx.InGuard || not thisPass || ctx.MandatoryOnly then call
         else
             match inlineOptedIn ctx name callee args kwArgs call with
             | Some inlined -> inlined
@@ -1768,7 +1780,9 @@ let private dropUnusedInlineCopies (copies: Set<string>) (decls: TDecl list) : T
 /// Inlines every statically resolvable trait call in the program, every call
 /// of a published function that is given a known function, and every plain
 /// call of a function written `#:inline` that may take a copy.
-let run (env: Env) (moduleOf: Map<string, string * string>) (decls: TDecl list) : TDecl list =
+/// Inlines the trait calls and function calls of `decls`. With `optimize`
+/// false, splices only what the language requires (see `Ctx.MandatoryOnly`).
+let run (optimize: bool) (env: Env) (moduleOf: Map<string, string * string>) (decls: TDecl list) : TDecl list =
     let qualified =
         moduleOf
         |> Map.toSeq
@@ -1827,6 +1841,7 @@ let run (env: Env) (moduleOf: Map<string, string * string>) (decls: TDecl list) 
           SecondPass = false
           Writable = writable
           Budget = ref 0
-          CanSuspend = false }
+          CanSuspend = false
+          MandatoryOnly = not optimize }
 
     decls |> List.map (inlineDecl ctx) |> dropUnusedInlineCopies env.Registry.InlineCopies

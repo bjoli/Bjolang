@@ -735,6 +735,8 @@ and private simplifyNode (ctx: Ctx) (expr: TypedExpr) : TypedExpr =
 /// - Runs after the rules, which have removed each guard whose `finally` does
 ///   nothing, and after `SeqFusion`, which has put a fused consumer's yields
 ///   inside the producer's `try`.
+/// - Required for correctness, not an optimization: `markYieldFlags` runs it
+///   whether or not `run` does.
 /// - Nested guards each set their own flag.
 let rec private markYields (expr: TypedExpr) : TypedExpr =
     let expr = TypeVisitor.mapChildren markYields expr
@@ -798,7 +800,17 @@ let run (env: Env) (decls: TDecl list) : TDecl list =
         Set.ofSeq acc
 
     let ctx = { Cases = cases; Written = written }
-    decls |> List.map (TypeVisitor.mapDecl (simplify ctx >> markYields))
+    decls |> List.map (TypeVisitor.mapDecl (simplify ctx))
+
+/// Sets each loop guard's yield flag around the yields in its `try`. See
+/// `markYields`.
+///
+/// - Runs after `run`, or in its place when the optimizations are off.
+/// - Without it, a consumer that stops a `seql` at a yield ends the walk with
+///   `iterable-cleanup`, as if an exception had left it, instead of
+///   `iterable-end`.
+let markYieldFlags (decls: TDecl list) : TDecl list =
+    decls |> List.map (TypeVisitor.mapDecl markYields)
 
 // ---------------------------------------------------------------------------
 // Copies left by the later passes

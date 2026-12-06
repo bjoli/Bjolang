@@ -602,6 +602,29 @@ let rec private lowerExpr (targets: LoopTarget list) (inTail: bool) (expr: Typed
         { expr with
             Node = TWhen(notTail c, inherits body, negated) }
 
+    // A loop guard (`LoopDesugar.guardLoop`): the `try` keeps the tail
+    // position it is in.
+    //
+    // - Every path to a tail position of the loop, its finish block or a
+    //   `:finish` value, sets the guard's cells to `None` first. The `finally`
+    //   then does nothing, so a jump out of the `try` that runs it first means
+    //   the same as a call after the `try`.
+    // - Without this, a tail call in a loop's `=>` was a real call wherever
+    //   `Simplify` had kept the guard, and a deep recursion through it
+    //   overflowed the stack.
+    | TLetMutable(n, v, ({ Node = TTryFinally(body, cleanup) } as guarded)) when
+        LoopDesugar.isGuardCell n || LoopDesugar.isYieldFlag n
+        ->
+        let scope = shadow [ n ]
+
+        { expr with
+            Node =
+                TLetMutable(
+                    n,
+                    notTail v,
+                    { guarded with Node = TTryFinally(lowerExpr scope inTail body, lowerExpr scope false cleanup) }
+                ) }
+
     | TLetMutable(n, v, b) ->
         { expr with
             Node = TLetMutable(n, notTail v, lowerExpr (shadow [ n ]) inTail b) }

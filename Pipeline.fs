@@ -4292,6 +4292,12 @@ let runFrontend (codegen: bool) (mainFilePath: string) =
             None
         else
 
+        // `BJOLANG_NO_OPT` turns off what only makes the program faster:
+        // `Monomorphise`'s copies, `TraitInline`'s optional splices, and
+        // `SeqFusion` and `Simplify` entirely. The program must mean the same
+        // without them, and `run_tests.py --no-opt` checks that it does.
+        let optimize = isNull (System.Environment.GetEnvironmentVariable "BJOLANG_NO_OPT")
+
         Diagnostics.progress "=== Step 3.5: Monomorphisation ==="
         // Before trait inlining, and for the sake of it: a copy checked at a
         // concrete type has its trait calls resolved, so the inliner splices
@@ -4302,7 +4308,7 @@ let runFrontend (codegen: bool) (mainFilePath: string) =
         // It takes the untyped declarations as well as the checked ones,
         // because the copy is generated as source. See the module docstring.
         let env, typedAst =
-            Timing.phase "monomorphise" (fun () -> Monomorphise.run env moduleOf letrecifiedDecls typedAst)
+            Timing.phase "monomorphise" (fun () -> Monomorphise.run optimize env moduleOf letrecifiedDecls typedAst)
 
         // Units end here: nothing after this emits or optimizes by them.
         let typedAst = Timing.phase "erase units" (fun () -> EraseUnits.run typedAst)
@@ -4322,18 +4328,32 @@ let runFrontend (codegen: bool) (mainFilePath: string) =
         // published first, so that a call in this module can be inlined too,
         // and so that `Exports` publishes them to importers.
         let env = TraitInline.publishBodies env moduleOf letrecifiedDecls typedAst
-        let inlinedAst = Timing.phase "trait inline" (fun () -> TraitInline.run env moduleOf typedAst)
+        let inlinedAst =
+            Timing.phase "trait inline" (fun () -> TraitInline.run optimize env moduleOf typedAst)
 
         Diagnostics.progress "=== Step 5: Seq Fusion ==="
         // Runs after trait inlining because that is what puts a `seql` default
         // where the loop walking it can be fused with it, and before both
         // lowerings because a fused loop is still a letrec of tail calls,
         // which is what `LoopLowering` needs in order to emit it inline.
-        let fusedAst = Timing.phase "seq fusion" (fun () -> SeqFusion.run inlinedAst)
+        let fusedAst =
+            if not optimize then
+                inlinedAst
+            else
+                Timing.phase "seq fusion" (fun () -> SeqFusion.run inlinedAst)
 
         // Before dictionary lowering, which turns a match into type tests that
         // no longer name the case they test for.
-        let simplifiedAst = Timing.phase "simplify" (fun () -> Simplify.run env fusedAst)
+        let simplifiedAst =
+            if not optimize then
+                fusedAst
+            else
+                Timing.phase "simplify" (fun () -> Simplify.run env fusedAst)
+
+        // Not an optimization: what `iterable-end` a stopped `seql` gets
+        // depends on it. After `Simplify`, which removes the guards whose
+        // flags would go unread.
+        let simplifiedAst = Timing.phase "yield flags" (fun () -> Simplify.markYieldFlags simplifiedAst)
 
         Diagnostics.progress "=== Step 6: Dictionary Lowering ==="
         let loweredAst = Timing.phase "dictionary lowering" (fun () -> Lowering.lowerProgram env simplifiedAst)

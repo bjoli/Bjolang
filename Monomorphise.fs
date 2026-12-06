@@ -782,7 +782,12 @@ let private budgetFloor = 4000
 /// `typed` is the checked one, which is where the demand and the call sites
 /// are. `moduleOf` says which module each top-level name belongs to, which is
 /// what a published body's free names are qualified with.
+///
+/// With `optimize` false, makes no copies. It still publishes the candidates
+/// and renames shadowing locals apart: dictionary lowering needs the renaming,
+/// and an importer may still copy what this module publishes.
 let run
+    (optimize: bool)
     (env: Env)
     (moduleOf: Map<string, string * string>)
     (decls: Decl list)
@@ -803,7 +808,7 @@ let run
     let separate = separateShadowing env
     let typed = typed |> List.map separate
 
-    if Map.isEmpty cands then
+    if Map.isEmpty cands || not optimize then
         env, typed
     else
 

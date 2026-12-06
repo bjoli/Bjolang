@@ -54,9 +54,15 @@ ap.add_argument("--touching", action="append", default=[], metavar="MODULE",
                 help="only the tests that import MODULE, directly or through another module. "
                      "MODULE is std/compress, '(std compress)' or a path to a .bjo file. "
                      "Repeatable, or comma-separated. Implies --only programs.")
+ap.add_argument("--no-opt", action="store_true",
+                help="compiles the tests with BJOLANG_NO_OPT=1, which skips the passes that only "
+                     "make a program faster. A program must mean the same without them. The "
+                     "standard library and the fixture libraries are built as usual, and the "
+                     "codegen tests, which check optimized C#, are skipped. Implies --only programs.")
 ARGS = ap.parse_args()
 TOUCHING = [m for arg in ARGS.touching for m in arg.split(",") if m.strip()]
-PROGRAMS_ONLY = ARGS.only == "programs" or bool(TOUCHING)
+NO_OPT = ARGS.no_opt
+PROGRAMS_ONLY = ARGS.only == "programs" or bool(TOUCHING) or NO_OPT
 
 print_color(BLUE, "=== Bjolang Optimized Parallel Test Runner (Python) ===")
 print("")
@@ -388,6 +394,13 @@ print_color(BLUE, f"Building fixture libraries in {INC_DIR}...")
 build_fixture_libs()
 print_color(GREEN, f"Fixture libraries: {fixtures_built} built, {fixtures_current} already current.")
 print("")
+
+# After the libraries: they are built as usual, and only the tests' own
+# modules are compiled without the optimizations.
+if NO_OPT:
+    os.environ["BJOLANG_NO_OPT"] = "1"
+    print_color(BLUE, "--no-opt: compiling the tests with BJOLANG_NO_OPT=1.")
+    print("")
 
 
 # --- Testfilerna ---
@@ -2234,7 +2247,7 @@ if error_files:
     start_phase("Running error tests (must be rejected)...", run_error_tests)
 if warning_files:
     start_phase("Running warning tests (must compile, and say so)...", run_warning_tests)
-if codegen_files:
+if codegen_files and not NO_OPT:
     start_phase("Checking the generated C#...", run_codegen_tests)
 if raises_files:
     start_phase("Checking what definitions can raise...", run_raises_tests)
