@@ -237,3 +237,66 @@ End to end, median of 7, from a shell:
 server it reports the request alone (empty: 22 ms, format: 291 ms) and leaves
 out the client's start.
 
+
+## Step 8: interned names and CHAMP maps
+
+Every name in the compiler is a `Name`, an interned `int<name>`
+(69873b0, dd2cdad, 56993ae). The environments and the trait registry are
+CHAMP maps keyed by it (58948ce). Cache hits allocate nothing (8d9aae9), and
+an import checked before in another environment is applied rather than
+checked (b7c0d1b).
+
+Measured against the commit before the work (b834f88), both built by
+`build_compiler.sh` and measured in the same session.
+
+In process, `bench/compile/run.py`, median of 5:
+
+| input            | wall before | wall after |      | allocated before | after |      |
+|------------------|------------:|-----------:|-----:|-----------------:|------:|-----:|
+| empty            |      261 ms |     334 ms | +28% |            42 MB | 36 MB | -14% |
+| `bjo/format.bjo` |      747 ms |     765 ms |  +2% |           198 MB | 164 MB | -17% |
+| `bjo/*.bjo`      |     2.54 s  |     2.33 s |  -8% |         1,046 MB | 772 MB | -26% |
+| `lib/std`        |     4.73 s  |     4.56 s |  -4% |         2,150 MB | 1,750 MB | -19% |
+
+The empty compile is slower because of the JIT, not the compiler's work.
+ReadyToRun precompiles a generic method only inside the assembly's version
+bubble, and the generic code from FSharp.Core, `vendor/Map` and the framework
+is now instantiated over `int` rather than shared over strings. An empty
+check JIT-compiles 1,268 methods; before, it compiled 520. With a composite
+ReadyToRun image (`-p:PublishReadyToRunComposite=true`) for both builds:
+
+| input            | before | after |      |
+|------------------|-------:|------:|-----:|
+| empty            | 240 ms | 254 ms |  +6% |
+| `bjo/format.bjo` | 682 ms | 631 ms |  -7% |
+| `bjo/*.bjo`      | 2.34 s | 1.96 s | -16% |
+| `lib/std`        | 4.46 s | 3.85 s | -14% |
+
+End to end through the server, median of 7, from a shell:
+
+| compile                  | before | after |
+|--------------------------|-------:|------:|
+| empty `--check`          |  43 ms | 42 ms |
+| `bjo/format.bjo --check` | 190 ms | 155 ms |
+| hello world, built       | 134 ms | 134 ms |
+
+CPU profile of a warm server, four rounds of `format`, `bjo/*.bjo` and
+`lib/std` (dotnet-trace, the compile thread):
+
+|                                         |   before |    after |
+|-----------------------------------------|---------:|---------:|
+| the four rounds, wall                   |   16.1 s |   15.0 s |
+| sampled time on the compile thread      |   15.3 s |   14.2 s |
+| map and set operations, inclusive       | 2,536 ms | 1,463 ms |
+| - lookups                               | 1,135 ms |   486 ms |
+| - adds, removes and builds              |   944 ms |   579 ms |
+| - folds, maps, filters and iteration    |   457 ms |   398 ms |
+| string comparison                       |   744 ms |    36 ms |
+| the thread suspended (`PollGC`)         | 3,674 ms | 3,327 ms |
+
+Samples whose leaf is `PollGC` count as suspended, not as the frame that
+polled. In the profile after, 690 ms of them stop in CHAMP's `Remove` under
+`Unification.addBinding`.
+
+The name table holds 41,037 names after 1, 2 and 20 served checks of
+`lib/std`: it does not grow between compiles.

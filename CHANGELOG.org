@@ -3,6 +3,22 @@
 
 What each change guarantees, and what it leaves open.
 
+* What interned names gained, measured
+
+- *Step 8 of ~compile-speed-progress.md~ compares the compiler before the
+  interned-name work (b834f88) with b7c0d1b.* No code changes.
+  - In process: ~bjo/*.bjo~ 8% faster, ~lib/std~ 4% faster, 17–26% less
+    allocated.
+  - Through the server: ~format --check~ 190 → 155 ms.
+  - A warm server spends 42% less time in map and set operations, and 95%
+    less in string comparison.
+  - The name table does not grow between served compiles: 41,037 names
+    after 1 and after 20 checks of ~lib/std~.
+- *Left open: an empty compile is 28% slower (261 → 334 ms).* Generic code
+  instantiated over ~int~ is outside Bjolang.dll's ReadyToRun version
+  bubble and is JIT-compiled at each start. A composite ReadyToRun image
+  removes most of it, and is a separate change.
+
 * An import checked before in another environment is applied, not checked
 
 - *~EnvDelta~ (new) returns what checking a module changed in an
