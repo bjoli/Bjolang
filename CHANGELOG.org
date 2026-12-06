@@ -3,6 +3,20 @@
 
 What each change guarantees, and what it leaves open.
 
+* The compiler is one composite ReadyToRun image
+
+- *~build_compiler.sh~ publishes with
+  ~-p:PublishReadyToRunComposite=true~.* The compiler and the assemblies it
+  ships with are precompiled together into ~Bjolang.r2r.dll~, so generic
+  code from FSharp.Core and ~vendor/Map~ instantiated over ~Name~ is
+  precompiled too. The .NET framework stays outside the image.
+  - An empty check JIT-compiles 575 methods at start, not 1,268.
+  - In process, against b7c0d1b: empty 334 → 254 ms, ~format~ -18%,
+    ~bjo/*.bjo~ -16%, ~lib/std~ -15%.
+  - Served compiles are unchanged: the server JIT-compiles once.
+- *Left open:* an empty compile is still 6% slower than before the
+  interned-name work, both built this way.
+
 * What interned names gained, measured
 
 - *Step 8 of ~compile-speed-progress.md~ compares the compiler before the
