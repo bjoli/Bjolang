@@ -3,6 +3,17 @@
 
 What each change guarantees, and what it leaves open.
 
+* A tool can read the names each module's imports offer
+
+- *~Pipeline.importNamesProbe~ is called before each module is parsed*,
+  with the module's path, each import edge's path and the names
+  ~(everything-from ...)~ re-exports from it, and the names the imports
+  bind as something other than a macro.
+  - It does nothing unless a tool sets it. bjoc's ~LexBench macros~ sets it
+    to check its ports of ~expandEverythingFrom~ and ~takeMacroExports~
+    against the F# compiler.
+- No test covers it: the compiler's own behaviour does not change.
+
 * Syntax carries the mark of the expansion that introduced an identifier
 
 - *~Syntax.Mark~ is an ~int~: the expansion that introduced an

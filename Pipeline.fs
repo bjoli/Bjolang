@@ -1055,6 +1055,15 @@ let private reExportableNames
 
     List.distinct (defs @ hashes @ types @ methods @ spelled)
 
+/// Called before each module is parsed, for tools that check another front
+/// end against this one. Receives:
+/// - the module's absolute path;
+/// - each import edge's path and the names `(everything-from ...)` re-exports
+///   from it;
+/// - the names the imports bind as something other than a macro.
+let importNamesProbe: (string -> (ImportPath * Name list) list -> Name seq -> unit) ref =
+    ref (fun _ _ _ -> ())
+
 /// Replaces each `(everything-from path)` inside a top-level `(re-export ...)`
 /// with the names that this module's imports of `path` bring into scope.
 /// `offered` holds each import edge's path and its re-exportable names.
@@ -3682,6 +3691,7 @@ let loadModuleGraph
                         | w when w.IsEmpty -> Map.remove ownKey Diagnostics.withheldNames.Value
                         | w -> Map.add ownKey w Diagnostics.withheldNames.Value
 
+                    importNamesProbe.Value absPath (List.ofSeq reExportable) plainImports
                     let forms = Timing.phase "graph: expand macros" (fun () -> expandEverythingFrom (List.ofSeq reExportable) forms)
 
                     let parsed =
