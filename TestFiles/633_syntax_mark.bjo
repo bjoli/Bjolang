@@ -1,0 +1,29 @@
+(import (std prelude))
+(import (std simpletest))
+
+;; `Syntax.Mark` is the expansion that introduced an identifier, 0 for one
+;; written in the source. `MarkedSymAt` sets it, and `WithRange` and
+;; `WithOrigin` keep it.
+
+(import/class
+  (SrcRange (: Bjolang.Runtime.SrcRange))
+  (SyntaxOrigin (: Bjolang.Runtime.SyntaxOrigin)))
+
+(import/extern
+  (sym-at (: Bjolang.Runtime.Syntax.SymAt (-> Symbol SrcRange SyntaxOrigin Syntax) #:no-raise))
+  (marked-sym-at
+   (: Bjolang.Runtime.Syntax.MarkedSymAt (-> Symbol SrcRange SyntaxOrigin int Syntax) #:no-raise)))
+
+(defun (main args)
+  (def at (.-Range (SSym 'x)))
+  (def marked (marked-sym-at 'x at SyntaxOrigin.CallSite 7))
+  (expect "a new node has mark 0" (.-Mark (SSym 'x)) 0)
+  (expect "a factory without a mark gives 0" (.-Mark (sym-at 'x at SyntaxOrigin.Template)) 0)
+  (expect "MarkedSymAt sets the mark" (.-Mark marked) 7)
+  (expect "WithOrigin keeps the mark" (.-Mark (.WithOrigin marked SyntaxOrigin.Template)) 7)
+  (expect "WithRange keeps the mark" (.-Mark (.WithRange marked at)) 7)
+  (match marked
+    ((SSym s) (expect "the symbol is kept" s 'x))
+    (_ (expect-true "MarkedSymAt makes an SSym" #f)))
+  (expect-true "the mark is part of the identity" (not (= marked (sym-at 'x at SyntaxOrigin.CallSite))))
+  0)

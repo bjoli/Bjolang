@@ -106,6 +106,17 @@ public abstract record Syntax
     /// Whether hygiene renames identifiers under this node.
     public SyntaxOrigin Origin { get; init; }
 
+    /// The expansion that introduced this identifier, or 0 for one written in
+    /// the source.
+    /// <list type="bullet">
+    /// <item>An expander that marks instead of renaming sets it on each
+    /// identifier a transformer built, to the number of that expansion.</item>
+    /// <item>The identity of an identifier is its symbol and its mark.</item>
+    /// <item><c>with</c>, <see cref="WithRange"/> and <see cref="WithOrigin"/>
+    /// keep it. The F# compiler leaves it at 0.</item>
+    /// </list>
+    public int Mark { get; init; }
+
     /// An identifier. Subject to renaming when <see cref="Origin"/> is
     /// <see cref="SyntaxOrigin.Template"/>.
     [NonUserCode]
@@ -160,6 +171,10 @@ public abstract record Syntax
 
     public static Syntax SymAt(global::BjolangRuntime.Symbol s, SrcRange range, SyntaxOrigin origin) =>
         new SSym(s) { Range = range, Origin = origin };
+
+    /// An identifier with its range, origin and mark, in one allocation.
+    public static Syntax MarkedSymAt(global::BjolangRuntime.Symbol s, SrcRange range, SyntaxOrigin origin, int mark) =>
+        new SSym(s) { Range = range, Origin = origin, Mark = mark };
 
     public static Syntax DatumAt(global::BjolangRuntime.Symbol s, SrcRange range, SyntaxOrigin origin) =>
         new SDatum(s) { Range = range, Origin = origin };
