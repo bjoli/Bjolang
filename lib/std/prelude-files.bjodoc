@@ -187,6 +187,19 @@
     above them. Through the @code{FS} effect's @code{fs-mode}.
     """))
 
+(:doc file-identity
+  (summary "The device and inode of what a path names, so that two paths can be found to name one object.")
+  (arg path "The path to ask about. A link is followed.")
+  (returns "None when the path names nothing, or on Windows, which has no inodes.")
+  (see FsIdentity file-info fs-identity)
+  (example """
+    (= (file-identity "/home/me") (file-identity "/var/home/me"))   ; #t through a bind mount
+    """)
+  (reference """
+    Through the @code{FS} effect's @code{fs-identity}. Equal identities name
+    one object: a hard link, a followed symbolic link or a bind mount.
+    """))
+
 (:doc file-set-mode!
   (summary "Sets the permission bits of a file or directory: chmod.")
   (arg path "The path whose mode is set. A link is followed, as chmod follows it.")
@@ -575,6 +588,16 @@
     an @code{Instant} itself.
     """))
 
+(:doc FsIdentity
+  (summary "Which object of the file system a path names, as fs-identity returns it.")
+  (field device "The low 32 bits of st_dev.")
+  (field inode "st_ino, as the bits of a long.")
+  (see file-identity fs-identity)
+  (reference """
+    From one @code{stat}, which follows symbolic links. Two paths with equal
+    identities name one object.
+    """))
+
 (:doc MoveMode
   (summary "What a move does when something is already at the target.")
   (case MoveNew "Fails, and changes nothing.")
@@ -798,6 +821,31 @@
   (returns "The mode, 0o0 to 0o7777, or None when the path names nothing, or on Windows.")
   (raises System.ArgumentException "When the path is not UTF-8.")
   (see fs-mode))
+
+(:doc fs-identity
+  (summary "The FS operation that reads the device and inode of a path.")
+  (arg path "The path to ask about.")
+  (returns "None when the path names nothing, or on Windows.")
+  (see file-identity FsIdentity op/fs-identity fs-identity/raw)
+  (reference """
+    An operation of the @code{FS} effect: it calls the handler installed for
+    it, @code{fs-identity/raw} when none is.
+    """))
+
+(:doc op/fs-identity
+  (summary "The parameter holding the handler fs-identity calls.")
+  (see fs-identity fs-identity/raw)
+  (reference """
+    @code{with-handler} binds it when it installs a handler for
+    @code{fs-identity}. Cold.
+    """))
+
+(:doc fs-identity/raw
+  (summary "The device and inode of a path on the real file system, bypassing any FS handler.")
+  (arg path "The path to ask about. A link is followed.")
+  (returns "None when the path names nothing, when stat fails, or on Windows.")
+  (raises System.ArgumentException "When the path is not UTF-8.")
+  (see fs-identity FsIdentity))
 
 (:doc fs-set-mode
   (summary "The FS operation that sets the permission bits of a path: chmod.")

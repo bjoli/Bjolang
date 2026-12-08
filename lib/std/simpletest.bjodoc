@@ -346,6 +346,17 @@
     """)
   (see with-fake-fs-of))
 
+(:doc fake-fs-identity
+  (summary "The handler of fs-identity for a fake filesystem.")
+  (arg fs "The filesystem.")
+  (returns """
+    A function from a path to its @code{FsIdentity}, or @code{None} when
+    nothing is there. The device is 1, and the inodes are numbered from 1 in
+    the order paths are first asked about. A move keeps the identity, and a
+    delete forgets it.
+    """)
+  (see with-fake-fs-of))
+
 (:doc fake-fs-move
   (summary "The handler of fs-move for a fake filesystem.")
   (arg fs "The filesystem.")

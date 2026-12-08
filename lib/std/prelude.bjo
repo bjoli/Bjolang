@@ -38,7 +38,8 @@
   fs-create-directory/raw fs-delete-file op/fs-delete-file fs-delete-file/raw
   fs-delete-directory op/fs-delete-directory fs-delete-directory/raw fs-move
   op/fs-move fs-move/raw fs-mode op/fs-mode fs-mode/raw fs-set-mode op/fs-set-mode
-  fs-set-mode/raw file-mode file-set-mode! file-mode->string port-eof? read-line read-line/opt LineMode read-char
+  fs-set-mode/raw file-mode file-set-mode! file-mode->string FsIdentity
+  file-identity fs-identity op/fs-identity fs-identity/raw port-eof? read-line read-line/opt LineMode read-char
   read-char/opt peek-char peek-char/opt read-all port-fold write-string
   write-char writeln get-output-string get-output-bytes Duration
   ticks->duration duration-ticks milliseconds seconds minutes hours timeout
@@ -134,6 +135,15 @@
                         (: size long)
                         (: modified-ms long)
                         (: link? bool))))
+
+;; Which object of the file system a path names, from `stat`. Two paths with
+;; the same identity name one object: a hard link, a followed symbolic link
+;; or a bind mount.
+;;
+;; - `device`: the low 32 bits of `st_dev`.
+;; - `inode`: `st_ino`, as the bits of a `long`.
+(type (: FsIdentity (Record (: device long)
+                            (: inode long))))
 
 ;; Why a file system operation failed. Each case holds the path it is about
 ;; and the exception it was made from, which `raise-err` raises and which has
@@ -244,6 +254,12 @@
 (: (-> %p (Option int)) (where (AsPath %p)))
 (defun (file-mode path)
   (fs-mode (as-path path)))
+
+;; The device and inode of what `path` names, following links. `None` when
+;; nothing is there, or on Windows.
+(: (-> %p (Option FsIdentity)) (where (AsPath %p)))
+(defun (file-identity path)
+  (fs-identity (as-path path)))
 
 ;; chmod: sets the permission bits of what `path` names, following links.
 (: (-> %p int (Result FsError Unit)) (where (AsPath %p)))
@@ -910,7 +926,9 @@
                                       System.ArgumentException) #:no-raise))
   (clr-set-unix-mode  (: System.IO.File.SetUnixFileMode (-> string UnixFileMode void)
                          #:exceptions (System.IO.IOException System.UnauthorizedAccessException
-                                      System.ArgumentException) #:no-raise)))
+                                      System.ArgumentException) #:no-raise))
+  (clr-identity       (: Bjolang.Runtime.FsListing.Identity (-> string (Array long))
+                         #:exceptions (System.DllNotFoundException System.EntryPointNotFoundException) #:no-raise)))
 
 ;; The permission bits of what `path` names, following links: 0o0 to 0o7777.
 ;; `None` when nothing is there, or on Windows, which has no Unix modes.
@@ -924,6 +942,17 @@
      (match (clr-get-unix-mode name)
        ((Ok mode) (Some (cast int mode)))
        ((Err _) None)))))
+
+;; The device and inode of what `path` names, following links, from one
+;; `stat`. `None` when nothing is there, or on Windows, which has no inodes.
+(: (-> Path (Option FsIdentity)))
+(defun (fs-identity/raw path)
+  (match (clr-identity (os-name path))
+    ((Ok ids)
+     (if (= (array-length ids) 2)
+         (Some (FsIdentity (device (array-ref ids 0)) (inode (array-ref ids 1))))
+         None))
+    ((Err _) None)))
 
 ;; chmod. Follows links, as chmod does.
 ;;
@@ -957,6 +986,7 @@
   (fs-move             (-> Path Path MoveMode (Result FsError Unit)))
   (fs-mode             (-> Path (Option int)))
   (fs-set-mode         (-> Path int (Result FsError Unit)))
+  (fs-identity         (-> Path (Option FsIdentity)))
   #:default ((open-read-stream open-read-stream/raw)
              (open-write-stream open-write-stream/raw)
              (fs-info fs-info/raw)
@@ -966,9 +996,11 @@
              (fs-delete-directory fs-delete-directory/raw)
              (fs-move fs-move/raw)
              (fs-mode fs-mode/raw)
-             (fs-set-mode fs-set-mode/raw))
+             (fs-set-mode fs-set-mode/raw)
+             (fs-identity fs-identity/raw))
   #:cold (open-read-stream open-write-stream fs-info fs-list
-          fs-create-directory fs-delete-file fs-delete-directory fs-move fs-mode fs-set-mode))
+          fs-create-directory fs-delete-file fs-delete-directory fs-move fs-mode fs-set-mode
+          fs-identity))
 
 ;; --- Opening a file port ---
 ;;

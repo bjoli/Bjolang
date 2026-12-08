@@ -20,7 +20,7 @@
   ;; `with-fake-fs` templates name them.
   fake-fs-reader fake-fs-writer fake-fs-info fake-fs-list
   fake-fs-create-directory fake-fs-delete-file fake-fs-delete-directory
-  fake-fs-move fake-fs-mode fake-fs-set-mode)
+  fake-fs-move fake-fs-mode fake-fs-set-mode fake-fs-identity)
 
 (import (std prelude))
 (import (std effect))
@@ -191,6 +191,10 @@
 ;; A file's mode is 0o644 and a directory's 0o755 until `file-set-mode!`
 ;; sets it. A move keeps the modes it moves, and a delete forgets them.
 ;;
+;; A path's identity is device 1 and an inode numbered from 1 in the order
+;; paths are first asked about. A move keeps it, and a delete forgets it. The
+;; fake has no links, so no two paths share one.
+;;
 ;; The openers answer a `MemoryStream`, and the ports over it are built and
 ;; owned by the same code that builds them over a file - so a fake port is
 ;; registered on the scope the open happened in, and a leak test over a fake
@@ -227,12 +231,15 @@
 
 ;; Mutable because a write has to be visible to a later read. `modified` holds
 ;; the time of every path something stamped; any other path has the clock's
-;; start. `modes` holds the mode of every path whose mode was set.
+;; start. `modes` holds the mode of every path whose mode was set. `inodes`
+;; holds the inode of every path asked about, and `last-inode` the latest.
 (type (: FakeFs
          #:opaque
          (Record (: entries (Map string FakeEntry) #:mutable)
                  (: modified (Map string long) #:mutable)
                  (: modes (Map string int) #:mutable)
+                 (: inodes (Map string long) #:mutable)
+                 (: last-inode long #:mutable)
                  (: clock long #:mutable))))
 
 (: int)
@@ -296,6 +303,8 @@
                                seeds))
           (modified (map-empty))
           (modes (map-empty))
+          (inodes (map-empty))
+          (last-inode 0L)
           (clock fake-epoch-ms)))
 
 (: (-> FakeFs (Map string FakeEntry)))
@@ -316,7 +325,8 @@
 (defun (fake-forget-time! fs path)
   (record-set! fs
                (modified (map-remove (record-ref fs modified) path))
-               (modes (map-remove (record-ref fs modes) path))))
+               (modes (map-remove (record-ref fs modes) path))
+               (inodes (map-remove (record-ref fs inodes) path))))
 
 (: (-> FakeFs string long void))
 (defun (fake-fs-set-modified! fs path ms)
@@ -585,7 +595,8 @@
        (fake-update! fs (fake-renamed (fake-entries fs) from to))
        (record-set! fs
                     (modified (fake-renamed (record-ref fs modified) from to))
-                    (modes (fake-renamed (record-ref fs modes) from to)))
+                    (modes (fake-renamed (record-ref fs modes) from to))
+                    (inodes (fake-renamed (record-ref fs inodes) from to)))
        (Ok unit)))))
 
 ;; The mode of a path, 0o644 for a file and 0o755 for a directory until one
@@ -600,6 +611,23 @@
                               (match kind
                                 (FsDirectory fake-dir-mode)
                                 (_ fake-file-mode))))
+                (fake-kind fs path))))
+
+;; The identity of a path: device 1, and the path's inode, numbered when it
+;; is first asked about. `None` when nothing is there.
+(: (-> FakeFs (-> Path (Option FsIdentity))))
+(defun (fake-fs-identity fs)
+  (fun (raw)
+    (def path (fake-path (path->string/lossy raw)))
+    (option-map (fun (_)
+                  (def inode
+                    (match (map-try-ref (record-ref fs inodes) path)
+                      ((Some n) n)
+                      (None
+                       (def n (+ (record-ref fs last-inode) 1L))
+                       (record-set! fs (last-inode n) (inodes (map-set (record-ref fs inodes) path n)))
+                       n)))
+                  (FsIdentity (device 1L) (inode inode)))
                 (fake-kind fs path))))
 
 ;; Sets the mode of a path. A missing path answers
@@ -649,7 +677,8 @@
                         (,(fake-op inject "fs-delete-directory") (fake-fs-delete-directory the-fs))
                         (,(fake-op inject "fs-move") (fake-fs-move the-fs))
                         (,(fake-op inject "fs-mode") (fake-fs-mode the-fs))
-                        (,(fake-op inject "fs-set-mode") (fake-fs-set-mode the-fs)))
+                        (,(fake-op inject "fs-set-mode") (fake-fs-set-mode the-fs))
+                        (,(fake-op inject "fs-identity") (fake-fs-identity the-fs)))
            ,first
            ,@body)))
     (bad

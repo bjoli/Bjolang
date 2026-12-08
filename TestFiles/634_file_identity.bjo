@@ -1,0 +1,55 @@
+;; file-identity: the device and inode of what a path names, on the disk and
+;; on a fake filesystem.
+
+(import (std simpletest))
+(import (std run))
+(import (std effect))
+
+(: string)
+(def dir "634_probe_dir")
+
+(: (-> string string))
+(defun (in-dir name) (path->string/lossy (path-join dir name)))
+
+(: on-disk (-> void) #:sync)
+(defun (on-disk)
+  (when (directory-exists? dir)
+    (ignore (run/status '(rm -rf ,dir))))
+  (raise-err (directory-create (path-join dir "sub")))
+  (def a (in-dir "a.txt"))
+  (def b (in-dir "b.txt"))
+  (raise-err (file-write-text a "a"))
+  (raise-err (file-write-text b "b"))
+  (ignore (run/status '(ln ,a ,(in-dir "hard.txt"))))
+  (ignore (run/status '(ln -s "a.txt" ,(in-dir "soft.txt"))))
+
+  (expect "a file has one" (some? (file-identity a)) #t)
+  (expect "a directory has one" (some? (file-identity (in-dir "sub"))) #t)
+  (expect "asked twice, the same" (file-identity a) (file-identity a))
+  (expect "two files differ" (= (file-identity a) (file-identity b)) #f)
+  (expect "a hard link is the same object" (file-identity (in-dir "hard.txt")) (file-identity a))
+  (expect "a symbolic link is followed" (file-identity (in-dir "soft.txt")) (file-identity a))
+  (expect "another spelling of a directory"
+          (file-identity (in-dir "sub/.."))
+          (file-identity dir))
+  (expect "a missing path has none" (file-identity (in-dir "missing")) None)
+  (expect "the empty path has none" (file-identity "") None)
+  (ignore (run/status '(rm -rf ,dir))))
+
+(: (-> void))
+(defun (on-a-fake)
+  (with-fake-fs (("a.txt" "a") ("d/b.txt" "b"))
+    (expect "the first path asked about" (file-identity "a.txt") (Some (FsIdentity (device 1L) (inode 1L))))
+    (expect "asked again, the same" (file-identity "./a.txt") (Some (FsIdentity (device 1L) (inode 1L))))
+    (expect "a directory" (file-identity "d") (Some (FsIdentity (device 1L) (inode 2L))))
+    (expect "nothing has none" (file-identity "none.txt") None)
+    (expect "move" (file-move "a.txt" "c.txt") (Ok unit))
+    (expect "a move keeps it" (file-identity "c.txt") (Some (FsIdentity (device 1L) (inode 1L))))
+    (expect "the old path has none" (file-identity "a.txt") None)
+    (expect "delete" (file-delete "c.txt") (Ok unit))
+    (expect "write again" (file-write-text "c.txt" "c") (Ok unit))
+    (expect "a delete forgets it" (file-identity "c.txt") (Some (FsIdentity (device 1L) (inode 3L))))))
+
+(defun (main)
+  (on-disk)
+  (on-a-fake))

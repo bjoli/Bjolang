@@ -208,26 +208,16 @@ type FileIdentity =
       /// The file's full path, spelled under `Root.Directory`.
       File: string }
 
-module private Native =
-    [<System.Runtime.InteropServices.DllImport("libc", EntryPoint = "stat", SetLastError = true)>]
-    extern int stat(string path, byte[] buf)
-
-/// The device and inode of `path`, from stat(2). `None` on Windows or on
-/// failure. Reads the low 32 bits of st_dev and the 64-bit st_ino at offset
-/// 8, which is their layout on Linux x86-64 and arm64 and on macOS.
+/// The device and inode of `path`, from stat(2), as the prelude's
+/// `file-identity` reads them (`FsListing.Identity`). `None` on Windows or on
+/// failure.
 let fileKey (path: string) : (uint32 * uint64) option =
-    if OperatingSystem.IsWindows() then
+    try
+        match Bjolang.Runtime.FsListing.Identity path with
+        | [| device; inode |] -> Some(uint32 device, uint64 inode)
+        | _ -> None
+    with _ ->
         None
-    else
-        try
-            let buf = Array.zeroCreate<byte> 512
-
-            if Native.stat (path, buf) = 0 then
-                Some(BitConverter.ToUInt32(buf, 0), BitConverter.ToUInt64(buf, 8))
-            else
-                None
-        with _ ->
-            None
 
 /// `full` spelled under a package root's directory when one of its parent
 /// directories is that root by device and inode but not by text, as with a

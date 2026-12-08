@@ -93,6 +93,26 @@ public static unsafe class FsListing {
         return (attributes & FileAttributes.ReparsePoint) != 0 ? kind + 4 : kind;
     }
 
+    [DllImport("libc", EntryPoint = "stat", SetLastError = true)]
+    private static extern int stat(string path, byte[] buf);
+
+    /// The device and the inode of what `path` names, following symbolic
+    /// links. One `stat`.
+    ///
+    /// - Returns `[device, inode]`: the low 32 bits of `st_dev`, and
+    ///   `st_ino` as the bits of a `long`. Two paths with the same pair name
+    ///   one object: a hard link, a followed symbolic link or a bind mount.
+    /// - The offsets are those of Linux on x86-64 and arm64, and of macOS:
+    ///   `st_dev` at 0 and `st_ino` at 8.
+    /// - Returns an empty array when nothing is there, when `stat` fails,
+    ///   and on Windows, which has no inodes.
+    public static long[] Identity(string path) {
+        if (OperatingSystem.IsWindows() || path.Length == 0) return Array.Empty<long>();
+        var buf = new byte[512];
+        if (stat(path, buf) != 0) return Array.Empty<long>();
+        return new long[] { BitConverter.ToUInt32(buf, 0), (long)BitConverter.ToUInt64(buf, 8) };
+    }
+
     private static FsListed[] ListLibc(byte[] dir) {
         var terminated = new byte[dir.Length + 1];
         Array.Copy(dir, terminated, dir.Length);

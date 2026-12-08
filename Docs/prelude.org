@@ -350,6 +350,7 @@ Whole-file operations, for when the contents fit in memory. They throw as the un
 
 All of these have suspending copies, so a bjoroutine calling one awaits the file rather than parking its thread.
 - ~(file-info path)~ : ~(Option FsInfo)~, ~None~ when the path names nothing. ~FsInfo~ is a record of ~kind~ (~FsFile~ or ~FsDirectory~), ~size~ in bytes (0 for a directory), ~modified-ms~ (the last write, in Unix milliseconds, UTC) and ~link?~. A symbolic link's size and time are those of what it leads to, which is what reading it reads; ~link?~ says it is one. With ~(std datetime)~, ~(unix-milliseconds->instant (record-ref info modified-ms))~ answers the time as an ~(Option Instant)~, ~None~ only outside the years 1 to 9999.
+- ~(file-identity path)~ : ~(Option FsIdentity)~, the device and inode of what the path names, following links. ~None~ when the path names nothing, or on Windows. Two paths with equal identities name one object: a hard link, a followed symbolic link or a bind mount.
 - ~(file-exists? path)~ : ~#f~ for a directory.
 - ~(file-delete path)~ : A missing file is not an error.
 - ~(file-move from to #:mode MoveNew)~ : A file or a directory. ~MoveNew~, the default, fails if ~to~ exists. ~MoveReplace~ replaces a file at ~to~, in the one rename that moves the new one there, so nothing ever sees ~to~ missing: write a temporary file, then move it over the old one. A directory is never replaced, and never replaces a file.
@@ -1126,6 +1127,7 @@ Everything in the prelude and ~(std ports)~ that reaches the disk goes through t
 | ~(open-read-stream path)~         | ~(Result FsError ClrStream)~           |
 | ~(open-write-stream path mode)~   | ~(Result FsError ClrStream)~           |
 | ~(fs-info path)~                  | ~(Option FsInfo)~: see ~file-info~     |
+| ~(fs-identity path)~              | ~(Option FsIdentity)~: see ~file-identity~ |
 | ~(fs-list path)~                  | ~(Result FsError (Vec FsEntry))~: whole paths, with each kind |
 | ~(fs-create-directory path)~      | ~(Result FsError Unit)~                |
 | ~(fs-delete-file path)~           | ~(Result FsError Unit)~                |
