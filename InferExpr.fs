@@ -3091,7 +3091,7 @@ and private inferGeneralApp (env: Env) (target: Expr) (args: Expr list) (r: Rang
     /// in particular and so has nothing to push.
     let expectedParam (i: int) : HMType option =
         let declared =
-            match prune env.Registry targetType with
+            match pruneHead env.Registry targetType with
             | TFun(paramTys, _, _) when i < paramTys.Length ->
                 match funMeta with
                 | Some meta when i >= meta.MandatoryCount -> None
@@ -3111,11 +3111,11 @@ and private inferGeneralApp (env: Env) (target: Expr) (args: Expr list) (r: Rang
     /// its argument here can make a pinned associated type of `%c` known
     /// before the lambda arguments are inferred.
     let declaredParam (i: int) : HMType option =
-        match prune env.Registry targetType with
+        match pruneHead env.Registry targetType with
         | TFun(paramTys, _, _) when i < paramTys.Length ->
             match funMeta with
             | Some meta when i >= meta.MandatoryCount -> None
-            | _ -> Some(prune env.Registry paramTys[i])
+            | _ -> Some(pruneHead env.Registry paramTys[i])
         | _ -> None
 
     /// The type the callee declares for keyword parameter `kwName`, for the
@@ -3128,7 +3128,7 @@ and private inferGeneralApp (env: Env) (target: Expr) (args: Expr list) (r: Rang
             match meta.KeywordParams |> List.tryFindIndex (fun (k, _) -> k = kwName) with
             | None -> None
             | Some k ->
-                match prune env.Registry targetType with
+                match pruneHead env.Registry targetType with
                 | TFun(paramTys, _, _) when meta.MandatoryCount + k < paramTys.Length ->
                     match prune env.Registry paramTys[meta.MandatoryCount + k] with
                     | TMeta _ -> None

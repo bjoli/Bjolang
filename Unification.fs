@@ -347,6 +347,60 @@ let rec prune (registry: TraitRegistry) (t: HMType) : HMType =
     | TNum(carrier, unit) -> tnum (prune registry carrier) unit
     | _ -> t
 
+/// Resolves metavariable chains, associated-type projections, and solved units
+/// at the outer constructor without recursively traversing compound arguments.
+and pruneHead (registry: TraitRegistry) (t: HMType) : HMType =
+    match t with
+    | TMeta m ->
+        match m.Value with
+        | Some innerT ->
+            let pruned = pruneHead registry innerT
+
+            if not (obj.ReferenceEquals(pruned, innerT)) then
+                m.Value <- Some pruned
+
+            pruned
+        | None -> t
+    | TAssoc(traitName, assocName, implementor) ->
+        let prunedImpl = prune registry implementor
+
+        match prunedImpl with
+        | TCon _
+        | TTuple _
+        | TFun _ ->
+            match associatedTypeAt registry traitName assocName prunedImpl with
+            | Resolved resolved -> pruneHead registry resolved
+            | Undecided -> TAssoc(traitName, assocName, prunedImpl)
+            | NoImplementation ->
+                let shown = DotNetInterop.showType prunedImpl
+
+                let hint =
+                    match prunedImpl with
+                    | TCon(ctor, _) ->
+                        match persistentTwinHint registry traitName ctor shown with
+                        | "" -> ""
+                        | sentence -> "." + sentence
+                    | _ -> ""
+
+                failwithf $"Missing implementation of %s{Name.text traitName} for %s{shown}%s{hint}"
+        | _ ->
+            let pinned =
+                registry.PinnedAssocs
+                |> List.tryPick (fun (tn, an, impl, rhs) ->
+                    if tn = traitName && an = assocName then
+                        match pruneHead registry impl, prunedImpl with
+                        | TVar a, TVar b when a = b -> Some rhs
+                        | TMeta a, TMeta b when System.Object.ReferenceEquals(a, b) -> Some rhs
+                        | _ -> None
+                    else
+                        None)
+
+            match pinned with
+            | Some rhs -> pruneHead registry rhs
+            | None -> TAssoc(traitName, assocName, prunedImpl)
+    | TNum(carrier, unit) -> tnum (pruneHead registry carrier) unit
+    | _ -> t
+
 /// The implementations of `traitName` at the head `ctor` that a type with the
 /// arguments `args` could be an instance of, each with the substitution that
 /// carries the impl's own type variables to those arguments. The blanket is
@@ -698,7 +752,7 @@ let instantiate
         | other -> other
 
     let rec walk node =
-        let pruned = prune registry node
+        let pruned = pruneHead registry node
 
         match pruned with
         | TVar name ->
@@ -776,18 +830,24 @@ let instantiate
 /// No short-circuiting: `List.exists` would have skipped the rest of the arguments as
 /// soon as a match was found, and those cells would have been left at the wrong level.
 let rec private occursAndLower (registry: TraitRegistry) (m: MetaVar) (t: HMType) : bool =
-    let anyOf (ts: HMType list) =
-        ts |> List.fold (fun found node -> occursAndLower registry m node || found) false
+    let rec anyIn (found: bool) (ts: HMType list) =
+        match ts with
+        | [] -> found
+        | node :: rest ->
+            let hit = occursAndLower registry m node
+            anyIn (found || hit) rest
 
-    match prune registry t with
+    match pruneHead registry t with
     | TMeta m2 ->
         if m2.Level > m.Level then
             m2.Level <- m.Level
 
         m.Id = m2.Id
-    | TCon(_, args) -> anyOf args
-    | TFun(args, ret, _) -> anyOf (ret :: args)
-    | TTuple args -> anyOf args
+    | TCon(_, args) -> anyIn false args
+    | TFun(args, ret, _) ->
+        let hitRet = occursAndLower registry m ret
+        anyIn hitRet args
+    | TTuple args -> anyIn false args
     | TAssoc(_, _, impl) -> occursAndLower registry m impl
     | TNum(carrier, unit) ->
         for (cell, _) in Units.metas (Units.prune unit) do
@@ -1002,6 +1062,7 @@ let unifyEffect (e1: Effect) (e2: Effect) =
     // `EPoly` is a *quantified* variable and instantiation is what removes it,
     // so meeting one here means a signature was used without being
     // instantiated. `EEffVar` is never constructed at all.
+    | EPoly, EPoly -> ()
     | EPoly, _
     | _, EPoly -> failwith "Internal error: an -?-> arrow reached unification without being instantiated"
     | EEffVar _, _
@@ -1096,13 +1157,6 @@ let private conStep (name: Name) (arity: int) (i: int) =
     | _, 1, _ -> $"inside the %s{shown}"
     | _ -> $"in the %s{ordinal (i + 1)} type argument of %s{shown}"
 
-/// Runs one step of a unification, adding the step to a mismatch found below.
-let private within (step: string) (f: unit -> unit) =
-    try
-        f ()
-    with :? MismatchException as e ->
-        raise (MismatchException { e.Mismatch with Steps = step :: e.Mismatch.Steps })
-
 /// The units of two number types, which differ only there if they differ.
 let private unitsMeet (t1: HMType) (t2: HMType) (u1: Units.UnitTerm) (u2: Units.UnitTerm) =
     match Units.unify u1 u2 with
@@ -1149,11 +1203,17 @@ let private refuseNestedLift (t1: HMType) (t2: HMType) =
     )
 
 let rec private unifyIn (registry: TraitRegistry) (place: Place) (t1: HMType) (t2: HMType) =
-    let t1, t2 = prune registry t1, prune registry t2
+    let t1, t2 = pruneHead registry t1, pruneHead registry t2
+
+    if obj.ReferenceEquals(t1, t2) then
+        ()
+    else
     let inner = Nested
 
     match t1, t2 with
-    | _ when t1 = t2 -> ()
+    | TMeta m1, TMeta m2 when m1.Id = m2.Id -> ()
+    | TVar a, TVar b when a = b -> ()
+    | TCon(n1, []), TCon(n2, []) when n1 = n2 -> ()
     | TMeta m, _ -> bindMeta registry m t2
     | _, TMeta m -> bindMeta registry m t1
     // The interop void meets unit.
@@ -1180,27 +1240,43 @@ let rec private unifyIn (registry: TraitRegistry) (place: Place) (t1: HMType) (t
     | TCon(name1, args1), TCon(name2, args2) when
         name1 = name2 && args1.Length = args2.Length && Naming.isDynType (Name.text name1)
         ->
-        List.iteri2
-            (fun i a b ->
+        let mutable i = 0
+        let mutable xs = args1
+        let mutable ys = args2
+
+        while not xs.IsEmpty do
+            try
+                unifyIn registry inner xs.Head ys.Head
+            with :? MismatchException as e ->
                 let assocName = Naming.dynAssocNamesOf (Name.text name1) |> List.item i
+                let m = e.Mismatch
 
-                try
-                    unifyIn registry inner a b
-                with :? MismatchException as e ->
-                    let m = e.Mismatch
+                raise (
+                    MismatchException
+                        { m with
+                            Steps = $"in #:%s{assocName}" :: m.Steps
+                            Note =
+                                m.Note
+                                + $"\n  They are what #:%s{assocName} is pinned to on either side of a (dyn %s{(Naming.dynTraitOf (Name.text name1)).Value} ...). The value's own implementation decides it, and the annotation has to agree." }
+                )
 
-                    raise (
-                        MismatchException
-                            { m with
-                                Steps = $"in #:%s{assocName}" :: m.Steps
-                                Note =
-                                    m.Note
-                                    + $"\n  They are what #:%s{assocName} is pinned to on either side of a (dyn %s{(Naming.dynTraitOf (Name.text name1)).Value} ...). The value's own implementation decides it, and the annotation has to agree." }
-                    ))
-            args1
-            args2
+            i <- i + 1
+            xs <- xs.Tail
+            ys <- ys.Tail
     | TCon(name1, args1), TCon(name2, args2) when name1 = name2 && args1.Length = args2.Length ->
-        List.iteri2 (fun i a b -> within (conStep name1 args1.Length i) (fun () -> unifyIn registry inner a b)) args1 args2
+        let mutable i = 0
+        let mutable xs = args1
+        let mutable ys = args2
+
+        while not xs.IsEmpty do
+            try
+                unifyIn registry inner xs.Head ys.Head
+            with :? MismatchException as e ->
+                raise (MismatchException { e.Mismatch with Steps = conStep name1 args1.Length i :: e.Mismatch.Steps })
+
+            i <- i + 1
+            xs <- xs.Tail
+            ys <- ys.Tail
     | TFun(args1, ret1, eff1), TFun(args2, ret2, eff2) when args1.Length = args2.Length ->
         match place, pruneEffect eff1, pruneEffect eff2 with
         | Nested, EAsync, ESync -> refuseNestedLift t1 t2
@@ -1213,17 +1289,57 @@ let rec private unifyIn (registry: TraitRegistry) (place: Place) (t1: HMType) (t
         // `Foldable`'s associated type: it cannot be compared against `+`'s
         // `int` until `v` has said which implementation is in play. Parameter
         // order should not decide whether a program type-checks.
-        let ready, waiting =
-            List.zip args1 args2
-            |> List.indexed
-            |> List.partition (fun (_, (a, b)) -> not (awaitsImplementor registry a || awaitsImplementor registry b))
+        let mutable waiting: ResizeArray<struct (int * HMType * HMType)> = null
+        let mutable i = 0
+        let mutable xs = args1
+        let mutable ys = args2
 
-        for (i, (a, b)) in ready @ waiting do
-            within $"in the %s{ordinal (i + 1)} parameter" (fun () -> unifyIn registry paramPlace a b)
+        while not xs.IsEmpty do
+            let a = xs.Head
+            let b = ys.Head
 
-        within "in what it returns" (fun () -> unifyIn registry paramPlace ret1 ret2)
+            if awaitsImplementor registry a || awaitsImplementor registry b then
+                if obj.ReferenceEquals(waiting, null) then
+                    waiting <- ResizeArray(2)
+
+                waiting.Add(struct (i, a, b))
+            else
+                try
+                    unifyIn registry paramPlace a b
+                with :? MismatchException as e ->
+                    raise (MismatchException { e.Mismatch with Steps = $"in the %s{ordinal (i + 1)} parameter" :: e.Mismatch.Steps })
+
+            i <- i + 1
+            xs <- xs.Tail
+            ys <- ys.Tail
+
+        if not (obj.ReferenceEquals(waiting, null)) then
+            for j = 0 to waiting.Count - 1 do
+                let struct (idx, a, b) = waiting[j]
+
+                try
+                    unifyIn registry paramPlace a b
+                with :? MismatchException as e ->
+                    raise (MismatchException { e.Mismatch with Steps = $"in the %s{ordinal (idx + 1)} parameter" :: e.Mismatch.Steps })
+
+        try
+            unifyIn registry paramPlace ret1 ret2
+        with :? MismatchException as e ->
+            raise (MismatchException { e.Mismatch with Steps = "in what it returns" :: e.Mismatch.Steps })
     | TTuple args1, TTuple args2 when args1.Length = args2.Length ->
-        List.iteri2 (fun i a b -> within $"in the %s{ordinal (i + 1)} element of the tuple" (fun () -> unifyIn registry inner a b)) args1 args2
+        let mutable i = 0
+        let mutable xs = args1
+        let mutable ys = args2
+
+        while not xs.IsEmpty do
+            try
+                unifyIn registry inner xs.Head ys.Head
+            with :? MismatchException as e ->
+                raise (MismatchException { e.Mismatch with Steps = $"in the %s{ordinal (i + 1)} element of the tuple" :: e.Mismatch.Steps })
+
+            i <- i + 1
+            xs <- xs.Tail
+            ys <- ys.Tail
     | TAssoc(tn1, an1, impl1), TAssoc(tn2, an2, impl2) when tn1 = tn2 && an1 = an2 -> unifyIn registry place impl1 impl2
     // Carriers as types, units as units. A type without a unit has unit 1.
     | TNum(c1, u1), TNum(c2, u2) ->
