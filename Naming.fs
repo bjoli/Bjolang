@@ -388,6 +388,21 @@ let qualifiedBinding (moduleName: string) (name: string) =
 
     $"%s{cls}::%s{name}"
 
+/// A static method of the runtime's `BjolangRuntime` class, by its Bjolang
+/// name, for a call the checker inserts (`apply`'s `list->array`).
+///
+/// - No program can write or bind the name, since no source spells `::`, so
+///   no binding of the bare name can capture the call.
+/// - `sanitizeIdent` spells it `BjolangRuntime.listsubgtarray`.
+let runtimeMethod (name: string) : string = "BjolangRuntime::" + name
+
+/// The Bjolang name of the method a `runtimeMethod` name calls.
+let (|RuntimeMethod|_|) (name: string) : string option =
+    if name.StartsWith("BjolangRuntime::", StringComparison.Ordinal) then
+        Some(name.Substring "BjolangRuntime::".Length)
+    else
+        None
+
 /// Whether a name is one `qualifiedBinding` made: no source spells `::`.
 let isQualifiedBinding (name: string) = name.Contains "::"
 

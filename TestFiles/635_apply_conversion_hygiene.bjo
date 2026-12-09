@@ -1,0 +1,39 @@
+;; `apply` converts a spread `List` or `Vec` to the rest array with a runtime
+;; method the checker names, not with whatever a program binds under the
+;; same name. A program may bind `list->array` and `vec->array` itself, and
+;; `apply` still spreads the collection's own elements.
+
+(import (std prelude))
+(import (std simpletest))
+
+(: (-> #:rest string string))
+(defun (join #:rest parts)
+  (let go ((i 0) (acc ""))
+    (if (>= i (array-length parts))
+        acc
+        (go (+ i 1) (string-append acc (array-ref parts i))))))
+
+;; Same names as the conversions, and wrong on purpose: a spread that called
+;; these would see one element.
+(: (-> (List string) (Array string)))
+(defun (list->array xs)
+  (def arr (make-array 1))
+  (array-set! arr 0 "captured")
+  arr)
+
+(: (-> (Vec string) (Array string)))
+(defun (vec->array xs)
+  (def arr (make-array 1))
+  (array-set! arr 0 "captured")
+  arr)
+
+(defun (main)
+  (expect "a List spreads its own elements" (apply join (list "a" "b" "c")) "abc")
+  (def l (list "g" "h" "i"))
+  (expect "a List variable spreads its own elements" (apply join l) "ghi")
+  (def v ["d" "e" "f"])
+  (expect "a Vec spreads its own elements" (apply join v) "def")
+  ;; The program's own functions are still what their names call.
+  (expect "the program's list->array" (array-ref (list->array l) 0) "captured")
+  (expect "the program's vec->array" (array-ref (vec->array v) 0) "captured")
+  0)

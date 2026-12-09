@@ -2999,7 +2999,9 @@ and private inferApply (env: Env) (args: Expr list) (r: Range) : HMType * TypedE
         | None ->
             let collType, typedColl = infer env collExpr
 
-            // Named so the conversion is an ordinary typed call. Emitting it
+            // Named so the conversion is an ordinary typed call, by a
+            // `runtimeMethod` name that no binding of the program can
+            // capture. Emitting it
             // as C# text in `Codegen` instead would hide it from
             // `containsAwait`, which walks the typed tree to decide whether
             // the enclosing lambda has to be async.
@@ -3021,8 +3023,8 @@ and private inferApply (env: Env) (args: Expr list) (r: Range) : HMType * TypedE
             // Passed through untouched: no conversion and no allocation,
             // which is the case `apply` is actually worth having for.
             | TCon((Name.Is "Array"), [ elem ]) -> elem, typedColl
-            | TCon((Name.Is "Vec"), [ elem ]) -> elem, convert (Name.ofString "vec->array") elem
-            | TCon((Name.Is "List"), [ elem ]) -> elem, convert (Name.ofString "list->array") elem
+            | TCon((Name.Is "Vec"), [ elem ]) -> elem, convert (Name.ofString(Naming.runtimeMethod "vec->array")) elem
+            | TCon((Name.Is "List"), [ elem ]) -> elem, convert (Name.ofString(Naming.runtimeMethod "list->array")) elem
             | TMeta _ ->
                 failwithf
                     $"Type Error at %s{where}: 'apply' needs to know the last argument's type here to spread it, and nothing has fixed it yet. Annotate it as an Array, a Vec or a List."

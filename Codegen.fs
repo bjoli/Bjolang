@@ -1178,12 +1178,6 @@ let rec private bindTypeVars (acc: Map<Name, HMType>) (declared: HMType) (actual
     | TNum(c, _), TNum(d, _) -> bindTypeVars acc c d
     | _ -> acc
 
-/// The runtime methods `apply` converts a spread `Vec` or `List` with
-/// (`InferExpr`). They are no builtins: the call names them bare, and C# finds
-/// them through `using static BjolangRuntime`.
-let private spreadConversions: Set<Name> =
-    set [ Name.ofString "vec->array"; Name.ofString "list->array" ]
-
 /// A C# type's text, without the comments it may carry, for a binding mark:
 /// a comment would end the mark.
 let private markedType (t: string) =
@@ -5241,7 +5235,10 @@ and private generateApply
                     match Map.tryFind name ctx.GlobalBindings with
                     | Some("", member') when Prelude.builtinNames.Contains member' -> Some member'
                     | None when ctx.Methods.Contains name && Prelude.builtinNames.Contains name -> Some name
-                    | None when spreadConversions.Contains name -> Some name
+                    | None ->
+                        match Name.text name with
+                        | Naming.RuntimeMethod method -> Some(Name.ofString method)
+                        | _ -> None
                     | _ -> None
 
                 match builtin with
