@@ -389,9 +389,9 @@ let private canonicalMember (symbol: ISymbol) : string =
 
         id + on + typeArgs
 
-/// Where `BJOLANG_BINDINGS_OUT` names a file, the binding check appends to it
-/// what Roslyn bound at each mark, for bjoc's binding pass to be compared
-/// with: `== ASSEMBLY`, then a line per mark in `canonicalMember`'s form,
+/// Where `BJOLANG_BINDINGS_OUT` names a directory, the binding check writes
+/// what Roslyn bound at each mark to `ASSEMBLY.txt` in it, for bjoc's binding
+/// pass to be compared with: a line per mark in `canonicalMember`'s form,
 /// `implicit ...` for a conversion and `none` for a pattern with no member.
 let private bindingsOut = Option.ofObj (Environment.GetEnvironmentVariable "BJOLANG_BINDINGS_OUT")
 
@@ -611,8 +611,11 @@ let private checkBindings (compilation: CSharpCompilation) : string list =
     let errors = checkBindingsIn compilation logged
 
     match bindingsOut with
-    | Some path ->
-        lock typeof<Options> (fun () -> File.AppendAllLines(path, ("== " + compilation.AssemblyName) :: List.ofSeq logged))
+    | Some dir ->
+        // A file per assembly: the test runner compiles in several processes
+        // at once, and their appends to one file interleave.
+        Directory.CreateDirectory dir |> ignore
+        File.WriteAllLines(Path.Combine(dir, compilation.AssemblyName + ".txt"), logged)
     | None -> ()
 
     errors
