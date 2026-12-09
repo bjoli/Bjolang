@@ -422,7 +422,7 @@ let internal reconcileForeignArgs
             | Some(DotNetInterop.Settle | DotNetInterop.ClrString | DotNetInterop.ArrayToSpan _ | DotNetInterop.OpenArrayToSpan) ->
                 settled ()
             | Some DotNetInterop.Exact -> cast ()
-            | Some(DotNetInterop.Widen | DotNetInterop.Upcast | DotNetInterop.Box) -> cast ()
+            | Some(DotNetInterop.Widen | DotNetInterop.Upcast | DotNetInterop.Box | DotNetInterop.SpanToReadOnly) -> cast ()
             | None ->
                 failwithf
                     $"Type Error at %s{Lexer.formatPos arg.Range}: this has the type '%s{DotNetInterop.showType argType}', and the .NET type '%s{DotNetInterop.showType paramType}' is wanted here. There is no conversion from one to the other."
@@ -525,9 +525,13 @@ let internal genericExternMeta
         | true, "get_Item" -> IndexerGet
         | true, "set_Item" -> IndexerSet
         | _ -> ByName
-      // The import chose its overload against the declared signature, and the
-      // clause it is published in does not carry the method.
-      Member = None }
+      // The definition the import chose against its declared signature. The
+      // call's instantiation is `TypeArguments` and `DeclaringTypeArguments`,
+      // which may be the caller's own type variables.
+      Member =
+        match info.Member with
+        | Some(:? System.Reflection.MethodBase as m) -> Some m
+        | _ -> None }
 
 /// A foreign call's node: an instance member keeps its receiver, a static one
 /// names the type it was declared on.

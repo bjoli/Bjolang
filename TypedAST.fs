@@ -941,7 +941,12 @@ type ClrExternInfo =
       /// For a generic method: its .NET result, when that is a .NET string or
       /// an array of them that the declaration has as a Bjolang one. The call
       /// converts it.
-      StringResult: HMType option }
+      StringResult: HMType option
+      /// The member the import resolved against its declared signature: a
+      /// generic method's definition, an out import's method, or a property
+      /// or field of a generic type definition. `None` for a member resolved
+      /// at each use instead.
+      Member: System.Reflection.MemberInfo option }
 
 /// The overload the type checker selected, carried to the code generator.
 ///
@@ -1010,8 +1015,10 @@ type DotNetMethodMetadata =
       Outs: ExternOuts option
       Syntax: CallSyntax
       /// The .NET method the checker resolved the call to, as it reflected
-      /// it: constructed, at the call's instantiation. `None` where nothing
-      /// was resolved by reflection.
+      /// it: constructed at the call's instantiation, or, for an import
+      /// resolved against its declared signature, the generic definition,
+      /// instantiated by `TypeArguments` and `DeclaringTypeArguments`. `None`
+      /// where nothing was resolved by reflection.
       ///
       /// The C# backend writes the call by name and Roslyn resolves it
       /// again; this is the member a backend that writes IL references.
@@ -1278,9 +1285,9 @@ and TExprNode =
     /// `(.-Property target)` — an instance property or field read.
     ///
     /// The last field of this and the next three nodes is the property or
-    /// field the checker resolved, as `DotNetMethodMetadata.Member`: `None`
-    /// where nothing was resolved by reflection (a member of a generic type
-    /// imported with a signature).
+    /// field the checker resolved, as `DotNetMethodMetadata.Member`: on the
+    /// generic type definition for a member of a generic type imported with
+    /// a signature.
     | TDotPropertyGet of TypedExpr * string * HMType * System.Reflection.MemberInfo option
     /// An instance property or field write, from a `#:set` import: the
     /// receiver, the member's name, and the value. Always void, exactly as

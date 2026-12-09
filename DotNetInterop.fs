@@ -912,6 +912,32 @@ let spanElementOf (t: Type) : (Type * bool) option =
     else
         None
 
+/// A member's `[OverloadResolutionPriority]`, 0 when it has none.
+let overloadPriority (m: MemberInfo) : int =
+    m.GetCustomAttributesData()
+    |> Seq.tryPick (fun a ->
+        if a.AttributeType.FullName = "System.Runtime.CompilerServices.OverloadResolutionPriorityAttribute" then
+            Some(a.ConstructorArguments[0].Value :?> int)
+        else
+            None)
+    |> Option.defaultValue 0
+
+/// C#'s priority rule, applied to applicable candidates before the best one
+/// is chosen: of the candidates declared in one type, only those of the
+/// highest `[OverloadResolutionPriority]` among them stay.
+let keepHighestPriority (memberOf: 'C -> MemberInfo) (candidates: 'C list) : 'C list =
+    let priorities = candidates |> List.map (fun c -> c, overloadPriority (memberOf c))
+
+    let highest =
+        priorities
+        |> List.groupBy (fun (c, _) -> (memberOf c).DeclaringType)
+        |> List.map (fun (t, group) -> t, group |> List.map snd |> List.max)
+        |> dict
+
+    priorities
+    |> List.filter (fun (c, p) -> p = highest[(memberOf c).DeclaringType])
+    |> List.map fst
+
 /// The array a span parameter is passed as: `(Array %a)` for a
 /// `ReadOnlySpan<T>` or a `Span<T>` as `mapClrType` spells them. A span has
 /// no Bjolang type of its own, so a call takes an array where the method takes
@@ -1349,7 +1375,10 @@ type ResolvedGenericMethod =
       /// The method's .NET result, when it is a .NET string or an array of
       /// them that the declaration has as a Bjolang one. The call converts it.
       /// `ReturnType` is then the declared Bjolang type.
-      StringResult: HMType option }
+      StringResult: HMType option
+      /// The generic method definition chosen, on the type as named (a
+      /// generic type definition for a member of one).
+      Member: MethodInfo }
 
 /// Every public method of this name that is a generic definition.
 let private genericMethods (t: Type) (name: string) (flags: BindingFlags) =
@@ -1566,8 +1595,17 @@ let resolveGenericMethod
         let stringResult =
             if viewed methodReturn declaredReturn then Some methodReturn else None
 
+        // A declared `Span<T>` fits a `ReadOnlySpan<T>` parameter, by C#'s
+        // implicit conversion.
+        let asParameter (fromMethod: HMType) (declared: HMType) =
+            match fromMethod, declared with
+            | TCon((Name.Is "System.ReadOnlySpan" as ro), [ _ ]), TCon((Name.Is "System.Span"), [ y ]) -> TCon(ro, [ y ])
+            | _ -> declared
+
         let solved =
-            receiverPairs @ List.zip (methodReturn :: methodParams) (declaredReturn :: matchedParams)
+            receiverPairs
+            @ [ methodReturn, declaredReturn ]
+            @ List.map2 (fun fromMethod declared -> fromMethod, asParameter fromMethod declared) methodParams (List.truncate methodParams.Length matchedParams)
             |> List.fold
                 (fun acc (fromMethod, declared) ->
                     if viewed fromMethod declared then
@@ -1612,22 +1650,27 @@ let resolveGenericMethod
         "  (-> " + ps + " " + showType (mapClrType m.ReturnType) + ")"
 
     // A declared array fits a method's array, `ReadOnlySpan<T>` and `Span<T>`
-    // alike. Of those that fit, the ones with the fewest spans for arrays are
-    // kept, and a writable span counts more than a read-only one: as the
-    // ordinary path scores them, and as C# prefers them.
+    // alike, and a declared `Span<T>` fits both spans. Of those that fit, the
+    // ones with the fewest conversions are kept, and an array for a writable
+    // span counts more than one for a read-only span: as the ordinary path
+    // scores them, and as C# prefers them.
     let spanCost (m: MethodInfo) =
-        m.GetParameters()
-        |> Array.truncate matchedParams.Length
-        |> Array.sumBy (fun p ->
-            match spanElementOf p.ParameterType, p.ParameterType with
-            | Some(_, true), _ -> 1
-            | Some(_, false), _ -> 2
-            | None, t when t.IsGenericType && t.ContainsGenericParameters ->
+        let spanKind (t: Type) =
+            if t.IsGenericType then
                 match t.GetGenericTypeDefinition().FullName with
-                | "System.ReadOnlySpan`1" -> 1
-                | "System.Span`1" -> 2
-                | _ -> 0
-            | None, _ -> 0)
+                | "System.ReadOnlySpan`1" -> Some true
+                | "System.Span`1" -> Some false
+                | _ -> None
+            else
+                None
+
+        Seq.zip (m.GetParameters() |> Array.truncate matchedParams.Length) matchedParams
+        |> Seq.sumBy (fun (p, declared) ->
+            match spanKind p.ParameterType, declared with
+            | Some true, TCon((Name.Is "Array"), _) -> 1
+            | Some false, TCon((Name.Is "Array"), _) -> 2
+            | Some true, TCon((Name.Is "System.Span"), _) -> 1
+            | _ -> 0)
 
     // Then, of those, the ones that leave out fewest optional parameters, as
     // C# prefers a candidate that needs no default filled in.
@@ -1640,11 +1683,12 @@ let resolveGenericMethod
                 candidates |> List.filter (fun (m, _) -> cost m = cheapest)
 
             several
+            |> keepHighestPriority (fun (m: MethodInfo, _) -> m :> MemberInfo)
             |> keepCheapest spanCost
             |> keepCheapest (fun (m: MethodInfo) -> m.GetParameters().Length)
 
     match fitting with
-    | [ (_, (typeArgs, declaringTypeArgs, returnType, stringIns, stringResult)) ] ->
+    | [ (m, (typeArgs, declaringTypeArgs, returnType, stringIns, stringResult)) ] ->
         { TypeArguments = typeArgs
           DeclaringTypeArguments = declaringTypeArgs
           ParameterTypes = declaredParams
@@ -1653,7 +1697,8 @@ let resolveGenericMethod
           Name = name
           IsStatic = isStatic
           StringIns = stringIns
-          StringResult = stringResult }
+          StringResult = stringResult
+          Member = m }
     | [] ->
         let declaredShown =
             showType (tfun declaredParams declaredReturn)
@@ -1743,7 +1788,9 @@ type ResolvedOutMethod =
       /// The parameters that are not outs, receiver excluded, as declared.
       ParameterTypes: HMType list
       /// Out types as declared.
-      Outs: ExternOuts }
+      Outs: ExternOuts
+      /// The method chosen: a generic definition when it is generic.
+      Member: MethodInfo }
 
 /// `[MaybeNullWhen(false)]` or `[NotNullWhen(true)]`: the out holds nothing
 /// usable when the method returns false.
@@ -1978,7 +2025,8 @@ let resolveOutMethod
                               Form = form
                               KeepsReturn = form = OutTuple && not returnsVoid
                               MethodReturn = substTypeVars solution methodReturn
-                              StringIns = stringIns } }
+                              StringIns = stringIns }
+                          Member = m }
 
     let shaped =
         candidates |> List.map (fun m -> m, shapeOf m)
@@ -2084,6 +2132,8 @@ type Conversion =
     | ArrayToSpan of readOnly: bool
     /// An array whose element type is still open, for a span.
     | OpenArrayToSpan
+    /// A `Span<T>` for a `ReadOnlySpan<T>`, an implicit conversion of C# 14.
+    | SpanToReadOnly
     /// An implicit numeric widening of C#.
     | Widen
     /// An implicit reference conversion: to a base class or an interface.
@@ -2102,7 +2152,8 @@ let conversionRank (c: Conversion) : int =
     match c with
     | Exact -> 0
     | ClrString
-    | Widen -> 1
+    | Widen
+    | SpanToReadOnly -> 1
     | ArrayToSpan readOnly -> if readOnly then 1 else 2
     | Upcast -> 2
     | Box -> 3
@@ -2154,9 +2205,10 @@ let conversionTo (param: Type) (arg: HMType) : Conversion option =
             // The read-only span ranks above the writable one: C# prefers it
             // too, and it cannot fail on an array of a derived element type.
             let toSpan =
-                match spanElementOf param with
-                | Some(elem, readOnly) when argType.IsArray && argType.GetElementType() = elem ->
+                match spanElementOf param, spanElementOf argType with
+                | Some(elem, readOnly), _ when argType.IsArray && argType.GetElementType() = elem ->
                     Some(ArrayToSpan readOnly)
+                | Some(elem, true), Some(argElem, false) when argElem = elem -> Some SpanToReadOnly
                 | _ -> None
 
             if argType = param then
@@ -2199,7 +2251,7 @@ let private showParams (ps: ParameterInfo[]) =
 let private selectOverload
     (describe: string)
     (where: string)
-    (candidates: (ParameterInfo[] * 'M) list)
+    (candidates: (ParameterInfo[] * #MemberInfo) list)
     (argTypes: HMType list)
     : ParameterInfo[] * 'M =
 
@@ -2235,6 +2287,7 @@ let private selectOverload
                 Some(scores |> List.sumBy Option.get, ps, m)
             else
                 None)
+        |> keepHighestPriority (fun (_, _, m) -> m :> MemberInfo)
 
     match scored with
     | [] ->
@@ -2712,14 +2765,15 @@ let constructorOf (resolved: ResolvedCall) : ConstructorInfo option =
 ///   in C#, so `(Pair.)` fits it.
 ///
 /// Returns the type arguments in the order of `t`'s parameters, `None` where
-/// no argument gives one, and the parameter types of each constructor that
-/// fits, in terms of `t`'s parameters (`'T`). Raises when no constructor
-/// fits, or when two that fit give different type arguments.
+/// no argument gives one, and each constructor that fits: its parameter types
+/// in terms of `t`'s parameters (`'T`), and the constructor of the definition
+/// (`None` for a struct's implicit one). Raises when no constructor fits, or
+/// when two that fit give different type arguments.
 let genericConstructorFits
     (where: string)
     (t: Type)
     (argTypes: HMType list)
-    : Name list * HMType option list * HMType list list =
+    : Name list * HMType option list * (HMType list * ConstructorInfo option) list =
     let typeParams = t.GetGenericArguments() |> Array.map (fun p -> Name.ofString("'" + p.Name)) |> Array.toList
     let typeParamSet = Set.ofList typeParams
 
@@ -2735,13 +2789,13 @@ let genericConstructorFits
         t.GetConstructors instanceFlags
         |> Array.filter (fun c ->
             not (c.GetParameters() |> Array.exists (fun p -> p.ParameterType.IsByRef || p.ParameterType.IsPointer)))
-        |> Array.map (fun c -> c.GetParameters() |> Array.map (fun p -> p.ParameterType) |> Array.toList)
+        |> Array.map (fun c -> (c.GetParameters() |> Array.map (fun p -> p.ParameterType) |> Array.toList), Some c)
         |> Array.toList
 
     let reflected =
-        if t.IsValueType && not (reflected |> List.exists List.isEmpty) then [] :: reflected else reflected
+        if t.IsValueType && not (reflected |> List.exists (fst >> List.isEmpty)) then ([], None) :: reflected else reflected
 
-    let ctors = reflected |> List.map (List.map mapClrType)
+    let ctors = reflected |> List.map (fst >> List.map mapClrType)
 
     if ctors.IsEmpty then
         failwithf $"Type Error at %s{where}: '%s{csharpTypeName t}' has no public constructor."
@@ -2773,7 +2827,7 @@ let genericConstructorFits
     let fits =
         List.zip reflected ctors
         |> List.filter (fun (_, ps) -> ps.Length = argTypes.Length)
-        |> List.choose (fun (clr, ps) -> solve clr ps |> Option.map (fun s -> ps, s))
+        |> List.choose (fun ((clr, ctor), ps) -> solve clr ps |> Option.map (fun s -> (ps, ctor), s))
 
     let shapes () =
         ctors

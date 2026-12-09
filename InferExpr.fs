@@ -1818,11 +1818,11 @@ and private inferExternValue (env: Env) (name: Name) (r: Range) : HMType * Typed
             | ExternGet, [ recv ] ->
                 { Type = retType
                   Range = r
-                  Node = TDotPropertyGet(recv, info.MemberName, retType, None) }
+                  Node = TDotPropertyGet(recv, info.MemberName, retType, info.Member) }
             | _, [ recv; value ] ->
                 { Type = TypeConstants.voidType
                   Range = r
-                  Node = TDotPropertySet(recv, info.MemberName, value, None) }
+                  Node = TDotPropertySet(recv, info.MemberName, value, info.Member) }
             | _ ->
                 failwithf
                     $"Type Error at %s{where}: '%s{Name.text name}' names a member of the generic type '%s{info.ClrType}', which is used through its receiver."
@@ -2550,7 +2550,7 @@ and private inferGenericConstruct
             resolved.ParameterTypes, resolved.ClrParameterTypes, DotNetInterop.constructorOf resolved
         | None ->
             match fits with
-            | [ ps ] ->
+            | [ (ps, definitionCtor) ] ->
                 let subst = Map.ofList (List.zip typeParams typeArgs)
                 let paramTypes = ps |> List.map (substTypeVars subst)
 
@@ -2560,8 +2560,9 @@ and private inferGenericConstruct
                     paramTypes
 
                 // The parameters hold the type's own variables. The constructor
-                // is chosen, but not at a closed type.
-                paramTypes, paramTypes |> List.map (fun _ -> None), None
+                // is chosen, on the definition: the type arguments are the
+                // node's type.
+                paramTypes, paramTypes |> List.map (fun _ -> None), definitionCtor
             | _ ->
                 failwithf
                     $"Type Error at %s{where}: these arguments fit more than one constructor of '%s{DotNetInterop.showType resultType}', and its type arguments are not known here, so the constructor cannot be selected. Annotate the value, or the arguments."
@@ -2676,12 +2677,12 @@ and private inferExternCall (env: Env) (name: Name) (args: Expr list) (r: Range)
             retType,
             { Type = retType
               Range = r
-              Node = TDotPropertyGet(recv, info.MemberName, retType, None) }
+              Node = TDotPropertyGet(recv, info.MemberName, retType, info.Member) }
         | _, [ (_, recv); (_, value) ] ->
             TypeConstants.voidType,
             { Type = TypeConstants.voidType
               Range = r
-              Node = TDotPropertySet(recv, info.MemberName, value, None) }
+              Node = TDotPropertySet(recv, info.MemberName, value, info.Member) }
         | _ ->
             failwithf
                 $"Type Error at %s{where}: '%s{Name.text name}' names a member of the generic type '%s{info.ClrType}', which is used through its receiver."

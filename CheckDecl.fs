@@ -2557,12 +2557,12 @@ and private checkImportExtern (env: Env) (sigs: Sigs) (specs: ExternImportSpec l
 
                     let bindingParams = (Option.toList receiver) @ resolved.ParameterTypes
 
-                    Some(TFun(bindingParams, result, ESync), resolved.TypeArguments, resolved.Outs)
+                    Some(TFun(bindingParams, result, ESync), resolved.TypeArguments, resolved.Outs, resolved.Member)
                 | _ -> None
 
             let declaredType =
                 match outImport with
-                | Some(binding, _, _) -> Some binding
+                | Some(binding, _, _, _) -> Some binding
                 | None -> spec.ExplicitType |> Option.map (resolveTypeAnnotation env.Registry)
 
             // A member whose overloads are *all* generic definitions is
@@ -2623,7 +2623,8 @@ and private checkImportExtern (env: Env) (sigs: Sigs) (specs: ExternImportSpec l
                     |> Option.map (fun resolved ->
                         Some resolved.TypeArguments,
                         normalize declaredParams declaredReturn resolved.ReturnType,
-                        (resolved.StringIns, resolved.StringResult))
+                        (resolved.StringIns, resolved.StringResult),
+                        resolved.Member)
                 | _ -> None
 
             // The type arguments, the binding's type, and for a generic method
@@ -2649,19 +2650,19 @@ and private checkImportExtern (env: Env) (sigs: Sigs) (specs: ExternImportSpec l
 
                 match kind, declared with
                 | ExternGet, TFun([ receiver ], memberType, _) ->
-                    let own = DotNetInterop.resolveMemberRead where clrType memberName false
+                    let own, resolved = DotNetInterop.resolveMemberReadInfo where clrType memberName false
 
                     DotNetInterop.resolveGenericTypeMember where clrType memberName own (Some receiver) memberType
                     |> ignore
 
-                    Some [], [], declaredType, noStrings
+                    Some [], [], declaredType, noStrings, Some resolved
                 | ExternSet, TFun([ receiver; memberType ], _, _) ->
-                    let own = DotNetInterop.resolveMemberWrite where clrType memberName false
+                    let own, _, resolved = DotNetInterop.resolveMemberWriteClr where clrType memberName false
 
                     DotNetInterop.resolveGenericTypeMember where clrType memberName own (Some receiver) memberType
                     |> ignore
 
-                    Some [], [], declaredType, noStrings
+                    Some [], [], declaredType, noStrings, Some resolved
                 | ExternGet, _ ->
                     failwithf
                         $"Type Error at %s{where}: '%s{Name.text spec.Alias}' reads a property of a generic type, so its declared type is a function of the receiver, as (-> (MyType %%a) int)."
@@ -2697,23 +2698,22 @@ and private checkImportExtern (env: Env) (sigs: Sigs) (specs: ExternImportSpec l
                     Some resolved.TypeArguments,
                     resolved.DeclaringTypeArguments,
                     normalize declaredParams declaredReturn resolved.ReturnType,
-                    (resolved.StringIns, resolved.StringResult)
+                    (resolved.StringIns, resolved.StringResult),
+                    Some(resolved.Member :> System.Reflection.MemberInfo)
                 | ExternMethod, _ ->
                     failwithf
                         $"Type Error at %s{where}: '%s{Name.text spec.Alias}' names a method, so its declared type has to be a function type."
 
-            let genericTypeArgs, declaringTypeArgs, declaredType, (stringIns, stringResult) =
-                if outImport.IsSome then
-                    outImport |> Option.map (fun (_, typeArgs, _) -> typeArgs), [], declaredType, noStrings
-                elif genericOwner then
-                    genericMember ()
-                elif kind <> ExternMethod then
-                    None, [], declaredType, noStrings
-                elif not (DotNetInterop.isGenericOnlyMethod (not isInstance) clrType memberName) then
+            let genericTypeArgs, declaringTypeArgs, declaredType, (stringIns, stringResult), clauseMember =
+                match outImport with
+                | Some(_, typeArgs, _, m) -> Some typeArgs, [], declaredType, noStrings, Some(m :> System.Reflection.MemberInfo)
+                | None when genericOwner -> genericMember ()
+                | None when kind <> ExternMethod -> None, [], declaredType, noStrings, None
+                | None when not (DotNetInterop.isGenericOnlyMethod (not isInstance) clrType memberName) ->
                     match mixedGeneric () with
-                    | Some(typeArgs, declared, strings) -> typeArgs, [], declared, strings
-                    | None -> None, [], declaredType, noStrings
-                else
+                    | Some(typeArgs, declared, strings, m) -> typeArgs, [], declared, strings, Some(m :> System.Reflection.MemberInfo)
+                    | None -> None, [], declaredType, noStrings, None
+                | None ->
                     match declaredType with
                     | Some(TFun(declaredParams, declaredReturn, _)) ->
                         // The receiver is the alias's first parameter and
@@ -2744,7 +2744,8 @@ and private checkImportExtern (env: Env) (sigs: Sigs) (specs: ExternImportSpec l
                         Some resolved.TypeArguments,
                         [],
                         normalize declaredParams declaredReturn resolved.ReturnType,
-                        (resolved.StringIns, resolved.StringResult)
+                        (resolved.StringIns, resolved.StringResult),
+                        Some(resolved.Member :> System.Reflection.MemberInfo)
                     | Some _ ->
                         failwithf
                             $"Type Error at %s{where}: '%s{Name.text spec.Alias}' names a method, so its declared type has to be a function type."
@@ -2771,9 +2772,10 @@ and private checkImportExtern (env: Env) (sigs: Sigs) (specs: ExternImportSpec l
               DeclaredType = declaredType
               GenericTypeArgs = genericTypeArgs
               DeclaringTypeArgs = declaringTypeArgs
-              Outs = outImport |> Option.map (fun (_, _, outs) -> outs)
+              Outs = outImport |> Option.map (fun (_, _, outs, _) -> outs)
               StringIns = stringIns
               StringResult = stringResult
+              Member = clauseMember
               Exceptions = spec.Exceptions
               IsAsync = spec.IsAsync
               Uncancellable = spec.Uncancellable
