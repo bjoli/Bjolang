@@ -5188,6 +5188,37 @@ and private generateApply
 
         if isYieldPoint then append ctx "(await "
 
+        // The runtime method a builtin call binds to, marked for the binding
+        // check. A builtin is a prelude name that is still a method here: a
+        // keyword parameter in scope is not renamed, and rebinds it.
+        let builtinMark =
+            match target.Node with
+            | TIdent (name, _) when DotNetInterop.DocId.checkBinding && ctx.Methods.Contains name ->
+                let builtin =
+                    match Map.tryFind name ctx.GlobalBindings with
+                    | Some("", member') -> Some member'
+                    | None when Prelude.builtinNames.Contains name -> Some name
+                    | _ -> None
+
+                match builtin with
+                | Some member' ->
+                    let named =
+                        (kwArgs |> List.map (fun (k, _) -> keywordParamName (Name.text k)))
+                        @ (if not kwArgs.IsEmpty && calleeHasRest ctx.FunMetas target args then [ restParamName ] else [])
+
+                    let positional =
+                        if named.Length > kwArgs.Length then List.take (args.Length - 1) args else args
+
+                    let m =
+                        DotNetInterop.resolveBuiltin
+                            (sanitizeIdent (Naming.emittedTypeName (Name.text member')))
+                            (positional |> List.map (fun a -> a.Type))
+                            named
+
+                    $"/*@bind %s{DotNetInterop.DocId.ofMethod m}*/"
+                | None -> ""
+            | _ -> ""
+
         match target.Node with
         | TIdent (name, tArgs) ->
             if (Name.text name).Contains("::") && not tArgs.IsEmpty && not (isModuleQualified (Name.text name)) then
@@ -5315,6 +5346,7 @@ and private generateApply
                 append ctx $"(({typeToString target.Type})(%s{text}))"
 
         append ctx "("
+        append ctx builtinMark
         if kwArgs.IsEmpty && not (calleeDeclaresKeywords target args) then
             // Nothing can be left out, so nothing has to be named.
             for i, emit in List.indexed positionalEmitters do

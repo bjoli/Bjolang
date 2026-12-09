@@ -3080,6 +3080,47 @@ let resolveGenericTypeMember
                 $"Type Error at %s{where}: the declared type %s{shown} of '%s{csharpTypeName t}.%s{name}' does not give the type parameter %s{(Name.text missing).TrimStart '''} of the type. Name the type in the signature, as (%s{name} (: ... (-> (MyType %%a) ...)))."
         | None -> typeParams |> List.map (fun p -> solution[p])
 
+/// The runtime method a call of a builtin binds to.
+///
+/// - `name` is the method's C# name, and the candidates are the public static
+///   methods of that name on the runtime's `BjolangRuntime` class.
+/// - `positional` are the types of the arguments passed by position, and
+///   `named` the C# parameter names of those passed by name. A candidate
+///   takes the positional ones first, has a parameter for each named one, and
+///   has a default for every parameter neither fills.
+/// - Of several such candidates, the arguments choose as for a .NET call.
+///   Only non-generic candidates can be chosen between that way.
+/// - Raises when nothing fits, or the choice is between generic candidates.
+let resolveBuiltin (name: string) (positional: HMType list) (named: string list) : MethodInfo =
+    let runtime =
+        match tryResolveType "BjolangRuntime" with
+        | Some t -> t
+        | None -> failwith "internal error: the runtime's BjolangRuntime class is not loaded"
+
+    let accepts (m: MethodInfo) =
+        let ps = m.GetParameters()
+        let rest = ps |> Array.skip (min ps.Length positional.Length)
+
+        ps.Length >= positional.Length
+        && named |> List.forall (fun n -> rest |> Array.exists (fun p -> p.Name = n))
+        && rest |> Array.forall (fun p -> p.IsOptional || List.contains p.Name named)
+
+    let candidates =
+        runtime.GetMethods(BindingFlags.Public ||| BindingFlags.Static)
+        |> Array.filter (fun m -> m.Name = name && accepts m)
+        |> Array.toList
+
+    match candidates with
+    | [ m ] -> m
+    | [] -> failwith $"internal error: no method of BjolangRuntime named '%s{name}' takes these arguments"
+    | several when several |> List.exists (fun m -> m.IsGenericMethodDefinition) ->
+        failwith $"internal error: the builtin '%s{name}' has %d{several.Length} generic overloads that take these arguments"
+    | several ->
+        let byPosition =
+            several |> List.map (fun m -> Array.truncate positional.Length (m.GetParameters()), m)
+
+        selectOverload $"the builtin '%s{name}'" "" byPosition positional |> snd
+
 /// Documentation-comment IDs of .NET members, in the form Roslyn's
 /// `ISymbol.GetDocumentationCommentId` writes for a symbol's
 /// `OriginalDefinition`: `M:System.Collections.Generic.List`1.Add(`0)`.
