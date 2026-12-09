@@ -1059,6 +1059,40 @@ let private spanAccess (clrType: string) (methodName: string) (args: string list
 /// reads off the literal. Checked rather than truncating: a literal too large
 /// for the type it is used at is a mistake, and one `Inference` has already
 /// refused — this is what the run-time answer would be if it had not.
+/// A C# type's text, without the comments it may carry, for a binding mark:
+/// a comment would end the mark.
+let private markedType (t: string) =
+    System.Text.RegularExpressions.Regex.Replace(t, @"/\*.*?\*/", "").Trim()
+
+/// The binding check's mark for a call Codegen writes as fixed text: the
+/// overload's documentation-comment ID, then the type arguments of a generic
+/// method as C# types. Empty unless `BJOLANG_CHECK_BINDING=1`.
+let private fixedMark (identity: string) (typeArgs: string list) : string =
+    if DotNetInterop.DocId.checkBinding then
+        let marked = identity :: List.map markedType typeArgs |> String.concat "|"
+        $"/*@bind %s{marked}*/"
+    else
+        ""
+
+/// `fixedMark` for the only method named `methodName` of the .NET type
+/// `typeName`.
+let private soleMark (typeName: string) (methodName: string) (typeArgs: string list) : string =
+    if DotNetInterop.DocId.checkBinding then
+        let identity =
+            match DotNetInterop.tryResolveType typeName with
+            | Some t ->
+                match t.GetMethods() |> Array.filter (fun m -> m.Name = methodName) with
+                | [| m |] -> DotNetInterop.DocId.ofMethod m
+                | several -> $"unresolved (%d{several.Length} methods %s{methodName})"
+            | None -> $"unresolved (no type %s{typeName})"
+
+        fixedMark identity typeArgs
+    else
+        ""
+
+/// The binding check's mark for `new Exception(message)`.
+let private exceptionMark () = fixedMark "M:System.Exception.#ctor(System.String)" []
+
 /// `spelled`, the C# of a literal at `t`, with the binding check's mark for
 /// what it calls, for a number C# has no literal for:
 /// - `((T)(5L))`, a user-defined conversion from `long` or `ulong`;
@@ -1104,7 +1138,28 @@ let private literalMark (t: HMType) (spelled: string) : string =
 let private numericLiteral (where: Lexer.Range) (t: HMType) (text: string) : string =
     // A literal at a newtype is one at the number type it wraps.
     match NumericLiteral.settled (eraseNewtypes t) with
-    | TVar _ as v -> $"%s{typeToString v}.CreateChecked(%s{NumericLiteral.digits text})"
+    | TVar _ as v ->
+        // `CreateChecked<TOther>` of `INumberBase<T>`, at the type of the C#
+        // literal: `int`, else `long`, else `ulong`, else `double`.
+        let digits = NumericLiteral.digits text
+
+        let mark =
+            if DotNetInterop.DocId.checkBinding then
+                let other =
+                    let invariant = System.Globalization.CultureInfo.InvariantCulture
+                    let style = System.Globalization.NumberStyles.AllowLeadingSign
+
+                    if fst (System.Int32.TryParse(digits, style, invariant)) then [ "int" ]
+                    elif fst (System.Int64.TryParse(digits, style, invariant)) then [ "long" ]
+                    elif fst (System.UInt64.TryParse(digits, style, invariant)) then [ "ulong" ]
+                    elif digits.StartsWith "0x" || digits.StartsWith "-0x" then []
+                    else [ "double" ]
+
+                fixedMark $"member CreateChecked System.Numerics.INumberBase<%s{markedType (typeToString v)}>" other
+            else
+                ""
+
+        $"%s{typeToString v}.CreateChecked(%s{mark}%s{digits})"
     | concrete ->
         match NumericLiteral.csharp concrete text with
         | Some spelled -> literalMark concrete spelled
@@ -1221,11 +1276,6 @@ let rec private bindTypeVars (acc: Map<Name, HMType>) (declared: HMType) (actual
     | TTuple xs, TTuple ys when xs.Length = ys.Length -> List.fold2 bindTypeVars acc xs ys
     | TNum(c, _), TNum(d, _) -> bindTypeVars acc c d
     | _ -> acc
-
-/// A C# type's text, without the comments it may carry, for a binding mark:
-/// a comment would end the mark.
-let private markedType (t: string) =
-    System.Text.RegularExpressions.Regex.Replace(t, @"/\*.*?\*/", "").Trim()
 
 /// What is to become of the value a block produces.
 ///
@@ -2342,6 +2392,39 @@ let rec private holdsTypeTest (pat: TypedPattern) : bool =
 
         found
 
+/// The binding check's mark for what a pattern reads, written after the `:`
+/// of a property subpattern or the `(` of a positional one:
+/// - `field name Type` or `property name Type`, the member of that kind
+///   declared on `Type`;
+/// - `member Deconstruct Type` for a positional pattern; `none` where there is
+///   no `Deconstruct`, as for a tuple.
+/// Empty unless `BJOLANG_CHECK_BINDING=1`.
+let private patternMark (identity: string) : string =
+    if DotNetInterop.DocId.checkBinding then $"/*@bind %s{identity}*/" else ""
+
+/// `patternMark` for the member `memberText` (`field Value`) of the type of
+/// `pat`, the scrutinee of a property pattern.
+let private scrutineeMark (pat: TypedPattern) (memberText: string) : string =
+    if DotNetInterop.DocId.checkBinding then
+        patternMark $"%s{memberText} %s{markedType (typeToString (eraseNewtypes pat.Type))}"
+    else
+        ""
+
+/// The binding check's mark for `Unsafe.As<T>(object)` at `typeText`, which
+/// reads a reference as `T` without a type test.
+let private unsafeAsMark (typeText: string) : string =
+    if DotNetInterop.DocId.checkBinding then
+        let method =
+            typeof<System.Runtime.CompilerServices.Unsafe>.GetMethods()
+            |> Array.find (fun m -> m.Name = "As" && m.GetGenericArguments().Length = 1)
+
+        $"/*@bind %s{DotNetInterop.DocId.ofMethod method}|%s{markedType typeText}*/"
+    else
+        ""
+
+/// The member a `BjoChar` pattern reads its code point from.
+let private charValue = "property Value Bjolang.Runtime.BjoChar"
+
 /// Translates a typed pattern into C# pattern syntax.
 ///
 /// Every view in the pattern is appended to `views` and stands in the label as
@@ -2392,7 +2475,7 @@ let rec private generatePatternIn
         generateStringTest ctx views pat values
     // A property pattern rather than a constant: `BjoChar` is a record struct,
     // and C# has no literal syntax for one.
-    | TPChar c -> append ctx $"Bjolang.Runtime.BjoChar {{ Value: %d{c} }}"
+    | TPChar c -> append ctx $"Bjolang.Runtime.BjoChar {{ Value:%s{patternMark charValue} %d{c} }}"
     | TPBool b -> append ctx (if b then "true" else "false")
     // C#'s own or-pattern. Only reached where the alternatives share one
     // pattern position — a switch *expression* arm; a switch statement gives
@@ -2472,17 +2555,21 @@ let rec private generatePatternIn
 
         let tests = bounds |> List.map (fun (op, b) -> $"%s{op} %s{bound b}") |> String.concat " and "
 
-        if isChar then append ctx $"Bjolang.Runtime.BjoChar {{ Value: %s{tests} }}"
+        if isChar then append ctx $"Bjolang.Runtime.BjoChar {{ Value:%s{patternMark charValue} %s{tests} }}"
         else append ctx $"(%s{tests})"
-    | TPKeyword k -> append ctx $"BjolangRuntime.Keyword {{ Name: \"{escapeStringLiteral (Name.text k)}\" }}"
-    | TPSymbol s -> append ctx $"BjolangRuntime.Symbol {{ Name: \"{escapeStringLiteral (Name.text s)}\" }}"
+    | TPKeyword k ->
+        let mark = patternMark "property Name BjolangRuntime.Keyword"
+        append ctx $"BjolangRuntime.Keyword {{ Name:%s{mark} \"{escapeStringLiteral (Name.text k)}\" }}"
+    | TPSymbol s ->
+        let mark = patternMark "property Name BjolangRuntime.Symbol"
+        append ctx $"BjolangRuntime.Symbol {{ Name:%s{mark} \"{escapeStringLiteral (Name.text s)}\" }}"
     // `Option` is the runtime's `Option<T>` struct — a flag and a value rather
     // than a pair of subclasses — so its constructors match as property
     // patterns. The type is left off: the scrutinee already has it, and a type
     // pattern naming a struct's own type reads as a tautology.
-    | TPConstruct ((Name.Is "None"), _) -> append ctx "{ Tag: 0 }"
+    | TPConstruct ((Name.Is "None"), _) -> append ctx ("{ Tag:" + scrutineeMark pat "property Tag" + " 0 }")
     | TPConstruct ((Name.Is "Some"), [ inner ]) ->
-        append ctx "{ Tag: 1, Value: "
+        append ctx ("{ Tag:" + scrutineeMark pat "property Tag" + " 1, Value:" + scrutineeMark pat "field Value" + " ")
         generatePattern ctx inner
         append ctx " }"
 
@@ -2493,12 +2580,15 @@ let rec private generatePatternIn
     | TPConstruct (((Name.Is "Ok") | (Name.Is "Err")) as name, args) when not (Map.containsKey name ctx.UnionCases) ->
         let tag, field = if Name.text name = "Ok" then 1, "OkValue" else 0, "ErrValue"
 
+        let tagMark = scrutineeMark pat "property Tag"
+
         match args with
         | [ inner ] ->
-            append ctx $"{{ Tag: {tag}, {field}: "
+            let fieldMark = scrutineeMark pat ("field " + field)
+            append ctx $"{{ Tag:%s{tagMark} {tag}, {field}:%s{fieldMark} "
             generatePattern ctx inner
             append ctx " }"
-        | _ -> append ctx $"{{ Tag: {tag} }}"
+        | _ -> append ctx $"{{ Tag:%s{tagMark} {tag} }}"
 
     // A .NET type test compiles to the C# type pattern it is: the name, and a
     // designation when the source asked for one.
@@ -2512,7 +2602,9 @@ let rec private generatePatternIn
     // A property pattern over the fields that are matched. The type is left
     // off, as for `Option`: the scrutinee already has it, and leaving it off
     // means a generic record needs no type arguments spelled.
-    | TPRecord (_, fields) ->
+    | TPRecord (recordName, fields) ->
+        let mutableFields = Traits.mutableFieldsOf ctx.Registry recordName
+
         let matched =
             fields
             |> List.filter (fun (_, p) ->
@@ -2524,18 +2616,22 @@ let rec private generatePatternIn
         matched
         |> List.iteri (fun i (field, p) ->
             if i > 0 then append ctx ", "
-            append ctx $"%s{sanitizeName field}: "
+            let kind = if List.contains field mutableFields then "field" else "property"
+            let mark = scrutineeMark pat (kind + " " + sanitizeName field)
+            append ctx $"%s{sanitizeName field}:%s{mark} "
             generatePattern ctx p)
 
         append ctx " }"
 
     // A case of a struct union is its tag and the fields that are matched.
     | TPConstruct (name, args) when (structCaseTag ctx.Registry pat.Type name).IsSome ->
-        append ctx $"{{ Tag: %d{(structCaseTag ctx.Registry pat.Type name).Value}"
+        let tagMark = scrutineeMark pat "field Tag"
+        append ctx $"{{ Tag:%s{tagMark} %d{(structCaseTag ctx.Registry pat.Type name).Value}"
 
         for i, argPat in List.indexed args do
             if argPat.Node <> TPWildcard then
-                append ctx $", %s{structFieldName name i}: "
+                let mark = scrutineeMark pat ("property " + structFieldName name i)
+                append ctx $", %s{structFieldName name i}:%s{mark} "
                 generatePattern ctx argPat
 
         append ctx " }"
@@ -2547,6 +2643,13 @@ let rec private generatePatternIn
         // method, so nullary cases must be emitted as a bare type pattern.
         if not args.IsEmpty then
             append ctx "("
+            // The runtime's `Cons` inherits its `Deconstruct` from `SchemeList`.
+            let owner =
+                match caseTypeString ctx pat name with
+                | case when case.StartsWith "SchemeList.Cons<" -> "SchemeList.SchemeList<" + case.Substring 16
+                | case -> case
+
+            append ctx (patternMark $"member Deconstruct %s{markedType owner}")
             for i, argPat in List.indexed args do
                 if i > 0 then append ctx ", "
                 generatePattern ctx argPat
@@ -2564,6 +2667,7 @@ let rec private generatePatternIn
                 | None -> append ctx $"SchemeList.Nil<%s{elemTypeStr}>"
             | head :: rest ->
                 append ctx $"SchemeList.Cons<%s{elemTypeStr}>("
+                append ctx (patternMark $"member Deconstruct SchemeList.SchemeList<%s{markedType elemTypeStr}>")
                 generatePattern ctx head
                 append ctx ", "
                 desugar rest
@@ -2576,6 +2680,11 @@ let rec private generatePatternIn
     | TPVec (items, tailOpt)
     | TPArray (items, tailOpt) ->
         append ctx "["
+
+        match pat.Node with
+        | TPVec _ -> append ctx (scrutineeMark pat "property Count")
+        | _ -> append ctx (patternMark "property Length System.Array")
+
         for i, item in List.indexed items do
             if i > 0 then append ctx ", "
             generatePattern ctx item
@@ -2589,6 +2698,7 @@ let rec private generatePatternIn
     | TPTuple items ->
         let opening, closing = CSharpTuple.patternDelimiters (items |> List.map (fun p -> elementTypeToString p.Type))
         append ctx opening
+        if opening = "(" then append ctx (patternMark "none")
         for i, item in List.indexed items do
             if i > 0 then append ctx ", "
             generatePattern ctx item
@@ -3678,7 +3788,16 @@ let rec generateExpr (ctx: CodegenContext) (expr: TypedExpr) : unit =
         let named = if s.Length > 24 then s.Substring(0, 24) else s
         let init = $"BjoString.Utf8String.FromUtf8(\"%s{escapeStringLiteral s}\"u8)"
         append ctx (hoistLiteral ctx "Str" named "BjoString.Utf8String" init)
-    | TChar c -> append ctx $"new Bjolang.Runtime.BjoChar(%d{c})"
+    | TChar c ->
+        let mark =
+            if DotNetInterop.DocId.checkBinding then
+                match DotNetInterop.tryResolveType "Bjolang.Runtime.BjoChar" |> Option.map (fun t -> t.GetConstructor [| typeof<uint32> |]) with
+                | Some ctor when not (isNull ctor) -> fixedMark (DotNetInterop.DocId.ofMethod ctor) []
+                | _ -> fixedMark "unresolved (no BjoChar(uint))" []
+            else
+                ""
+
+        append ctx $"new Bjolang.Runtime.BjoChar(%s{mark}%d{c})"
     | TBool b -> append ctx (if b then "true" else "false")
     // Both interned once per assembly rather than once per evaluation. See
     // `LiteralTable`: the name is a constant, `Intern` is idempotent, and what
@@ -4181,6 +4300,14 @@ let rec generateExpr (ctx: CodegenContext) (expr: TypedExpr) : unit =
     | TGetField (target, field) ->
         generateExpr ctx target
         append ctx "."
+
+        // A record's `#:mutable` field is a C# field, any other a property.
+        match eraseNewtypes target.Type |> NumericLiteral.settled with
+        | TCon(recordName, _) when DotNetInterop.DocId.checkBinding && Map.containsKey recordName ctx.Registry.Records ->
+            let kind = if List.contains field (Traits.mutableFieldsOf ctx.Registry recordName) then "field" else "property"
+            append ctx (patternMark $"%s{kind} %s{sanitizeName field} %s{markedType (typeToString target.Type)}")
+        | _ -> ()
+
         append ctx (sanitizeName field)
 
     // A constant cast is checked by C# as constant arithmetic is: see
@@ -6311,7 +6438,7 @@ and generateBlock (ctx: CodegenContext) (target: BlockTarget) (expr: TypedExpr) 
                         appendLine c "}"
 
                     indent c
-                    appendLine c "default: throw new Exception(\"Unreachable loop state\");")
+                    appendLine c ("default: throw new Exception(" + exceptionMark () + "\"Unreachable loop state\");"))
 
                 indent buffered
                 appendLine buffered "}"
@@ -7058,7 +7185,7 @@ and generateBlock (ctx: CodegenContext) (target: BlockTarget) (expr: TypedExpr) 
 
         emitStatement ctx (fun c ->
             indent c
-            append c "throw new Exception("
+            append c ("throw new Exception(" + exceptionMark ())
             generateExpr c msgExpr
             appendLine c ");")
 
@@ -7600,14 +7727,17 @@ and private generateMatch
                     // second test.
                     match clause.Pattern.Node, scrutinee with
                     | TPConstruct(name, [ { Node = TPIdent n } ]), Some tmp when (optionField cb.UnionCases name).IsSome ->
+                        let field = (optionField cb.UnionCases name).Value
+                        let mark = scrutineeMark clause.Pattern ("field " + field)
                         indent cb
-                        appendLine cb $"var %s{sanitizeName n} = %s{tmp}.%s{(optionField cb.UnionCases name).Value};"
+                        appendLine cb $"var %s{sanitizeName n} = %s{tmp}.%s{mark}%s{field};"
                     | TPConstruct(name, args), Some tmp when (structCaseTag cb.Registry clause.Pattern.Type name).IsSome ->
                         for i, a in List.indexed args do
                             match a.Node with
                             | TPIdent n ->
+                                let mark = scrutineeMark clause.Pattern ("property " + structFieldName name i)
                                 indent cb
-                                appendLine cb $"var %s{sanitizeName n} = %s{tmp}.%s{structFieldName name i};"
+                                appendLine cb $"var %s{sanitizeName n} = %s{tmp}.%s{mark}%s{structFieldName name i};"
                             | _ -> ()
                     | TPConstruct(name, args), Some tmp ->
                         let outs =
@@ -7619,8 +7749,9 @@ and private generateMatch
                             |> String.concat ", "
 
                         let caseType = caseTypeString cb clause.Pattern name
+                        let deconstruct = patternMark $"member Deconstruct %s{markedType caseType}"
                         indent cb
-                        appendLine cb $"System.Runtime.CompilerServices.Unsafe.As<%s{caseType}>(%s{tmp}).Deconstruct(%s{outs});"
+                        appendLine cb $"System.Runtime.CompilerServices.Unsafe.As<%s{caseType}>(%s{unsafeAsMark caseType}%s{tmp}).Deconstruct(%s{deconstruct}%s{outs});"
                     | _ -> ()
                     generateBlock cb armTarget clause.Body
                     emitBreak cb)
@@ -7770,6 +7901,27 @@ and private emitVectorLoop (ctx: CodegenContext) (v: VectorLoop) : unit =
         let args = String.concat ", " args
         let mark = dictionaryCallMark dictionary false (Name.ofString methodName) dictionary.Type
         $"{text dictionary}.{sanitizeIdent methodName}(%s{mark}{args})"
+    // The binding check's marks for the calls written below, by the overload
+    // each means.
+    let rec laneOf e =
+        match e with
+        | VLoad(a, _) -> (arrayElement a.Type).Value
+        | VLoadSpan(i, _) -> v.Drivers[i].Value
+        | VSplat s -> NumericLiteral.settled s.Type
+        | VBinary(_, a, _) -> laneOf a
+        | VConvert("ConvertToDouble", _) -> TypeConstants.doubleType
+        | VConvert _ -> TypeConstants.singleType
+        | VIndex _ -> TypeConstants.intType
+    let lane e = typeToString (laneOf e)
+    let vectorOfT = "System.Runtime.Intrinsics.Vector256{``0}"
+    let generic name parameters = fixedMark $"M:System.Runtime.Intrinsics.Vector256.%s{name}``1(%s{parameters})"
+    let loadMark t = generic "LoadUnsafe" "``0@,System.UIntPtr" [ t ]
+    let storeMark t = generic "StoreUnsafe" $"%s{vectorOfT},``0@,System.UIntPtr" [ t ]
+    let arrayRefMark t = fixedMark "M:System.Runtime.InteropServices.MemoryMarshal.GetArrayDataReference``1(``0[])" [ t ]
+    let spanRefMark span t = fixedMark $"M:System.Runtime.InteropServices.MemoryMarshal.GetReference``1(%s{span}{{``0}})" [ t ]
+    let operatorMark op =
+        let vector = "System.Runtime.Intrinsics.Vector256{`0}"
+        fixedMark $"M:System.Runtime.Intrinsics.Vector256`1.%s{operatorMetadataNames[op]}(%s{vector},%s{vector})" []
     let values = v.Drivers |> List.map (fun _ -> freshName "__vvalues")
     let valid = v.Drivers |> List.map (fun _ -> freshName "__vvalid")
     let bits = v.Drivers |> List.map (fun _ -> freshName "__vbits")
@@ -7819,7 +7971,8 @@ and private emitVectorLoop (ctx: CodegenContext) (v: VectorLoop) : unit =
                     appendLine c $"""System.ReadOnlySpan<byte> {valid[i]} = {call d.Dictionary "contiguous-valid" [ text d.Seq ]};""")
             indent c; appendLine c $"int {n} = int.MaxValue;"
             let bound (limit: string) (slot: Name) =
-                indent c; appendLine c $"{n} = System.Math.Min({n}, {limit} - {cursor slot});"
+                let mark = fixedMark "M:System.Math.Min(System.Int32,System.Int32)" []
+                indent c; appendLine c $"{n} = System.Math.Min(%s{mark}{n}, {limit} - {cursor slot});"
             for slot, limit in v.Cursors do
                 match limit with
                 | LimitInt e -> bound (text e) slot
@@ -7839,20 +7992,34 @@ and private emitVectorLoop (ctx: CodegenContext) (v: VectorLoop) : unit =
                 let rec expr e =
                     match e with
                     | VLoad(a, slot) ->
-                        $"{vector}.LoadUnsafe(ref {marshal}.GetArrayDataReference({text a}), (nuint)({cursor slot} + {k}))"
+                        let t = lane e
+                        $"{vector}.LoadUnsafe(%s{loadMark t}ref {marshal}.GetArrayDataReference(%s{arrayRefMark t}{text a}), (nuint)({cursor slot} + {k}))"
                     | VLoadSpan(i, slot) ->
-                        $"{vector}.LoadUnsafe(ref {marshal}.GetReference({values[i]}), (nuint)({cursor slot} + {k}))"
+                        let t = lane e
+                        let spanMark = spanRefMark "System.ReadOnlySpan" t
+                        $"{vector}.LoadUnsafe(%s{loadMark t}ref {marshal}.GetReference(%s{spanMark}{values[i]}), (nuint)({cursor slot} + {k}))"
                     | VSplat s ->
                         let name = freshName "__vsplat"
+                        let t = lane e
                         indent c
-                        appendLine c $"var {name} = {vector}.Create<{typeToString (NumericLiteral.settled s.Type)}>({text s});"
+                        let create = generic "Create" "``0" [ t ]
+                        appendLine c $"var {name} = {vector}.Create<{t}>(%s{create}{text s});"
                         name
                     | VBinary(op, a, b) ->
                         let a = expr a
                         let b = expr b
-                        $"({a} {op} {b})"
-                    | VConvert(f, a) -> $"{vector}.{f}({expr a})"
-                    | VIndex slot -> $"({vector}.Create<int>({cursor slot} + {k}) + {vector}<int>.Indices)"
+                        $"(%s{operatorMark op}{a} {op} {b})"
+                    | VConvert(f, a) ->
+                        let source =
+                            match DotNetInterop.tryClrTypeOf (laneOf a) with
+                            | Some t -> t.FullName
+                            | None -> "?"
+                        let mark = fixedMark $"M:System.Runtime.Intrinsics.Vector256.%s{f}(System.Runtime.Intrinsics.Vector256{{%s{source}}})" []
+                        $"{vector}.{f}(%s{mark}{expr a})"
+                    | VIndex slot ->
+                        let create = generic "Create" "``0" [ "int" ]
+                        let plus = operatorMark "+"
+                        $"(%s{plus}{vector}.Create<int>(%s{create}{cursor slot} + {k}) + {vector}<int>.Indices)"
                 let rec maskText m =
                     match m with
                     | MAll -> full
@@ -7870,7 +8037,10 @@ and private emitVectorLoop (ctx: CodegenContext) (v: VectorLoop) : unit =
                             | ">" -> "GreaterThan"
                             | "<=" -> "LessThanOrEqual"
                             | _ -> "GreaterThanOrEqual"
-                        $"(int){vector}.ExtractMostSignificantBits({vector}.{f}({expr a}, {expr b}))"
+                        let t = lane a
+                        let extract = generic "ExtractMostSignificantBits" vectorOfT [ t ]
+                        let compare = generic f $"%s{vectorOfT},%s{vectorOfT}" [ t ]
+                        $"(int){vector}.ExtractMostSignificantBits(%s{extract}{vector}.{f}(%s{compare}{expr a}, {expr b}))"
                 let maskOf m = if isAll m then None else Some(maskText m)
                 // The texts are made before the loop, so that the splats they
                 // need are declared there.
@@ -7890,11 +8060,13 @@ and private emitVectorLoop (ctx: CodegenContext) (v: VectorLoop) : unit =
                 let line (s: string) (c: CodegenContext) = indent c; appendLine c s
                 for i in masked do
                     let d = v.Drivers[i]
-                    body.Add(line $"int {bits[i]} = Bjolang.Runtime.BjoVectors.Bits({valid[i]}, {cursor d.Cursor} + {k}, {count});")
+                    let mark = soleMark "Bjolang.Runtime.BjoVectors" "Bits" []
+                    body.Add(line $"int {bits[i]} = Bjolang.Runtime.BjoVectors.Bits(%s{mark}{valid[i]}, {cursor d.Cursor} + {k}, {count});")
                 match v.Sink with
                 | Some({ Kind = SinkArray(out, slot) } as store) ->
                     let value = expr store.Value
-                    body.Add(line $"{vector}.StoreUnsafe({value}, ref {marshal}.GetArrayDataReference({text out}), (nuint)({cursor slot} + {k}));")
+                    let t = lane store.Value
+                    body.Add(line $"{vector}.StoreUnsafe(%s{storeMark t}{value}, ref {marshal}.GetArrayDataReference(%s{arrayRefMark t}{text out}), (nuint)({cursor slot} + {k}));")
                 | Some({ Kind = SinkBlock(collector, acc, dictionary) } as store) when isAll store.Keep ->
                     let value = expr store.Value
                     let present = maskOf store.Present
@@ -7906,7 +8078,9 @@ and private emitVectorLoop (ctx: CodegenContext) (v: VectorLoop) : unit =
                     indent c; appendLine c $"""{acc} = {call dictionary "block-grow" [ collector; acc; finished ]};"""
                     indent c
                     appendLine c $"""System.Span<{typeToString store.Type}> {span} = {call dictionary "block-span" [ collector; acc; start; finished ]};"""
-                    body.Add(line $"{vector}.StoreUnsafe({value}, ref {marshal}.GetReference({span}), (nuint){k});")
+                    let t = lane store.Value
+                    let spanMark = spanRefMark "System.Span" t
+                    body.Add(line $"{vector}.StoreUnsafe(%s{storeMark t}{value}, ref {marshal}.GetReference(%s{spanMark}{span}), (nuint){k});")
                     match present with
                     | Some m ->
                         let mask = freshName "__vmask"
@@ -7944,9 +8118,12 @@ and private emitVectorLoop (ctx: CodegenContext) (v: VectorLoop) : unit =
                         match store.Value with
                         | VIndex _ -> None
                         | other -> Some(expr other)
-                    indent c; appendLine c $"{t}[] {buffer} = System.Buffers.ArrayPool<{t}>.Shared.Rent(1024);"
+                    let rent t = fixedMark $"member Rent System.Buffers.ArrayPool<%s{t}>" []
+                    let release t = fixedMark $"member Return System.Buffers.ArrayPool<%s{t}>" []
+                    indent c; appendLine c $"{t}[] {buffer} = System.Buffers.ArrayPool<{t}>.Shared.Rent(%s{rent t}1024);"
                     if present.IsSome then
-                        indent c; appendLine c $"bool[] {none} = System.Buffers.ArrayPool<bool>.Shared.Rent({buffer}.Length);"
+                        let rentBool = rent "bool"
+                        indent c; appendLine c $"bool[] {none} = System.Buffers.ArrayPool<bool>.Shared.Rent(%s{rentBool}{buffer}.Length);"
                     indent c; appendLine c $"int {kept} = 0;"
                     let flush (c: CodegenContext) =
                         indent c; appendLine c $"if ({kept} > 0) {{"
@@ -7954,7 +8131,9 @@ and private emitVectorLoop (ctx: CodegenContext) (v: VectorLoop) : unit =
                             indent c; appendLine c $"""int {start} = {call dictionary "block-count" [ collector; acc ]};"""
                             indent c; appendLine c $"""{acc} = {call dictionary "block-grow" [ collector; acc; kept ]};"""
                             indent c
-                            appendLine c $"""System.MemoryExtensions.AsSpan({buffer}, 0, {kept}).CopyTo({call dictionary "block-span" [ collector; acc; start; kept ]});"""
+                            let asSpan = fixedMark "M:System.MemoryExtensions.AsSpan``1(``0[],System.Int32,System.Int32)" [ t ]
+                            let copyTo = fixedMark $"member CopyTo System.Span<%s{t}>" []
+                            appendLine c $"""System.MemoryExtensions.AsSpan(%s{asSpan}{buffer}, 0, {kept}).CopyTo(%s{copyTo}{call dictionary "block-span" [ collector; acc; start; kept ]});"""
                             if present.IsSome then
                                 indent c
                                 appendLine c $"""for (int {i} = 0; {i} < {kept}; {i}++) if ({none}[{i}]) {call dictionary "block-none!" [ collector; acc; $"{start} + {i}" ]};"""
@@ -7969,7 +8148,7 @@ and private emitVectorLoop (ctx: CodegenContext) (v: VectorLoop) : unit =
                     body.Add(line $"int {at} = {kept};")
                     value
                     |> Option.iter (fun value ->
-                        body.Add(line $"{vector}.StoreUnsafe({value}, ref {marshal}.GetArrayDataReference({buffer}), (nuint){at});"))
+                        body.Add(line $"{vector}.StoreUnsafe(%s{storeMark t}{value}, ref {marshal}.GetArrayDataReference(%s{arrayRefMark t}{buffer}), (nuint){at});"))
                     let laneValue =
                         match store.Value with
                         | VIndex slot -> $"{cursor slot} + {k} + {lane}"
@@ -7980,20 +8159,26 @@ and private emitVectorLoop (ctx: CodegenContext) (v: VectorLoop) : unit =
                     body.Add(line $"    {kept} += ({keep} >> {lane}) & 1;")
                     body.Add(line "}")
                     after.Add(flush)
-                    after.Add(line $"System.Buffers.ArrayPool<{t}>.Shared.Return({buffer});")
+                    after.Add(line $"System.Buffers.ArrayPool<{t}>.Shared.Return(%s{release t}{buffer});")
                     if present.IsSome then
-                        after.Add(line $"System.Buffers.ArrayPool<bool>.Shared.Return({none});")
+                        let releaseBool = release "bool"
+                        after.Add(line $"System.Buffers.ArrayPool<bool>.Shared.Return(%s{releaseBool}{none});")
                 | None -> ()
                 for slot, sum, m in reductions do
                     let acc = sanitizeName slot
                     match sum, m with
                     | None, None -> body.Add(line $"{acc} += {count};")
-                    | None, Some m -> body.Add(line $"{acc} += System.Numerics.BitOperations.PopCount((uint)({m}));")
+                    | None, Some m ->
+                        let mark = fixedMark "M:System.Numerics.BitOperations.PopCount(System.UInt32)" []
+                        body.Add(line $"{acc} += System.Numerics.BitOperations.PopCount(%s{mark}(uint)({m}));")
                     | Some(s, value, _), None -> body.Add(line $"{s} += {value};")
                     | Some(s, value, t), Some m ->
-                        body.Add(line $"{s} += {value} & Bjolang.Runtime.BjoVectors.Lanes<{t}>({m});")
+                        let mark = soleMark "Bjolang.Runtime.BjoVectors" "Lanes" [ t ]
+                        body.Add(line $"{s} += {value} & Bjolang.Runtime.BjoVectors.Lanes<{t}>(%s{mark}{m});")
                     match sum with
-                    | Some(s, _, _) -> after.Add(line $"{acc} += {vector}.Sum({s});")
+                    | Some(s, _, t) ->
+                        let mark = generic "Sum" vectorOfT [ t ]
+                        after.Add(line $"{acc} += {vector}.Sum(%s{mark}{s});")
                     | None -> ()
                 indent c; appendLine c $"for (int {k} = 0; {k} < {finished}; {k} += {count}) {{"
                 withIndent c (fun c -> for f in body do f c)
@@ -8217,7 +8402,7 @@ and private generateMergedLoop (ctx: CodegenContext) (members: TLoopMember list)
                 indent cs; appendLine cs "}"
 
             indent cs
-            appendLine cs "default: throw new Exception(\"Unreachable loop state\");")
+            appendLine cs ("default: throw new Exception(" + exceptionMark () + "\"Unreachable loop state\");"))
         indent c; appendLine c "}")
 
     indent ctx; appendLine ctx "}"

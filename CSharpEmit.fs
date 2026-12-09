@@ -342,7 +342,10 @@ let private errorsOf (diagnostics: Diagnostic seq) =
 ///   - after the `.` of a member access, the member access;
 ///   - after the `(` of a parenthesized expression, the operator or cast
 ///     inside it;
-///   - after the `(` of `unchecked(...)`, the operator inside it.
+///   - after the `(` of `unchecked(...)`, the operator inside it;
+///   - after the `:` of a property subpattern, the member it reads;
+///   - after the `(` of a positional pattern, its `Deconstruct`;
+///   - after the `[` of a list pattern, its length property.
 /// - `implicit ID` after the `(` of a parenthesized expression is the
 ///   conversion of that expression to the type its context gives it: `none`
 ///   for an identity or implicit reference conversion, else the ID of its
@@ -358,10 +361,14 @@ let private errorsOf (diagnostics: Diagnostic seq) =
 ///     are promoted to), or a generic-math operator (on its interface);
 ///   - `memberof name Type`, the same on the type's generic definition, for
 ///     a call through a dictionary whose constructed type is its
-///     declaration's. `T1...` are the type
-///   arguments of a generic method call, compared after binding each as a C#
-///   type at the call. They are the leading ones: a function with trait
-///   associated types has more, which C# infers from the dictionary arguments.
+///     declaration's;
+///   - `field name Type` and `property name Type`, a field or property of
+///     that name declared on the constructed type;
+///   - `none`, for a pattern that binds no member, as a tuple's does.
+/// - `T1...` are the type arguments of a generic method call, compared after
+///   binding each as a C# type at the call. They are the leading ones: a
+///   function with trait associated types has more, which C# infers from the
+///   dictionary arguments.
 /// - Returns one message per mismatch, and per mark that found no call or no
 ///   bound member.
 /// - Only run under `BJOLANG_CHECK_BINDING=1` (`DotNetInterop.DocId`).
@@ -394,12 +401,24 @@ let private checkBindings (compilation: CSharpCompilation) : string list =
                       | :? Syntax.MemberAccessExpressionSyntax as access -> Some access
                       | :? Syntax.ParenthesizedExpressionSyntax as parens -> Some parens.Expression
                       | :? Syntax.CheckedExpressionSyntax as checkedExpr -> Some checkedExpr.Expression
+                      | :? Syntax.BaseExpressionColonSyntax as colon -> Some colon.Expression
+                      | :? Syntax.PositionalPatternClauseSyntax as clause -> Some clause.Parent
+                      | :? Syntax.ListPatternSyntax as list -> Some list
                       | _ -> None
 
                   match call with
                   | None -> yield $"binding check, generated line %d{line}: found no call or member access at the mark for %s{expected}"
                   | Some call ->
                       let info = model.GetSymbolInfo call
+
+                      // What a pattern binds is in its operation: the
+                      // `Deconstruct` of a positional pattern, and the
+                      // length property of a list pattern.
+                      let bound =
+                          match call, model.GetOperation call with
+                          | :? Syntax.RecursivePatternSyntax, (:? Operations.IRecursivePatternOperation as p) -> p.DeconstructSymbol
+                          | :? Syntax.ListPatternSyntax, (:? Operations.IListPatternOperation as p) -> p.LengthSymbol
+                          | _ -> info.Symbol
 
                       let typeAt (text: string) =
                           model.GetSpeculativeTypeInfo(
@@ -421,6 +440,21 @@ let private checkBindings (compilation: CSharpCompilation) : string list =
                       // how to name the one Roslyn bound.
                       let mismatch (symbol: ISymbol) =
                           match identity.Split ' ', symbol with
+                          | words, _ when words[0] = "field" || words[0] = "property" ->
+                              let name = words[1]
+                              let typeText = identity.Substring(words[0].Length + name.Length + 2)
+
+                              let kindMatches =
+                                  match symbol with
+                                  | :? IFieldSymbol -> identity.StartsWith "field "
+                                  | :? IPropertySymbol -> identity.StartsWith "property "
+                                  | _ -> false
+
+                              // `@long` is the identifier `long`.
+                              if kindMatches && symbol.Name = name.TrimStart '@' && sameType symbol.ContainingType (typeAt typeText) then
+                                  None
+                              else
+                                  Some $"%A{symbol.Kind} %s{symbol.ToDisplayString()}"
                           | _, (:? IMethodSymbol as m) when identity.StartsWith("invoke ", StringComparison.Ordinal) ->
                               if m.MethodKind = MethodKind.DelegateInvoke && sameType m.ContainingType (typeAt (identity.Substring 7)) then
                                   None
@@ -463,7 +497,9 @@ let private checkBindings (compilation: CSharpCompilation) : string list =
 
                       let conversion = model.GetConversion call
 
-                      match info.Symbol with
+                      match bound with
+                      | null when not isConversion && identity = "none" -> ()
+                      | symbol when not isConversion && identity = "none" -> yield $"binding check, generated line %d{line}: the checker resolved no member, Roslyn bound %s{symbol.ToDisplayString()}"
                       | _ when isConversion && identity = "none" ->
                           if not (conversion.IsIdentity || (conversion.IsImplicit && conversion.IsReference)) then
                               yield $"binding check, generated line %d{line}: the checker resolved no conversion, Roslyn bound %A{conversion}"
