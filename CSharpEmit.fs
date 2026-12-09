@@ -341,7 +341,12 @@ let private errorsOf (diagnostics: Diagnostic seq) =
 ///   - after the `[` of an indexer's arguments, the element access;
 ///   - after the `.` of a member access, the member access;
 ///   - after the `(` of a parenthesized expression, the operator or cast
-///     inside it.
+///     inside it;
+///   - after the `(` of `unchecked(...)`, the operator inside it.
+/// - `implicit ID` after the `(` of a parenthesized expression is the
+///   conversion of that expression to the type its context gives it: `none`
+///   for an identity or implicit reference conversion, else the ID of its
+///   user-defined method.
 /// - A mark's text is `ID|T1|T2...`. ID is one of:
 ///   - a documentation-comment ID;
 ///   - `local Class name count`, a module function compiled in this same
@@ -349,7 +354,8 @@ let private errorsOf (diagnostics: Diagnostic seq) =
 ///   - `localfun name`, a C# local function;
 ///   - `invoke Type`, the `Invoke` of a delegate type;
 ///   - `member name Type`, a method of that name declared on the constructed
-///     type, for a call of a trait method;
+///     type: a trait method, a predefined operator (on the type its operands
+///     are promoted to), or a generic-math operator (on its interface);
 ///   - `memberof name Type`, the same on the type's generic definition, for
 ///     a call through a dictionary whose constructed type is its
 ///     declaration's. `T1...` are the type
@@ -370,18 +376,25 @@ let private checkBindings (compilation: CSharpCompilation) : string list =
                   let expected = text.Substring(8, text.Length - 10)
                   let line = trivia.GetLocation().GetLineSpan().StartLinePosition.Line + 1
 
+                  // `ID|T1|T2`: the member's identity, then the type
+                  // arguments of a generic method call, as C# types.
+                  let parts = expected.Split '|'
+
+                  // `implicit ID`: the conversion of the parenthesized
+                  // expression to the type its context gives it.
+                  let isConversion = parts[0].StartsWith("implicit ", StringComparison.Ordinal)
+                  let identity = if isConversion then parts[0].Substring 9 else parts[0]
+
                   let call: SyntaxNode option =
                       match trivia.Token.Parent with
+                      | :? Syntax.ParenthesizedExpressionSyntax as parens when isConversion -> Some parens
+                      | _ when isConversion -> None
                       | :? Syntax.ArgumentListSyntax as list -> Some list.Parent
                       | :? Syntax.BracketedArgumentListSyntax as list -> Some list.Parent
                       | :? Syntax.MemberAccessExpressionSyntax as access -> Some access
                       | :? Syntax.ParenthesizedExpressionSyntax as parens -> Some parens.Expression
+                      | :? Syntax.CheckedExpressionSyntax as checkedExpr -> Some checkedExpr.Expression
                       | _ -> None
-
-                  // `ID|T1|T2`: the member's identity, then the type
-                  // arguments of a generic method call, as C# types.
-                  let parts = expected.Split '|'
-                  let identity = parts[0]
 
                   match call with
                   | None -> yield $"binding check, generated line %d{line}: found no call or member access at the mark for %s{expected}"
@@ -448,7 +461,19 @@ let private checkBindings (compilation: CSharpCompilation) : string list =
                               | Some id -> Some id
                               | None -> Some(symbol.ToDisplayString())
 
+                      let conversion = model.GetConversion call
+
                       match info.Symbol with
+                      | _ when isConversion && identity = "none" ->
+                          if not (conversion.IsIdentity || (conversion.IsImplicit && conversion.IsReference)) then
+                              yield $"binding check, generated line %d{line}: the checker resolved no conversion, Roslyn bound %A{conversion}"
+                      | _ when isConversion ->
+                          match conversion.MethodSymbol with
+                          | null -> yield $"binding check, generated line %d{line}: the checker resolved %s{identity}, Roslyn bound %A{conversion}"
+                          | m ->
+                              match mismatch m with
+                              | Some bound -> yield $"binding check, generated line %d{line}: the checker resolved %s{identity}, Roslyn bound %s{bound}"
+                              | None -> ()
                       | null -> yield $"binding check, generated line %d{line}: Roslyn bound nothing for %s{identity} (%A{info.CandidateReason})"
                       | symbol ->
                           match mismatch symbol, symbol with

@@ -3206,6 +3206,162 @@ let resolveLift (delegateName: string) (arity: int) : Result<MethodInfo, string>
         | [| m |] -> Ok m
         | _ -> Error $"%d{fits.Length} overloads of Colour.Lift take a %s{wanted}"
 
+/// How C# binds an operator (by its metadata name, `op_Addition`) on
+/// operands of given types.
+type OperatorBinding =
+    /// A predefined operator of this type, by its full name: both operands
+    /// are converted to it first.
+    | Predefined of string
+    /// An operator method declared on an operand's type.
+    | UserDefined of MethodInfo
+    /// The static abstract operator of a generic-math interface (full name
+    /// of its definition, arity), for an operand that is a type parameter.
+    | GenericMath of string * int
+
+/// The generic-math interface that declares each operator.
+let private genericMathInterfaces =
+    dict
+        [ "op_Addition", ("System.Numerics.IAdditionOperators", 3)
+          "op_Subtraction", ("System.Numerics.ISubtractionOperators", 3)
+          "op_Multiply", ("System.Numerics.IMultiplyOperators", 3)
+          "op_Division", ("System.Numerics.IDivisionOperators", 3)
+          "op_Modulus", ("System.Numerics.IModulusOperators", 3)
+          "op_BitwiseAnd", ("System.Numerics.IBitwiseOperators", 3)
+          "op_BitwiseOr", ("System.Numerics.IBitwiseOperators", 3)
+          "op_ExclusiveOr", ("System.Numerics.IBitwiseOperators", 3)
+          "op_OnesComplement", ("System.Numerics.IBitwiseOperators", 3)
+          "op_LeftShift", ("System.Numerics.IShiftOperators", 3)
+          "op_RightShift", ("System.Numerics.IShiftOperators", 3)
+          "op_UnsignedRightShift", ("System.Numerics.IShiftOperators", 3)
+          "op_LessThan", ("System.Numerics.IComparisonOperators", 3)
+          "op_GreaterThan", ("System.Numerics.IComparisonOperators", 3)
+          "op_LessThanOrEqual", ("System.Numerics.IComparisonOperators", 3)
+          "op_GreaterThanOrEqual", ("System.Numerics.IComparisonOperators", 3)
+          "op_Equality", ("System.Numerics.IEqualityOperators", 3)
+          "op_Inequality", ("System.Numerics.IEqualityOperators", 3)
+          "op_UnaryNegation", ("System.Numerics.IUnaryNegationOperators", 2) ]
+
+/// The types with predefined arithmetic, comparison and bitwise operators.
+let private predefinedNumeric =
+    set
+        [ "System.SByte"; "System.Byte"; "System.Int16"; "System.UInt16"; "System.Char"
+          "System.Int32"; "System.UInt32"; "System.Int64"; "System.UInt64"
+          "System.IntPtr"; "System.UIntPtr"; "System.Single"; "System.Double"; "System.Decimal" ]
+
+/// C#'s unary numeric promotion: the narrow integer types become `int`.
+let private promoteUnary (t: string) =
+    match t with
+    | "System.SByte" | "System.Byte" | "System.Int16" | "System.UInt16" | "System.Char" -> "System.Int32"
+    | t -> t
+
+/// C#'s binary numeric promotion. `None` where C# rejects the pair.
+let private promoteBinary (a: string) (b: string) : string option =
+    let a, b = promoteUnary a, promoteUnary b
+    let has t = a = t || b = t
+    let signed t = t = "System.Int32" || t = "System.Int64" || t = "System.IntPtr"
+
+    if a = b then Some a
+    elif has "System.Decimal" then (if has "System.Single" || has "System.Double" then None else Some "System.Decimal")
+    elif has "System.Double" then Some "System.Double"
+    elif has "System.Single" then Some "System.Single"
+    elif has "System.UInt64" then (if signed a || signed b then None else Some "System.UInt64")
+    elif has "System.Int64" then Some "System.Int64"
+    elif has "System.UIntPtr" || has "System.IntPtr" then None
+    elif has "System.UInt32" then (if signed a || signed b then Some "System.Int64" else Some "System.UInt32")
+    else Some "System.Int32"
+
+/// The operator C# binds for `metadataName` on operands of these types.
+///
+/// - An operand that is a type parameter takes the generic-math interface's
+///   operator.
+/// - Operands of predefined types take the predefined operator after numeric
+///   promotion; a shift promotes its left operand alone.
+/// - Otherwise an operand's type declares the operator, and its parameters
+///   are the operand types.
+/// - Returns an error for any other operands.
+let resolveOperator (metadataName: string) (operands: HMType list) : Result<OperatorBinding, string> =
+    let isTypeParameter t =
+        match pruneLocal t with
+        | TVar _ -> true
+        | _ -> false
+
+    if operands |> List.exists isTypeParameter then
+        match genericMathInterfaces.TryGetValue metadataName with
+        | true, (name, arity) -> Ok(GenericMath(name, arity))
+        | _ -> Error $"no generic-math interface declares %s{metadataName}"
+    else
+        let clrTypes = operands |> List.map tryClrTypeOf
+
+        if clrTypes |> List.exists Option.isNone then
+            Error "an operand has no .NET type"
+        else
+            let clrTypes = clrTypes |> List.map Option.get
+            let names = clrTypes |> List.map (fun t -> t.FullName)
+            let isShift = metadataName.EndsWith "Shift"
+
+            let predefined =
+                match names with
+                | [ a ] when predefinedNumeric.Contains a ->
+                    // `-` of a `uint` is a `long`.
+                    if metadataName = "op_UnaryNegation" && a = "System.UInt32" then Some "System.Int64"
+                    else Some(promoteUnary a)
+                | [ "System.Boolean" ] -> Some "System.Boolean"
+                | [ a; _ ] when isShift && predefinedNumeric.Contains a -> Some(promoteUnary a)
+                | [ a; b ] when predefinedNumeric.Contains a && predefinedNumeric.Contains b -> promoteBinary a b
+                | [ "System.Boolean"; "System.Boolean" ] -> Some "System.Boolean"
+                | [ a; b ] when a = b && clrTypes.Head.IsEnum -> Some(a.Replace('+', '.'))
+                | _ -> None
+
+            match predefined with
+            | Some t -> Ok(Predefined t)
+            | None ->
+                let declared =
+                    clrTypes
+                    |> List.distinct
+                    |> List.collect (fun t ->
+                        t.GetMethods(BindingFlags.Public ||| BindingFlags.Static ||| BindingFlags.FlattenHierarchy)
+                        |> Array.filter (fun m ->
+                            let ps = m.GetParameters()
+
+                            m.Name = metadataName
+                            && ps.Length = clrTypes.Length
+                            && Array.forall2 (fun (p: ParameterInfo) (t: Type) -> p.ParameterType.FullName = t.FullName) ps (Array.ofList clrTypes))
+                        |> Array.toList)
+                    |> List.distinctBy (fun m -> m.Module, m.MetadataToken)
+
+                let joined = String.concat ", " names
+
+                let isEquality = metadataName = "op_Equality" || metadataName = "op_Inequality"
+
+                match declared with
+                | [ m ] -> Ok(UserDefined m)
+                // Reference equality, for classes that declare no `==`.
+                | [] when isEquality && clrTypes |> List.forall (fun t -> not t.IsValueType) -> Ok(Predefined "System.Object")
+                | [] -> Error $"no %s{metadataName} on %s{joined}"
+                | several -> Error $"%d{several.Length} methods %s{metadataName} on %s{joined}"
+
+/// The user-defined conversion a cast from `source` to `target` binds, where
+/// one of the two declares it from exactly `source` to exactly `target`.
+/// Returns an error for any other cast.
+let resolveConversion (source: Type) (target: Type) : Result<MethodInfo, string> =
+    let declared =
+        [ source; target ]
+        |> List.distinct
+        |> List.collect (fun t ->
+            t.GetMethods(BindingFlags.Public ||| BindingFlags.Static)
+            |> Array.filter (fun m ->
+                (m.Name = "op_Implicit" || m.Name = "op_Explicit")
+                && m.ReturnType = target
+                && (match m.GetParameters() with
+                    | [| p |] -> p.ParameterType = source
+                    | _ -> false))
+            |> Array.toList)
+
+    match declared with
+    | [ m ] -> Ok m
+    | [] -> Error $"no conversion from %s{source.FullName} to %s{target.FullName}"
+    | several -> Error $"%d{several.Length} conversions from %s{source.FullName} to %s{target.FullName}"
+
 /// The loaded assembly of each compiled module, by module key. `Pipeline`
 /// fills it as it reads imported modules.
 let moduleAssemblies =

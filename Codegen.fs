@@ -280,10 +280,12 @@ type CodegenContext = {
     /// type parameters are collected from its type instead, so neither belongs
     /// here.
     ModuleFunctions: Set<Name>
-    /// The module functions compiled here, by module and name. Each has the
-    /// parameter count of its general entry, and of its keyword-free entry if
-    /// it has one (`needsKeywordFreeEntry`). Read by the binding check.
-    LocalFunctions: Map<string * Name, int * int option>
+    /// The module functions compiled here, by module and name. Each has:
+    /// - the parameter count of its general entry;
+    /// - that of its keyword-free entry, if it has one (`needsKeywordFreeEntry`);
+    /// - the C# names of its keyword parameters that are an `Option`.
+    /// Read by the binding check.
+    LocalFunctions: Map<string * Name, int * int option * Set<string>>
     /// The C# local functions in scope, each with its own type parameters and
     /// its declared type. A loop member has none and its type is not read.
     /// Read by the binding check.
@@ -1057,13 +1059,55 @@ let private spanAccess (clrType: string) (methodName: string) (args: string list
 /// reads off the literal. Checked rather than truncating: a literal too large
 /// for the type it is used at is a mistake, and one `Inference` has already
 /// refused — this is what the run-time answer would be if it had not.
+/// `spelled`, the C# of a literal at `t`, with the binding check's mark for
+/// what it calls, for a number C# has no literal for:
+/// - `((T)(5L))`, a user-defined conversion from `long` or `ulong`;
+/// - `T.Parse("...", culture)`;
+/// - `new T(n, d)`, the constructor of a rational from two `long`s or two
+///   `BigInteger`s.
+/// - Unchanged for any other literal, and unless `BJOLANG_CHECK_BINDING=1`.
+let private literalMark (t: HMType) (spelled: string) : string =
+    let insertAt (i: int) (identity: string) = spelled.Insert(i, $"/*@bind %s{identity}*/")
+
+    let ofResult (r: Result<System.Reflection.MethodBase, string>) =
+        match r with
+        | Ok m -> DotNetInterop.DocId.ofMethod m
+        | Error reason -> $"unresolved (%s{reason})"
+
+    match DotNetInterop.tryClrTypeOf t with
+    | Some clr when DotNetInterop.DocId.checkBinding && not clr.IsPrimitive ->
+        let parse = clr.Name + ".Parse("
+
+        if spelled.StartsWith "((" then
+            let source = if spelled.EndsWith "UL))" then typeof<uint64> else typeof<int64>
+            insertAt 1 (DotNetInterop.resolveConversion source clr |> Result.map (fun m -> m :> System.Reflection.MethodBase) |> ofResult)
+        elif spelled.StartsWith "new " then
+            let parameters = if spelled.Contains ".Parse(" then [| typeof<System.Numerics.BigInteger>; typeof<System.Numerics.BigInteger> |] else [| typeof<int64>; typeof<int64> |]
+
+            let ctor =
+                match clr.GetConstructor parameters with
+                | null -> Error "no constructor"
+                | c -> Ok(c :> System.Reflection.MethodBase)
+
+            insertAt (spelled.IndexOf '(' + 1) (ofResult ctor)
+        elif spelled.Contains parse then
+            let method =
+                match clr.GetMethod("Parse", [| typeof<string>; typeof<System.IFormatProvider> |]) with
+                | null -> Error "no Parse(string, IFormatProvider)"
+                | m -> Ok(m :> System.Reflection.MethodBase)
+
+            insertAt (spelled.IndexOf parse + parse.Length) (ofResult method)
+        else
+            spelled
+    | _ -> spelled
+
 let private numericLiteral (where: Lexer.Range) (t: HMType) (text: string) : string =
     // A literal at a newtype is one at the number type it wraps.
     match NumericLiteral.settled (eraseNewtypes t) with
     | TVar _ as v -> $"%s{typeToString v}.CreateChecked(%s{NumericLiteral.digits text})"
     | concrete ->
         match NumericLiteral.csharp concrete text with
-        | Some spelled -> spelled
+        | Some spelled -> literalMark concrete spelled
         | None -> codegenError where $"'%s{text}' is a number, and the type it reached emission at is not one."
 
 /// Does this expression yield no C# value at all?
@@ -3405,6 +3449,60 @@ let rec private unsignedZero (t: HMType) =
     | TMeta { Value = Some inner } -> unsignedZero inner
     | _ -> None
 
+/// The binding check's mark for a C# operator, by its metadata name
+/// (`op_Addition`), written after the `(` of its parenthesized form.
+///
+/// - `operands` are the operand types and `result` the expression's type.
+/// - A predefined operator is marked as `member` of the promoted type, which
+///   Roslyn gives as the containing type of a built-in operator.
+/// - A generic-math operator is marked as `member` of its interface,
+///   constructed at the operand and result types.
+let private operatorMark (metadataName: string) (operands: HMType list) (result: HMType) : string =
+    if not DotNetInterop.DocId.checkBinding then
+        ""
+    else
+        // A newtype is the type it wraps, and a literal is at its settled type.
+        let runtimeType = eraseNewtypes >> NumericLiteral.settled
+        let operands = List.map runtimeType operands
+        let result = runtimeType result
+
+        let identity =
+            match DotNetInterop.resolveOperator metadataName operands with
+            | Ok(DotNetInterop.Predefined t) -> $"member %s{metadataName} %s{t}"
+            | Ok(DotNetInterop.UserDefined m) -> DotNetInterop.DocId.ofMethod m
+            | Ok(DotNetInterop.GenericMath(name, arity)) ->
+                // The operand types, then the result's. `~` is declared by
+                // `IBitwiseOperators<TSelf, TOther, TResult>`, whose `TOther`
+                // it has no operand for: it is `TSelf`.
+                let args = (List.truncate (arity - 1) operands) @ [ result ]
+                let args = if args.Length < arity then operands.Head :: args else args
+                let text = args |> List.map (typeToString >> markedType) |> String.concat ", "
+                $"member %s{metadataName} %s{name}<%s{text}>"
+            | Error reason -> $"unresolved (%s{reason})"
+
+        $"/*@bind %s{identity}*/"
+
+/// The metadata name of each binary C# operator Codegen writes.
+let private operatorMetadataNames =
+    dict
+        [ "+", "op_Addition"
+          "-", "op_Subtraction"
+          "*", "op_Multiply"
+          "/", "op_Division"
+          "%", "op_Modulus"
+          "&", "op_BitwiseAnd"
+          "|", "op_BitwiseOr"
+          "^", "op_ExclusiveOr"
+          "<<", "op_LeftShift"
+          ">>", "op_RightShift"
+          ">>>", "op_UnsignedRightShift"
+          "<", "op_LessThan"
+          ">", "op_GreaterThan"
+          "<=", "op_LessThanOrEqual"
+          ">=", "op_GreaterThanOrEqual"
+          "==", "op_Equality"
+          "!=", "op_Inequality" ]
+
 /// Emits `body`, cast back to `t` where C# promoted the operands out of it.
 ///
 /// `-(byte)5` and `(byte)5 & (byte)3` are both `int` in C#, but Bjolang has
@@ -5042,6 +5140,88 @@ and private inlineBuiltinFor
         else
             Some(parts, ""))
 
+/// The module function a call of `target` binds to, by module key and name.
+/// `None` for any other call, and unless `BJOLANG_CHECK_BINDING=1`.
+///
+/// - An alias is no `Methods` entry, and is a method if what it names
+///   is: a function compiled here, or a method of its module's assembly.
+///   Otherwise it names a field, and the call is a delegate's.
+/// - The suspending copy of an import is a module function too, found
+///   through the function it copies, as `qualifiedName` finds it.
+and private moduleFunctionOf (ctx: CodegenContext) (target: TypedExpr) (args: TypedExpr list) (kwArgs: (Name * TypedExpr) list) : (string * Name) option =
+    match target.Node with
+    | TIdent (name, _) when DotNetInterop.DocId.checkBinding ->
+        let copied =
+            let text = Name.text name
+            Name.ofString(text.Substring(0, max 0 (text.Length - (Naming.suspendingCopy "").Length)))
+
+        let isMethod (modName, member') =
+            ctx.LocalFunctions.ContainsKey((modName, member'))
+            || (DotNetInterop.resolveModuleFunction
+                    modName
+                    (Prelude.moduleClrMemberName (Naming.emittedTypeName (Name.text member')))
+                    args.Length
+                    (not kwArgs.IsEmpty))
+                .IsOk
+
+        // `Class::name`, from an inlined body: the module whose
+        // qualified class it is, compiled here or imported.
+        let qualified =
+            match Naming.splitModuleQualified (Name.text name) with
+            | Some(qualifier, member') ->
+                Seq.append (ctx.LocalFunctions.Keys |> Seq.map fst) DotNetInterop.moduleAssemblies.Keys
+                |> Seq.tryFind (fun modName -> Naming.qualifiedModuleClass modName = qualifier)
+                |> Option.map (fun modName -> modName, Name.ofString member')
+            | None -> None
+
+        match Map.tryFind name ctx.GlobalBindings, Map.tryFind copied ctx.GlobalBindings with
+        | _ when qualified.IsSome && isMethod qualified.Value -> qualified
+        | Some(modName, member'), _ when modName <> "" && (ctx.Methods.Contains name || isMethod (modName, member')) ->
+            Some(modName, member')
+        | None, Some(modName, member') when Naming.isSuspendingCopy (Name.text name) && modName <> "" ->
+            Some(modName, Name.ofString(Naming.suspendingCopy (Name.text member')))
+        | _ -> None
+    | _ -> None
+
+/// The binding check's mark for each keyword argument of a call of a module
+/// function, written after a `(` around the argument:
+/// - `implicit member op_Implicit BjolangRuntime.Option<T>` where the
+///   parameter is an `Option`, which the value reaches through the runtime's
+///   implicit conversion;
+/// - `implicit none` where the parameter is the value's type, or a class it
+///   derives from.
+/// - Empty for any other callee, and unless `BJOLANG_CHECK_BINDING=1`.
+and private keywordMarks (ctx: CodegenContext) (target: TypedExpr) (args: TypedExpr list) (kwArgs: (Name * TypedExpr) list) : string list =
+    let options =
+        match moduleFunctionOf ctx target args kwArgs with
+        | Some(modName, member') ->
+            match Map.tryFind (modName, member') ctx.LocalFunctions with
+            | Some(_, _, options) -> Some options
+            | None ->
+                let clrName = Prelude.moduleClrMemberName (Naming.emittedTypeName (Name.text member'))
+
+                match DotNetInterop.resolveModuleFunction modName clrName args.Length true with
+                | Ok m ->
+                    m.GetParameters()
+                    |> Array.filter (fun p ->
+                        p.ParameterType.IsGenericType
+                        && p.ParameterType.GetGenericTypeDefinition().FullName = "BjolangRuntime+Option`1")
+                    |> Array.map (fun p -> p.Name)
+                    |> Set.ofArray
+                    |> Some
+                | Error _ -> None
+        | None -> None
+
+    match options with
+    | Some options ->
+        kwArgs
+        |> List.map (fun (kwName, kwExpr) ->
+            if options.Contains(keywordParamName (Name.text kwName)) then
+                $"/*@bind implicit member op_Implicit BjolangRuntime.Option<%s{markedType (typeToString kwExpr.Type)}>*/"
+            else
+                "/*@bind implicit none*/")
+    | None -> kwArgs |> List.map (fun _ -> "")
+
 /// The binding check's mark for a call of `target`, written after its `(`.
 /// Empty unless `BJOLANG_CHECK_BINDING=1`. `args` are the positional
 /// arguments, the rest array included.
@@ -5085,51 +5265,12 @@ and private callMark (ctx: CodegenContext) (target: TypedExpr) (args: TypedExpr 
             | None -> ""
         | _ -> ""
 
-    // The module function a call binds to, marked for the binding check:
+    // The module function a call binds to:
     // - an import, by the ID of the method reflection finds in its module;
     // - a function compiled here, by its class, method name and parameter
     //   count, which tells its two entries apart;
     // - either followed by the type arguments C# is to read or infer.
-    //
-    // - An alias is no `Methods` entry, and is a method if what it names
-    //   is: a function compiled here, or a method of its module's assembly.
-    //   Otherwise it names a field, and the call is a delegate's.
-    // - The suspending copy of an import is a module function too, found
-    //   through the function it copies, as `qualifiedName` finds it.
-    let moduleFunction =
-        match target.Node with
-        | TIdent (name, _) when DotNetInterop.DocId.checkBinding ->
-            let copied =
-                let text = Name.text name
-                Name.ofString(text.Substring(0, max 0 (text.Length - (Naming.suspendingCopy "").Length)))
-
-            let isMethod (modName, member') =
-                ctx.LocalFunctions.ContainsKey((modName, member'))
-                || (DotNetInterop.resolveModuleFunction
-                        modName
-                        (Prelude.moduleClrMemberName (Naming.emittedTypeName (Name.text member')))
-                        args.Length
-                        (not kwArgs.IsEmpty))
-                    .IsOk
-
-            // `Class::name`, from an inlined body: the module whose
-            // qualified class it is, compiled here or imported.
-            let qualified =
-                match Naming.splitModuleQualified (Name.text name) with
-                | Some(qualifier, member') ->
-                    Seq.append (ctx.LocalFunctions.Keys |> Seq.map fst) DotNetInterop.moduleAssemblies.Keys
-                    |> Seq.tryFind (fun modName -> Naming.qualifiedModuleClass modName = qualifier)
-                    |> Option.map (fun modName -> modName, Name.ofString member')
-                | None -> None
-
-            match Map.tryFind name ctx.GlobalBindings, Map.tryFind copied ctx.GlobalBindings with
-            | _ when qualified.IsSome && isMethod qualified.Value -> qualified
-            | Some(modName, member'), _ when modName <> "" && (ctx.Methods.Contains name || isMethod (modName, member')) ->
-                Some(modName, member')
-            | None, Some(modName, member') when Naming.isSuspendingCopy (Name.text name) && modName <> "" ->
-                Some(modName, Name.ofString(Naming.suspendingCopy (Name.text member')))
-            | _ -> None
-        | _ -> None
+    let moduleFunction = moduleFunctionOf ctx target args kwArgs
 
     let functionMark =
         match target.Node, moduleFunction with
@@ -5146,7 +5287,7 @@ and private callMark (ctx: CodegenContext) (target: TypedExpr) (args: TypedExpr 
 
                 let identity =
                     match Map.tryFind (modName, member') ctx.LocalFunctions with
-                    | Some(general, keywordFree) ->
+                    | Some(general, keywordFree, _) ->
                         let count =
                             match keywordFree with
                             | Some count when kwArgs.IsEmpty && args.Length = count -> count
@@ -5256,17 +5397,20 @@ and private generateApply
 
         match name, unsignedZero expr.Type with
         | (Name.Is "negate"), Some zero ->
-            append ctx $"unchecked(%s{zero} - ("
+            let mark = operatorMark "op_Subtraction" [ expr.Type; expr.Type ] expr.Type
+            append ctx $"unchecked(%s{mark}%s{zero} - ("
             operand ctx
             append ctx "))"
         | _ ->
             if constant then append ctx "unchecked("
 
             castPromoted ctx expr.Type (fun () ->
+                let operandType = args.Head.Type
+
                 match name with
-                | (Name.Is "negate") -> append ctx "(-("
-                | (Name.Is "recip") -> append ctx "(1 / ("
-                | _ -> append ctx "(~("
+                | (Name.Is "negate") -> append ctx ("(" + operatorMark "op_UnaryNegation" [ operandType ] expr.Type + "-(")
+                | (Name.Is "recip") -> append ctx ("(" + operatorMark "op_Division" [ operandType; operandType ] expr.Type + "1 / (")
+                | _ -> append ctx ("(" + operatorMark "op_OnesComplement" [ operandType ] expr.Type + "~(")
 
                 operand ctx
                 append ctx "))")
@@ -5276,7 +5420,7 @@ and private generateApply
     // `(if c #f #t)` at `bool`: see `Simplify.strictNot`.
     | TIdent (name, _) when name = Simplify.strictNot && args.Length = 1 && kwArgs.IsEmpty ->
         let operand = (prepareOperands ctx args).Head
-        append ctx "(!("
+        append ctx ("(" + operatorMark "op_LogicalNot" [ args.Head.Type ] expr.Type + "!(")
         operand ctx
         append ctx "))"
 
@@ -5291,9 +5435,10 @@ and private generateApply
         if constant then append ctx "unchecked("
 
         castPromoted ctx expr.Type (fun () ->
-            append ctx "("
+            let op = infixOperators[name]
+            append ctx $"(%s{operatorMark operatorMetadataNames[op] [ args[0].Type; args[1].Type ] expr.Type}"
             emitters[0] ctx
-            append ctx $" %s{infixOperators[name]} "
+            append ctx $" %s{op} "
             emitters[1] ctx
             append ctx ")")
 
@@ -5301,7 +5446,7 @@ and private generateApply
 
     | TIdent (name, _) when List.contains (Name.text name) [ "<"; ">"; "<="; ">=" ] && args.Length = 2 && kwArgs.IsEmpty ->
         let emitters = prepareOperands ctx args
-        append ctx "("
+        append ctx $"(%s{operatorMark operatorMetadataNames[Name.text name] [ args[0].Type; args[1].Type ] expr.Type}"
         emitters[0] ctx
         append ctx $" %s{Name.text name} "
         emitters[1] ctx
@@ -5408,7 +5553,7 @@ and private generateApply
     // to a comparer call.
     | TIdent ((Name.Is "clr-eq"), _) when args.Length = 2 && kwArgs.IsEmpty ->
         let emitters = prepareOperands ctx args
-        append ctx "("
+        append ctx ("(" + operatorMark "op_Equality" [ args[0].Type; args[1].Type ] expr.Type)
         emitters[0] ctx
         append ctx " == "
         emitters[1] ctx
@@ -5508,6 +5653,15 @@ and private generateApply
                         emit c
                         append c "))"
                 | _ -> emit)
+            |> List.zip (keywordMarks ctx target args kwArgs)
+            |> List.map (fun (mark, emit) ->
+                if mark = "" then
+                    emit
+                else
+                    fun (c: CodegenContext) ->
+                        append c $"(%s{mark}"
+                        emit c
+                        append c ")")
 
         // A call to a bjoroutine is the yield point, and this is where it
         // becomes one. The method returns `ValueTask<T>`, the language says the
@@ -10816,7 +10970,14 @@ let generateProgram
                         | TDefun (n, _, args, kwArgs, restArg, _, _, _, _) ->
                             let positional = args.Length + (if restArg.IsSome then 1 else 0)
                             let keywordFree = if needsKeywordFreeEntry kwArgs then Some positional else None
-                            Some((Name.text moduleName, n), (positional + kwArgs.Length, keywordFree))
+
+                            let options =
+                                kwArgs
+                                |> List.filter (fun (_, kwType, kwDefault) -> (csharpConstantDefault kwType kwDefault).IsNone)
+                                |> List.map (fun (kwName, _, _) -> keywordParamName (Name.text kwName))
+                                |> Set.ofList
+
+                            Some((Name.text moduleName, n), (positional + kwArgs.Length, keywordFree, options))
                         | _ -> None)
                 | _ -> [])
             |> Map.ofList
