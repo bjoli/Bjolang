@@ -347,7 +347,12 @@ let private errorsOf (diagnostics: Diagnostic seq) =
 ///   - `local Class name count`, a module function compiled in this same
 ///     compilation, which no ID can be computed for yet;
 ///   - `localfun name`, a C# local function;
-///   - `invoke Type`, the `Invoke` of a delegate type. `T1...` are the type
+///   - `invoke Type`, the `Invoke` of a delegate type;
+///   - `member name Type`, a method of that name declared on the constructed
+///     type, for a call of a trait method;
+///   - `memberof name Type`, the same on the type's generic definition, for
+///     a call through a dictionary whose constructed type is its
+///     declaration's. `T1...` are the type
 ///   arguments of a generic method call, compared after binding each as a C#
 ///   type at the call. They are the leading ones: a function with trait
 ///   associated types has more, which C# infers from the dictionary arguments.
@@ -405,6 +410,26 @@ let private checkBindings (compilation: CSharpCompilation) : string list =
                           match identity.Split ' ', symbol with
                           | _, (:? IMethodSymbol as m) when identity.StartsWith("invoke ", StringComparison.Ordinal) ->
                               if m.MethodKind = MethodKind.DelegateInvoke && sameType m.ContainingType (typeAt (identity.Substring 7)) then
+                                  None
+                              else
+                                  Some(describe m)
+                          | _, (:? IMethodSymbol as m) when identity.StartsWith("member ", StringComparison.Ordinal) ->
+                              let rest = identity.Substring 7
+                              let space = rest.IndexOf ' '
+                              let name, typeText = rest.Substring(0, space), rest.Substring(space + 1)
+
+                              if m.Name = name && sameType m.ContainingType (typeAt typeText) then None else Some(describe m)
+                          | _, (:? IMethodSymbol as m) when identity.StartsWith("memberof ", StringComparison.Ordinal) ->
+                              let rest = identity.Substring 9
+                              let space = rest.IndexOf ' '
+                              let name, typeText = rest.Substring(0, space), rest.Substring(space + 1)
+
+                              let definition =
+                                  match typeAt typeText with
+                                  | null -> null
+                                  | t -> t.OriginalDefinition
+
+                              if m.Name = name && SymbolEqualityComparer.Default.Equals(m.ContainingType.OriginalDefinition, definition) then
                                   None
                               else
                                   Some(describe m)

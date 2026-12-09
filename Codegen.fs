@@ -3946,11 +3946,30 @@ let rec generateExpr (ctx: CodegenContext) (expr: TypedExpr) : unit =
         let suspends = callSuspends methodType
         if suspends then append ctx "(await "
 
+        let receiverHoisted = (hoistedOperands ctx (dict :: args)).Head
         let emitters = prepareOperands ctx (dict :: args)
         emitters.Head ctx
         append ctx "."
         append ctx (sanitizeName mName)
         append ctx "("
+
+        // The trait's method on the dictionary's type, for the binding check:
+        // - a dictionary an impl's factory makes, or its singleton `Instance`,
+        //   has the impl class's type, unless it is moved to a temporary;
+        // - any other is the trait's interface. Only its definition is
+        //   compared: a dictionary parameter's constructed type is the one
+        //   it was declared with, and the call's type need not spell its
+        //   associated types the same way.
+        if DotNetInterop.DocId.checkBinding then
+            let method = (sanitizeName mName).TrimStart '@'
+
+            match dict.Node with
+            | TApply({ Node = TIdent(impl, tArgs) }, _, _)
+            | TIdent(impl, tArgs) when
+                (Name.text impl).Contains "::" && not (isModuleQualified (Name.text impl)) && not receiverHoisted
+                ->
+                append ctx $"/*@bind member %s{method} %s{markedType (implClassOf (Name.text impl) tArgs)}*/"
+            | _ -> append ctx $"/*@bind memberof %s{method} %s{markedType (typeToString iType)}*/"
         for i, emit in List.indexed emitters.Tail do
             if i > 0 then append ctx ", "
             emit ctx
@@ -4567,6 +4586,24 @@ and private generateOutCall
     outValue
 
 /// The C# class of the module `modName`.
+/// The C# class a trait impl's `::` name calls into: the part before `::`,
+/// without a trailing `.Instance`, with the type arguments on its first
+/// portion, as `generateApply` writes `Impl<T>.Instance.method`.
+and private implClassOf (name: string) (tArgs: HMType list) : string =
+    let portions = name.Substring(0, name.LastIndexOf "::").Split('.') |> List.ofArray
+
+    let portions =
+        match List.rev portions with
+        | "Instance" :: rest when not rest.IsEmpty -> List.rev rest
+        | _ -> portions
+
+    let typeArgs =
+        if tArgs.IsEmpty then ""
+        else "<" + (tArgs |> List.map elementTypeToString |> String.concat ", ") + ">"
+
+    sanitizeIdent portions.Head + typeArgs
+    + (portions.Tail |> List.map (fun p -> "." + sanitizeIdent p) |> String.concat "")
+
 and private moduleClassOf (modName: string) =
     if Naming.isModuleKey modName then
         moduleClassReference $"%s{Naming.namespaceOfKey modName}.%s{moduleClassName modName}"
@@ -4767,22 +4804,29 @@ and private hoistForm (ctx: CodegenContext) (expr: TypedExpr) (body: TypedExpr) 
 /// The list must be given in *source* order; the returned emitters may be used
 /// in any order, which is what `TApply`'s keyword branch needs.
 and private prepareOperands (ctx: CodegenContext) (operands: TypedExpr list) : (CodegenContext -> unit) list =
-    let hoisted =
-        match ctx.Prelude with
-        | Some prelude when operands |> List.exists containsHoist ->
-            let lastHoisted =
-                operands
-                |> List.mapi (fun i e -> i, containsHoist e)
-                |> List.filter snd
-                |> List.map fst
-                |> List.max
-
-            Some(prelude, lastHoisted)
-        | _ -> None
-
-    match hoisted with
+    match ctx.Prelude with
+    | Some prelude ->
+        List.zip operands (hoistedOperands ctx operands)
+        |> List.map (fun (operand, hoisted) ->
+            if hoisted then
+                let tmp = hoistToTemp ctx prelude operand
+                fun (c: CodegenContext) -> append c tmp
+            else
+                fun (c: CodegenContext) -> generateExpr c operand)
     | None -> operands |> List.map (fun operand -> fun (c: CodegenContext) -> generateExpr c operand)
-    | Some(prelude, lastHoisted) ->
+
+/// Which of its operands `prepareOperands` moves into a temporary, which is
+/// declared with the operand's type as `typeToString` spells it.
+and private hoistedOperands (ctx: CodegenContext) (operands: TypedExpr list) : bool list =
+    match ctx.Prelude with
+    | Some _ when operands |> List.exists containsHoist ->
+        let lastHoisted =
+            operands
+            |> List.mapi (fun i e -> i, containsHoist e)
+            |> List.filter snd
+            |> List.map fst
+            |> List.max
+
         let constant (e: TypedExpr) =
             match e.Node with
             | TInt _
@@ -4792,15 +4836,8 @@ and private prepareOperands (ctx: CodegenContext) (operands: TypedExpr list) : (
             | TIdent(n, _) -> not (Set.contains n ctx.Assigned)
             | _ -> false
 
-        operands
-        |> List.mapi (fun i operand ->
-            if i < lastHoisted && constant operand then
-                fun (c: CodegenContext) -> generateExpr c operand
-            elif i <= lastHoisted then
-                let tmp = hoistToTemp ctx prelude operand
-                fun (c: CodegenContext) -> append c tmp
-            else
-                fun (c: CodegenContext) -> generateExpr c operand)
+        operands |> List.mapi (fun i operand -> i <= lastHoisted && not (i < lastHoisted && constant operand))
+    | _ -> operands |> List.map (fun _ -> false)
 
 /// The positional operands of a call to `target`, each ordinary function that
 /// fills a suspending parameter wrapped in `Colour.Lift`.
@@ -5287,7 +5324,18 @@ and private generateApply
                             (not kwArgs.IsEmpty))
                         .IsOk
 
+                // `Class::name`, from an inlined body: the module whose
+                // qualified class it is, compiled here or imported.
+                let qualified =
+                    match Naming.splitModuleQualified (Name.text name) with
+                    | Some(qualifier, member') ->
+                        Seq.append (ctx.LocalFunctions.Keys |> Seq.map fst) DotNetInterop.moduleAssemblies.Keys
+                        |> Seq.tryFind (fun modName -> Naming.qualifiedModuleClass modName = qualifier)
+                        |> Option.map (fun modName -> modName, Name.ofString member')
+                    | None -> None
+
                 match Map.tryFind name ctx.GlobalBindings, Map.tryFind copied ctx.GlobalBindings with
+                | _ when qualified.IsSome && isMethod qualified.Value -> qualified
                 | Some(modName, member'), _ when modName <> "" && (ctx.Methods.Contains name || isMethod (modName, member')) ->
                     Some(modName, member')
                 | None, Some(modName, member') when Naming.isSuspendingCopy (Name.text name) && modName <> "" ->
@@ -5336,7 +5384,13 @@ and private generateApply
             else
                 match target.Node with
                 | TIdent _ when builtinMark <> "" || moduleFunction.IsSome -> ""
-                | TIdent (name, _) when (Name.text name).Contains "::" -> ""
+                // A trait's landing pad or factory, `Impl.Instance::method` or
+                // `Impl::Make`: a method of the impl class, with the call's
+                // type arguments on the class, as the branch below writes it.
+                | TIdent (name, tArgs) when (Name.text name).Contains "::" && not (isModuleQualified (Name.text name)) ->
+                    let text = Name.text name
+                    let method = text.Substring(text.LastIndexOf "::" + 2)
+                    $"/*@bind member %s{(sanitizeIdent method).TrimStart '@'} %s{markedType (implClassOf text tArgs)}*/"
                 | TIdent (name, _) when ctx.LocalMethods.ContainsKey name ->
                     let typeParams, declared = ctx.LocalMethods[name]
                     let bound = bindTypeVars Map.empty declared target.Type

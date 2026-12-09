@@ -369,6 +369,15 @@ let qualifiedModuleClassName (path: string) =
     let key = moduleKeyOfPath path
     $"%s{namespaceOfKey key}.%s{moduleClassName key}"
 
+/// The class a module's bindings are qualified with in a `qualifiedBinding`:
+/// `BjoMod.bjosql.core_Module` for a module key, the class name alone for
+/// any other module.
+let qualifiedModuleClass (moduleName: string) =
+    if isModuleKey moduleName then
+        $"%s{namespaceOfKey moduleName}.%s{moduleClassName moduleName}"
+    else
+        moduleClassName moduleName
+
 /// The reference an inlined body uses for a free name that belongs to a module.
 ///
 /// A spliced body may land next to a local of the same name, so a bare
@@ -380,13 +389,7 @@ let qualifiedModuleClassName (path: string) =
 /// — because two packages may each have a `core`, and the class name alone
 /// cannot say which. `Codegen` writes the namespace out only where it has to.
 let qualifiedBinding (moduleName: string) (name: string) =
-    let cls =
-        if isModuleKey moduleName then
-            $"%s{namespaceOfKey moduleName}.%s{moduleClassName moduleName}"
-        else
-            moduleClassName moduleName
-
-    $"%s{cls}::%s{name}"
+    $"%s{qualifiedModuleClass moduleName}::%s{name}"
 
 /// A static method of the runtime's `BjolangRuntime` class, by its Bjolang
 /// name, for a call the checker inserts (`apply`'s `list->array`).
