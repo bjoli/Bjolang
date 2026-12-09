@@ -5,19 +5,22 @@
 ;; you — the same deal as calling a bjoroutine, and for the same reason: §1's
 ;; direct style says suspension is invisible at the call site.
 ;;
-;; That works at all because `FiberMethodBuilder.AwaitUnsafeOnCompleted` is
-;; generic over the awaiter, so a plain BCL task can be awaited inside a
-;; compiled bjoroutine with no CML involvement whatsoever — no promise, no
-;; `SyncState`, no nack node. §7.1: most BCL calls are "give me the bytes", not
-;; "race this against a cancel channel", so the direct call is the default and
-;; the event form is what you ask for.
+;; A bjoroutine is a runtime-async method, so a plain BCL task is awaited
+;; inside it with no CML involvement whatsoever — no promise, no `SyncState`,
+;; no nack node. The emitter wraps the task in `Bjoml.Foreign.Of`, which
+;; restores the fiber's context when the call returns or resumes.
+;;
+;; §7.1: most BCL calls are "give me the bytes", not "race this against a
+;; cancel channel", so the direct call is the default and the event form is
+;; what you ask for.
 ;;
 ;; Two things the emitter adds, neither of them optional (§7.2):
 ;;
-;;   * **`.ConfigureAwait(false)`.** A bare `TaskAwaiter` captures the ambient
-;;     `SynchronizationContext` and posts the continuation back to it; in a
-;;     WinForms or legacy ASP.NET host that serialises the whole fiber pool onto
-;;     one thread and can deadlock outright. It is the emitter's job because it
+;;   * **`ConfigureAwait(false)`**, inside `Foreign.Of`. A bare `TaskAwaiter`
+;;     captures the ambient `SynchronizationContext` and posts the
+;;     continuation back to it; in a WinForms or legacy ASP.NET host that
+;;     serialises the whole fiber pool onto one thread and can deadlock
+;;     outright. It is the emitter's job because it
 ;;     is not a decision any call site should be making.
 ;;
 ;;   * **The ambient cancellation token.** The overload taking a

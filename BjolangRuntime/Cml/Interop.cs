@@ -27,9 +27,9 @@ public static class Bjo
 
     /// <summary>
     /// <c>(spawn bjoroutine)</c>. Returns a <see cref="Promise{T}"/>, NOT a
-    /// <see cref="Fiber{T}"/>: a fiber is a compiler artifact, while a promise is a
-    /// first-class value that is both joinable and composable with <c>choose</c>.
-    /// That composability is the whole point — you cannot write
+    /// a <c>ValueTask</c>: a body's task is a compiler artifact, while a
+    /// promise is a first-class value that is both joinable and composable with
+    /// <c>choose</c>. That composability is the whole point — you cannot write
     /// <c>(sync (choose (promise-join p) (channel-get cancel)))</c> if spawn hands
     /// back a task.
     ///
@@ -41,7 +41,7 @@ public static class Bjo
     /// Note for callers: C# cannot infer <typeparamref name="T"/> from an async
     /// lambda, so write <c>Bjo.Spawn&lt;int&gt;(async () =&gt; ...)</c>.
     /// </summary>
-    public static Promise<T> Spawn<T>(Func<Fiber<T>> body) => Spawn(body, null);
+    public static Promise<T> Spawn<T>(Func<ValueTask<T>> body) => Spawn(body, null);
 
     /// <summary>
     /// The same spawn, told who owns the fiber.
@@ -51,7 +51,7 @@ public static class Bjo
     /// field is set before the enqueue: after it, the fiber may already be running
     /// on another thread and may already have landed.
     /// </summary>
-    public static Promise<T> Spawn<T>(Func<Fiber<T>> body, IFiberLanding? landing)
+    public static Promise<T> Spawn<T>(Func<ValueTask<T>> body, IFiberLanding? landing)
     {
         var inherited = FiberContext.ForChild();
         var core = new FiberCore<T>(body, inherited);
@@ -66,7 +66,7 @@ public static class Bjo
     /// <see cref="StatefulFiberCore{TState, T}"/>), so a value-typed state — the
     /// idiomatic tuple — is not boxed.
     /// </summary>
-    public static Promise<TResult> Spawn<TState, TResult>(Func<TState, Fiber<TResult>> body, TState state)
+    public static Promise<TResult> Spawn<TState, TResult>(Func<TState, ValueTask<TResult>> body, TState state)
     {
         var inherited = FiberContext.ForChild();
         var core = new StatefulFiberCore<TState, TResult>(body, state, inherited);
@@ -75,26 +75,6 @@ public static class Bjo
     }
 
     /// <summary>Spawn a bjoroutine with no useful result.</summary>
-    public static Promise<Unit> Spawn(Func<Fiber> body)
-    {
-        var inherited = FiberContext.ForChild();
-        var core = new FiberCore<Unit>(body, inherited);
-        Scheduler.EnqueueSpawn(core);
-        return core;
-    }
-
-    /// <summary>
-    /// Spawn a bjoroutine with state and no useful result. Enables zero-closure
-    /// static lambdas; the state is stored typed and inline, unboxed.
-    /// </summary>
-    public static Promise<Unit> Spawn<TState>(Func<TState, Fiber> body, TState state)
-    {
-        var inherited = FiberContext.ForChild();
-        var core = new StatefulFiberCore<TState, Unit>(body, state, inherited);
-        Scheduler.EnqueueSpawn(core);
-        return core;
-    }
-
     // -----------------------------------------------------------------------
     // entry point
     // -----------------------------------------------------------------------
@@ -106,19 +86,44 @@ public static class Bjo
     /// DO NOT call this from a thread-pool thread: the fiber needs pool threads to
     /// make progress and you are holding one hostage.
     /// </summary>
-    public static T RunToCompletion<T>(Func<Fiber<T>> body)
+    public static T RunToCompletion<T>(Func<ValueTask<T>> body)
     {
-        var fiber = body();
-        if (fiber.Core is not { } p) return fiber.Result;
-        WaitFor(p);
-        return p.GetAwaiter().GetResult();
-    }
+        // The trace's key for this fiber, which has no core.
+        var fiber = FiberTrace.Enabled ? new object() : null;
+        var prevFiber = FiberTrace.Enabled ? FiberTrace.EnterFiber(fiber) : null;
 
-    public static void RunToCompletion(Func<Fiber> body)
-    {
-        if (body().Core is not { } p) return;
-        WaitFor(p);
-        p.GetAwaiter().GetResult();
+        // A body that suspends returns here with its own context still
+        // installed, from wherever it suspended. This thread goes on with
+        // its own.
+        var context = FiberContext.Current;
+        ValueTask<T> task;
+        try
+        {
+            task = body();
+        }
+        finally
+        {
+            FiberContext.Current = context;
+            if (FiberTrace.Enabled) FiberTrace.LeaveFiber(prevFiber);
+        }
+
+        if (task.IsCompleted)
+        {
+            if (fiber is not null) FiberTrace.Ended(fiber);
+            return task.GetAwaiter().GetResult();
+        }
+
+        var p = new Promise<T>();
+        var awaiter = task.ConfigureAwait(false).GetAwaiter();
+        awaiter.UnsafeOnCompleted([NonUserCode] () =>
+        {
+            if (fiber is not null) FiberTrace.Ended(fiber);
+            try { p.TrySetResult(awaiter.GetResult()); }
+            catch (Exception e) { p.TrySetException(e); }
+        });
+
+        WaitFor(p, fiber);
+        return p.GetAwaiter().GetResult();
     }
 
     /// <summary>
@@ -127,7 +132,7 @@ public static class Bjo
     /// Uses a monitor rather than a ManualResetEventSlim because the completing
     /// thread must not be able to touch a disposed handle after we wake.
     /// </summary>
-    private static void WaitFor<T>(Promise<T> p)
+    private static void WaitFor<T>(Promise<T> p, object? fiber)
     {
         var gate = new object();
         bool completed = false;
@@ -141,7 +146,8 @@ public static class Bjo
             }
         });
 
-        var traced = FiberTrace.Enabled && !completed ? FiberTrace.ThreadWaiting(p) : null;
+        // The trace shows this thread as the outermost frame of the fiber.
+        var traced = FiberTrace.Enabled && !completed ? FiberTrace.ThreadWaiting(fiber ?? p) : null;
         try
         {
             lock (gate)
@@ -153,35 +159,6 @@ public static class Bjo
         {
             if (traced is not null) FiberTrace.ThreadDone(traced);
         }
-    }
-}
-
-/// <summary>
-/// Moves a spawned body's outcome into the spawn's promise.
-///
-/// Usually there is nothing to do: the body's builder took the spawn's core
-/// through <c>CurrentSpawning</c> and completes it directly. The core is a
-/// different one, or none, when the body is not itself the bjoroutine that took
-/// it: a lambda that calls one and returns another's fiber, or a fiber that
-/// completed without suspending through a builder that never saw the core.
-/// </summary>
-[NonUserCode]
-internal static class SpawnSettle
-{
-    [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    internal static void Settle<T>(in Fiber<T> fiber, FiberCore<T> core)
-    {
-        var p = fiber.Core;
-        if (p is null) core.TrySetResult(fiber.Result);
-        else if (!ReferenceEquals(p, core)) p.Forward(core);
-    }
-
-    [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    internal static void Settle(in Fiber fiber, FiberCore<Unit> core)
-    {
-        var p = fiber.Core;
-        if (p is null) core.TrySetResult(default);
-        else if (!ReferenceEquals(p, core)) p.Forward(core);
     }
 }
 

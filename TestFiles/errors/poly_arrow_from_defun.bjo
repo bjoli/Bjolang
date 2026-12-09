@@ -7,8 +7,8 @@
 ;;
 ;; Selection happens anyway rather than falling back to the ordinary copy. The
 ;; ordinary copy takes `Func<int,int>` and would be handed a
-;; `Func<int,Fiber<int>>`, which is a Roslyn error in generated code; a clean
-;; rejection here is the better of the two.
+;; `Func<int,ValueTask<int>>`, which is a Roslyn error in generated code; a
+;; clean rejection here is the better of the two.
 ;;
 ;; What this pins is the *name*. The call has been rewritten to `apply-twice__bjo`
 ;; by the time it is checked, and the message must not say so — that member

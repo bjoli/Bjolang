@@ -3,6 +3,38 @@
 
 What each change guarantees, and what it leaves open.
 
+* Bjoroutines are runtime-async methods
+
+- *A ~defbjo~ compiles to an ~async ValueTask<T>~ method with .NET 11's
+  runtime async* (~runtime-async=on~ in csc, in-process Roslyn and every
+  generated csproj). ~Bjoml.Fiber<T>~, its builder, ~FiberStateMachineBox~
+  and ~CalledFiber~ are removed. A .NET ~Func<..., ValueTask<T>>~ is a
+  ~-bjo->~ arrow, as ~Func<..., Fiber<T>>~ was.
+- *~FiberContext.Current~ is carried by the awaiters, not the builder.*
+  - Every CML awaiter parks a pooled resume (~Resumes.Of~) that captures the
+    context and reinstates it on resume.
+  - An ~#:async~ call is emitted as ~await Bjoml.Foreign.Of(FiberContext.Current,
+    call)~, which does the same for a .NET task.
+  - A synchronous caller of a bjoroutine (~FnPorts.Call~,
+    ~Bjo.RunToCompletion~) saves and restores the context around the call.
+    A callee that suspends returns with its own context installed; before,
+    the builder restored the caller's.
+- *An ~AsyncLocal~ set inside a fiber now survives the fiber's awaits.* The
+  .NET runtime saves and restores the ~ExecutionContext~ of a
+  runtime-async method. A spawned fiber still starts without it.
+- *The fiber trace records fibers, not frames.* The runtime unwinds a
+  suspending chain before the awaiter parks it, so an awaiter that will park
+  records the stack from ~IsCompleted~. The report reads as before.
+- *Slower on the service benchmark.* 1000 clients x 1000 requests: wall
+  536-548 ms to 808-839 ms, 589 MB to 867-880 MB allocated, p50 99-105 us
+  to 41-51 us, p99 5.4 ms to 6.9-7.4 ms. Most of the extra allocation is the
+  runtime's continuation objects. ~BjolangRuntime/Cml/design.md~, "Runtime
+  Async", has the breakdown.
+- The C# tests under ~BjolangRuntime/Cml/Tests~ cover the context across a
+  callee that suspends inside a ~Push~, that an ~AsyncLocal~ flows within a
+  fiber and not into a spawn, and that a cancelled choose raises on the
+  fiber's own frame. The tests of ~CalledFiber~'s pooling are removed.
+
 * A tool can read the names each module's imports offer
 
 - *~Pipeline.importNamesProbe~ is called before each module is parsed*,

@@ -58,8 +58,8 @@ let makeParamType a = TCon(Name.ofString "Param", [a])
 
 /// A promise: the handle `(bjo ...)` hands back, and Bjolang's future.
 ///
-/// Opaque, and backed by `Bjoml.Promise<T>` rather than by `Fiber<T>`. In the
-/// runtime `FiberCore<T> : Promise<T>`, so the fiber's own core *is* the
+/// Opaque, and backed by `Bjoml.Promise<T>` rather than by `ValueTask<T>`. In
+/// the runtime `FiberCore<T> : Promise<T>`, so the fiber's own core *is* the
 /// promise: a spawn costs one object rather than a fiber plus a handle. The
 /// fiber is a compiler artifact and never appears in a Bjolang type.
 let makePromiseType a = TCon(Name.ofString "Promise", [a])

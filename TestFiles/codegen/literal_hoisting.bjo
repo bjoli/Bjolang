@@ -59,7 +59,7 @@
 ;; literal is in both copies and must be interned once for the two of them:
 ;; deduplication is on the literal, not on the use site.
 ;; EXPECT-CS: public static int tagged\(Bjolang.Runtime.BjoInputPort p\)
-;; EXPECT-CS: public static async Bjoml.Fiber<int> tagged__bjo\(Bjolang.Runtime.BjoInputPort p\)
+;; EXPECT-CS: public static async System.Threading.Tasks.ValueTask<int> tagged__bjo\(Bjolang.Runtime.BjoInputPort p\)
 ;; EXPECT-NO-CS: Kw_doubled_2
 (: (-> InputPort int))
 (defun (tagged p)

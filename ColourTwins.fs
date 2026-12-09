@@ -167,7 +167,7 @@ let expandPolymorphicDefuns (decls: Decl list) : Decl list =
         match d with
         // Either definer. A `defbjo` declaring a `-?->` parameter needs the
         // pair for exactly the reason a `defun` does — the two copies take
-        // `Func<A,B>` and `Func<A,Fiber<B>>`, which are unrelated C# types
+        // `Func<A,B>` and `Func<A,ValueTask<B>>`, which are unrelated C# types
         // — and the outer arrow is not what differs between them, so the
         // twin keeps the colour the original was written with.
         //

@@ -6,7 +6,7 @@
 ;; an `await` needs an async method around it.
 ;;
 ;; Caught here rather than by Roslyn: the failure otherwise lands in generated
-;; code, in a method the user never wrote, naming a type (`Fiber<int>`) that
+;; code, in a method the user never wrote, naming a type (`ValueTask<int>`) that
 ;; does not exist in the language.
 
 ;; EXPECT-ERROR: calling 'fetch' is a yield point

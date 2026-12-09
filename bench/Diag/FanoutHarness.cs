@@ -158,15 +158,17 @@ public static class FanoutHarness
     }
 
 #pragma warning disable CS1998
-    private static async Fiber Parent(int n)
+    private static async ValueTask<Unit> Parent(int n)
     {
         for (int i = 0; i < n; i++) Bjo.Spawn(Child);
+        return default;
     }
 
-    private static async Fiber Child()
+    private static async ValueTask<Unit> Child()
     {
         Burn(_iterations);
         if (Interlocked.Decrement(ref _remaining) == 0) _done.Set();
+        return default;
     }
 #pragma warning restore CS1998
 

@@ -6,8 +6,8 @@
 ;; It is ordinary subeffecting: a procedure that never suspends is usable
 ;; wherever one that may is expected. What made it an error was not the type
 ;; rule but the representation — `(-> A B)` is a `Func<A,B>` and `(-bjo-> A B)`
-;; is a `Func<A,Fiber<B>>`, so the slot cannot hold the delegate as it stands.
-;; `unifyEffect` accepts it and `Codegen` bridges it with
+;; is a `Func<A,ValueTask<B>>`, so the slot cannot hold the delegate as it
+;; stands. `unifyEffect` accepts it and `Codegen` bridges it with
 ;; `Bjolang.Runtime.Colour.Lift`.
 ;;
 ;; **One direction only.** The reverse stays an error, because there is no
@@ -17,8 +17,8 @@
 ;; the wrong shape of answer: `pure-work` should *not* suspend, and the cost of
 ;; saying so was a second body for every procedure anyone might pass somewhere
 ;; suspending. A lift is one delegate instead. An `async` method returning
-;; `Fiber<T>` allocates nothing when it does not suspend, so a lifted call costs
-;; a delegate call and a state machine run to completion on the stack.
+;; `ValueTask<T>` allocates nothing when it does not suspend, so a lifted call
+;; costs a delegate call and an async method run to completion on the stack.
 
 (import (std prelude))
 (import (std simpletest))
@@ -58,9 +58,10 @@
 ;; --- Nullary, and void --------------------------------------------------------
 ;;
 ;; Two overload families rather than one. A suspending arrow is always a `Func`,
-;; because `Fiber<Unit>` is a real type where `void` is not — so a void-returning
-;; ordinary function is an `Action` on the way in and a `Func<Fiber<Unit>>` on
-;; the way out, and the lift produces the unit rather than nothing.
+;; because `ValueTask<Unit>` is a real type where `void` is not — so a
+;; void-returning ordinary function is an `Action` on the way in and a
+;; `Func<ValueTask<Unit>>` on the way out, and the lift produces the unit rather
+;; than nothing.
 ;;
 ;; Which overload applies is C#'s own resolution rather than anything in the
 ;; compiler counting parameters.

@@ -47,9 +47,9 @@ class Program
     /// <summary>
     /// One message into a channel, as a fiber. A `Channel&lt;T&gt;` rendezvous is a
     /// suspension, so injecting the ring's first message needs something that can
-    /// suspend — which since the ValueTask facade went is a fiber and nothing else.
-    /// </summary>
-    static async Fiber SendOne(Channel<int> channel, int value) => await channel.Send(value);
+    /// suspend — which since the ValueTask facade went is a fiber and nothing
+    /// else. </summary>
+    static async ValueTask<Unit> SendOne(Channel<int> channel, int value) { await channel.Send(value); return default; }
 
     static async Task RunProducerConsumerBenchmark()
     {
@@ -87,19 +87,21 @@ class Program
 
     private static int _totalReceived;
 
-    static async Fiber Consume(Channel<int> channel)
+    static async ValueTask<Unit> Consume(Channel<int> channel)
     {
         while (true)
         {
             int msg = await channel.Receive();
-            if (msg == -1) return;
+            if (msg == -1) return default;
             System.Threading.Interlocked.Increment(ref _totalReceived);
         }
+        return default;
     }
 
-    static async Fiber Produce(Channel<int> channel, int count)
+    static async ValueTask<Unit> Produce(Channel<int> channel, int count)
     {
         for (int j = 0; j < count; j++) await channel.Send(j);
+        return default;
     }
 
     static async Task RunSimpleRingBenchmark()
@@ -213,8 +215,8 @@ class Program
 
     /// <summary>
     /// The same ring, but every node is a Fiber awaiting IEvent directly instead of a
-    /// Task awaiting a pooled ValueTask source. This is the path the compiled language
-    /// actually uses, so it is the number that matters.
+    /// Task awaiting a pooled ValueTask source. This is the path the compiled
+    /// language actually uses, so it is the number that matters.
     /// </summary>
     static async Task RunFiberRingBenchmark()
     {
@@ -248,7 +250,7 @@ class Program
         Console.WriteLine($"Fiber Ring Benchmark finished in {sw.ElapsedMilliseconds} ms. Passed {numWorkers * numTrips} messages.");
     }
 
-    static async Fiber RingNode(Channel<int> inChannel, Channel<int> outChannel, bool isLast, int numTrips)
+    static async ValueTask<Unit> RingNode(Channel<int> inChannel, Channel<int> outChannel, bool isLast, int numTrips)
     {
         while (true)
         {
@@ -257,7 +259,7 @@ class Program
             if (msg == -1)
             {
                 if (!isLast) await outChannel.Send(-1);
-                return;
+                return default;
             }
 
             if (isLast)
@@ -272,6 +274,7 @@ class Program
 
             await outChannel.Send(msg);
         }
+        return default;
     }
 
     static async Task RunFiberSimpleRingBenchmark()
@@ -306,7 +309,7 @@ class Program
         Console.WriteLine($"Fiber SimpleChannel Ring Benchmark finished in {sw.ElapsedMilliseconds} ms. Passed {numWorkers * numTrips} messages.");
     }
 
-    static async Fiber SimpleRingNode(SimpleChannel<int> inChannel, SimpleChannel<int> outChannel, bool isLast, int numTrips)
+    static async ValueTask<Unit> SimpleRingNode(SimpleChannel<int> inChannel, SimpleChannel<int> outChannel, bool isLast, int numTrips)
     {
         while (true)
         {
@@ -315,7 +318,7 @@ class Program
             if (msg == -1)
             {
                 if (!isLast) await outChannel.PutMessage(-1);
-                return;
+                return default;
             }
 
             if (isLast)
@@ -330,6 +333,7 @@ class Program
 
             await outChannel.PutMessage(msg);
         }
+        return default;
     }
 
     /// <summary>
@@ -362,7 +366,7 @@ class Program
             $"(serial reference {serialTotalMs:F0} ms, speedup {serialTotalMs / sw.Elapsed.TotalMilliseconds:F1}x).");
     }
 
-    static async Fiber FanOutParent(int numChildren, int iterations)
+    static async ValueTask<Unit> FanOutParent(int numChildren, int iterations)
     {
         var children = new Promise<Unit>[numChildren];
 
@@ -380,20 +384,23 @@ class Program
 
         for (int i = 0; i < numChildren; i++)
             await doneChannel.Receive();
+        return default;
     }
 
-    static async Fiber Notify(Promise<Unit> child, Channel<int> done)
+    static async ValueTask<Unit> Notify(Promise<Unit> child, Channel<int> done)
     {
         await child;
         await done.Send(1);
+        return default;
     }
 
-    static async Fiber Burn(int iterations)
+    static async ValueTask<Unit> Burn(int iterations)
     {
         // Deliberately synchronous CPU work with no suspension, so the only thing
         // being measured is whether the scheduler spread the children across cores.
         BurnCore(iterations);
         await Cml.Always(0);
+        return default;
     }
 
     [MethodImpl(MethodImplOptions.NoInlining)]
@@ -444,9 +451,9 @@ class Program
         Console.WriteLine($"Nack fired for chan1? {nackFired}");
     }
 
-    static async Fiber SendString(Channel<string> channel, string value) => await channel.Send(value);
+    static async ValueTask<Unit> SendString(Channel<string> channel, string value) { await channel.Send(value); return default; }
 
     /// Syncing is a suspension, so the one place a plain `async Task` used to
     /// reach into CML is now a one-shot fiber.
-    static async Fiber<string> SyncOne(IEvent<string> ev) => await ev;
+    static async ValueTask<string> SyncOne(IEvent<string> ev) => await ev;
 }

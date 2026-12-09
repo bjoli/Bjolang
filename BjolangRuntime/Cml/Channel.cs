@@ -1391,7 +1391,7 @@ public class Channel<T> : IEvent<T>, INowable<T>, IDirectSyncable<T>
 }
 
 [NonUserCode]
-public readonly struct ChannelReceiveAwaiter<T> : ICriticalNotifyCompletion, IFiberAwaiter, ITraceAwaiter
+public readonly struct ChannelReceiveAwaiter<T> : ICriticalNotifyCompletion, ITraceAwaiter
 {
     private readonly Channel<T> _channel;
 
@@ -1415,7 +1415,14 @@ public readonly struct ChannelReceiveAwaiter<T> : ICriticalNotifyCompletion, IFi
         }
     }
 
-    public bool IsCompleted => _isCompleted;
+    public bool IsCompleted
+    {
+        get
+        {
+            if (!_isCompleted && FiberTrace.Enabled) FiberTrace.NoteFrames();
+            return _isCompleted;
+        }
+    }
 
     public T GetResult()
     {
@@ -1432,19 +1439,13 @@ public readonly struct ChannelReceiveAwaiter<T> : ICriticalNotifyCompletion, IFi
 
     public void UnsafeOnCompleted(Action continuation)
     {
-        _op!.DirectResume = Resumes.Of(continuation);
-        _channel.ParkDirectReceive(_op);
-    }
-
-    void IFiberAwaiter.ParkFiber(IFiberResume box)
-    {
-        _op!.DirectResume = box;
+        _op!.DirectResume = Resumes.Of(continuation, _channel);
         _channel.ParkDirectReceive(_op);
     }
 }
 
 [NonUserCode]
-public readonly struct ChannelSendAwaiter<T> : ICriticalNotifyCompletion, IFiberAwaiter, ITraceAwaiter
+public readonly struct ChannelSendAwaiter<T> : ICriticalNotifyCompletion, ITraceAwaiter
 {
     private readonly Channel<T> _channel;
 
@@ -1468,7 +1469,14 @@ public readonly struct ChannelSendAwaiter<T> : ICriticalNotifyCompletion, IFiber
         }
     }
 
-    public bool IsCompleted => _isCompleted;
+    public bool IsCompleted
+    {
+        get
+        {
+            if (!_isCompleted && FiberTrace.Enabled) FiberTrace.NoteFrames();
+            return _isCompleted;
+        }
+    }
 
     public void GetResult()
     {
@@ -1479,13 +1487,7 @@ public readonly struct ChannelSendAwaiter<T> : ICriticalNotifyCompletion, IFiber
 
     public void UnsafeOnCompleted(Action continuation)
     {
-        _op!.ResumePut = Resumes.Of(continuation);
-        _channel.ParkDirectSend(_op);
-    }
-
-    void IFiberAwaiter.ParkFiber(IFiberResume box)
-    {
-        _op!.ResumePut = box;
+        _op!.ResumePut = Resumes.Of(continuation, _channel.SendSide);
         _channel.ParkDirectSend(_op);
     }
 }

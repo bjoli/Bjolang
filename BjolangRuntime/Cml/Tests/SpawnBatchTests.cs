@@ -58,10 +58,11 @@ public static class SpawnBatchTests
             Harness.AssertEqual(n, Volatile.Read(ref counter), "fibers run");
 
 #pragma warning disable CS1998
-            async Fiber Count()
+            async ValueTask<Unit> Count()
             {
                 Interlocked.Increment(ref counter);
                 if (Interlocked.Decrement(ref remaining) == 0) done.Set();
+                return default;
             }
 #pragma warning restore CS1998
         });
@@ -83,9 +84,10 @@ public static class SpawnBatchTests
             Harness.Await(done, "watchdog to publish stranded fibers", 5_000);
 
 #pragma warning disable CS1998
-            async Fiber Finish()
+            async ValueTask<Unit> Finish()
             {
                 if (Interlocked.Decrement(ref remaining) == 0) done.Set();
+                return default;
             }
 #pragma warning restore CS1998
         });
@@ -134,9 +136,10 @@ public static class SpawnBatchTests
                 Thread.Sleep(iter % 3);
 
 #pragma warning disable CS1998
-                async Fiber Finish()
+                async ValueTask<Unit> Finish()
                 {
                     if (Interlocked.Decrement(ref remaining) == 0) done.Set();
+                    return default;
                 }
 #pragma warning restore CS1998
             }
@@ -161,9 +164,10 @@ public static class SpawnBatchTests
             Harness.Await(done, "fibers to run while spawner spins", 5_000);
 
 #pragma warning disable CS1998
-            async Fiber Finish()
+            async ValueTask<Unit> Finish()
             {
                 if (Interlocked.Decrement(ref remaining) == 0) done.Set();
+                return default;
             }
 #pragma warning restore CS1998
         });
@@ -183,9 +187,10 @@ public static class SpawnBatchTests
             Harness.Await(done, "4 fibers to run without batching", 2_000);
 
 #pragma warning disable CS1998
-            async Fiber Finish()
+            async ValueTask<Unit> Finish()
             {
                 if (Interlocked.Decrement(ref remaining) == 0) done.Set();
+                return default;
             }
 #pragma warning restore CS1998
         });
@@ -283,15 +288,17 @@ public static class SpawnBatchTests
             }
 
 #pragma warning disable CS1998
-            async Fiber Parent()
+            async ValueTask<Unit> Parent()
             {
                 for (int i = 0; i < n; i++) Bjo.Spawn(() => Work());
+                return default;
             }
 
-            async Fiber Work()
+            async ValueTask<Unit> Work()
             {
                 Burn(iterations);
                 if (Interlocked.Decrement(ref remaining) == 0) done.Set();
+                return default;
             }
 #pragma warning restore CS1998
         });
@@ -322,7 +329,7 @@ public static class SpawnBatchTests
             }
 
 #pragma warning disable CS1998
-            async Fiber Maybe(int id)
+            async ValueTask<Unit> Maybe(int id)
             {
                 try
                 {
@@ -333,6 +340,7 @@ public static class SpawnBatchTests
                 {
                     if (Interlocked.Decrement(ref remaining) == 0) done.Set();
                 }
+                return default;
             }
 #pragma warning restore CS1998
         });

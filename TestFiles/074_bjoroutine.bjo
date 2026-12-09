@@ -2,13 +2,13 @@
 ;;
 ;; A bjoroutine is declared, not inferred. `defbjo` is to `defun` what
 ;; `bjoroutine` is to `fun`, and what it changes is the emitted C#: a
-;; `Fiber<T>` and an async state machine instead of a plain `T`. The call site
-;; looks exactly like any other call — there is no `await` in the language, and
-;; that is the whole point of the direct style.
+;; runtime-async method returning `ValueTask<T>` instead of a plain `T`. The
+;; call site looks exactly like any other call — there is no `await` in the
+;; language, and that is the whole point of the direct style.
 ;;
 ;; What is deliberately absent here: anything that actually suspends. `bjo`,
 ;; `sync`, channels and promises are steps 5 and 6. Every bjoroutine below runs
-;; to completion without ever yielding, which is a real state machine doing a
+;; to completion without ever yielding, which is a real async method doing a
 ;; real (if trivial) job, and is exactly what makes the *colouring* testable on
 ;; its own.
 ;;
@@ -81,8 +81,8 @@
 
 (def/mutable counter 0)
 
-;; `Fiber<void>` is not a type, so this is `Fiber<Bjoml.Unit>` — the second
-;; reason unit had to become a real value before any of this could work.
+;; A void bjoroutine is a `ValueTask<Bjoml.Unit>` — the second reason unit had
+;; to become a real value before any of this could work.
 (: (-bjo-> int void))
 (defbjo (bump n) (set! counter (+ counter n)))
 

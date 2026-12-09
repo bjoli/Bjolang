@@ -8,7 +8,7 @@
 ;; metadata instead, which the type checker put there.
 ;;
 ;; Caught here rather than in generated C#, where the complaint would name
-;; `Fiber<T>` and a method the user never wrote.
+;; `ValueTask<T>` and a method the user never wrote.
 
 ;; EXPECT-ERROR: is a yield point
 ;; EXPECT-ERROR: not allowed here

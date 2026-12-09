@@ -74,7 +74,7 @@ public static class PooledStateTests
         Assert(seen.Count <= 2, $"100 chooses on one fiber used {seen.Count} states");
     }
 
-    private static async Fiber<int> Loop(IEvent<int> ev, Channel<int> a, HashSet<object> seen)
+    private static async ValueTask<int> Loop(IEvent<int> ev, Channel<int> a, HashSet<object> seen)
     {
         for (int i = 0; i < 100; i++)
         {
@@ -99,7 +99,7 @@ public static class PooledStateTests
             System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance)!
             .GetValue(aw)!;
 
-    private static async Fiber SendOne(Channel<int> ch, int v) => await ch.Send(v);
+    private static async ValueTask<Unit> SendOne(Channel<int> ch, int v) { await ch.Send(v); return default; }
 
     private static void ChooseAllocatesNothing()
     {
@@ -107,7 +107,7 @@ public static class PooledStateTests
         Assert(perSync == 0, $"a warm choose allocated {perSync} B per sync");
     }
 
-    private static async Fiber<long> AllocLoop()
+    private static async ValueTask<long> AllocLoop()
     {
         var ev = Cml.Choose(Cml.Always(1), Cml.Never<int>());
         for (int i = 0; i < 1000; i++) await ev;
@@ -145,16 +145,17 @@ public static class PooledStateTests
             if (counts[i] != 1) Assert(false, $"value {i} arrived {counts[i]} times");
     }
 
-    private static async Fiber SendRange(Channel<int> ch, int from, int n, int pauseEvery)
+    private static async ValueTask<Unit> SendRange(Channel<int> ch, int from, int n, int pauseEvery)
     {
         for (int i = 0; i < n; i++)
         {
             await ch.Send(from + i);
             if (i % pauseEvery == 0) await Cml.Timeout(0);
         }
+        return default;
     }
 
-    private static async Fiber<int> Receive(IEvent<int> ev, int n, int[] counts)
+    private static async ValueTask<int> Receive(IEvent<int> ev, int n, int[] counts)
     {
         for (int i = 0; i < n; i++) Interlocked.Increment(ref counts[await ev]);
         return 0;
@@ -186,13 +187,13 @@ public static class PooledStateTests
         AssertEqual(5, fiber.ToTask().GetAwaiter().GetResult(), "the value of the last sync");
     }
 
-    private static async Fiber<int> SendOnce(Channel<int> ch, int v)
+    private static async ValueTask<int> SendOnce(Channel<int> ch, int v)
     {
         await ch.Send(v);
         return 0;
     }
 
-    private static async Fiber<int> PromiseLoop(Channel<int> ch, Channel<int> only, Promise<int> p, ManualResetEventSlim waiting)
+    private static async ValueTask<int> PromiseLoop(Channel<int> ch, Channel<int> only, Promise<int> p, ManualResetEventSlim waiting)
     {
         var ev = Cml.Choose<int>(ch, p.ValueEvent());
         for (int i = 0; i < 2000; i++)
@@ -227,7 +228,7 @@ public static class PooledStateTests
         AssertEqual(9, fiber.ToTask().GetAwaiter().GetResult(), "the value of the last sync");
     }
 
-    private static async Fiber<int> TimerLoop(Channel<int> ch, Channel<int> only, ManualResetEventSlim waiting)
+    private static async ValueTask<int> TimerLoop(Channel<int> ch, Channel<int> only, ManualResetEventSlim waiting)
     {
         var ev = Cml.Choose<int>(ch, Cml.Wrap(Cml.Timeout(200), _ => -1));
         for (int i = 0; i < 500; i++)

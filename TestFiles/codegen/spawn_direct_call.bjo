@@ -1,14 +1,12 @@
-;; A spawn of a module bjoroutine returns the call's fiber, with no `async`
-;; lambda around it.
+;; A spawn of a module bjoroutine returns the call's value task, with no
+;; `async` lambda around it.
 ;;
-;; The callee's builder takes the spawn's promise when it starts, so the
-;; spawned fiber is one state machine box. An `async` lambda around the call
-;; adds a second box, a closure, a resume delegate, and the callee's own
-;; promise, and a parked fiber keeps all of them.
+;; The fiber settles from the callee's value task. An `async` lambda around
+;; the call adds a closure and one more async frame, and a parked fiber keeps
+;; both.
 ;;
-;; The direct form is only correct when the callee's builder is the first to
-;; start in the lambda. A function held in a local can be any function, so a
-;; spawn of one keeps the `async` lambda.
+;; A function held in a local can be any function, so a spawn of one keeps
+;; the `async` lambda.
 ;;
 ;; Each `EXPECT-CS` is a regex matched against the generated C#.
 

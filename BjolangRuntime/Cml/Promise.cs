@@ -500,46 +500,23 @@ public class Promise<T> : IEvent<Result<T>>,
     /// </summary>
     protected virtual void OnLanded(ExceptionDispatchInfo? error) { }
 
-    /// <summary>
-    /// The one awaiter of a called bjoroutine has read the outcome. A promise
-    /// that anything else can reach does nothing here; the box of a suspended
-    /// call goes back to its pool (see <c>CalledFiber</c>).
-    /// </summary>
-    internal virtual void ReleaseAfterRead() { }
-
-    /// <summary>Back to a promise that has not landed, for a pooled subclass.</summary>
-    private protected void ResetForReuse()
-    {
-        _waiters = null;
-        _value = default!;
-        _error = null;
-        _pruneAt = 8;
-        _claimed = 0;
-        _drained = false;
-        _hasCommit = false;
-    }
-
     // ---- waiter registration ----------------------------------------------
 
     /// <summary>
     /// Wake one registered waiter after completion.
     ///
-    /// A waiter is a <see cref="PromiseWaiter"/> — enqueued directly, it is its
-    /// own work item — or a parked fiber's box (<see cref="IResume"/>), which is
-    /// one too, or a bare <see cref="Action"/> stored unwrapped by
-    /// <see cref="OnCompleted(Action)"/>. For a bare action there is one more save: a
-    /// parked FIBER's resume delegate targets its state-machine box, which is
-    /// itself a work item whose <c>Execute</c> is equivalent to invoking the
-    /// delegate (that equivalence is what <see cref="IFiberResume"/> asserts; do
-    /// not widen the test to <see cref="IThreadPoolWorkItem"/>, which any object
-    /// could implement with unrelated semantics). So the common case — a fiber
-    /// blocked on a promise — wakes with zero allocation end to end.
+    /// A waiter is one of:
+    ///
+    /// - a <see cref="PromiseWaiter"/>, enqueued directly as its own work item;
+    /// - a parked fiber's resume (<see cref="IResume"/>), also a work item;
+    /// - a bare <see cref="Action"/> stored unwrapped by
+    ///   <see cref="OnCompleted(Action)"/>, enqueued through a pooled work item.
     /// </summary>
     internal static void Wake(object waiter)
     {
-        // A parked fiber's box first, registered with no delegate (see
-        // IResume): it is the common waiter, and no PromiseWaiter is one, so
-        // the order does not change which branch a waiter takes.
+        // A parked fiber's resume first: it is the common waiter, and no
+        // PromiseWaiter is one, so the order does not change which branch a
+        // waiter takes.
         if (waiter is IResume resume)
         {
             Scheduler.Enqueue(resume);
@@ -550,9 +527,7 @@ public class Promise<T> : IEvent<Result<T>>,
         }
         else
         {
-            var a = (Action)waiter;
-            if (a.Target is IFiberResume box) Scheduler.Enqueue(box);
-            else Scheduler.Enqueue(a);
+            Scheduler.Enqueue((Action)waiter);
         }
     }
 
@@ -607,9 +582,9 @@ public class Promise<T> : IEvent<Result<T>>,
     internal void OnCompleted(Action k) => RegisterAny(k);
 
     /// <summary>
-    /// <see cref="OnCompleted(Action)"/> for a parked fiber's box. A box can be
-    /// a promise itself (<c>CalledFiber</c>), but never a <see cref="PromiseWaiter"/>,
-    /// so <see cref="Wake"/> tells the three kinds apart.
+    /// <see cref="OnCompleted(Action)"/> for a parked fiber's resume. A resume
+    /// is never a <see cref="PromiseWaiter"/>, so <see cref="Wake"/> tells the
+    /// three kinds apart.
     /// </summary>
     internal void OnCompleted(IResume k) => RegisterAny(k);
 
@@ -959,23 +934,34 @@ internal sealed class PromiseValue<T> : IEvent<T>, INowable<T>
 }
 
 [NonUserCode]
-public readonly struct PromiseAwaiter<T> : ICriticalNotifyCompletion, IFiberAwaiter, ITraceAwaiter
+public readonly struct PromiseAwaiter<T> : ICriticalNotifyCompletion, ITraceAwaiter
 {
     private readonly Promise<T> _p;
     public PromiseAwaiter(Promise<T> p) => _p = p;
 
     object? ITraceAwaiter.TraceTarget => _p;
 
-    public bool IsCompleted => _p.IsCompleted;
+    public bool IsCompleted
+    {
+        get
+        {
+            bool done = _p.IsCompleted;
+            if (!done && FiberTrace.Enabled) FiberTrace.NoteFrames();
+            return done;
+        }
+    }
 
     // Called from inside MoveNext, so throwing here is converted to SetException by
     // the state machine. This is the correct place for a failure to surface.
     public T GetResult() => _p.Outcome.Unwrap();
 
+    /// <summary>
+    /// A callback from code outside a fiber, such as a thread that blocks on
+    /// the promise. Registered as it stands: it is not a fiber's resume.
+    /// </summary>
     public void OnCompleted(Action continuation) => _p.OnCompleted(continuation);
 
-    // No ExecutionContext capture, by design. See FiberContext.
-    public void UnsafeOnCompleted(Action continuation) => _p.OnCompleted(continuation);
-
-    void IFiberAwaiter.ParkFiber(IFiberResume box) => _p.OnCompleted(box);
+    // No ExecutionContext capture, by design. See FiberContext. The resume
+    // installs the fiber's own context instead.
+    public void UnsafeOnCompleted(Action continuation) => _p.OnCompleted(Resumes.Of(continuation, _p));
 }

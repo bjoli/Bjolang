@@ -158,6 +158,14 @@ public static class BjolangPrewarm_Module {
 /// milliseconds slower than every one after it. That is time the frontend is
 /// going to spend parsing and type checking anyway, so it is spent in parallel
 /// with it and joined by the first real emit.
+///
+/// `runtime-async=on`: every bjoroutine is an `async ValueTask<T>` method that
+/// the runtime suspends and resumes (`BjolangRuntime/Cml/Fiber.cs`), not a
+/// state machine. The prewarm parses with the same options as an emit.
+let private parseOptions =
+    CSharpParseOptions(LanguageVersion.Latest)
+        .WithFeatures([ System.Collections.Generic.KeyValuePair("runtime-async", "on") ])
+
 let private prewarmed =
     lazy
         (System.Threading.Tasks.Task.Run(fun () ->
@@ -165,7 +173,7 @@ let private prewarmed =
 
             try
                 let text = Text.SourceText.From(prewarmSource, Text.Encoding.UTF8)
-                let tree = CSharpSyntaxTree.ParseText(text, CSharpParseOptions(LanguageVersion.Latest))
+                let tree = CSharpSyntaxTree.ParseText(text, parseOptions)
 
                 let refs =
                     frameworkReferences.Value
@@ -292,7 +300,7 @@ let private compilationOf (options: Options) (source: string) =
     let tree =
         CSharpSyntaxTree.ParseText(
             text,
-            CSharpParseOptions(LanguageVersion.Latest),
+            parseOptions,
             path = generatedSourceRoot + "Program.cs"
         )
 

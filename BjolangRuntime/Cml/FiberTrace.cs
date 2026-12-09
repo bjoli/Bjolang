@@ -48,17 +48,22 @@ internal interface ITraceAwaiter
 ///
 /// # What is recorded
 ///
-/// A fiber is a chain of boxed state machines, one per bjoroutine frame that
-/// is suspended. Each box is recorded when its frame suspends, and removed
-/// when the box is resumed. The innermost frame of a fiber waits on an event,
-/// a timer or a .NET task; each frame further out waits on the frame inside
-/// it, through that frame's promise. The report puts the chains back together
-/// from that link.
+/// A fiber is a chain of suspended async frames. The .NET runtime unwinds them
+/// before it parks the innermost one, so the trace records a fiber, not its
+/// frames:
 ///
-/// The place in the source is the line of the await, read off the stack the
-/// first time a frame suspends at that await. It is kept per state machine
-/// type and await number, so a loop that waits at one line pays for the
-/// stack walk once.
+/// - **Key.** A fiber is keyed by its <c>FiberCore</c>, or by a key of
+///   <c>Bjo.RunToCompletion</c>'s own. <see cref="EnterFiber"/> sets the key of
+///   the fiber running on this thread.
+/// - **Frames.** An awaiter that will park calls <see cref="NoteFrames"/> from
+///   <c>IsCompleted</c>, while the frames are still on the stack. Only the async
+///   frames are kept; a frame resumed by the runtime has the frames it was
+///   parked under appended (<c>Logical</c>).
+/// - **Park and resume.** <see cref="Parked"/> records the frames and the
+///   event, timer or promise the fiber waits on; <see cref="Resumed"/> marks it
+///   running; <see cref="Ended"/> removes it.
+///
+/// The report builds each fiber's chain of frames from that record.
 /// </summary>
 [NonUserCode]
 public static class FiberTrace
@@ -136,10 +141,6 @@ public static class FiberTrace
 
     private static readonly ConcurrentDictionary<object, Frame> s_parked = new(ReferenceEqualityComparer.Instance);
 
-    private static readonly ConcurrentDictionary<(Type, int), Site> s_sites = new();
-
-    private static readonly ConcurrentDictionary<Type, FieldInfo?> s_stateFields = new();
-
     /// <summary>
     /// How many frames have suspended or resumed since the start. Tells a
     /// watcher whether anything happened between two of its looks.
@@ -158,43 +159,219 @@ public static class FiberTrace
     /// <summary>Called by a sync when the trace is on, before its awaiter parks.</summary>
     public static void NoteEvent(object ev) => t_event = ev;
 
+    // ---- fibers -----------------------------------------------------------
+    //
+    // A fiber is a chain of Runtime Async frames. After a resume only the
+    // innermost of them is on the stack; the others are continuations the
+    // runtime holds. So the trace keeps each fiber's frames from one park to
+    // the next:
+    // - At a park, the async frames on the stack, read by the awaiter in
+    //   `IsCompleted` (`NoteFrames`), are the fiber's innermost frames. When
+    //   the outermost of them was resumed by the runtime, the frames outside
+    //   it are those the fiber had at its last park, from that frame out.
+    // - A resume marks the fiber running. A running fiber is shown by its
+    //   frames outside the one that resumed.
+    // - The fiber's end removes it.
+
+    /// <summary>The wait of a fiber that runs, or is queued to.</summary>
+    public static readonly object Running = new();
+
+    private sealed class FiberRecord
+    {
+        public required List<(MethodBase? Method, Site Site)> Frames;
+        public object? Target;
+        public object? Context;
+        public long Since;
+        public bool IsRunning;
+    }
+
+    private static readonly ConcurrentDictionary<object, FiberRecord> s_fibers = new(ReferenceEqualityComparer.Instance);
+
+    /// <summary>The fiber this thread runs now: its core, or a key.</summary>
+    [ThreadStatic] private static object? t_fiber;
+
+    /// <summary>The stack read by the last awaiter that will suspend.</summary>
+    [ThreadStatic] private static StackTrace? t_frames;
+
     /// <summary>
-    /// A frame is about to suspend on <paramref name="awaiter"/>. Called before
-    /// the park, because a partner can resume the frame as soon as it is
-    /// parked, and the resume must find the record to remove it.
+    /// This thread runs <paramref name="fiber"/> from now. Returns the fiber it
+    /// ran before, for <see cref="LeaveFiber"/>.
+    /// </summary>
+    internal static object? EnterFiber(object? fiber)
+    {
+        var prev = t_fiber;
+        t_fiber = fiber;
+        return prev;
+    }
+
+    internal static void LeaveFiber(object? prev) => t_fiber = prev;
+
+    /// <summary>
+    /// Called by an awaiter of this runtime that is about to report that it
+    /// is not complete. The frames that will suspend are on the stack here,
+    /// and gone by the park.
     /// </summary>
     [MethodImpl(MethodImplOptions.NoInlining)]
-    internal static void Parked<TAwaiter, TStateMachine>(object box, ref TAwaiter awaiter, ref TStateMachine stateMachine)
-        where TStateMachine : IAsyncStateMachine
+    public static void NoteFrames() => t_frames = new StackTrace(1, fNeedFileInfo: true);
+
+    /// <summary>
+    /// The fiber running on this thread is about to park on
+    /// <paramref name="target"/>. Called before the park, because a partner
+    /// can resume the fiber as soon as it is parked. Returns the fiber's key,
+    /// which the resume gives to <see cref="Resumed"/>.
+    /// </summary>
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    internal static object Parked(object? target)
     {
         var noted = t_event;
         t_event = null;
-
-        object? target = awaiter is ITraceAwaiter t ? t.TraceTarget : awaiter;
         if (target is null) target = noted;
 
-        var frame = new Frame
+        var fiber = t_fiber ?? new object();
+        var trace = t_frames;
+        t_frames = null;
+
+        s_fibers.TryGetValue(fiber, out var before);
+        var frames = trace is null ? before?.Frames ?? new() : Logical(trace, before?.Frames);
+        s_fibers[fiber] = new FiberRecord
         {
-            Box = box,
-            Site = SiteOf(ref stateMachine),
+            Frames = frames,
             Target = target,
             Context = FiberContext.Current,
             Since = Stopwatch.GetTimestamp(),
         };
-        s_parked[box] = frame;
         Interlocked.Increment(ref s_progress);
+        return fiber;
     }
 
-    /// <summary>A box is resuming its frame.</summary>
+    /// <summary>A fiber is resuming.</summary>
     [MethodImpl(MethodImplOptions.NoInlining)]
-    internal static void Resumed(object box)
+    internal static void Resumed(object? fiber)
     {
-        s_parked.TryRemove(box, out _);
+        if (fiber is not null && s_fibers.TryGetValue(fiber, out var r) && !r.IsRunning)
+        {
+            s_fibers[fiber] = new FiberRecord
+            {
+                Frames = r.Frames,
+                Target = r.Target,
+                Context = r.Context,
+                Since = r.Since,
+                IsRunning = true,
+            };
+        }
         Interlocked.Increment(ref s_progress);
     }
 
-    /// <summary>The frames suspended now, in no order.</summary>
-    public static List<Frame> Snapshot() => new(s_parked.Values);
+    /// <summary>A fiber has ended.</summary>
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    internal static void Ended(object fiber)
+    {
+        s_fibers.TryRemove(fiber, out _);
+        Interlocked.Increment(ref s_progress);
+    }
+
+    /// <summary>
+    /// The frames of the fibers and threads waiting now, in no order. A
+    /// fiber's frames are chained: each one's target is the frame it calls.
+    /// </summary>
+    public static List<Frame> Snapshot()
+    {
+        var list = new List<Frame>();
+        var outermost = new Dictionary<object, object>(ReferenceEqualityComparer.Instance);
+        foreach (var (key, r) in s_fibers)
+        {
+            int first = r.IsRunning && r.Frames.Count > 1 ? 1 : 0;
+            object? inner = r.IsRunning ? Running : r.Target;
+            for (int i = first; i < r.Frames.Count; i++)
+            {
+                var frame = new Frame
+                {
+                    Box = new object(),
+                    Site = r.Frames[i].Site,
+                    Target = inner,
+                    Context = r.Context,
+                    Since = r.Since,
+                };
+                list.Add(frame);
+                inner = frame.Box;
+            }
+
+            if (r.Frames.Count == 0)
+            {
+                var frame = new Frame
+                {
+                    Box = new object(),
+                    Site = new Site("(no frames recorded)", false),
+                    Target = inner,
+                    Context = r.Context,
+                    Since = r.Since,
+                };
+                list.Add(frame);
+                inner = frame.Box;
+            }
+
+            outermost[key] = inner!;
+        }
+
+        // A thread that waits for a fiber is that fiber's outermost frame.
+        foreach (var t in s_parked.Values)
+        {
+            if (t.Target is null || !outermost.TryGetValue(t.Target, out var box))
+            {
+                list.Add(t);
+                continue;
+            }
+
+            list.Add(new Frame
+            {
+                Box = t.Box,
+                Site = t.Site,
+                Target = box,
+                Context = t.Context,
+                Since = t.Since,
+                IsThread = t.IsThread,
+            });
+        }
+        return list;
+    }
+
+    /// <summary>
+    /// The fiber's frames at a park, innermost first: the async frames at the
+    /// top of <paramref name="trace"/>, then, when the runtime resumed the
+    /// outermost of them, the frames of <paramref name="before"/> outside it.
+    /// </summary>
+    private static List<(MethodBase? Method, Site Site)> Logical(StackTrace trace, List<(MethodBase? Method, Site Site)>? before)
+    {
+        var frames = trace.GetFrames();
+        var run = new List<(MethodBase? Method, Site Site)>();
+        int i = 0;
+        while (i < frames.Length && !IsAsync(frames[i].GetMethod())) i++;
+        for (; i < frames.Length && IsAsync(frames[i].GetMethod()); i++)
+            run.Add((frames[i].GetMethod(), SiteOf(frames[i])));
+
+        bool resumed = i < frames.Length && IsDispatch(frames[i].GetMethod());
+        if (!resumed || before is null || run.Count == 0) return run;
+
+        var bottom = run[^1].Method;
+        for (int j = 0; j < before.Count; j++)
+        {
+            if (!SameMethod(before[j].Method, bottom)) continue;
+            for (int k = j + 1; k < before.Count; k++) run.Add(before[k]);
+            break;
+        }
+        return run;
+    }
+
+    private static bool IsAsync(MethodBase? method) =>
+        method is not null && ((int)method.MethodImplementationFlags & 0x2000) != 0;
+
+    /// <summary>A frame of the runtime's own resume of a suspended chain.</summary>
+    private static bool IsDispatch(MethodBase? method) =>
+        method?.DeclaringType?.FullName is { } name
+        && name.StartsWith("System.Runtime.CompilerServices.AsyncHelpers", StringComparison.Ordinal);
+
+    private static bool SameMethod(MethodBase? a, MethodBase? b) =>
+        a is not null && b is not null && a.MetadataToken == b.MetadataToken && a.Module == b.Module;
 
     /// <summary>
     /// Is this thread running Bjolang code outside any fiber? True on the
@@ -269,63 +446,24 @@ public static class FiberTrace
     /// </summary>
     public static bool SchedulerIdle => Workers.Enabled && Workers.IsIdle;
 
-    /// <summary>
-    /// The place of the await the state machine is suspending at. The state
-    /// field says which await it is; the stack, read once per await, says
-    /// where it is.
-    /// </summary>
-    private static Site SiteOf<TStateMachine>(ref TStateMachine stateMachine)
-        where TStateMachine : IAsyncStateMachine
+    /// <summary>The place a frame waits at, as a site.</summary>
+    private static Site SiteOf(StackFrame frame)
     {
-        var type = typeof(TStateMachine);
-        var field = s_stateFields.GetOrAdd(type, [NonUserCode] static (t) =>
-            t.GetField("<>1__state", BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic));
-        int state = field?.GetValue(stateMachine) is int s ? s : int.MinValue;
-
-        if (s_sites.TryGetValue((type, state), out var known)) return known;
-        var site = Locate(type, new StackTrace(1, fNeedFileInfo: true));
-        s_sites[(type, state)] = site;
-        return site;
-    }
-
-    /// <summary>
-    /// The frame of the state machine's <c>MoveNext</c> on the stack, as a site.
-    /// It is on the stack because the park is called from inside it.
-    /// </summary>
-    private static Site Locate(Type stateMachine, StackTrace trace)
-    {
-        var wanted = stateMachine.IsGenericType ? stateMachine.GetGenericTypeDefinition() : stateMachine;
-        foreach (var frame in trace.GetFrames())
+        var file = frame.GetFileName();
+        if (file is not null)
         {
-            var declaring = frame.GetMethod()?.DeclaringType;
-            if (declaring is null) continue;
-            if (declaring.IsGenericType) declaring = declaring.GetGenericTypeDefinition();
-            if (declaring != wanted) continue;
-
-            var file = frame.GetFileName();
-            if (file is null) break;
             bool bjo = file.EndsWith(".bjo", StringComparison.Ordinal);
             return new Site(Bjolang.Runtime.WaitSites.Describe(file, frame.GetFileLineNumber(), new()), bjo);
         }
 
         // No lines: a build without a pdb, such as a Native AOT executable,
-        // where `GetMethod` answers null too. The state machine's own type
-        // still names the function and its module.
-        var full = stateMachine.FullName ?? stateMachine.Name;
+        // where the method may be unknown too.
+        var method = frame.GetMethod();
+        var type = method?.DeclaringType;
+        if (method is null || type is null) return new Site("(unknown frame)", false);
+        var full = type.FullName ?? type.Name;
         bool program = full.StartsWith("BjoMod.", StringComparison.Ordinal);
-        return new Site(program ? Bjolang.Runtime.WaitSites.Readable(full, "MoveNext") : MethodName(stateMachine), program);
+        return new Site(program ? Bjolang.Runtime.WaitSites.Readable(full, method.Name) : $"{type.Name}.{method.Name}", program);
     }
 
-    /// <summary>
-    /// The method a state machine was made for, from its name: the compiler
-    /// calls the machine of <c>worker</c> <c>&lt;worker&gt;d__3</c>.
-    /// </summary>
-    internal static string MethodName(Type stateMachine)
-    {
-        var name = stateMachine.Name;
-        int open = name.IndexOf('<'), close = name.IndexOf('>');
-        var method = open >= 0 && close > open ? name.Substring(open + 1, close - open - 1) : name;
-        var owner = stateMachine.DeclaringType?.Name;
-        return owner is null ? method : $"{owner}.{method}";
-    }
 }

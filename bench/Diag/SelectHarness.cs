@@ -102,17 +102,19 @@ public static class SelectHarness
         return sw.Elapsed.TotalMilliseconds * 1e6 / rounds;
     }
 
-    static async Fiber ReceiveFiber(IEvent<int> choose, int rounds)
+    static async ValueTask<Unit> ReceiveFiber(IEvent<int> choose, int rounds)
     {
         for (int i = 0; i < rounds; i++) await choose;
+        return default;
     }
 
-    static async Fiber Sender(Channel<int> a, Channel<int> b, int rounds)
+    static async ValueTask<Unit> Sender(Channel<int> a, Channel<int> b, int rounds)
     {
         for (int i = 0; i < rounds; i++)
         {
             if (i % 2 == 0) await a.Send(i);
             else await b.Send(i);
         }
+        return default;
     }
 }

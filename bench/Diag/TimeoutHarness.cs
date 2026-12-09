@@ -101,12 +101,13 @@ public static class TimeoutHarness
         return sw.Elapsed.TotalMilliseconds * 1e6 / rounds;
     }
 
-    static async Fiber ArmedReceiver(IEvent<int> choose, int rounds)
+    static async ValueTask<Unit> ArmedReceiver(IEvent<int> choose, int rounds)
     {
         for (int i = 0; i < rounds; i++) await choose;
+        return default;
     }
 
-    static async Fiber ArmedSender(Channel<int> ch, int rounds)
+    static async ValueTask<Unit> ArmedSender(Channel<int> ch, int rounds)
     {
         for (int i = 0; i < rounds; i++)
         {
@@ -115,6 +116,7 @@ public static class TimeoutHarness
             while (ch.PendingReceiveCount == 0) Thread.SpinWait(20);
             await ch.Send(i);
         }
+        return default;
     }
 
     static void Measure(string name, int reps, IEvent<Unit> tmo)

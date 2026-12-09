@@ -7,16 +7,17 @@ A high-performance, mostly lock-free implementation of Reppy's Concurrent ML
 under LGPL-3.0; it is now part of Bjolang and under Bjolang's licence. The
 namespace is still `Bjoml`.
 
-**Important:** This is **not intended to be used directly from C# by human developers**. It is specifically designed as a compilation target for a custom language that compiles down to C# state machines (bjoroutines). It is mostly "vibe-coded", but based on some of my own code from earlier. Only very small chunks of my original code remain, and performance is about an order of magnitude better. If you try to use this, note that AsyncLocals will not work, at least not in future releases. 
+**Important:** This is **not intended to be used directly from C# by human developers**. It is specifically designed as a compilation target for a custom language that compiles down to C# runtime-async methods (bjoroutines). It is mostly "vibe-coded", but based on some of my own code from earlier. Only very small chunks of my original code remain, and performance is about an order of magnitude better. If you try to use this, note that an AsyncLocal does not reach a spawned fiber. 
 
 ## The Fiber API
 
-A compiled bjoroutine returns `Fiber` / `Fiber<T>`, driven by a custom
-`AsyncMethodBuilder`. `(sync ev)` compiles to `await ev`, and nothing else in the
-language suspends:
+A compiled bjoroutine is a .NET 11 runtime-async method returning `ValueTask<T>`
+(the project sets `<Features>runtime-async=on</Features>`). There is no state
+machine and no builder: the runtime suspends and resumes the method itself.
+`(sync ev)` compiles to `await ev`, and nothing else in the language suspends:
 
 ```csharp
-static async Fiber Echo(Channel<int> inCh, Channel<int> outCh)
+static async ValueTask<Unit> Echo(Channel<int> inCh, Channel<int> outCh)
 {
     while (true)
     {
@@ -26,8 +27,8 @@ static async Fiber Echo(Channel<int> inCh, Channel<int> outCh)
 }
 ```
 
-`Bjo.Spawn` returns a `Promise<T>`, **not** a `Fiber<T>`. A fiber is a compiler
-artifact; a promise is first-class and composable with `choose`, which a `Task` can
+`Bjo.Spawn` returns a `Promise<T>`, **not** a `ValueTask<T>`. A body's task is a
+compiler artifact; a promise is first-class and composable with `choose`, which a `Task` can
 never be:
 
 ```csharp
@@ -36,15 +37,24 @@ var r = await Cml.Choose(
     Cml.Wrap(abort.Receive(), _ => "aborted"));
 ```
 
-The builder carries the language's dynamic environment in `FiberContext.Current`, an
-opaque `[ThreadStatic] object?` that BjoML only ever saves and restores — a pointer
-swap. It is re-captured at every suspension and reinstated on resume, with the
-borrowed thread's own context restored in a `finally`.
+The language's dynamic environment is `FiberContext.Current`, an opaque
+`[ThreadStatic] object?` that BjoML only ever saves and restores — a pointer
+swap.
 
-**ExecutionContext is never flowed anywhere in the runtime** — every enqueue is an
-`UnsafeQueueUserWorkItem`, every await an unsafe await. So `AsyncLocal`, `Activity`
-spans and similar C# ambient state do **not** survive a BjoML await. Put anything
-ambient you need into your own context object.
+- Every CML awaiter captures it when it parks (`Resumes.Of`), and the resume
+  reinstates it, restoring the borrowed thread's own context afterwards.
+- A .NET task awaited from a bjoroutine goes through `Foreign.Of`, which does
+  the same.
+- A synchronous caller of a bjoroutine saves and restores it around the call
+  (`FnPorts.Call`, `Bjo.RunToCompletion`): a callee that suspends returns with
+  its own context still installed.
+
+**This runtime never flows an ExecutionContext** — every enqueue is an
+`UnsafeQueueUserWorkItem`, every await an unsafe await. The .NET runtime still
+saves and restores it across the awaits of a runtime-async method, so an
+`AsyncLocal` set inside a fiber survives that fiber's awaits. A spawned fiber
+does not inherit it. Put anything ambient the language needs into
+`FiberContext`.
 
 See [design.md](design.md) for the full design and the list of known issues.
 

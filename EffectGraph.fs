@@ -578,9 +578,9 @@ let private valueCopy (registry: TraitRegistry) (expr: TypedExpr) : TypedExpr op
 /// A loop member handed to a parameter declared `->` had its arrow unified with
 /// that parameter's, so the cell is solved before anything here looks at it: the
 /// member *is* a `Func<A,B>` at that call site, whatever the emitter would
-/// prefer. Making the group async anyway would emit a `Fiber<T>`-returning local
-/// function and hand it to a `Func<A,B>` — a Roslyn error in a file nobody
-/// wrote.
+/// prefer. Making the group async anyway would emit a `ValueTask<T>`-returning
+/// local function and hand it to a `Func<A,B>` — a Roslyn error in a file
+/// nobody wrote.
 ///
 /// A *call* does not pin, which is the distinction that makes this work: an
 /// application demands the arrow's own colour rather than spelling `->`, so
@@ -812,8 +812,8 @@ let rec private selectIn (registry: TraitRegistry) (allowed: bool) (expr: TypedE
             match target.Node with
             // Chosen by what the argument *is*, not by where the call is
             // written. The two copies take different delegate types —
-            // `Func<A,B>` against `Func<A,Fiber<B>>` — so exactly one of them
-            // fits the argument, and the enclosing colour has no say.
+            // `Func<A,B>` against `Func<A,ValueTask<B>>` — so exactly one of
+            // them fits the argument, and the enclosing colour has no say.
             //
             // Which means this fires even where an await is illegal, unlike the
             // `defbjouble` case below. That is not an oversight: calling the
@@ -866,7 +866,7 @@ let rec private selectIn (registry: TraitRegistry) (allowed: bool) (expr: TypedE
 /// were allowed and the answer is whether it then holds a yield point. That is
 /// enough because both outcomes are well formed, not because the guess is
 /// usually right: a suspending copy chosen for a bare name inside a function
-/// that turns out ordinary is a `Func<A,Fiber<B>>` being *built*, and an
+/// that turns out ordinary is a `Func<A,ValueTask<B>>` being *built*, and an
 /// ordinary C# method builds one perfectly well. Only calling one needs an
 /// await — and a call is the very thing that would have made the function
 /// async, so the case where the guess would matter cannot arise.
@@ -879,8 +879,8 @@ let rec private selectIn (registry: TraitRegistry) (allowed: bool) (expr: TypedE
 /// Sealed as well when a use in `scope` pinned it ordinary: the name was
 /// passed as a value to a parameter declared `->`. Then its arrow was unified
 /// with that parameter's, and the function is a `Func<A,B>` at that call site.
-/// Made async, it would be a `Fiber<T>`-returning local function handed to a
-/// `Func<A,B>`, which is a Roslyn error. Calls to it from this member then
+/// Made async, it would be a `ValueTask<T>`-returning local function handed to
+/// a `Func<A,B>`, which is a Roslyn error. Calls to it from this member then
 /// park instead of suspend. This is the rule a loop group follows; see
 /// `pinnedOrdinary`.
 and private localFun

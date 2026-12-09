@@ -10,7 +10,8 @@
 ;; required; a body-local definition has no signature, so nothing here says
 ;; `-bjo->` and nothing needs to. What decides is what the body reaches, and
 ;; the enclosing member: a local function that suspends is emitted `async
-;; Fiber<T>` and its callers await it, which only a bjoroutine's body can do.
+;; ValueTask<T>` and its callers await it, which only a bjoroutine's body can
+;; do.
 ;;
 ;; So `(defbjo ...)` is still refused inside a body — see
 ;; `errors/bjo_local.bjo` — and a local function inside an ordinary `defun`

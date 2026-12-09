@@ -43,22 +43,21 @@ public static class PromiseHarness
         Console.WriteLine($"reps={reps}   (complete -> wake, per op)");
         Console.WriteLine();
 
-        // Two continuation shapes:
-        //  - a bare closure Action, what OnCompleted/ToTask-style callers pass;
-        //  - an Action whose Target is an IFiberResume, the exact shape of a
-        //    parked fiber's resume delegate (the state-machine box), which the
-        //    Wake fast path can enqueue directly with no wrapper at all.
-        Measure("bare action ", reps, new Action(BareTarget.Poke));
-        Measure("fiber-shaped", reps, new Action(s_boxLike.Poke));
+        // Two registrations:
+        //  - OnCompleted: a bare Action, what ToTask-style callers pass;
+        //  - UnsafeOnCompleted: what a suspending runtime-async fiber calls,
+        //    which parks a pooled resume that carries the fiber's context.
+        Measure("bare action ", reps, new Action(BareTarget.Poke), fiber: false);
+        Measure("fiber resume", reps, new Action(BareTarget.Poke), fiber: true);
     }
 
-    static void Measure(string name, int reps, Action k)
+    static void Measure(string name, int reps, Action k, bool fiber)
     {
-        Once(k, 100_000, out _);           // warm up
+        Once(k, 100_000, fiber, out _);           // warm up
 
         var samples = new double[reps];
         double alloc = 0;
-        for (int r = 0; r < reps; r++) samples[r] = Once(k, 1_000_000, out alloc);
+        for (int r = 0; r < reps; r++) samples[r] = Once(k, 1_000_000, fiber, out alloc);
 
         var sorted = (double[])samples.Clone();
         Array.Sort(sorted);
@@ -80,16 +79,7 @@ public static class PromiseHarness
         public static void Poke() => Step();
     }
 
-    /// <summary>Mimics FiberStateMachineBox: Execute ≡ invoking its action.</summary>
-    sealed class BoxLike : IFiberResume
-    {
-        public void Poke() => Step();
-        public void Execute() => Step();
-    }
-
-    static readonly BoxLike s_boxLike = new();
-
-    static double Once(Action k, int rounds, out double bytesPerOp)
+    static double Once(Action k, int rounds, bool fiber, out double bytesPerOp)
     {
         s_remaining = rounds;
         s_done.Reset();
@@ -100,7 +90,8 @@ public static class PromiseHarness
         for (int i = 0; i < rounds; i++)
         {
             var p = new Promise<int>();
-            p.GetAwaiter().OnCompleted(k);
+            if (fiber) p.GetAwaiter().UnsafeOnCompleted(k);
+            else p.GetAwaiter().OnCompleted(k);
             p.TrySetResult(i);
         }
 

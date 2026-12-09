@@ -6,6 +6,11 @@
     <NuGetAudit>false</NuGetAudit>
     <!-- The vector key search of the ordered trees, OrderedTrees/Scanners.cs. -->
     <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
+    <!-- Runtime Async, a preview in .NET 11: an `async Task`/`ValueTask`
+         method is compiled as the method itself, marked for the runtime to
+         suspend and resume, rather than as a state machine. Every bjoroutine
+         is one (`Cml/Fiber.cs`), and so is the runtime's own async code. -->
+    <Features>$(Features);runtime-async=on</Features>
   </PropertyGroup>
   <ItemGroup>
     <!-- The CML layer is compiled straight in: `Cml\*.cs` is swept up by this

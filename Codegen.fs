@@ -923,17 +923,17 @@ let rec typeToString (hm: HMType) : string =
     // type that depends on the answer cannot be emitted at all.
     //
     // The effect decides which delegate this is: an `EAsync` arrow's C#
-    // counterpart returns `Fiber<TRet>` rather than `TRet`, so it is
-    // `Func<..., Fiber<TRet>>`. An effect *variable* has no spelling at all —
-    // C# cannot be generic over async-ness — which is the whole reason a
+    // counterpart returns `ValueTask<TRet>` rather than `TRet`, so it is
+    // `Func<..., ValueTask<TRet>>`. An effect *variable* has no spelling at all
+    // — C# cannot be generic over async-ness — which is the whole reason a
     // polymorphic body has to be emitted once per ground effect rather than
     // once behind a wider delegate type.
     | TFun (args, ret, eff) ->
         let argsStr = args |> List.map typeToString |> String.concat ", "
-        // A bjoroutine value hands back the state machine, so its delegate is
-        // always a `Func` — `Fiber<Bjoml.Unit>` is a real type even where the
-        // payload is nothing, which is the second reason the unit had to become
-        // a value before any of this could work.
+        // A bjoroutine value returns a `ValueTask`, so its delegate is
+        // always a `Func` — `ValueTask<Bjoml.Unit>` is a real type even where
+        // the payload is nothing, which is the second reason the unit had to
+        // become a value before any of this could work.
         // Grounded, because by here a delegate's colour may be sitting in a
         // solved cell rather than written on the arrow, and an unsolved cell
         // defaults rather than being an error: nothing forced it either way,
@@ -945,7 +945,7 @@ let rec typeToString (hm: HMType) : string =
             | ESync -> typeToString ret
             | _ ->
                 let payload = if typeToString ret = "void" then "Bjoml.Unit" else typeToString ret
-                $"Bjoml.Fiber<%s{payload}>"
+                $"System.Threading.Tasks.ValueTask<%s{payload}>"
 
         if eff = ESync && typeToString ret = "void" then
             if args.IsEmpty then "Action" else $"Action<%s{argsStr}>"
@@ -1089,21 +1089,21 @@ let private typeArgToString (t: HMType) =
 /// What a method of this colour actually returns in C#.
 ///
 /// A bjoroutine's declared return type is what it hands back to *its caller in
-/// Bjolang*; the C# method hands back the state machine's task-like, and the
-/// caller's `await` unwraps it. So the Bjolang type is the payload, not the
+/// Bjolang*; the C# method returns a `ValueTask` of it, and the caller's
+/// `await` unwraps it. So the Bjolang type is the payload, not the
 /// return type, and `(: fetch (-> string string))` compiles to
-/// `async Bjoml.Fiber<string> fetch(string)`.
+/// `async ValueTask<string> fetch(string)`.
 ///
-/// `Fiber<void>` is not a type. BjoML has a non-generic `Fiber` for exactly
-/// that case, but a bjoroutine that yields nothing yields the *unit*, and
-/// spelling it `Fiber<Bjoml.Unit>` keeps one shape for every colour: one
-/// awaited-result rule, and one `Promise<T>` for `bjo` to hand back later.
+/// A bjoroutine that yields nothing yields the *unit* rather than a
+/// non-generic `ValueTask`, and spelling it `ValueTask<Bjoml.Unit>` keeps one
+/// shape for every colour: one awaited-result rule, and one `Promise<T>` for
+/// `bjo` to hand back later.
 let private returnTypeString (effect: Effect) (retType: HMType) : string =
     match groundEffect effect with
     | ESync -> typeToString retType
     | EAsync ->
         let payload = if isVoidType retType then "Bjoml.Unit" else typeToString retType
-        $"Bjoml.Fiber<%s{payload}>"
+        $"System.Threading.Tasks.ValueTask<%s{payload}>"
     // The wall: C# cannot be generic over async-ness, so an arrow that has not
     // been pinned to one colour has no single string to return. `groundEffect`
     // has already defaulted everything that could be defaulted, so what is left
@@ -3686,7 +3686,7 @@ let rec generateExpr (ctx: CodegenContext) (expr: TypedExpr) : unit =
     // `(.Method x ...)`, and an `import/extern` clause naming an instance
     // method — which is the same node, and the reason this path carries the
     // whole of the static one's metadata. An `#:async` import may name an
-    // instance method, so the `await`, the `ConfigureAwait(false)` and the
+    // instance method, so the `await`, `Bjoml.Foreign.Of` and the
     // ambient token all have to be available here too; the comments on
     // `TForeignStaticCall` below explain why each is not optional.
     | TDotMethodCall (target, methodName, args, Some meta) when meta.Outs.IsSome ->
@@ -3741,7 +3741,7 @@ let rec generateExpr (ctx: CodegenContext) (expr: TypedExpr) : unit =
             | Some m -> isVoidType m.ReturnType
             | None -> false
 
-        if awaits then append ctx (if returnsVoid then "await " else "(await ")
+        if awaits then append ctx (if returnsVoid then "await Bjoml.Foreign.Of(Bjoml.FiberContext.Current, " else "(await Bjoml.Foreign.Of(Bjoml.FiberContext.Current, ")
 
         let emitters = prepareOperands ctx (target :: args)
         emitReceiver ctx target emitters.Head
@@ -3758,7 +3758,7 @@ let rec generateExpr (ctx: CodegenContext) (expr: TypedExpr) : unit =
         append ctx ")"
 
         if awaits then
-            append ctx (if returnsVoid then ".ConfigureAwait(false)" else ".ConfigureAwait(false))")
+            append ctx (if returnsVoid then ")" else "))")
 
     | TDotPropertyGet (target, propName, _) ->
         let emitters = prepareOperands ctx [ target ]
@@ -3800,12 +3800,20 @@ let rec generateExpr (ctx: CodegenContext) (expr: TypedExpr) : unit =
         // An `#:async` import. Two things are added and neither is optional —
         // see §7.2.
         //
-        // `ConfigureAwait(false)`, because a bare `TaskAwaiter` captures the
-        // ambient `SynchronizationContext` and posts the continuation back to
-        // it. In a WinForms or legacy ASP.NET host that serialises the whole
-        // fiber pool onto one thread and can deadlock outright. Awaiting a
-        // *fiber* needs none of this — BjoML's own awaiter never captures a
-        // context — which is why the bjoroutine call site does not have it.
+        // `Bjoml.Foreign.Of`, which awaits the task with
+        // `ConfigureAwait(false)` and resumes the fiber with its own context
+        // installed. It is given the context first, read before the call, and
+        // reinstalls it when the call returns: a runtime method can run a
+        // bjoroutine, and one that suspended returns with its own context
+        // installed.
+        // - A bare `TaskAwaiter` captures the ambient `SynchronizationContext`
+        //   and posts the continuation back to it. In a WinForms or legacy
+        //   ASP.NET host that serialises the whole fiber pool onto one thread
+        //   and can deadlock outright.
+        // - The fiber context is a thread static, and a .NET awaiter resumes
+        //   on a pool thread without it.
+        // Awaiting a bjoroutine needs neither: the awaiters of the runtime
+        // restore the context at every resume.
         //
         // And the ambient cancellation token, appended by the emitter because
         // the overload was resolved with it. A token the caller has to
@@ -3854,7 +3862,7 @@ let rec generateExpr (ctx: CodegenContext) (expr: TypedExpr) : unit =
             append ctx rest
         | None ->
 
-        if awaits then append ctx (if awaitsVoid then "await " else "(await ")
+        if awaits then append ctx (if awaitsVoid then "await Bjoml.Foreign.Of(Bjoml.FiberContext.Current, " else "(await Bjoml.Foreign.Of(Bjoml.FiberContext.Current, ")
 
         append ctx $"%s{staticCallTarget clrType meta}.%s{methodName}("
         for i, emit in List.indexed (prepareOperands ctx args) do
@@ -3868,7 +3876,7 @@ let rec generateExpr (ctx: CodegenContext) (expr: TypedExpr) : unit =
         append ctx ")"
 
         if awaits then
-            append ctx (if awaitsVoid then ".ConfigureAwait(false)" else ".ConfigureAwait(false))")
+            append ctx (if awaitsVoid then ")" else "))")
 
     | TInterfaceCall (iType, mName, methodType, dict, args) ->
         // Parenthesised for the same reason a bjoroutine call is: `await` binds
@@ -3892,7 +3900,7 @@ let rec generateExpr (ctx: CodegenContext) (expr: TypedExpr) : unit =
     | TLambda (args, body) ->
         // A `(bjoroutine ...)` lambda is an async lambda. C# infers the
         // task-like from the delegate it is converted to, which `typeToString`
-        // already spells `Func<..., Bjoml.Fiber<T>>`, so the keyword is the
+        // already spells `Func<..., ValueTask<T>>`, so the keyword is the
         // whole difference.
         (if callSuspends expr.Type then append ctx "async ")
 
@@ -4316,11 +4324,11 @@ and private generateGuarded
 /// A foreign call or constructor imported with `#:exceptions`, in statement
 /// position. `isGuardedCall` routes these here rather than to `generateExpr`.
 and private generateGuardedCall (ctx: CodegenContext) (target: BlockTarget) (expr: TypedExpr) : unit =
-    // `ConfigureAwait(false)` and the ambient token, as on the unguarded paths
-    // in `generateExpr`.
+    // `Bjoml.Foreign.Of` and the ambient token, as on the unguarded paths in
+    // `generateExpr`.
     // A .NET string or span answer converted, as on the unguarded path.
     let callText (meta: DotNetMethodMetadata) (call: string) =
-        let call = if meta.Await then $"(await %s{call}.ConfigureAwait(false))" else call
+        let call = if meta.Await then $"(await Bjoml.Foreign.Of(Bjoml.FiberContext.Current, %s{call}))" else call
 
         match clrResultConversion meta.ReturnType with
         | Some(before, after) -> before + call + after
@@ -4738,7 +4746,7 @@ and private prepareOperands (ctx: CodegenContext) (operands: TypedExpr list) : (
 ///
 /// `unifyEffect` allowed it: a procedure that never suspends is usable
 /// wherever one that may is expected. But the two are still different C#
-/// types, `Func<A,B>` against `Func<A,Fiber<B>>`, so the delegate has to be
+/// types, `Func<A,B>` against `Func<A,ValueTask<B>>`, so the delegate has to be
 /// wrapped. `Colour.Lift` is an overload family, so the arity and the void
 /// case are chosen by C#'s own overload resolution rather than by anything
 /// here counting parameters.
@@ -4788,7 +4796,7 @@ and private liftedOperands
         // A bjoroutine lambda is cast to its delegate type. Without a target
         // type, as for a parameter of a generic method (`Some<T>(T)`), C#
         // gives an `async` lambda the type `Func<Task<T>>`, not
-        // `Func<Fiber<T>>`.
+        // `Func<ValueTask<T>>`.
         | _, Some({ Node = TLambda _; Type = TFun(_, _, eff) } as arg) when groundEffect eff = EAsync ->
             fun c ->
                 append c $"((%s{typeToString arg.Type})("
@@ -5136,7 +5144,7 @@ and private generateApply
                 | _ -> emit)
 
         // A call to a bjoroutine is the yield point, and this is where it
-        // becomes one. The method returns `Fiber<T>`, the language says the
+        // becomes one. The method returns `ValueTask<T>`, the language says the
         // call has type `T`, and the `await` is the whole of the difference —
         // which is what "suspension is invisible at the call site" means in
         // §1: nothing else about the call is spelled differently.
@@ -5144,9 +5152,9 @@ and private generateApply
         // Parenthesised because `await` binds looser than member access, so a
         // bare one would regroup anything the call's value is then used in.
         //
-        // No `ConfigureAwait`. BjoML's awaiter never captures a
-        // SynchronizationContext and never flows ExecutionContext, so there is
-        // nothing to configure — unlike a BCL `Task`, where §7.2 makes it an
+        // A plain `await` of the callee's `ValueTask`. Runtime Async resumes
+        // the caller as a continuation of the callee, so it needs no awaiter
+        // of its own — unlike a BCL `Task`, where §7.2 makes `Foreign.Of` an
         // emitter obligation.
         let isYieldPoint = callSuspends target.Type
 
@@ -6182,8 +6190,8 @@ and generateBlock (ctx: CodegenContext) (target: BlockTarget) (expr: TypedExpr) 
             generateBindingValue ctx (DeclareAndAssign(typeToString operand.Type, Name.text tmp)) operand
             { operand with Node = TIdent(tmp, []) }
 
-        // `Fiber<void>` is not a type. A call that yields nothing yields the
-        // unit, which is what the promise then carries.
+        // `ValueTask<void>` is not a type. A call that yields nothing yields
+        // the unit, which is what the promise then carries.
         let payload =
             if isVoidType call.Type then "Bjoml.Unit" else typeToString call.Type
 
@@ -6213,18 +6221,16 @@ and generateBlock (ctx: CodegenContext) (target: BlockTarget) (expr: TypedExpr) 
             let boundKwArgs = kwArgs |> List.map (fun (n, e) -> n, bindOperand e)
             let spawned = { call with Node = TApply(boundCallee, boundArgs, boundKwArgs) }
 
-            // A module bjoroutine is an `async` method with the fiber builder,
-            // so its builder takes the spawn's promise when it starts. The
-            // lambda can then return the call's fiber as it is, and the fiber
-            // keeps one state machine box and no promise of its own; an
-            // `async` lambda around the call keeps a second box and the
-            // callee's promise as long as the fiber is parked.
+            // A module bjoroutine returns a `ValueTask`, so the lambda can
+            // return the call's value task as it is, and the fiber settles
+            // from it. An `async` lambda around the call is one more async
+            // frame, which a parked fiber keeps.
             //
-            // This is only correct when the callee's builder is the first one
-            // to start in the lambda, because the first one takes the promise.
-            // A builtin or a `def` that holds a function can run other
-            // bjoroutines first, so those keep the `async` lambda. The emitted
-            // call must also be only `(await f(a, b))` over the bound locals.
+            // - Only a module bjoroutine: a builtin or a `def` that holds a
+            //   function can run other code first, so those keep the `async`
+            //   lambda.
+            // - The emitted call must be only `(await f(a, b))` over the bound
+            //   locals.
             let direct =
                 match boundCallee.Node with
                 | TIdent(name, _) when
@@ -7564,8 +7570,8 @@ and private generateSingleLoop
     // rather than something to detect and reject.
     // The colour `EffectGraph` decided for the group. A loop member that stays a
     // C# local function is a local function like any other, so it is emitted
-    // like one — `async` and a `Fiber<T>`, with its callers awaiting because the
-    // arrow they call through was painted at the same time.
+    // like one — `async` and a `ValueTask<T>`, with its callers awaiting
+    // because the arrow they call through was painted at the same time.
     let effect = groundEffect member_.Effect
 
     indent ctx
@@ -7590,9 +7596,8 @@ and private generateSingleLoop
                 Joins = Map.empty
                 InTry = false
                 // A suspending one never returns void, for the reason a
-                // bjoroutine does not: `Fiber<Bjoml.Unit>` owes its builder a
-                // result, so the body has to produce a unit rather than fall
-                // off the end.
+                // bjoroutine does not: an `async ValueTask<Bjoml.Unit>` body
+                // returns a unit rather than falling off the end.
                 ReturnsVoid = isVoidType member_.RetType && effect <> EAsync
                 Loop = Some { Members = members; Merged = false; StateVar = ""; NestedSwitches = 0; IsInlineLoop = false; ExitLabel = ""; ExitLabelUsed = ref false; TopLabel = topLabel; Outer = None } }
 
@@ -7630,8 +7635,8 @@ and private generateMergedLoop (ctx: CodegenContext) (members: TLoopMember list)
     // inherits the same enclosing method's set.
     // Compared as payloads rather than as emitted return types, so that the
     // message names what the reader wrote — `int` against `string`, not
-    // `Fiber<int>` against `Fiber<string>`, which would be a difference the
-    // source does not contain.
+    // `ValueTask<int>` against `ValueTask<string>`, which would be a difference
+    // the source does not contain.
     for m in members do
         if typeToString m.RetType <> typeToString first.RetType then
             codegenError
@@ -7872,9 +7877,8 @@ and private generateLocalFunction
         else "<" + (typeParams |> List.map typeParamNameOf |> String.concat ", ") + ">"
 
     // The colour `EffectGraph` decided for this function, which is emitted here
-    // exactly as a method's is. C# has had async local functions since 7.0, and
-    // `Fiber<T>` carries its own `[AsyncMethodBuilder]`, so a local one needs
-    // nothing a method did not.
+    // exactly as a method's is. C# has had async local functions since 7.0, so
+    // a local one needs nothing a method did not.
     let effect =
         match funType with
         | TFun(_, _, eff) -> groundEffect eff
@@ -7899,8 +7903,8 @@ and private generateLocalFunction
     // mentions one uses it rather than declaring a second of the same name.
     //
     // A suspending one never returns void, for the reason a bjoroutine does
-    // not: `async Fiber<Bjoml.Unit>` owes its builder a `SetResult(value)`, so
-    // the body has to produce a unit rather than fall off the end.
+    // not: an `async ValueTask<Bjoml.Unit>` body returns a unit rather than
+    // falling off the end.
     withIndent
         { ctx with
             Loop = None
@@ -7967,9 +7971,9 @@ let private generateMethod
     // that opens a C# method of its own overrides it.
     //
     // A bjoroutine never returns void, whatever its payload: an `async
-    // Fiber<Bjoml.Unit>` method owes its builder a `SetResult(value)`, so the
-    // body has to produce a unit rather than fall off the end. That is the same
-    // path a `(-> ... void)` ordinary function already takes.
+    // ValueTask<Bjoml.Unit>` method returns a unit rather than falling off the
+    // end. That is the same path a `(-> ... void)` ordinary function already
+    // takes.
     let ctx = { ctx with ReturnsVoid = (effect = ESync && isVoidType retType) }
 
     withIndent ctx (fun c ->
@@ -9414,10 +9418,10 @@ let rec generateDecl (ctx: CodegenContext) (decl: TDecl) : unit =
                 | TFun (args, ret, eff) ->
                     indent ctx
                     // The slot carries the trait's colour, so that a dispatched
-                    // call is an `await` on a `Fiber<T>` rather than a call on a
-                    // `T` that every implementation returns as a fiber. This is
-                    // the whole of what an interface has to say about colour —
-                    // one claim, in one place, ahead of knowing which
+                    // call is an `await` on a `ValueTask<T>` rather than a call
+                    // on a `T` that every implementation returns as a fiber.
+                    // This is the whole of what an interface has to say about
+                    // colour — one claim, in one place, ahead of knowing which
                     // implementation answers it.
                     append ctx (returnTypeString eff ret)
                     append ctx " "

@@ -164,7 +164,7 @@ public static class WrapChooseTests
         }
     }
 
-    private static async Fiber<long> AllocLoop()
+    private static async ValueTask<long> AllocLoop()
     {
         var always = Cml.Always(1);
         var never = Cml.Never<int>();
@@ -204,25 +204,27 @@ public static class WrapChooseTests
             if (counts[i] != 1) Assert(false, $"value {i} arrived {counts[i]} times");
     }
 
-    private static async Fiber SendInts(Channel<int> ch, int n)
+    private static async ValueTask<Unit> SendInts(Channel<int> ch, int n)
     {
         for (int i = 0; i < n; i++)
         {
             await ch.Send(i);
             await Cml.Timeout(0);
         }
+        return default;
     }
 
-    private static async Fiber SendLongs(Channel<long> ch, int n)
+    private static async ValueTask<Unit> SendLongs(Channel<long> ch, int n)
     {
         for (int i = 0; i < n; i++)
         {
             await ch.Send(n + i);
             if (i % 50 == 0) await Cml.Timeout(0);
         }
+        return default;
     }
 
-    private static async Fiber<int> Receive(Channel<int> hot, Channel<long> cold, int n, int[] counts)
+    private static async ValueTask<int> Receive(Channel<int> hot, Channel<long> cold, int n, int[] counts)
     {
         for (int i = 0; i < n; i++)
         {
@@ -242,7 +244,7 @@ public static class WrapChooseTests
         Assert(perSync < 8, $"a warm sync allocated {perSync} B");
     }
 
-    private static async Fiber<long> OnceAllocLoop()
+    private static async ValueTask<long> OnceAllocLoop()
     {
         var always = Cml.Always(1);
         var never = Cml.Never<int>();
@@ -293,7 +295,7 @@ public static class WrapChooseTests
             if (counts[i] != 1) Assert(false, $"value {i} arrived {counts[i]} times");
     }
 
-    private static async Fiber<int> OnceReceive(Channel<int> hot, Channel<long> cold, int n, int[] counts)
+    private static async ValueTask<int> OnceReceive(Channel<int> hot, Channel<long> cold, int n, int[] counts)
     {
         for (int i = 0; i < n; i++)
         {
@@ -323,7 +325,7 @@ public static class WrapChooseTests
         AssertEqual(Rounds, b.ToTask().GetAwaiter().GetResult(), "rounds seen by b");
     }
 
-    private static async Fiber<int> Bounce(Channel<int> inbox, Channel<int> outbox, Channel<int> quit, int rounds, bool starts)
+    private static async ValueTask<int> Bounce(Channel<int> inbox, Channel<int> outbox, Channel<int> quit, int rounds, bool starts)
     {
         int expected = starts ? 1 : 0;
         if (starts) await outbox.Send(0);

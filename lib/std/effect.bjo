@@ -219,7 +219,7 @@
 ;;
 ;; The handler goes into a local before it is applied. A suspending call is only
 ;; awaited when its callee is a name, so `((parameter-ref cell) x)` would emit a
-;; `Fiber<T>` where the value was wanted.
+;; `ValueTask<T>` where the value was wanted.
 ;;
 ;; `#:adopt` intercepts the value returned by a handler and passes it through a
 ;; named function before returning it to the caller. It is for operations that

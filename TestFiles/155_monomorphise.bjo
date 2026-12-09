@@ -15,9 +15,9 @@
 ;;
 ;; The copy is chosen by **what the argument is**, not by where the call is
 ;; written. That is the assertion to keep: the two copies take `Func<A,B>` and
-;; `Func<A,Fiber<B>>`, which are unrelated C# types, so exactly one of them fits
-;; and the enclosing member's colour has no vote. `sync-inside-bjoroutine` below
-;; is the test that pins it.
+;; `Func<A,ValueTask<B>>`, which are unrelated C# types, so exactly one of them
+;; fits and the enclosing member's colour has no vote. `sync-inside-bjoroutine`
+;; below is the test that pins it.
 
 (import (std prelude))
 (import (std ports))
@@ -47,7 +47,7 @@
 ;; A suspending caller that passes an *ordinary* lambda. This must still reach
 ;; the ordinary copy: being inside a bjoroutine says nothing about what the
 ;; callback is, and calling the suspending copy here would hand a `Func<int,int>`
-;; where a `Func<int,Fiber<int>>` is wanted.
+;; where a `Func<int,ValueTask<int>>` is wanted.
 (: (-bjo-> int int))
 (defbjo (sync-inside-bjoroutine n)
   (apply-twice (fun (x) (* x 2)) n))
@@ -69,7 +69,7 @@
 ;; The two claims are independent: `defbjo` says this body suspends, `-?->` says
 ;; the callback may be either colour. So both copies are async, and the only
 ;; difference between them is the delegate the parameter is spelled with —
-;; `Func<int,int>` against `Func<int,Fiber<int>>`.
+;; `Func<int,int>` against `Func<int,ValueTask<int>>`.
 ;;
 ;; This was accepted and silently meant nothing until an error message started
 ;; recommending it: only `defun` was expanded, so no twin was made, the arrow
@@ -116,7 +116,7 @@
   (list-length (port->list (fun (q) (read-line q)) p)))
 
 ;; The same three words in a `defun`, where they must reach the *ordinary*
-;; reader — passing the suspending one would hand a `Func<A,Fiber<B>>` to a
+;; reader — passing the suspending one would hand a `Func<A,ValueTask<B>>` to a
 ;; parameter emitted for `Func<A,B>`. Nothing here says which; the enclosing
 ;; member does.
 (: (-> InputPort int))

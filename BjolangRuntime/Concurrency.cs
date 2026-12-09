@@ -89,10 +89,10 @@ public static partial class BjolangRuntime {
     ///
     /// EXPERIMENT: not an `async` method.
     ///
-    /// It used to be `async Fiber<T>`, and that cost a whole extra promise and
-    /// scheduler hop per rendezvous: the event completed, that woke `sync`'s own
-    /// state machine, which completed `sync`'s promise, which woke the caller.
-    /// Measured on a 1,000,000-message ring, 40 ns/op became 870.
+    /// It used to be `async ValueTask<T>`, and that cost a whole extra promise
+    /// and scheduler hop per rendezvous: the event completed, that woke
+    /// `sync`'s own async method, which completed `sync`'s promise, which woke
+    /// the caller. Measured on a 1,000,000-message ring, 40 ns/op became 870.
     ///
     /// So `sync` builds the event and hands back something awaitable that
     /// forwards to the event's own awaiter. One suspension, one resume. The
@@ -399,7 +399,8 @@ public static partial class BjolangRuntime {
     /// scope is entered — so an environment carrying one of these describes
     /// exactly "this fiber, in this scope", which is the pair a registration on
     /// a scope's token belongs to. Nothing else in the runtime has that shape:
-    /// a fiber is a stack of state-machine boxes with no identity of its own.
+    /// a fiber is a chain of suspended async frames with no identity of its
+    /// own.
     ///
     /// # It belongs to one fiber
     ///
@@ -780,7 +781,7 @@ public static partial class BjolangRuntime {
     /// Forwards to whichever awaiter the sync ended up with, or to nothing at
     /// all when the rendezvous already happened.
     [NonUserCode]
-    public readonly struct SyncAwaiter<T> : System.Runtime.CompilerServices.ICriticalNotifyCompletion, IFiberAwaiter, ITraceAwaiter {
+    public readonly struct SyncAwaiter<T> : System.Runtime.CompilerServices.ICriticalNotifyCompletion, ITraceAwaiter {
         private const byte Ready_ = 0;
         private const byte Direct_ = 1;
         private const byte Event_ = 2;
@@ -789,7 +790,9 @@ public static partial class BjolangRuntime {
         /// Where a single operation parks: the channel, its send side or a
         /// timer node. Null for an event; the trace has the event from
         /// `FiberTrace.NoteEvent`.
-        object? ITraceAwaiter.TraceTarget =>
+        object? ITraceAwaiter.TraceTarget => TraceTarget;
+
+        private object? TraceTarget =>
             _kind == Direct_ ? _link
             : _kind == Watched_ ? Unsafe.As<FiberWatch>(_link!).ParkedSite
             : null;
@@ -799,8 +802,8 @@ public static partial class BjolangRuntime {
         /// before it began, null or the reason it was cancelled (ready).
         ///
         /// One field for the three because this struct is stored into the
-        /// state machine's box at every suspension, and every reference in it
-        /// is a slot the copy has to put through the write barrier.
+        /// suspended frame at every suspension, and every reference in it is a
+        /// slot the copy has to put through the write barrier.
         private readonly object? _obj;
 
         /// Told apart by `_kind`, as `_obj` is. For a single operation with no
@@ -851,9 +854,14 @@ public static partial class BjolangRuntime {
         /// The direct form is never complete here: `INowable` has already
         /// answered for a partner that was waiting, and the park itself happens
         /// on suspension.
-        public bool IsCompleted =>
-            _kind == Ready_
-            || (_kind == Event_ && Unsafe.As<EventAwaiter<T>>(_obj!).IsCompleted);
+        public bool IsCompleted {
+            get {
+                bool done = _kind == Ready_
+                    || (_kind == Event_ && Unsafe.As<EventAwaiter<T>>(_obj!).IsCompleted);
+                if (!done && FiberTrace.Enabled) FiberTrace.NoteFrames();
+                return done;
+            }
+        }
 
         /// The raise happens here rather than in the event continuation. That
         /// continuation runs on whichever thread completed the rendezvous, and
@@ -898,11 +906,9 @@ public static partial class BjolangRuntime {
 
         public void OnCompleted(System.Action k) => UnsafeOnCompleted(k);
 
-        /// From a builder outside this runtime, whose continuation is a
-        /// delegate. A fiber's builder calls `ParkFiber` with its box.
-        public void UnsafeOnCompleted(System.Action k) => Park(Resumes.Of(k));
-
-        void IFiberAwaiter.ParkFiber(IFiberResume box) => Park(box);
+        /// The continuation the runtime suspends the fiber with. Its resume
+        /// installs the fiber's context.
+        public void UnsafeOnCompleted(System.Action k) => Park(Resumes.Of(k, FiberTrace.Enabled ? TraceTarget : null));
 
         /// Never reached in the ready case: `IsCompleted` was true, and the
         /// await contract does not ask for a continuation then.
@@ -1016,7 +1022,7 @@ public static partial class BjolangRuntime {
     /// takes a `Func&lt;Fiber&lt;T&gt;&gt;` and so costs one closure. That is
     /// the price of a thunk being owned like every other fiber, and it is one
     /// allocation against a spawn that already makes several.
-    private static async Fiber<T> RunThunk<T>(Func<T> f) => f();
+    private static async ValueTask<T> RunThunk<T>(Func<T> f) => f();
 
     /// `(promise-done? p)` — has it landed? Answered without suspending, for
     /// code that wants to look rather than wait.

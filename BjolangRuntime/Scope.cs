@@ -796,7 +796,7 @@ public static partial class BjolangRuntime {
         /// about when the scope is over; reporting is about who owns the
         /// failure, and they are different questions.
         /// </param>
-        internal Promise<T>? Start<T>(System.Func<Fiber<T>> body, bool reports) {
+        internal Promise<T>? Start<T>(System.Func<ValueTask<T>> body, bool reports) {
             if (!TryEnlist()) return null;
 
             // No `try` around the spawn. `Bjo.Spawn` does not call the body — it
@@ -889,7 +889,7 @@ public static partial class BjolangRuntime {
         /// before its caller sees anything, or "the scope returned" stops
         /// meaning "the work is over".
         /// </summary>
-        public async Fiber<Unit> Close(Option<System.Exception> bodyFailure) {
+        public async ValueTask<Unit> Close(Option<System.Exception> bodyFailure) {
             // Leaving abnormally, so the children are told to stop before we
             // start waiting for them. `TrySetResult` loses if the body already
             // cancelled, which is correct: the first reason is the cause.
@@ -1098,7 +1098,7 @@ public static partial class BjolangRuntime {
     /// failed with `Cancelled`. Joining it says what happened; ignoring it is
     /// the same as ignoring any other promise.
     /// </summary>
-    public static Promise<T> ScopeSpawn<T>(System.Func<Fiber<T>> body) {
+    public static Promise<T> ScopeSpawn<T>(System.Func<ValueTask<T>> body) {
         var scope = RequireScope("bjo");
 
         var child = scope.Start(body, reports: false);
@@ -1128,7 +1128,7 @@ public static partial class BjolangRuntime {
     /// With no scope — a REPL expression, or a bare thread — there is nobody to
     /// raise to, and the failure is reported instead.
     /// </summary>
-    public static Unit ScopeSpawnUnit<T>(System.Func<Fiber<T>> body) {
+    public static Unit ScopeSpawnUnit<T>(System.Func<ValueTask<T>> body) {
         // Null means the scope is closing and nothing was started. Nothing to
         // report, and nothing to hand back.
         _ = RequireScope("spawn").Start(body, reports: true);
@@ -1162,7 +1162,7 @@ public static partial class BjolangRuntime {
     /// The failure of a daemon is therefore reported rather than propagated —
     /// there is no longer anyone to propagate it to.
     /// </summary>
-    public static Unit ScopeSpawnDaemon<T>(System.Func<Fiber<T>> body) {
+    public static Unit ScopeSpawnDaemon<T>(System.Func<ValueTask<T>> body) {
         var scope = RequireScope("spawn/daemon");
 
         // A scope that is closing starts nothing, daemons included: it is about
@@ -1192,7 +1192,7 @@ public static partial class BjolangRuntime {
     /// `Detach` rather than dropping the promise: a fiber that dies with nobody
     /// watching would otherwise never be mentioned anywhere.
     /// </summary>
-    public static Unit ScopeSpawnDetached<T>(System.Func<Fiber<T>> body) {
+    public static Unit ScopeSpawnDetached<T>(System.Func<ValueTask<T>> body) {
         // Pushed and restored around the spawn, exactly as `parameterize` would:
         // `Bjo.Spawn` captures the dynamic environment as it stands *at the
         // spawn*, so clearing it here is what the child inherits, and this fiber
@@ -1227,7 +1227,7 @@ public static partial class BjolangRuntime {
     /// resources before it ends. That is new, and it is the point: detached
     /// means outside *this* program's scopes, not unstructured.
     /// </summary>
-    private static async Fiber<T> DetachedSubtree<T>(System.Func<Fiber<T>> body) {
+    private static async ValueTask<T> DetachedSubtree<T>(System.Func<ValueTask<T>> body) {
         var scope = new Scope(0, null, propagate: false);
         if (FiberTrace.Enabled) scope.TraceKind = "spawn/detached";
         var saved = scopesubpush_BANG(scope);
@@ -1373,7 +1373,7 @@ public static partial class BjolangRuntime {
     public static Unit scopesubclose_BANGdivblocking(Scope scope, Option<System.Exception> failure) =>
         Bjo.RunToCompletion([NonUserCode] () => scope.Close(failure));
 
-    public static Fiber<Unit> scopesubclose_BANG(Scope scope, Option<System.Exception> failure) =>
+    public static ValueTask<Unit> scopesubclose_BANG(Scope scope, Option<System.Exception> failure) =>
         scope.Close(failure);
 
     /// `(scope-cancel! sc reason)` — fire the token of a scope held as a value.
@@ -1740,7 +1740,7 @@ public static partial class BjolangRuntime {
     /// with whatever the body was leaving with, restore. The body's failure is
     /// rethrown after the close so that the children are cancelled and waited
     /// for first, and so that a child that also failed is reported with it.
-    public static async Fiber<T> RunMainFiber<T>(System.Func<Fiber<T>> body) {
+    public static async ValueTask<T> RunMainFiber<T>(System.Func<ValueTask<T>> body) {
         RunInvariant();
         InstallStandardPorts();
 

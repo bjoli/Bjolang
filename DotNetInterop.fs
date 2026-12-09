@@ -833,14 +833,14 @@ let rec private mapClrTypeUncached (t: Type) : HMType =
         // A delegate is an arrow, which is what lets a Bjolang lambda be passed
         // to `Filter` or `Fold` with nothing in between. `Action` returns the
         // *interop* void rather than unit — see `TypeConstants.voidType`.
-        // - A `Func` that returns a `Fiber<T>` is a bjoroutine, `-bjo->`,
+        // - A `Func` that returns a `ValueTask<T>` is a bjoroutine, `-bjo->`,
         //   because that is the delegate a bjoroutine value is emitted as.
-        //   `Fiber<Unit>` is one that returns void, as `Unit` is void.
+        //   `ValueTask<Unit>` is one that returns void, as `Unit` is void.
         if isFuncType def then
             let ret = t.GetGenericArguments() |> Array.last
             let parameters = args |> List.take (args.Length - 1)
 
-            if ret.IsGenericType && ret.GetGenericTypeDefinition().FullName = "Bjoml.Fiber`1" then
+            if ret.IsGenericType && ret.GetGenericTypeDefinition() = typedefof<System.Threading.Tasks.ValueTask<_>> then
                 TFun(parameters, mapClrType (ret.GetGenericArguments()[0]), EAsync)
             else
                 tfun parameters (List.last args)
@@ -980,8 +980,8 @@ let rec tryClrTypeOf (t: HMType) : Type option =
     // A function value is a delegate. `Action` for the interop void, `Func`
     // otherwise — exactly the choice `Codegen.typeToString` makes, because the
     // delegate this answers has to be the one the argument was emitted as.
-    // A bjoroutine is a `Func` that returns `Fiber<T>`, with `Fiber<Unit>`
-    // for void.
+    // A bjoroutine is a `Func` that returns `ValueTask<T>`, with
+    // `ValueTask<Unit>` for void.
     | TFun(args, ret, eff) ->
         let resolvedArgs = args |> List.map tryClrTypeOf
         let isVoid = pruneLocal ret = voidType
@@ -994,9 +994,11 @@ let rec tryClrTypeOf (t: HMType) : Type option =
                 if isAsync then
                     let payload = if isVoid then tryResolveType "Bjoml.Unit" else tryClrTypeOf ret
 
-                    match payload, tryResolveType "Bjoml.Fiber`1" with
-                    | Some p, Some fiber -> $"System.Func`%d{args.Length + 1}", argTypes @ [ fiber.MakeGenericType p ]
-                    | _ -> "", []
+                    match payload with
+                    | Some p ->
+                        let task = typedefof<System.Threading.Tasks.ValueTask<_>>.MakeGenericType p
+                        $"System.Func`%d{args.Length + 1}", argTypes @ [ task ]
+                    | None -> "", []
                 elif isVoid then
                     (if args.IsEmpty then "System.Action" else $"System.Action`%d{args.Length}"), argTypes
                 else

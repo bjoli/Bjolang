@@ -17,16 +17,15 @@
 
 ;; --- A local function that reaches a yield point -----------------------------
 ;;
-;; `async` on a *local* function, which C# has allowed since 7.0, and `Fiber<T>`
-;; carries its own `[AsyncMethodBuilder]` — so the local one needs nothing the
-;; method around it did not.
+;; `async` on a *local* function, which C# has allowed since 7.0, so the local
+;; one needs nothing the method around it did not.
 ;;
 ;; The call sites are the other half. They await because the arrow says so, and
 ;; the arrow says so because one effect cell is shared by the binding and by
 ;; every reference to it — which is why nothing had to walk back and repaint
 ;; them.
 
-;; EXPECT-CS: async Bjoml.Fiber<int> helper\(int y\)
+;; EXPECT-CS: async System.Threading.Tasks.ValueTask<int> helper\(int y\)
 ;; EXPECT-CS: \(await helper\(n\)\)
 (: (-> int int))
 (defbjo (suspending n)
@@ -55,7 +54,7 @@
 ;; The parameter names are not pinned: two local functions in one body take the
 ;; same `y`, and `AlphaRename` gives the second a suffix of its own.
 
-;; EXPECT-CS: async Bjoml.Fiber<int> loud\(int
+;; EXPECT-CS: async System.Threading.Tasks.ValueTask<int> loud\(int
 ;; EXPECT-CS: ^\s*int soft\(int
 (: (-> int int))
 (defbjo (both n)
@@ -70,9 +69,9 @@
 ;; because of `fetch`, `middle` because of `inner`, `outer-most` because of
 ;; `middle`. Three `async` local functions and three awaits.
 
-;; EXPECT-CS: async Bjoml.Fiber<int> inner\(int
-;; EXPECT-CS: async Bjoml.Fiber<int> middle\(int
-;; EXPECT-CS: async Bjoml.Fiber<int> outersubmost\(int
+;; EXPECT-CS: async System.Threading.Tasks.ValueTask<int> inner\(int
+;; EXPECT-CS: async System.Threading.Tasks.ValueTask<int> middle\(int
+;; EXPECT-CS: async System.Threading.Tasks.ValueTask<int> outersubmost\(int
 ;; EXPECT-CS: \(await middle\(
 (: (-> int int))
 (defbjo (chained n)
@@ -88,7 +87,7 @@
 ;; function — which is the part that has to be seen here, since a `while` and an
 ;; awaiting local function compute the same number.
 
-;; EXPECT-CS: async Bjoml.Fiber<int> go(__[0-9]+)?\(int
+;; EXPECT-CS: async System.Threading.Tasks.ValueTask<int> go(__[0-9]+)?\(int
 ;; EXPECT-CS: \(await go(__[0-9]+)?\(
 (: (-> int int))
 (defbjo (not-tail n)
@@ -103,8 +102,8 @@
 ;; place and one signature to place it on — and the wrappers await the group,
 ;; which is what an expression-bodied async local function looks like.
 
-;; EXPECT-CS: async Bjoml.Fiber<int> __group__[0-9]+\(int
-;; EXPECT-CS: async Bjoml.Fiber<int> evens(__[0-9]+)?\(int [a-z_0-9]+\) => await __group
+;; EXPECT-CS: async System.Threading.Tasks.ValueTask<int> __group__[0-9]+\(int
+;; EXPECT-CS: async System.Threading.Tasks.ValueTask<int> evens(__[0-9]+)?\(int [a-z_0-9]+\) => await __group
 (: (-> int int))
 (defbjo (merged n)
   (defun (evens i)

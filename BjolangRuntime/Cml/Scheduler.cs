@@ -111,7 +111,7 @@ public static class Scheduler
     /// <summary>
     /// Queue a work item. Prefer this overload: a caller that can implement
     /// <see cref="IThreadPoolWorkItem"/> on an object it already owns (as
-    /// <c>FiberStateMachineBox</c> does) enqueues with zero allocation.
+    /// a fiber's resume does) enqueues with zero allocation.
     /// </summary>
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     public static void Enqueue(IThreadPoolWorkItem item)
@@ -120,11 +120,7 @@ public static class Scheduler
         else ThreadPool.UnsafeQueueUserWorkItem(item, preferLocal: true);
     }
 
-    /// A fiber's resume delegate targets its state-machine box, which is a work
-    /// item whose `Execute` is the resume (see <see cref="IFiberResume"/>), so
-    /// that is queued as it stands, as `Promise.Wake` does, with nothing rented.
-    public static void Enqueue(Action work) =>
-        Enqueue(work.Target is IFiberResume box ? box : ActionWorkItem.Rent(work));
+    public static void Enqueue(Action work) => Enqueue(ActionWorkItem.Rent(work));
 
     public static void Enqueue<T>(Action<T> work, T state) => Enqueue(ActionWorkItem<T>.Rent(work, state));
 

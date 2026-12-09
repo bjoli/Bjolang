@@ -1033,9 +1033,9 @@ let deferredProjections = Compilation.PerList<HMType * HMType * Lexer.Range opti
 /// The type checker strictly prevents passing a bjoroutine (coroutine) into a
 /// parameter that expects a regular function. We enforce this because they
 /// compile to fundamentally different things in C#: a bjoroutine returns a
-/// `Fiber<T>`, whereas a regular function returns `T`. Letting one flow into a
-/// position expecting the other is the higher-order restriction, and it is
-/// what monomorphisation exists to lift — by emitting a second body, not by
+/// `ValueTask<T>`, whereas a regular function returns `T`. Letting one flow
+/// into a position expecting the other is the higher-order restriction, and it
+/// is what monomorphisation exists to lift — by emitting a second body, not by
 /// making one body serve both.
 ///
 /// A cell binds to whatever it meets, and there is no occurs check to do: an
@@ -1051,7 +1051,7 @@ let unifyEffect (e1: Effect) (e2: Effect) =
     // which of the two a call site meant.
     //
     // This branch used to refuse, because emitting one ordinary body and then
-    // handing it a `Func<..., Fiber<R>>` is a Roslyn error in a file nobody
+    // handing it a `Func<..., ValueTask<R>>` is a Roslyn error in a file nobody
     // wrote. What made it safe to lift is that there are now two bodies rather
     // than one guess.
     | EMeta a, other -> a.EValue <- Some other
@@ -1076,11 +1076,11 @@ let unifyEffect (e1: Effect) (e2: Effect) =
     // fixtures named below rather than by reading them.
     | ESync, EAsync ->
         failwith
-            "Type error: a bjoroutine cannot be used where an ordinary function is expected. Its C# counterpart returns Fiber<T> rather than T, so the two are different calling conventions.\n  If the parameter is yours to change, declaring it -?-> makes it accept either colour, and both copies are generated.\n  If it is not, the suspending work has to happen before the call rather than inside the callback."
+            "Type error: a bjoroutine cannot be used where an ordinary function is expected. Its C# counterpart returns ValueTask<T> rather than T, so the two are different calling conventions.\n  If the parameter is yours to change, declaring it -?-> makes it accept either colour, and both copies are generated.\n  If it is not, the suspending work has to happen before the call rather than inside the callback."
     // Subeffecting, and the only direction of it there is: a procedure that
     // never suspends is usable wherever one that may is expected. Accepted
     // here; `Codegen` bridges the representation with `Colour.Lift`, since
-    // `Func<A,B>` and `Func<A,Fiber<B>>` are still different C# types. Only
+    // `Func<A,B>` and `Func<A,ValueTask<B>>` are still different C# types. Only
     // for a value that can be wrapped: `unifyIn` rejects the pair inside
     // another type before it comes here (`refuseNestedLift`).
     //
@@ -1092,7 +1092,8 @@ let unifyEffect (e1: Effect) (e2: Effect) =
     // The asymmetry is the point, and it is why splitting this branch in two
     // was worth doing before lifting either half. `ESync, EAsync` above stays
     // an error because there is no un-awaiting: a caller that does not await
-    // cannot run a state machine to completion, and no wrapper can invent that.
+    // cannot run a suspended call to completion, and no wrapper can invent
+    // that.
     | EAsync, ESync -> ()
 
 /// Diagnostic hint appended when a raw value is unified against a trait box.

@@ -721,7 +721,7 @@ let private shieldLocal (name: Name) (env: Env) (args: Expr list) : Env * Expr l
 ///
 /// `unifyEffect` accepts the pair: a function that never suspends can be used
 /// where one that can suspend is expected. But in C# the two are different
-/// delegate types, `Func<A,B>` and `Func<A,Fiber<B>>`. For a positional
+/// delegate types, `Func<A,B>` and `Func<A,ValueTask<B>>`. For a positional
 /// argument, `Codegen` wraps the value in `Colour.Lift`, because the call
 /// gives it the parameter type. A record field, a keyword argument, a return
 /// value or an element of a literal has no such type in `Codegen`, so these

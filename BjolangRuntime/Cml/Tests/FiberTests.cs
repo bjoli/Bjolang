@@ -31,13 +31,10 @@ public static class FiberTests
         Section("Called bjoroutines");
         Run("a call that does not suspend allocates nothing", NonSuspendingCallAllocatesNothing);
         Run("a call that suspends hands its value to its caller", SuspendingCallReturns);
-        Run("a call that suspends twice resumes from its own box", CallSuspendsTwice);
-        Run("a called fiber's context change stays in the callee", CalleeContextStaysInCallee);
+        Run("a call that suspends twice resumes in its own frame", CallSuspendsTwice);
+        Run("a callee's pushed context ends when it returns", CalleeContextStaysInCallee);
         Run("a failure before the first suspension reaches the caller", CallFailsBeforeSuspending);
         Run("a failure after suspending reaches the caller", CallFailsAfterSuspending);
-        Run("a suspended call's box is reused once its caller has read it", SuspendedCallBoxIsReused);
-        Run("a reused box carries a failure and then a value of its own", ReusedBoxCarriesAFailure);
-        Run("AsPromise on a call that did not suspend is already complete", AsPromiseOfCompletedCall);
         Run("a spawn whose body never took its core still lands", SpawnBodyWithoutCore);
 
         Section("Dynamic context shim");
@@ -46,9 +43,10 @@ public static class FiberTests
         Run("a spawned fiber inherits the spawner's context", SpawnInheritsContext);
         Run("context changed between awaits is carried forward", ContextRecapturedAtEachSuspend);
 
-        Section("ExecutionContext must NOT flow");
-        Run("AsyncLocal does not survive a channel await", AsyncLocalDoesNotFlow);
-        Run("AsyncLocal does not survive a C# Task await", AsyncLocalDoesNotFlowAcrossTask);
+        Section("ExecutionContext");
+        Run("AsyncLocal survives a channel await", AsyncLocalFlowsInFiber);
+        Run("AsyncLocal survives a C# Task await", AsyncLocalFlowsAcrossTask);
+        Run("a spawned fiber does not inherit the spawner's AsyncLocal", SpawnDoesNotFlowAsyncLocal);
 
         Section("Promise");
         Run("promise join composes with choose", PromiseJoinInChoose);
@@ -71,7 +69,7 @@ public static class FiberTests
     // Basics
     // -----------------------------------------------------------------------
 
-    private static async Fiber<int> Constant(int v) => v;
+    private static async ValueTask<int> Constant(int v) => v;
 
     private static void NoAwaitCompletes()
     {
@@ -79,7 +77,7 @@ public static class FiberTests
         AssertEqual(7, result, "fiber returned the wrong value");
     }
 
-    private static async Fiber<int> ReceiveOnce(Channel<int> ch) => await ch.Receive();
+    private static async ValueTask<int> ReceiveOnce(Channel<int> ch) => await ch.Receive();
 
     private static void SuspendAndResume()
     {
@@ -91,7 +89,7 @@ public static class FiberTests
         AssertEqual(99, WaitFor(p), "fiber did not observe the sent value");
     }
 
-    private static async Fiber Pinger(Channel<int> to, Channel<int> from, int rounds)
+    private static async ValueTask<Unit> Pinger(Channel<int> to, Channel<int> from, int rounds)
     {
         for (int i = 0; i < rounds; i++)
         {
@@ -99,15 +97,17 @@ public static class FiberTests
             int back = await from.Receive();
             if (back != i * 2) throw new AssertionException($"ponger returned {back} for {i}");
         }
+        return default;
     }
 
-    private static async Fiber Ponger(Channel<int> from, Channel<int> to, int rounds)
+    private static async ValueTask<Unit> Ponger(Channel<int> from, Channel<int> to, int rounds)
     {
         for (int i = 0; i < rounds; i++)
         {
             int v = await from.Receive();
             await to.Send(v * 2);
         }
+        return default;
     }
 
     private static void PingPong()
@@ -123,69 +123,10 @@ public static class FiberTests
         WaitFor(pong);
     }
 
-    private static async Fiber<int> Thrower()
+    private static async ValueTask<int> Thrower()
     {
         await Cml.Always(0);
         throw new InvalidOperationException("boom");
-    }
-
-    private static async Fiber<int> ReceiveThenFail(Channel<int> ch)
-    {
-        int v = await ch.Receive();
-        if (v < 0) throw new InvalidOperationException("negative");
-        return v;
-    }
-
-    /// Wait for a call to land, then read it the way its awaiter does.
-    private static int Read(Fiber<int> call)
-    {
-        var awaiter = call.GetAwaiter();
-        var deadline = DateTime.UtcNow.AddSeconds(5);
-        while (!awaiter.IsCompleted && DateTime.UtcNow < deadline) Thread.Yield();
-        return awaiter.GetResult();
-    }
-
-    /// <summary>
-    /// A call that suspends is a box; once its caller has read the outcome the
-    /// box goes back to the reading thread's free list, and the next suspension
-    /// of the same function there takes it out again, with nothing of the first
-    /// call left in it.
-    /// </summary>
-    private static void SuspendedCallBoxIsReused()
-    {
-        var ch = new Channel<int>();
-
-        var first = ReceiveThenFail(ch);
-        var box = first.Core;
-        Assert(box is not null, "the first call suspended");
-        Cml.Sync(new ChannelSendEvent<int>(ch, 1), _ => { });
-        AssertEqual(1, Read(first), "the first call's value");
-
-        var second = ReceiveThenFail(ch);
-        Assert(ReferenceEquals(second.Core, box), "the second call reused the first call's box");
-        Cml.Sync(new ChannelSendEvent<int>(ch, 2), _ => { });
-        AssertEqual(2, Read(second), "the second call's value");
-    }
-
-    private static void ReusedBoxCarriesAFailure()
-    {
-        var ch = new Channel<int>();
-
-        var failing = ReceiveThenFail(ch);
-        var box = failing.Core;
-        Assert(box is not null, "the failing call suspended");
-        Cml.Sync(new ChannelSendEvent<int>(ch, -1), _ => { });
-        try
-        {
-            Read(failing);
-            throw new AssertionException("expected the call's failure at the read");
-        }
-        catch (InvalidOperationException) { }
-
-        var next = ReceiveThenFail(ch);
-        Assert(ReferenceEquals(next.Core, box), "the failed call's box was reused");
-        Cml.Sync(new ChannelSendEvent<int>(ch, 3), _ => { });
-        AssertEqual(3, Read(next), "a value, not the failure the box carried before");
     }
 
     private static void ExceptionSurfacesAtAwait()
@@ -207,7 +148,7 @@ public static class FiberTests
     // Called bjoroutines: no promise until the first suspension
     // -----------------------------------------------------------------------
 
-    private static async Fiber<int> AddOneNow(int x) => await Constant(x) + 1;
+    private static async ValueTask<int> AddOneNow(int x) => await Constant(x) + 1;
 
     private static void NonSuspendingCallAllocatesNothing()
     {
@@ -222,7 +163,7 @@ public static class FiberTests
         AssertEqual(0L, allocated, "a call that never suspended allocated");
     }
 
-    private static async Fiber<int> CallReceiver(Channel<int> ch) => await ReceiveOnce(ch) + 1;
+    private static async ValueTask<int> CallReceiver(Channel<int> ch) => await ReceiveOnce(ch) + 1;
 
     private static void SuspendingCallReturns()
     {
@@ -235,9 +176,9 @@ public static class FiberTests
         AssertEqual(42, WaitFor(p), "the caller did not get the callee's value");
     }
 
-    private static async Fiber<int> ReceiveTwice(Channel<int> ch) => await ch.Receive() + await ch.Receive();
+    private static async ValueTask<int> ReceiveTwice(Channel<int> ch) => await ch.Receive() + await ch.Receive();
 
-    private static async Fiber<int> CallReceiveTwice(Channel<int> ch) => await ReceiveTwice(ch);
+    private static async ValueTask<int> CallReceiveTwice(Channel<int> ch) => await ReceiveTwice(ch);
 
     private static void CallSuspendsTwice()
     {
@@ -253,14 +194,24 @@ public static class FiberTests
     }
 
     /// <summary>
-    /// The callee is a called fiber, so its context lives in its own
-    /// <c>CalledFiber</c>; the caller's lives in the spawn's box. Each must come
-    /// back with its own.
+    /// The callee pushes a context and suspends inside it, as a
+    /// <c>(parameterize ...)</c> spanning an await compiles. The callee sees its
+    /// own context after each resume, and the caller its own after the return.
     /// </summary>
-    private static async Fiber<string> CallRecaptureProbe(Channel<int> data)
+    private static async ValueTask<string> CallRecaptureProbe(Channel<int> data)
     {
-        var callee = await RecaptureProbe(data);
+        var callee = await PushingProbe(data);
         return (FiberContext.Current?.ToString() ?? "<null>") + "/" + callee;
+    }
+
+    private static async ValueTask<string> PushingProbe(Channel<int> data)
+    {
+        await data.Receive();
+        using (FiberContext.Push(new Ctx("second")))
+        {
+            await data.Receive();
+            return FiberContext.Current?.ToString() ?? "<null>";
+        }
     }
 
     private static void CalleeContextStaysInCallee()
@@ -283,10 +234,10 @@ public static class FiberTests
     }
 
 #pragma warning disable CS1998
-    private static async Fiber<int> ThrowNow() => throw new InvalidOperationException("now");
+    private static async ValueTask<int> ThrowNow() => throw new InvalidOperationException("now");
 #pragma warning restore CS1998
 
-    private static async Fiber<string> CatchFrom(Func<Fiber<int>> callee)
+    private static async ValueTask<string> CatchFrom(Func<ValueTask<int>> callee)
     {
         try
         {
@@ -302,9 +253,6 @@ public static class FiberTests
     private static void CallFailsBeforeSuspending()
     {
         AssertEqual("now", Bjo.RunToCompletion(() => CatchFrom(ThrowNow)), "the failure was lost");
-
-        var failed = ThrowNow().AsPromise();
-        Assert(failed.IsCompleted, "a call that failed at once has a pending promise");
     }
 
     private static void CallFailsAfterSuspending()
@@ -312,17 +260,10 @@ public static class FiberTests
         AssertEqual("boom", WaitFor(Bjo.Spawn(() => CatchFrom(Thrower))), "the failure was lost");
     }
 
-    private static void AsPromiseOfCompletedCall()
-    {
-        var p = AddOneNow(6).AsPromise();
-        Assert(p.IsCompleted, "the promise of a completed call is pending");
-        AssertEqual(7, p.GetAwaiter().GetResult(), "the promise has the wrong value");
-    }
-
     private static void SpawnBodyWithoutCore()
     {
         AssertEqual(0, WaitFor(Bjo.Spawn<int>(() => default)), "a typed spawn did not land");
-        WaitFor(Bjo.Spawn(() => default(Fiber)));
+        WaitFor(Bjo.Spawn(() => default(ValueTask<Unit>)));
         AssertEqual(0, WaitFor(Bjo.Spawn<int, int>(static x => default, 5)), "a stateful spawn did not land");
     }
 
@@ -341,7 +282,7 @@ public static class FiberTests
     /// The fiber parks on <paramref name="data"/> and is resumed by a foreign thread
     /// that has a DIFFERENT context installed. It must come back with its own.
     /// </summary>
-    private static async Fiber<string> ContextProbe(Channel<int> data)
+    private static async ValueTask<string> ContextProbe(Channel<int> data)
     {
         await data.Receive();
         return FiberContext.Current?.ToString() ?? "<null>";
@@ -390,7 +331,7 @@ public static class FiberTests
             $"the resuming thread's context was clobbered: expected <stranger>, got <{afterResume}>");
     }
 
-    private static async Fiber<string> InheritProbe()
+    private static async ValueTask<string> InheritProbe()
     {
         await Cml.Always(0);
         return FiberContext.Current?.ToString() ?? "<null>";
@@ -411,7 +352,7 @@ public static class FiberTests
     /// the second resume. This is why the box re-captures on every suspend rather
     /// than only when it is first created.
     /// </summary>
-    private static async Fiber<string> RecaptureProbe(Channel<int> data)
+    private static async ValueTask<string> RecaptureProbe(Channel<int> data)
     {
         await data.Receive();
 
@@ -452,7 +393,7 @@ public static class FiberTests
     private static int _ecFinalThread;
     private static int _ecForeignThread;
 
-    private static async Fiber<string> AsyncLocalProbe(Channel<int> data)
+    private static async ValueTask<string> AsyncLocalProbe(Channel<int> data)
     {
         // Set INSIDE the fiber, so there genuinely is an ExecutionContext on this
         // thread that could be captured at the suspension point.
@@ -465,13 +406,7 @@ public static class FiberTests
         return _ambient.Value ?? "<null>";
     }
 
-    /// <summary>
-    /// Documents the deliberate limitation: BjoML uses unsafe enqueues and unsafe
-    /// awaits everywhere, so ExecutionContext — and therefore AsyncLocal, Activity
-    /// spans and friends — does not flow across a BjoML suspension. Anything ambient
-    /// the language needs belongs in FiberContext instead.
-    /// </summary>
-    private static void AsyncLocalDoesNotFlow()
+    private static void AsyncLocalFlowsInFiber()
     {
         // A fiber does not always suspend, even when the partner arrives "late".
         // EventAwaiter publishes the sync in its constructor and only then reports
@@ -507,8 +442,8 @@ public static class FiberTests
 
             genuineSuspensions++;
 
-            Assert(observed == "<null>",
-                "ExecutionContext flowed across a BjoML channel await; it must not. " +
+            Assert(observed == "set-inside-fiber",
+                "ExecutionContext did not flow across a BjoML channel await. " +
                 $"observed=<{observed}> setThread={_ecSetThread} finalThread={_ecFinalThread} " +
                 $"foreignThread={_ecForeignThread}");
         }
@@ -517,26 +452,43 @@ public static class FiberTests
             $"no fiber actually suspended in {attempts} attempts, so nothing was tested");
     }
 
-    private static async Fiber<string> TaskAwaitProbe()
+    /// <summary>
+    /// A bjoroutine is a runtime-async method, and the .NET runtime saves and
+    /// restores the ExecutionContext of an async method across each of its
+    /// awaits. BjoML's own enqueues stay unsafe, so a spawn does not carry it
+    /// (<see cref="SpawnDoesNotFlowAsyncLocal"/>).
+    /// </summary>
+    private static async ValueTask<string> TaskAwaitProbe()
     {
         _ambient.Value = "set-inside-fiber";
-
-        // Task.Yield's awaiter implements ICriticalNotifyCompletion, so the compiler
-        // routes it through the builder's AwaitUnsafeOnCompleted. Unlike BjoML's own
-        // awaiters — which never capture an ExecutionContext no matter how they are
-        // invoked — this one WOULD flow EC if the builder called the safe
-        // OnCompleted. So this is the test that actually pins the builder down.
         await Task.Yield();
-
         return _ambient.Value ?? "<null>";
     }
 
-    private static void AsyncLocalDoesNotFlowAcrossTask()
+    private static void AsyncLocalFlowsAcrossTask()
     {
         var p = Bjo.Spawn(() => TaskAwaitProbe());
 
-        AssertEqual("<null>", WaitFor(p),
-            "the fiber builder reinstated a C# ExecutionContext across an await");
+        AssertEqual("set-inside-fiber", WaitFor(p),
+            "the runtime did not restore the fiber's ExecutionContext across an await");
+    }
+
+#pragma warning disable CS1998
+    private static async ValueTask<string> ReadAmbient() => _ambient.Value ?? "<null>";
+#pragma warning restore CS1998
+
+    private static void SpawnDoesNotFlowAsyncLocal()
+    {
+        _ambient.Value = "set-by-spawner";
+        try
+        {
+            AssertEqual("<null>", WaitFor(Bjo.Spawn(() => ReadAmbient())),
+                "a spawn carried the spawner's ExecutionContext");
+        }
+        finally
+        {
+            _ambient.Value = null;
+        }
     }
 
     // -----------------------------------------------------------------------

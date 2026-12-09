@@ -26,7 +26,7 @@
 ;; because the call graph reaches a leaf that has one.
 
 ;; EXPECT-CS: public static int drain\(Bjolang.Runtime.BjoInputPort p\)
-;; EXPECT-CS: public static async Bjoml.Fiber<int> drain__bjo\(Bjolang.Runtime.BjoInputPort p\)
+;; EXPECT-CS: public static async System.Threading.Tasks.ValueTask<int> drain__bjo\(Bjolang.Runtime.BjoInputPort p\)
 (: (-> InputPort int))
 (defun (drain p)
   (let loop ((n 0))
@@ -71,15 +71,15 @@
 ;; the callee *and* the delegate handed to it.
 ;;
 ;; The delegate types are why this is the assertion worth making. `Func<A,B>`
-;; and `Func<A,Fiber<B>>` are unrelated in C#, so picking one copy and not the
-;; other would not compile — but picking *neither* compiles fine and parks on
-;; every line, which is how this went unnoticed until it was looked for.
+;; and `Func<A,ValueTask<B>>` are unrelated in C#, so picking one copy and not
+;; the other would not compile — but picking *neither* compiles fine and parks
+;; on every line, which is how this went unnoticed until it was looked for.
 
 ;; EXPECT-CS: ports_Module\.portsubgtlist\(\(\(Func<Bjolang.Runtime.BjoInputPort, Bjolang.Runtime.BjoChar>\)\(\(fa0\) => prelude_Module\.readsubchar\(fa0\)\)\), p\)
 (: (-> InputPort int))
 (defun (names-here p) (list-length (port->list read-char p)))
 
-;; EXPECT-CS: await ports_Module\.portsubgtlist__bjo\(\(\(Func<Bjolang.Runtime.BjoInputPort, Bjoml.Fiber<Bjolang.Runtime.BjoChar>>\)\(\(fa0\) => prelude_Module\.readsubchar__bjo\(fa0\)\)\), p\)
+;; EXPECT-CS: await ports_Module\.portsubgtlist__bjo\(\(\(Func<Bjolang.Runtime.BjoInputPort, System.Threading.Tasks.ValueTask<Bjolang.Runtime.BjoChar>>\)\(\(fa0\) => prelude_Module\.readsubchar__bjo\(fa0\)\)\), p\)
 (: (-bjo-> InputPort int))
 (defbjo (names-suspending p) (list-length (port->list read-char p)))
 

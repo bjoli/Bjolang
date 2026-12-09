@@ -1187,8 +1187,8 @@ let compile (options: Options) (inputFilePath: string) : int =
             // place. All real work is in `Run`, which is not compiled until it
             // is called.
             //
-            // A bjoroutine `main` returns a `Fiber<T>`, a description of work
-            // rather than its result, so the entry point has to run it.
+            // A bjoroutine `main` returns a `ValueTask<T>`, a description of
+            // work rather than its result, so the entry point has to run it.
             // `RunToCompletion` starts the body on this thread and blocks until
             // it finishes. That is safe here and nowhere else: it may not be
             // called from a pool thread, and the thread `Main` runs on is the
@@ -1201,8 +1201,8 @@ let compile (options: Options) (inputFilePath: string) : int =
             //
             // Two wrappers rather than one, because an ordinary `main` cannot
             // suspend, so only the drain needs a fiber. Overloading the one
-            // name would be ambiguous at a `main` that returns a `Fiber<T>`:
-            // both would fit.
+            // name would be ambiguous at a `main` that returns a
+            // `ValueTask<T>`: both would fit.
             //
             // Whether `main` answers an `int`, which is the exit code; the rest
             // of the exit code rules are beside `callMain` below.
@@ -1243,7 +1243,7 @@ let compile (options: Options) (inputFilePath: string) : int =
                     match mainIsBjoroutine, mainReturnsInt with
                     | true, true -> $"Bjoml.Bjo.RunToCompletion(() => BjolangRuntime.RunMainFiber(() => %s{main}))"
                     | true, false ->
-                        $"Bjoml.Bjo.RunToCompletion(() => BjolangRuntime.RunMainFiber(async Bjoml.Fiber<int> () => {{ await %s{main}; return 0; }}))"
+                        $"Bjoml.Bjo.RunToCompletion(() => BjolangRuntime.RunMainFiber(async System.Threading.Tasks.ValueTask<int> () => {{ await %s{main}; return 0; }}))"
                     | false, true -> $"BjolangRuntime.RunMainSync(() => %s{main})"
                     | false, false -> $"BjolangRuntime.RunMainSync(() => {{ %s{main}; return 0; }})"
 
@@ -1355,6 +1355,7 @@ let compile (options: Options) (inputFilePath: string) : int =
     <TargetFramework>{Paths.targetFramework}</TargetFramework>
     <ImplicitUsings>enable</ImplicitUsings>
     <Nullable>annotations</Nullable>
+    <Features>runtime-async=on</Features>
   </PropertyGroup>
   <ItemGroup>
 {frameworkReferences}
@@ -1676,7 +1677,11 @@ let compile (options: Options) (inputFilePath: string) : int =
                             // analysis that makes nullable warnings. Nothing
                             // reads those warnings, and the analysis was 12% of
                             // csc's time on the prelude.
-                            let cscArgs = $"exec \"{cscDll}\" -noconfig -nullable:annotations -deterministic {pathMap} {shared} {codeGenArgs} -target:{target} -out:\"{cscOutPath}\" \"{csFile}\" {userRefs} {bclRefs}"
+                            // `-features:runtime-async=on`: every bjoroutine is an
+                            // `async ValueTask<T>` method that the runtime
+                            // suspends and resumes
+                            // (`BjolangRuntime/Cml/Fiber.cs`).
+                            let cscArgs = $"exec \"{cscDll}\" -noconfig -nullable:annotations -features:runtime-async=on -deterministic {pathMap} {shared} {codeGenArgs} -target:{target} -out:\"{cscOutPath}\" \"{csFile}\" {userRefs} {bclRefs}"
 
                             let exitCode, stdout, stderr =
                                 Timing.phase "csc" (fun () -> runProcess "dotnet" cscArgs [])
@@ -1893,6 +1898,7 @@ let compile (options: Options) (inputFilePath: string) : int =
     <TargetFramework>{Paths.targetFramework}</TargetFramework>
     <ImplicitUsings>enable</ImplicitUsings>
     <Nullable>annotations</Nullable>
+    <Features>runtime-async=on</Features>
     <PublishAot>true</PublishAot>
     <OptimizationPreference>Speed</OptimizationPreference>
     <SuppressTrimAnalysisWarnings>true</SuppressTrimAnalysisWarnings>

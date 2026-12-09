@@ -3,6 +3,8 @@
     <PropertyGroup>
         <OutputType>Exe</OutputType>
         <TargetFramework>net11.0</TargetFramework>
+        <!-- Async methods are runtime-async, as the compiler emits them. -->
+        <Features>$(Features);runtime-async=on</Features>
         <ImplicitUsings>enable</ImplicitUsings>
         <Nullable>enable</Nullable>
         <RootNamespace>Bjoml.Tests</RootNamespace>

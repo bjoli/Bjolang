@@ -13,14 +13,14 @@
 
 // Cost of a bjoroutine CALL, as opposed to a spawn.
 //
-// A call to an `async Fiber<T>` method allocates nothing until it suspends,
-// and then one CalledFiber, which is its promise and its state-machine box.
-// Until it suspends, its result is carried in the Fiber<T> itself. These rows
-// price the shapes that scheme treats differently:
+// A bjoroutine is a runtime-async method returning `ValueTask<T>`. A call
+// allocates nothing until it suspends; then the .NET runtime keeps each
+// suspended frame as a continuation object. These rows price the shapes that
+// are treated differently:
 //
-//   sync     the callee never suspends, so the core is the only allocation
-//   susp     every level suspends, so every level pays core + box and a
-//            scheduler hop on the way back up
+//   sync     the callee never suspends
+//   susp     every level suspends, and resumes through the runtime's
+//            continuation chain on the way back up
 //   handler  one bjoroutine calling eight helpers that complete inline and
 //            one that suspends, the shape of a typical request handler
 //   lift     Colour.Lift, a plain function seen as a bjoroutine
@@ -28,7 +28,7 @@
 // "int", "pair" and "big" are the result type: pair is a 16 B struct holding a
 // reference, the size of an Option or a 2-tuple, and big is a 32 B struct, the
 // size of an Option of a Result. The rows differ in what is copied through
-// Fiber<T>, the awaiter and the builder.
+// ValueTask<T> and its awaiter.
 //
 // Everything is driven from one fiber and awaited in turn, so a row measures
 // latency per call chain, not throughput.
@@ -46,9 +46,9 @@ public static class CallsHarness
 
     record struct Big(long A, long B, long C, long D);
 
-    record Row(string Name, int Ops, Func<int, Fiber<long>> Body);
+    record Row(string Name, int Ops, Func<int, ValueTask<long>> Body);
 
-    static readonly Func<int, Fiber<int>> s_lifted = Colour.Lift<int, int>(static x => x + 1);
+    static readonly Func<int, ValueTask<int>> s_lifted = Colour.Lift<int, int>(static x => x + 1);
 
     static Row[] AllRows() => new[]
     {
@@ -116,13 +116,13 @@ public static class CallsHarness
     // ---------------------------------------------------------------------
 
 #pragma warning disable CS1998
-    static async Fiber<int> SyncInt(int depth, int x)
+    static async ValueTask<int> SyncInt(int depth, int x)
     {
         if (depth == 1) return x + 1;
         return await SyncInt(depth - 1, x) + 1;
     }
 
-    static async Fiber<Pair> SyncPair(int depth, long x)
+    static async ValueTask<Pair> SyncPair(int depth, long x)
     {
         if (depth == 1) return new Pair(x, s_pairRef);
         var p = await SyncPair(depth - 1, x);
@@ -131,7 +131,7 @@ public static class CallsHarness
 
     static readonly object s_pairRef = new();
 
-    static async Fiber<Big> SyncBig(int depth, long x)
+    static async ValueTask<Big> SyncBig(int depth, long x)
     {
         if (depth == 1) return new Big(x, x, x, x);
         var b = await SyncBig(depth - 1, x);
@@ -139,13 +139,13 @@ public static class CallsHarness
     }
 #pragma warning restore CS1998
 
-    static async Fiber<int> SuspInt(int depth, Promise<int> p)
+    static async ValueTask<int> SuspInt(int depth, Promise<int> p)
     {
         if (depth == 1) return await p + 1;
         return await SuspInt(depth - 1, p) + 1;
     }
 
-    static async Fiber<Big> SuspBig(int depth, Promise<int> p)
+    static async ValueTask<Big> SuspBig(int depth, Promise<int> p)
     {
         if (depth == 1)
         {
@@ -156,7 +156,7 @@ public static class CallsHarness
         return b with { A = b.A + 1 };
     }
 
-    static async Fiber<int> Handler(int x, Promise<int> p)
+    static async ValueTask<int> Handler(int x, Promise<int> p)
     {
         int a = x;
         for (int k = 0; k < 8; k++) a = await SyncInt(1, a);
@@ -168,35 +168,35 @@ public static class CallsHarness
     // parked on it, so the wake goes through the scheduler as in real use.
     // ---------------------------------------------------------------------
 
-    static async Fiber<long> SyncIntLoop(int n, int depth)
+    static async ValueTask<long> SyncIntLoop(int n, int depth)
     {
         long sum = 0;
         for (int i = 0; i < n; i++) sum += await SyncInt(depth, i);
         return sum;
     }
 
-    static async Fiber<long> SyncPairLoop(int n, int depth)
+    static async ValueTask<long> SyncPairLoop(int n, int depth)
     {
         long sum = 0;
         for (int i = 0; i < n; i++) sum += (await SyncPair(depth, i)).A;
         return sum;
     }
 
-    static async Fiber<long> SyncBigLoop(int n, int depth)
+    static async ValueTask<long> SyncBigLoop(int n, int depth)
     {
         long sum = 0;
         for (int i = 0; i < n; i++) sum += (await SyncBig(depth, i)).A;
         return sum;
     }
 
-    static async Fiber<long> LiftLoop(int n)
+    static async ValueTask<long> LiftLoop(int n)
     {
         long sum = 0;
         for (int i = 0; i < n; i++) sum += await s_lifted(i);
         return sum;
     }
 
-    static async Fiber<long> SuspIntLoop(int n, int depth)
+    static async ValueTask<long> SuspIntLoop(int n, int depth)
     {
         long sum = 0;
         for (int i = 0; i < n; i++)
@@ -209,7 +209,7 @@ public static class CallsHarness
         return sum;
     }
 
-    static async Fiber<long> SuspBigLoop(int n, int depth)
+    static async ValueTask<long> SuspBigLoop(int n, int depth)
     {
         long sum = 0;
         for (int i = 0; i < n; i++)
@@ -222,7 +222,7 @@ public static class CallsHarness
         return sum;
     }
 
-    static async Fiber<long> HandlerLoop(int n)
+    static async ValueTask<long> HandlerLoop(int n)
     {
         long sum = 0;
         for (int i = 0; i < n; i++)

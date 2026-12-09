@@ -264,7 +264,7 @@ public static class Program
         Scheduler.BatchMode = adaptive
             ? Scheduler.SpawnBatchMode.Adaptive
             : Scheduler.SpawnBatchMode.Tree;
-        Func<Fiber> body = () => Bump();
+        Func<ValueTask<Unit>> body = () => Bump();
         var sw = Stopwatch.StartNew();
         for (int i = 0; i < N; i++) Bjo.Spawn(body);
         sw.Stop();
@@ -272,7 +272,7 @@ public static class Program
     }
 
 #pragma warning disable CS1998
-    static async Fiber Bump() => Work();
+    static async ValueTask<Unit> Bump() { Work(); return default; }
 #pragma warning restore CS1998
 
     // ---------------------------------------------------------------------

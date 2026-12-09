@@ -1,8 +1,8 @@
 ;; A `defbjo` with no yield point in it.
 ;;
-;; It is emitted as an async method returning a `Fiber<T>`, and every call site
-;; awaits it. A body that never suspends pays for the state machine, the
-;; allocation and the await, and buys nothing.
+;; It is emitted as an async method returning a `ValueTask<T>`, and every call
+;; site awaits it. A body that never suspends pays for the async frame and the
+;; await, and buys nothing.
 ;;
 ;; A warning and not an error, because none of it is wrong. What decides is
 ;; whether anything *but the definer* asked for the colour — and the three

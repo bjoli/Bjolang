@@ -1309,8 +1309,8 @@ and tryParseDeclGroup (s: SExpr) : Decl list option =
 /// is invoked by reflection against a signature the expander has to know
 /// exactly, and every way of varying it — a type parameter, a trait constraint,
 /// a keyword or rest argument, a `defbjo` colour — changes the emitted C# method
-/// (`T_` parameters, leading `_dict_*`, `__kw_*`, a `Fiber<T>` return). Fixing
-/// it here is what turns those into a syntax error rather than a
+/// (`T_` parameters, leading `_dict_*`, `__kw_*`, a `ValueTask<T>` return).
+/// Fixing it here is what turns those into a syntax error rather than a
 /// `TargetParameterCountException` from inside the compiler.
 and parseDeclForms (s: SExpr) : Decl list =
     // Before the match, because a `begin` a template wrote arrives as

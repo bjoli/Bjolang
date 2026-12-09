@@ -1417,7 +1417,7 @@ and private checkDefDouble (env: Env) (sigs: Sigs) (name: Name) (defunArgs: Defu
         // the callback that was handed over, not by where the call sits, so
         // `vec-map` called from a bjoroutine with an ordinary lambda still
         // means the ordinary body. Registering it here would rewrite that
-        // call to a twin whose parameter is a `Func<A,Fiber<B>>` and hand
+        // call to a twin whose parameter is a `Func<A,ValueTask<B>>` and hand
         // it a `Func<A,B>`, and it would also give every caller a copy of
         // its own for a call that never suspends.
         //

@@ -41,7 +41,7 @@ public static class FnPorts {
     /// - <c>None</c> is the end of input; an empty chunk is skipped.
     /// - <paramref name="close"/> is called once, when the stream is disposed.
     /// </summary>
-    public static Stream InputStream(Func<Fiber<ByteChunk>> read, Func<Unit> close) =>
+    public static Stream InputStream(Func<ValueTask<ByteChunk>> read, Func<Unit> close) =>
         new FnInputStream(read, close);
 
     /// <summary>
@@ -50,21 +50,37 @@ public static class FnPorts {
     /// - <paramref name="close"/> is called once. A port over this stream calls
     ///   it in place of a last flush.
     /// </summary>
-    public static Stream OutputStream(Func<byte[], Fiber<Unit>> write, Func<Fiber<Unit>> flush, Func<Fiber<Unit>> close) =>
+    public static Stream OutputStream(Func<byte[], ValueTask<Unit>> write, Func<ValueTask<Unit>> flush, Func<ValueTask<Unit>> close) =>
         new FnOutputStream(write, flush, close);
 
-    /// The value of a call, waited for on this thread if it suspended.
-    internal static T Wait<T>(Fiber<T> f) =>
-        f.Core is { } p ? p.ToTask().GetAwaiter().GetResult() : f.Result;
+    /// <summary>
+    /// Calls one of the port's functions.
+    /// - A call that suspends returns with the function's own fiber context
+    ///   still installed, from wherever it suspended. This restores the
+    ///   caller's, as every synchronous call into a bjoroutine has to.
+    /// </summary>
+    internal static ValueTask<T> Call<T>(Func<ValueTask<T>> f) {
+        var context = FiberContext.Current;
+        try { return f(); }
+        finally { FiberContext.Current = context; }
+    }
 
-    /// The value of a call, suspending if it suspended.
-    internal static ValueTask<T> Await<T>(Fiber<T> f) =>
-        f.Core is { } p ? new ValueTask<T>(p.ToTask()) : new ValueTask<T>(f.Result);
+    /// <summary>See <see cref="Call{T}(Func{ValueTask{T}})"/>.</summary>
+    internal static ValueTask<T> Call<TArg, T>(Func<TArg, ValueTask<T>> f, TArg arg) {
+        var context = FiberContext.Current;
+        try { return f(arg); }
+        finally { FiberContext.Current = context; }
+    }
+
+    /// The value of a call, waited for on this thread if it suspended.
+    internal static T Wait<T>(ValueTask<T> f) =>
+        f.IsCompleted ? f.GetAwaiter().GetResult() : f.AsTask().GetAwaiter().GetResult();
+
 }
 
 /// <summary>See <see cref="FnPorts.InputStream"/>.</summary>
 [NonUserCode]
-internal sealed class FnInputStream(Func<Fiber<ByteChunk>> read, Func<Unit> close) : Stream {
+internal sealed class FnInputStream(Func<ValueTask<ByteChunk>> read, Func<Unit> close) : Stream {
     // The chunk being read from, and how far. Touched only by the port's
     // refill, of which there is one at a time.
     private byte[]? _chunk;
@@ -108,17 +124,17 @@ internal sealed class FnInputStream(Func<Fiber<ByteChunk>> read, Func<Unit> clos
     public override ValueTask<int> ReadAsync(Memory<byte> buffer, CancellationToken cancel = default) {
         if (buffer.IsEmpty) return new ValueTask<int>(0);
         while (_chunk is null && !_ended) {
-            var f = read();
-            if (f.Core is not null) return ReadSuspendedAsync(f, buffer);
-            Accept(f.Result);
+            var f = FnPorts.Call(read);
+            if (!f.IsCompleted) return ReadSuspendedAsync(f, buffer);
+            Accept(f.GetAwaiter().GetResult());
         }
         return new ValueTask<int>(Take(buffer.Span));
     }
 
-    private async ValueTask<int> ReadSuspendedAsync(Fiber<ByteChunk> f, Memory<byte> buffer) {
-        Accept(await FnPorts.Await(f).ConfigureAwait(false));
+    private async ValueTask<int> ReadSuspendedAsync(ValueTask<ByteChunk> f, Memory<byte> buffer) {
+        Accept(await f);
         while (_chunk is null && !_ended)
-            Accept(await FnPorts.Await(read()).ConfigureAwait(false));
+            Accept(await FnPorts.Call(read));
         return Take(buffer.Span);
     }
 
@@ -127,7 +143,7 @@ internal sealed class FnInputStream(Func<Fiber<ByteChunk>> read, Func<Unit> clos
 
     public override int Read(Span<byte> buffer) {
         if (buffer.IsEmpty) return 0;
-        while (_chunk is null && !_ended) Accept(FnPorts.Wait(read()));
+        while (_chunk is null && !_ended) Accept(FnPorts.Wait(FnPorts.Call(read)));
         return Take(buffer);
     }
 
@@ -150,7 +166,7 @@ internal sealed class FnInputStream(Func<Fiber<ByteChunk>> read, Func<Unit> clos
 /// <summary>See <see cref="FnPorts.OutputStream"/>.</summary>
 [NonUserCode]
 internal sealed class FnOutputStream(
-    Func<byte[], Fiber<Unit>> write, Func<Fiber<Unit>> flush, Func<Fiber<Unit>> close) : Stream {
+    Func<byte[], ValueTask<Unit>> write, Func<ValueTask<Unit>> flush, Func<ValueTask<Unit>> close) : Stream {
     private bool _closed;
 
     public override bool CanRead => false;
@@ -167,7 +183,7 @@ internal sealed class FnOutputStream(
 
     public override void Write(ReadOnlySpan<byte> buffer) {
         ThrowIfClosed();
-        FnPorts.Wait(write(buffer.ToArray()));
+        FnPorts.Wait(FnPorts.Call(write, buffer.ToArray()));
     }
 
     public override void Write(byte[] buffer, int offset, int count) => Write(buffer.AsSpan(offset, count));
@@ -176,7 +192,7 @@ internal sealed class FnOutputStream(
     // environment and reads the writer's ambient token itself.
     public override async ValueTask WriteAsync(ReadOnlyMemory<byte> buffer, CancellationToken cancel = default) {
         ThrowIfClosed();
-        await FnPorts.Await(write(buffer.ToArray())).ConfigureAwait(false);
+        await FnPorts.Call(write, buffer.ToArray());
     }
 
     public override Task WriteAsync(byte[] buffer, int offset, int count, CancellationToken cancel) =>
@@ -184,19 +200,19 @@ internal sealed class FnOutputStream(
 
     public override void Flush() {
         ThrowIfClosed();
-        FnPorts.Wait(flush());
+        FnPorts.Wait(FnPorts.Call(flush));
     }
 
     public override async Task FlushAsync(CancellationToken cancel) {
         ThrowIfClosed();
-        await FnPorts.Await(flush()).ConfigureAwait(false);
+        await FnPorts.Call(flush);
     }
 
     /// The close, suspending. Called once; a second call does nothing.
     internal async ValueTask CloseAsync() {
         if (_closed) return;
         _closed = true;
-        await FnPorts.Await(close()).ConfigureAwait(false);
+        await FnPorts.Call(close);
     }
 
     /// Marks the stream closed without calling the close function: for a port
@@ -210,7 +226,7 @@ internal sealed class FnOutputStream(
     protected override void Dispose(bool disposing) {
         if (disposing && !_closed) {
             _closed = true;
-            FnPorts.Wait(close());
+            FnPorts.Wait(FnPorts.Call(close));
         }
         base.Dispose(disposing);
     }

@@ -123,7 +123,7 @@ public static class CmlTests
     // since there is no scope here to open.
 
     private static Promise<Unit> UnderToken(
-        Promise<global::BjolangRuntime.CancelReason> token, Func<Fiber<Unit>> body) =>
+        Promise<global::BjolangRuntime.CancelReason> token, Func<ValueTask<Unit>> body) =>
         Bjo.Spawn<Unit>(async () =>
         {
             var saved = global::BjolangRuntime.parametersubpush_BANG(
@@ -175,7 +175,7 @@ public static class CmlTests
 
     /// <summary>
     /// The reason is carried to the awaiter and raised in <c>GetResult</c>, so the
-    /// throw unwinds the fiber's own state machine. Raising it where the token is
+    /// throw unwinds the fiber's own frame. Raising it where the token is
     /// completed would unwind a promise's completion walk instead, and be
     /// swallowed by the scheduler's catch-all.
     /// </summary>
@@ -185,8 +185,8 @@ public static class CmlTests
         var (caught, _, stack) = CancelAParkedChoose(token);
 
         Assert(caught, "a parked choose under a fired token did not raise Cancelled");
-        Assert(stack.Contains("MoveNext"),
-            $"the raise did not come from the fiber's state machine; stack was:\n{stack}");
+        Assert(stack.Contains("CancelAParkedChoose"),
+            $"the raise did not come from the fiber's own frame; stack was:\n{stack}");
         Assert(!stack.Contains("Promise") && !stack.Contains("Complete"),
             $"the raise came out of a promise completion walk; stack was:\n{stack}");
     }
@@ -422,7 +422,7 @@ public static class CmlTests
     /// A `choose`, because a choose is raced against the token through the
     /// registration whether or not it parks; a lone receive that finds its
     /// sender waiting never builds one.
-    private static async Fiber<object?> ReceiveAndShowCell(Channel<int> ch, Channel<int> idle)
+    private static async ValueTask<object?> ReceiveAndShowCell(Channel<int> ch, Channel<int> idle)
     {
         await global::BjolangRuntime.sync(Cml.Choose<int>(ch, idle));
         return global::BjolangRuntime.Dyn.Current.Park;

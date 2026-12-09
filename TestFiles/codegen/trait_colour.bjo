@@ -2,7 +2,7 @@
 ;;
 ;; Three places have to agree, and before this they did not: the interface slot
 ;; dropped the effect and spelled a plain `string`, while the implementation
-;; class honoured it and emitted `async Fiber<string>`. The impl did not
+;; class honoured it and emitted `async ValueTask<string>`. The impl did not
 ;; implement its own interface, and Roslyn said so about a file nobody wrote.
 ;;
 ;; A dispatched call is the reason the colour has to be on the *trait* rather
@@ -19,10 +19,10 @@
 
 ;; --- The interface slot carries the colour -----------------------------------
 ;; EXPECT-CS: public interface trait_colour__Fetch<T_a> \{
-;; EXPECT-CS: Bjoml.Fiber<BjoString\.Utf8String> fetch\(T_a arg0\);
+;; EXPECT-CS: System.Threading.Tasks.ValueTask<BjoString\.Utf8String> fetch\(T_a arg0\);
 
 ;; --- And the implementation matches it ---------------------------------------
-;; EXPECT-CS: public async Bjoml.Fiber<BjoString\.Utf8String> fetch\(int x\)
+;; EXPECT-CS: public async System.Threading.Tasks.ValueTask<BjoString\.Utf8String> fetch\(int x\)
 (impl (Fetch int)
   (defbjo (fetch x) (int->string x)))
 

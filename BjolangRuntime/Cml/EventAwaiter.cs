@@ -76,10 +76,10 @@ internal interface ICancellableAwaiter
 /// on the other side of the channel can call <see cref="OnSync"/> concurrently.
 /// </summary>
 [NonUserCode]
-public sealed class EventAwaiter<T> : ICriticalNotifyCompletion, ICancellableAwaiter, IWrapHost, IFiberAwaiter
+public sealed class EventAwaiter<T> : ICriticalNotifyCompletion, ICancellableAwaiter, IWrapHost
 {
     /// <summary>Marks "already completed" so a late continuation runs immediately.</summary>
-    private static readonly IResume Sentinel = new ActionResume([NonUserCode] static () => { });
+    private static readonly IResume Sentinel = new CompletedMarker();
 
     private const int MaxCached = 64;
     [ThreadStatic] private static EventAwaiter<T>? _free;
@@ -199,7 +199,15 @@ public sealed class EventAwaiter<T> : ICriticalNotifyCompletion, ICancellableAwa
         if (c != null && !ReferenceEquals(c, Sentinel)) c.Resume();
     }
 
-    public bool IsCompleted => ReferenceEquals(Volatile.Read(ref _continuation), Sentinel);
+    public bool IsCompleted
+    {
+        get
+        {
+            bool done = ReferenceEquals(Volatile.Read(ref _continuation), Sentinel);
+            if (!done && FiberTrace.Enabled) FiberTrace.NoteFrames();
+            return done;
+        }
+    }
 
     /// <summary>
     /// Return the result and recycle this awaiter.
@@ -295,9 +303,7 @@ public sealed class EventAwaiter<T> : ICriticalNotifyCompletion, ICancellableAwa
     /// BjoML wants: the fiber carries its own dynamic environment and the builder
     /// reinstates it on resume.
     /// </summary>
-    public void UnsafeOnCompleted(Action continuation) => Park(Resumes.Of(continuation));
-
-    void IFiberAwaiter.ParkFiber(IFiberResume box) => Park(box);
+    public void UnsafeOnCompleted(Action continuation) => Park(Resumes.Of(continuation, this));
 
     /// <summary>The resume to run when the event completes.</summary>
     internal void Park(IResume continuation)
@@ -310,4 +316,11 @@ public sealed class EventAwaiter<T> : ICriticalNotifyCompletion, ICancellableAwa
     }
 }
 
+/// <summary>A resume that is never run: the mark of an awaiter that has completed.</summary>
+[NonUserCode]
+internal sealed class CompletedMarker : IResume
+{
+    public void Resume() { }
 
+    public void Execute() { }
+}

@@ -33,10 +33,10 @@
 ///
 /// Checking this in `Inference` therefore means guessing. Guessing permissively
 /// puts the error in generated C# — a method the user never wrote, complaining
-/// about `Fiber<T>`, a type the language does not have. Guessing conservatively
-/// rejects the loop, which is the one workaround the design's §3.1 offers for
-/// the higher-order restriction ("write the loop instead"), and would make
-/// bjoroutines close to useless.
+/// about `ValueTask<T>`, a type the language does not have. Guessing
+/// conservatively rejects the loop, which is the one workaround the design's
+/// §3.1 offers for the higher-order restriction ("write the loop instead"), and
+/// would make bjoroutines close to useless.
 ///
 /// After `LoopLowering` there is nothing to guess: a promoted loop is
 /// `TLoop(members, None)` and a local function is `TLet(_, true, ...)`, and
@@ -541,9 +541,9 @@ let private checkDecl (registry: TraitRegistry) (decl: TDecl) : unit =
 
 /// A `defbjo` with no yield point in it, that nothing else asked to be one.
 ///
-/// `defbjo` emits an `async` method returning a `Fiber<T>`, and every call site
-/// awaits it. A body that never suspends pays for the state machine, the
-/// allocation and the await, and buys nothing.
+/// `defbjo` emits an `async` method returning a `ValueTask<T>`, and every call
+/// site awaits it. A body that never suspends pays for the async frame and the
+/// await, and buys nothing.
 ///
 /// Three things make it silent, and each is a different way of saying the
 /// colour was not this body's own idea:

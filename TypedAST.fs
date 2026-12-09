@@ -68,8 +68,8 @@ and HMType =
 and Effect =
     /// An ordinary function. Calling it is not a yield point.
     | ESync
-    /// A bjoroutine: calling it may suspend. Compiles to a C# async state
-    /// machine returning `Fiber<T>` rather than `T`.
+    /// A bjoroutine: calling it may suspend. Compiles to a C# async method
+    /// returning `ValueTask<T>` rather than `T`.
     | EAsync
     /// `-?->`: the signature's one anonymous effect variable.
     ///
@@ -227,8 +227,8 @@ let groundEffect (eff: Effect) : Effect =
 /// on the arrow: an `-?->` instantiated at a call site, or a two-copy name
 /// whose reference was grounded to the colour of the member it appears in.
 /// Reading such an arrow as ordinary because it is not spelled `EAsync` emits a
-/// call to a `Fiber<T>`-returning delegate with no `await` on it, which Roslyn
-/// then rejects in a file nobody wrote.
+/// call to a `ValueTask<T>`-returning delegate with no `await` on it, which
+/// Roslyn then rejects in a file nobody wrote.
 let callSuspends (t: HMType) : bool =
     // The callee's type is followed through solved metavariables first. A
     // callee that is itself a call, `((make 1) 1)`, has the type its result

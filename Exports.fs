@@ -62,7 +62,7 @@ let signatureText (env: TypedAST.Env) (name: Name) (t: TypedAST.HMType) : string
         // an importer's `callSuspends` said no and the call was emitted without
         // its `await`. That is not a type error anywhere — the C# compiler is
         // what eventually refuses it, with "cannot implicitly convert
-        // Fiber<T> to T" in a file nobody wrote.
+        // ValueTask<T> to T" in a file nobody wrote.
         "(" + TypedAST.arrowHead eff + " "
         + String.concat " " (mandatory @ keywords @ rest @ [ Codegen.serializeHMType ret ])
         + ")"

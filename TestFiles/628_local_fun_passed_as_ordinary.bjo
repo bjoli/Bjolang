@@ -5,7 +5,7 @@
 ;; a suspending copy too. In that copy, `write-line` reaches the suspending
 ;; form of `write-string`, and was made an async local function. But it is
 ;; passed to `each-line`, whose parameter is `(-> string void)`: the use pins
-;; it ordinary, and the C# was a `Func<string, Fiber<Unit>>` handed to a
+;; it ordinary, and the C# was a `Func<string, ValueTask<Unit>>` handed to a
 ;; `Func<string, Unit>`. The local function is now emitted ordinary where a
 ;; use pins it, and its calls park. A recursive local function is a loop
 ;; group, which follows the same rule.
