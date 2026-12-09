@@ -986,7 +986,7 @@ and private elementTypeToString (t: HMType) : string =
 ///
 /// A conversion is a cast to the method's return type, so C# chooses among
 /// the overloads by the argument, as it would for the cast written by hand.
-let private operatorCall (methodName: string) (returnType: HMType) (args: string list) : string option =
+let private operatorCall (methodName: string) (mark: string) (returnType: HMType) (args: string list) : string option =
     let binary =
         match methodName with
         | "op_Addition" -> Some "+"
@@ -1017,9 +1017,9 @@ let private operatorCall (methodName: string) (returnType: HMType) (args: string
         | _ -> None
 
     match methodName, args, binary, unary with
-    | ("op_Implicit" | "op_Explicit"), [ a ], _, _ -> Some $"((%s{typeToString returnType})(%s{a}))"
-    | _, [ a; b ], Some op, _ -> Some $"(%s{a} %s{op} %s{b})"
-    | _, [ a ], _, Some op -> Some $"(%s{op}(%s{a}))"
+    | ("op_Implicit" | "op_Explicit"), [ a ], _, _ -> Some $"(%s{mark}(%s{typeToString returnType})(%s{a}))"
+    | _, [ a; b ], Some op, _ -> Some $"(%s{mark}%s{a} %s{op} %s{b})"
+    | _, [ a ], _, Some op -> Some $"(%s{mark}%s{op}(%s{a}))"
     | _ -> None
 
 /// How C# writes the runtime's `Spans.Ref` and `Spans.Length`, which the
@@ -2100,6 +2100,13 @@ let private bindMarkOf (m: System.Reflection.MethodBase option) : string =
 let private memberMark (m: System.Reflection.MemberInfo option) : string =
     match m with
     | Some m when DotNetInterop.DocId.checkBinding -> $"/*@bind %s{DotNetInterop.DocId.ofMember m}*/"
+    | _ -> ""
+
+/// The mark of an indexer access, written after its `[`: the indexer
+/// property the accessor belongs to.
+let private indexerMark (meta: DotNetMethodMetadata) : string =
+    match meta.Member with
+    | Some m when DotNetInterop.DocId.checkBinding -> $"/*@bind %s{DotNetInterop.DocId.ofIndexerAccessor m}*/"
     | _ -> ""
 
 let private bindMark (meta: DotNetMethodMetadata option) : string =
@@ -3735,7 +3742,7 @@ let rec generateExpr (ctx: CodegenContext) (expr: TypedExpr) : unit =
             | _ -> emitters.Tail, None
 
         emitReceiver ctx target emitters.Head
-        append ctx "["
+        append ctx $"[%s{indexerMark meta}"
 
         for i, emit in List.indexed keys do
             if i > 0 then append ctx ", "
@@ -3865,7 +3872,7 @@ let rec generateExpr (ctx: CodegenContext) (expr: TypedExpr) : unit =
             match spanAccess clrType baseMethodName holes, meta with
             | Some text, _ when not awaits && not ambient -> Some(text, holes)
             | _, Some m when not awaits && not ambient ->
-                operatorCall methodName m.ReturnType holes
+                operatorCall methodName (bindMark meta) m.ReturnType holes
                 |> Option.map (fun text -> text, holes)
             | _ -> None
 
@@ -4373,10 +4380,10 @@ and private generateGuardedCall (ctx: CodegenContext) (target: BlockTarget) (exp
         generateGuarded ctx target expr (isVoidType meta.ReturnType) meta.Exceptions (receiver :: args) (fun c names ->
             let recv, rest = List.head names, List.tail names
             match meta.Syntax with
-            | IndexerGet -> append c (callText meta $"""%s{recv}[%s{String.concat ", " rest}]""")
+            | IndexerGet -> append c (callText meta $"""%s{recv}[%s{indexerMark meta}%s{String.concat ", " rest}]""")
             | IndexerSet ->
                 let keys = List.take (rest.Length - 1) rest
-                append c $"""%s{recv}[%s{String.concat ", " keys}] = %s{List.last rest}"""
+                append c $"""%s{recv}[%s{indexerMark meta}%s{String.concat ", " keys}] = %s{List.last rest}"""
             | ByName ->
                 let argList = String.concat ", " (withToken meta rest)
                 append c (callText meta $"%s{recv}.%s{methodName}(%s{bindMark (Some meta)}%s{argList})"))
@@ -4385,7 +4392,7 @@ and private generateGuardedCall (ctx: CodegenContext) (target: BlockTarget) (exp
         let methodName = methodName + foreignTypeArguments (Some meta)
 
         generateGuarded ctx target expr (isVoidType meta.ReturnType) meta.Exceptions args (fun c names ->
-            match operatorCall methodName meta.ReturnType names with
+            match operatorCall methodName (bindMark (Some meta)) meta.ReturnType names with
             | Some call when not meta.Await && not meta.AmbientToken -> append c call
             | _ ->
                 let argList = String.concat ", " (withToken meta names)

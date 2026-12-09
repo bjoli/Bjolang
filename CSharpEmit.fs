@@ -335,10 +335,13 @@ let private errorsOf (diagnostics: Diagnostic seq) =
 /// The binding check: each call `Codegen` marked `/*@bind ID*/` after its `(`
 /// is compared with the member Roslyn bound there.
 ///
-/// - A method or constructor mark (`M:`) follows the `(` of its call, so the
-///   nearest argument list above its token is the marked call's own.
-/// - A property, field or event mark follows the `.` of a member access,
-///   `x./*@bind P:T.Name*/Name`, so it is trailing trivia of the `.` token.
+/// - A mark is trailing trivia of the token it follows, and that token's
+///   parent finds the marked node:
+///   - after the `(` of a call's arguments, the call or object creation;
+///   - after the `[` of an indexer's arguments, the element access;
+///   - after the `.` of a member access, the member access;
+///   - after the `(` of a parenthesized expression, the operator or cast
+///     inside it.
 /// - Returns one message per mismatch, and per mark that found no call or no
 ///   bound member.
 /// - Only run under `BJOLANG_CHECK_BINDING=1` (`DotNetInterop.DocId`).
@@ -353,17 +356,13 @@ let private checkBindings (compilation: CSharpCompilation) : string list =
                   let expected = text.Substring(8, text.Length - 10)
                   let line = trivia.GetLocation().GetLineSpan().StartLinePosition.Line + 1
 
-                  let call =
-                      if expected.StartsWith("M:", StringComparison.Ordinal) then
-                          trivia.Token.Parent.AncestorsAndSelf()
-                          |> Seq.tryFind (fun n -> n :? Syntax.ArgumentListSyntax)
-                          |> Option.map (fun list -> list.Parent)
-                      else
-                          // Trailing trivia of the `.`, whose parent is the
-                          // member access.
-                          match trivia.Token.Parent with
-                          | :? Syntax.MemberAccessExpressionSyntax as access -> Some(access :> SyntaxNode)
-                          | _ -> None
+                  let call: SyntaxNode option =
+                      match trivia.Token.Parent with
+                      | :? Syntax.ArgumentListSyntax as list -> Some list.Parent
+                      | :? Syntax.BracketedArgumentListSyntax as list -> Some list.Parent
+                      | :? Syntax.MemberAccessExpressionSyntax as access -> Some access
+                      | :? Syntax.ParenthesizedExpressionSyntax as parens -> Some parens.Expression
+                      | _ -> None
 
                   match call with
                   | None -> yield $"binding check, generated line %d{line}: found no call or member access at the mark for %s{expected}"

@@ -3159,3 +3159,15 @@ module DocId =
                 | _ -> ""
 
             prefix + definitionName m.DeclaringType + "." + m.Name.Replace('.', '#') + parameters
+
+    /// The indexer an accessor belongs to, as `ofMember`, for an access
+    /// written `x[k]`. The getter of a `ref`-returning indexer stands for its
+    /// writes too (`Span<T>`), and is found the same way.
+    let ofIndexerAccessor (m: MethodBase) : string =
+        let flags = BindingFlags.Public ||| BindingFlags.NonPublic ||| BindingFlags.Instance ||| BindingFlags.Static ||| BindingFlags.DeclaredOnly
+
+        let isAccessor (a: MethodInfo) = not (isNull a) && a.MetadataToken = m.MetadataToken && a.Module = m.Module
+
+        match m.DeclaringType.GetProperties flags |> Array.tryFind (fun p -> isAccessor p.GetMethod || isAccessor p.SetMethod) with
+        | Some p -> ofMember p
+        | None -> ofMethod m
