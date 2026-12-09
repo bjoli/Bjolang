@@ -284,6 +284,10 @@ type CodegenContext = {
     /// parameter count of its general entry, and of its keyword-free entry if
     /// it has one (`needsKeywordFreeEntry`). Read by the binding check.
     LocalFunctions: Map<string * Name, int * int option>
+    /// The C# local functions in scope, each with its own type parameters and
+    /// its declared type. A loop member has none and its type is not read.
+    /// Read by the binding check.
+    LocalMethods: Map<Name, Name list * HMType>
     /// The names that are C# methods: the builtins, the module functions
     /// compiled here, and the imports whose metadata says so. Any other may be
     /// a `def` holding a function, and a reference to that has to read the
@@ -1153,6 +1157,37 @@ let rec collectTypeVars (t: HMType) : Name list =
     | TAssoc (_, assocName, TVar implVar) -> [ assocTypeVar implVar assocName ]
     | TAssoc (_, _, implType) -> collectTypeVars implType
     | TNum (carrier, _) -> collectTypeVars carrier
+
+/// The type parameters a C# local function of type `funType` declares: the
+/// type variables it mentions that the enclosing scope does not declare.
+let private localTypeParams (inScope: Set<string>) (funType: HMType) : Name list =
+    collectTypeVars funType
+    |> List.distinct
+    |> List.filter (fun v -> not (Set.contains (typeParamKey v) inScope))
+
+/// The type each type variable of `declared` stands for in `actual`, found by
+/// matching the two types' shapes. A variable that matches nothing is left out.
+let rec private bindTypeVars (acc: Map<Name, HMType>) (declared: HMType) (actual: HMType) : Map<Name, HMType> =
+    match declared, actual with
+    | TMeta { Value = Some d }, _ -> bindTypeVars acc d actual
+    | _, TMeta { Value = Some a } -> bindTypeVars acc declared a
+    | TVar v, a -> if acc.ContainsKey v then acc else Map.add v a acc
+    | TFun(ps, r, _), TFun(qs, q, _) when ps.Length = qs.Length -> List.fold2 bindTypeVars (bindTypeVars acc r q) ps qs
+    | TCon(_, xs), TCon(_, ys) when xs.Length = ys.Length -> List.fold2 bindTypeVars acc xs ys
+    | TTuple xs, TTuple ys when xs.Length = ys.Length -> List.fold2 bindTypeVars acc xs ys
+    | TNum(c, _), TNum(d, _) -> bindTypeVars acc c d
+    | _ -> acc
+
+/// The runtime methods `apply` converts a spread `Vec` or `List` with
+/// (`InferExpr`). They are no builtins: the call names them bare, and C# finds
+/// them through `using static BjolangRuntime`.
+let private spreadConversions: Set<Name> =
+    set [ Name.ofString "vec->array"; Name.ofString "list->array" ]
+
+/// A C# type's text, without the comments it may carry, for a binding mark:
+/// a comment would end the mark.
+let private markedType (t: string) =
+    System.Text.RegularExpressions.Regex.Replace(t, @"/\*.*?\*/", "").Trim()
 
 /// What is to become of the value a block produces.
 ///
@@ -5195,13 +5230,18 @@ and private generateApply
         // The runtime method a builtin call binds to, marked for the binding
         // check. A builtin is a prelude name that is still a method here: a
         // keyword parameter in scope is not renamed, and rebinds it.
+        //
+        // An alias of a builtin is bound to it by name, and is no `Methods`
+        // entry. A renamed keyword local is bound to its `__kwl_` name, which
+        // is no builtin.
         let builtinMark =
             match target.Node with
-            | TIdent (name, _) when DotNetInterop.DocId.checkBinding && ctx.Methods.Contains name ->
+            | TIdent (name, _) when DotNetInterop.DocId.checkBinding ->
                 let builtin =
                     match Map.tryFind name ctx.GlobalBindings with
-                    | Some("", member') -> Some member'
-                    | None when Prelude.builtinNames.Contains name -> Some name
+                    | Some("", member') when Prelude.builtinNames.Contains member' -> Some member'
+                    | None when ctx.Methods.Contains name && Prelude.builtinNames.Contains name -> Some name
+                    | None when spreadConversions.Contains name -> Some name
                     | _ -> None
 
                 match builtin with
@@ -5228,11 +5268,39 @@ and private generateApply
         // - a function compiled here, by its class, method name and parameter
         //   count, which tells its two entries apart;
         // - either followed by the type arguments C# is to read or infer.
-        let functionMark =
+        //
+        // - An alias is no `Methods` entry, and is a method if what it names
+        //   is: a function compiled here, or a method of its module's assembly.
+        //   Otherwise it names a field, and the call is a delegate's.
+        // - The suspending copy of an import is a module function too, found
+        //   through the function it copies, as `qualifiedName` finds it.
+        let moduleFunction =
             match target.Node with
-            | TIdent (name, tArgs) when DotNetInterop.DocId.checkBinding && ctx.Methods.Contains name ->
-                match Map.tryFind name ctx.GlobalBindings with
-                | Some(modName, member') when modName <> "" ->
+            | TIdent (name, _) when DotNetInterop.DocId.checkBinding ->
+                let copied =
+                    let text = Name.text name
+                    Name.ofString(text.Substring(0, max 0 (text.Length - (Naming.suspendingCopy "").Length)))
+
+                let isMethod (modName, member') =
+                    ctx.LocalFunctions.ContainsKey((modName, member'))
+                    || (DotNetInterop.resolveModuleFunction
+                            modName
+                            (Prelude.moduleClrMemberName (Naming.emittedTypeName (Name.text member')))
+                            args.Length
+                            (not kwArgs.IsEmpty))
+                        .IsOk
+
+                match Map.tryFind name ctx.GlobalBindings, Map.tryFind copied ctx.GlobalBindings with
+                | Some(modName, member'), _ when modName <> "" && (ctx.Methods.Contains name || isMethod (modName, member')) ->
+                    Some(modName, member')
+                | None, Some(modName, member') when Naming.isSuspendingCopy (Name.text name) && modName <> "" ->
+                    Some(modName, Name.ofString(Naming.suspendingCopy (Name.text member')))
+                | _ -> None
+            | _ -> None
+
+        let functionMark =
+            match target.Node, moduleFunction with
+            | TIdent (name, tArgs), Some(modName, member') ->
                     let clrName = Prelude.moduleClrMemberName (Naming.emittedTypeName (Name.text member'))
 
                     let typeArgs =
@@ -5257,14 +5325,36 @@ and private generateApply
                             | Ok m -> DotNetInterop.DocId.ofMethod m
                             | Error reason -> $"unresolved ({reason})"
 
-                    // A type's text may carry a comment, which would end the mark.
-                    let uncommented (t: string) =
-                        System.Text.RegularExpressions.Regex.Replace(t, @"/\*.*?\*/", "").Trim()
-
-                    let marked = identity :: List.map uncommented typeArgs |> String.concat "|"
+                    let marked = identity :: List.map markedType typeArgs |> String.concat "|"
                     $"/*@bind %s{marked}*/"
-                | _ -> ""
             | _ -> ""
+
+        // A call that is not of a method, marked for the binding check:
+        // - a C# local function, by its name, then its type arguments, found
+        //   by matching its declared type against the call's;
+        // - anything else is a delegate, and the call binds its `Invoke`.
+        let delegateMark =
+            if not DotNetInterop.DocId.checkBinding then
+                ""
+            else
+                match target.Node with
+                | TIdent _ when builtinMark <> "" || moduleFunction.IsSome -> ""
+                | TIdent (name, _) when (Name.text name).Contains "::" -> ""
+                | TIdent (name, _) when ctx.LocalMethods.ContainsKey name ->
+                    let typeParams, declared = ctx.LocalMethods[name]
+                    let bound = bindTypeVars Map.empty declared target.Type
+
+                    let typeArgs =
+                        typeParams
+                        |> List.map (fun v ->
+                            match Map.tryFind v bound with
+                            | Some t -> markedType (typeArgToString t)
+                            | None -> "?")
+
+                    let identity = $"localfun %s{(sanitizeName name).TrimStart '@'}"
+                    let marked = identity :: typeArgs |> String.concat "|"
+                    $"/*@bind %s{marked}*/"
+                | _ -> $"/*@bind invoke %s{markedType (typeToString target.Type)}*/"
 
         match target.Node with
         | TIdent (name, tArgs) ->
@@ -5395,6 +5485,7 @@ and private generateApply
         append ctx "("
         append ctx builtinMark
         append ctx functionMark
+        append ctx delegateMark
         if kwArgs.IsEmpty && not (calleeDeclaresKeywords target args) then
             // Nothing can be left out, so nothing has to be named.
             for i, emit in List.indexed positionalEmitters do
@@ -5910,7 +6001,15 @@ and generateBlock (ctx: CodegenContext) (target: BlockTarget) (expr: TypedExpr) 
                 leaveAfterNestedLoop ctx target
 
             | None ->
-                // General letrec / mutually-recursive / escaping loop: emit as local functions
+                // General letrec / mutually-recursive / escaping loop: emit as
+                // local functions. A member that is called is one of its name,
+                // here or as an entry of a merged group, and has no type
+                // parameters.
+                let ctx =
+                    { ctx with
+                        LocalMethods =
+                            members |> List.fold (fun acc m -> Map.add m.LoopName ([], TTuple []) acc) ctx.LocalMethods }
+
                 generateLoopGroup ctx members body
                 generateBlock ctx target body
         | None ->
@@ -6049,7 +6148,7 @@ and generateBlock (ctx: CodegenContext) (target: BlockTarget) (expr: TypedExpr) 
 
             | _ ->
                 generateLocalFunction ctx name fn argTypes retType lambdaBody value.Type
-                generateBlock ctx target body
+                generateBlock (withLocalMethod ctx name value.Type) target body
         | None ->
             if isVoidType value.Type || Name.text name = "_" then
                 // `(begin a b)` is `TLet ("_", …, a, b)`: `a` runs, then `b`. The
@@ -6136,6 +6235,11 @@ and generateBlock (ctx: CodegenContext) (target: BlockTarget) (expr: TypedExpr) 
                 | _ -> false)
 
         let values = bindings |> List.filter (isLocalFunction >> not)
+
+        let ctx =
+            bindings
+            |> List.filter isLocalFunction
+            |> List.fold (fun c (name, _, _, value) -> withLocalMethod c name value.Type) ctx
 
         for (name, _, _, value) in values do
             indent ctx
@@ -7949,6 +8053,10 @@ and private generateArgumentPrologue
         appendLine ctx $"{typeToString restElemType}[] {sanitizeName restName} = {restParamName};"
     | _ -> ()
 
+/// `ctx` with a C# local function of this name and type in scope.
+and private withLocalMethod (ctx: CodegenContext) (name: Name) (funType: HMType) : CodegenContext =
+    { ctx with LocalMethods = Map.add name (localTypeParams ctx.TypeParams funType, funType) ctx.LocalMethods }
+
 /// Emits a non-recursive local function.
 ///
 /// A C# local function takes optional parameters and a `params` array just as a
@@ -7975,10 +8083,7 @@ and private generateLocalFunction
     // `collectTypeVars` knows nothing about what is already in scope, so a local
     // function over `Vec<'a>` inside a method generic in `'a` would emit
     // `void f<T_a>(...)`, shadowing rather than unifying with the enclosing one.
-    let typeParams =
-        collectTypeVars funType
-        |> List.distinct
-        |> List.filter (fun v -> not (Set.contains (typeParamKey v) ctx.TypeParams))
+    let typeParams = localTypeParams ctx.TypeParams funType
 
     let tyParamsStr =
         if typeParams.IsEmpty then ""
@@ -10544,6 +10649,7 @@ let generateProgram
                         | _ -> None)
                 | _ -> [])
             |> Map.ofList
+          LocalMethods = Map.empty
           Methods =
             decls
             |> collectDecls (function

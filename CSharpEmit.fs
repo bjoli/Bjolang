@@ -342,9 +342,12 @@ let private errorsOf (diagnostics: Diagnostic seq) =
 ///   - after the `.` of a member access, the member access;
 ///   - after the `(` of a parenthesized expression, the operator or cast
 ///     inside it.
-/// - A mark's text is `ID|T1|T2...`. ID is a documentation-comment ID, or
-///   `local Class name count` for a module function compiled in this same
-///   compilation, which no ID can be computed for yet. `T1...` are the type
+/// - A mark's text is `ID|T1|T2...`. ID is one of:
+///   - a documentation-comment ID;
+///   - `local Class name count`, a module function compiled in this same
+///     compilation, which no ID can be computed for yet;
+///   - `localfun name`, a C# local function;
+///   - `invoke Type`, the `Invoke` of a delegate type. `T1...` are the type
 ///   arguments of a generic method call, compared after binding each as a C#
 ///   type at the call. They are the leading ones: a function with trait
 ///   associated types has more, which C# infers from the dictionary arguments.
@@ -387,10 +390,26 @@ let private checkBindings (compilation: CSharpCompilation) : string list =
                               SpeculativeBindingOption.BindAsTypeOrNamespace
                           ).Type
 
+                      // Identity, which ignores tuple element names: IL does
+                      // not carry them.
+                      let sameType (actual: ITypeSymbol) (expectedType: ITypeSymbol) =
+                          not (isNull expectedType)
+                          && compilation.ClassifyConversion(actual, expectedType).IsIdentity
+
+                      let describe (m: IMethodSymbol) =
+                          $"%A{m.MethodKind} %s{m.ToDisplayString()}"
+
                       // `None` when the bound member is the expected one, else
                       // how to name the one Roslyn bound.
                       let mismatch (symbol: ISymbol) =
                           match identity.Split ' ', symbol with
+                          | _, (:? IMethodSymbol as m) when identity.StartsWith("invoke ", StringComparison.Ordinal) ->
+                              if m.MethodKind = MethodKind.DelegateInvoke && sameType m.ContainingType (typeAt (identity.Substring 7)) then
+                                  None
+                              else
+                                  Some(describe m)
+                          | [| "localfun"; name |], (:? IMethodSymbol as m) ->
+                              if m.MethodKind = MethodKind.LocalFunction && m.Name = name then None else Some(describe m)
                           | [| "local"; className; name; count |], (:? IMethodSymbol as m) ->
                               if SymbolEqualityComparer.Default.Equals(m.ContainingType.OriginalDefinition, typeAt className)
                                  && m.Name = name
@@ -420,14 +439,7 @@ let private checkBindings (compilation: CSharpCompilation) : string list =
                                   for i in 0 .. typeArgs.Length - 1 do
                                       let actual = m.TypeArguments[i]
 
-                                      // Identity, which ignores tuple element names:
-                                      // IL does not carry them.
-                                      let same =
-                                          match typeAt typeArgs[i] with
-                                          | null -> false
-                                          | expectedType -> compilation.ClassifyConversion(actual, expectedType).IsIdentity
-
-                                      if not same then
+                                      if not (sameType actual (typeAt typeArgs[i])) then
                                           yield $"binding check, generated line %d{line}: type argument %d{i + 1} of %s{identity}: the checker resolved %s{typeArgs[i]}, Roslyn bound %s{actual.ToDisplayString()}"
                           | None, _ -> () ]
 
