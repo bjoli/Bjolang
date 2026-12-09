@@ -428,6 +428,8 @@ let private bindingsOut = Option.ofObj (Environment.GetEnvironmentVariable "BJOL
 ///   - `field name Type` and `property name Type`, a field or property of
 ///     that name declared on the constructed type;
 ///   - `none`, for a pattern that binds no member, as a tuple's does.
+/// - A mark of a pattern starts `pattern `, and so does its line in the
+///   bindings log.
 /// - `T1...` are the type arguments of a generic method call, compared after
 ///   binding each as a C# type at the call. They are the leading ones: a
 ///   function with trait associated types has more, which C# infers from the
@@ -443,7 +445,9 @@ let private checkBindingsIn (compilation: CSharpCompilation) (logged: ResizeArra
               let text = trivia.ToString()
 
               if text.StartsWith("/*@bind ", StringComparison.Ordinal) then
-                  let expected = text.Substring(8, text.Length - 10)
+                  let marked = text.Substring(8, text.Length - 10)
+                  let isPattern = marked.StartsWith("pattern ", StringComparison.Ordinal)
+                  let expected = if isPattern then marked.Substring 8 else marked
                   let line = trivia.GetLocation().GetLineSpan().StartLinePosition.Line + 1
 
                   // `ID|T1|T2`: the member's identity, then the type
@@ -561,7 +565,7 @@ let private checkBindingsIn (compilation: CSharpCompilation) (logged: ResizeArra
                       let conversion = model.GetConversion call
 
                       if bindingsOut.IsSome then
-                          logged.Add(
+                          let line =
                               match bound with
                               | _ when isConversion ->
                                   match conversion.MethodSymbol with
@@ -570,7 +574,9 @@ let private checkBindingsIn (compilation: CSharpCompilation) (logged: ResizeArra
                                   | m -> "implicit " + canonicalMember m
                               | null when identity = "none" -> "none"
                               | null -> "unbound"
-                              | symbol -> canonicalMember symbol)
+                              | symbol -> canonicalMember symbol
+
+                          logged.Add((if isPattern then "pattern " else "") + line)
 
                       match bound with
                       | null when not isConversion && identity = "none" -> ()

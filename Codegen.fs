@@ -2392,15 +2392,23 @@ let rec private holdsTypeTest (pat: TypedPattern) : bool =
 
         found
 
+/// The binding check's mark for the member `identity` names: `field name
+/// Type` or `property name Type`, the member of that kind declared on `Type`.
+/// Empty unless `BJOLANG_CHECK_BINDING=1`.
+let private dataMark (identity: string) : string =
+    if DotNetInterop.DocId.checkBinding then $"/*@bind %s{identity}*/" else ""
+
 /// The binding check's mark for what a pattern reads, written after the `:`
 /// of a property subpattern or the `(` of a positional one:
 /// - `field name Type` or `property name Type`, the member of that kind
 ///   declared on `Type`;
 /// - `member Deconstruct Type` for a positional pattern; `none` where there is
 ///   no `Deconstruct`, as for a tuple.
+/// - Its text starts `pattern `, which the bindings log keeps: what a pattern
+///   reads depends on how C# lowers it, so those lines are told apart.
 /// Empty unless `BJOLANG_CHECK_BINDING=1`.
 let private patternMark (identity: string) : string =
-    if DotNetInterop.DocId.checkBinding then $"/*@bind %s{identity}*/" else ""
+    if DotNetInterop.DocId.checkBinding then $"/*@bind pattern %s{identity}*/" else ""
 
 /// `patternMark` for the member `memberText` (`field Value`) of the type of
 /// `pat`, the scrutinee of a property pattern.
@@ -2418,7 +2426,7 @@ let private unsafeAsMark (typeText: string) : string =
             typeof<System.Runtime.CompilerServices.Unsafe>.GetMethods()
             |> Array.find (fun m -> m.Name = "As" && m.GetGenericArguments().Length = 1)
 
-        $"/*@bind %s{DotNetInterop.DocId.ofMethod method}|%s{markedType typeText}*/"
+        $"/*@bind pattern %s{DotNetInterop.DocId.ofMethod method}|%s{markedType typeText}*/"
     else
         ""
 
@@ -4305,7 +4313,7 @@ let rec generateExpr (ctx: CodegenContext) (expr: TypedExpr) : unit =
         match eraseNewtypes target.Type |> NumericLiteral.settled with
         | TCon(recordName, _) when DotNetInterop.DocId.checkBinding && Map.containsKey recordName ctx.Registry.Records ->
             let kind = if List.contains field (Traits.mutableFieldsOf ctx.Registry recordName) then "field" else "property"
-            append ctx (patternMark $"%s{kind} %s{sanitizeName field} %s{markedType (typeToString target.Type)}")
+            append ctx (dataMark $"%s{kind} %s{sanitizeName field} %s{markedType (typeToString target.Type)}")
         | _ -> ()
 
         append ctx (sanitizeName field)
