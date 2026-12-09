@@ -3121,6 +3121,51 @@ let resolveBuiltin (name: string) (positional: HMType list) (named: string list)
 
         selectOverload $"the builtin '%s{name}'" "" byPosition positional |> snd
 
+/// The loaded assembly of each compiled module, by module key. `Pipeline`
+/// fills it as it reads imported modules.
+let moduleAssemblies =
+    System.Collections.Concurrent.ConcurrentDictionary<string, Assembly>()
+
+/// The C# method a call of an imported module function binds to.
+///
+/// - `moduleKey` is the function's home module, `clrName` its method name as
+///   reflection spells it.
+/// - A function with a keyword default that is not a constant has two entries
+///   of one name: the general one, and one without keyword parameters. A call
+///   that passes no keyword arguments binds the keyword-free one, which takes
+///   just the positional arguments (`positionalCount`, the rest array
+///   included). Any other call binds the entry with the most parameters.
+/// - Returns an error when the module is not loaded or has no such method.
+let resolveModuleFunction
+    (moduleKey: string)
+    (clrName: string)
+    (positionalCount: int)
+    (passesKeywords: bool)
+    : Result<MethodInfo, string> =
+    match moduleAssemblies.TryGetValue moduleKey with
+    | false, _ -> Error $"module %s{moduleKey} is not loaded"
+    | true, asm ->
+        // `@` escapes a C# keyword in source, and is not part of the name.
+        let className =
+            $"%s{Naming.namespaceOfKey moduleKey}.%s{Naming.moduleClassName moduleKey}".Replace("@", "")
+
+        match asm.GetType className with
+        | null -> Error $"module %s{moduleKey} has no class %s{className}"
+        | clrType ->
+            let candidates =
+                clrType.GetMethods(BindingFlags.Public ||| BindingFlags.Static)
+                |> Array.filter (fun m -> m.Name = clrName)
+                |> Array.sortBy (fun m -> m.GetParameters().Length)
+                |> Array.toList
+
+            let keywordFree =
+                candidates |> List.tryFind (fun m -> m.GetParameters().Length = positionalCount)
+
+            match candidates, keywordFree with
+            | [], _ -> Error $"%s{className} has no method %s{clrName}"
+            | _, Some m when not passesKeywords -> Ok m
+            | _ -> Ok(List.last candidates)
+
 /// Documentation-comment IDs of .NET members, in the form Roslyn's
 /// `ISymbol.GetDocumentationCommentId` writes for a symbol's
 /// `OriginalDefinition`: `M:System.Collections.Generic.List`1.Add(`0)`.

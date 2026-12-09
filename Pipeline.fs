@@ -1391,8 +1391,7 @@ let private metadataAssemblies =
 /// traces out of a macro.
 /// The loaded assembly of each module, by module key: where a grammar's check
 /// is run from when a literal is compiled.
-let private assembliesByModule =
-    System.Collections.Concurrent.ConcurrentDictionary<string, System.Reflection.Assembly>()
+let private assembliesByModule = DotNetInterop.moduleAssemblies
 
 /// Runs a grammar's check, a function of a compiled module, on an atom. See
 /// `InferExpr.runGrammarCheck`.

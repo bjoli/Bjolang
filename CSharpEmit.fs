@@ -342,6 +342,12 @@ let private errorsOf (diagnostics: Diagnostic seq) =
 ///   - after the `.` of a member access, the member access;
 ///   - after the `(` of a parenthesized expression, the operator or cast
 ///     inside it.
+/// - A mark's text is `ID|T1|T2...`. ID is a documentation-comment ID, or
+///   `local Class name count` for a module function compiled in this same
+///   compilation, which no ID can be computed for yet. `T1...` are the type
+///   arguments of a generic method call, compared after binding each as a C#
+///   type at the call. They are the leading ones: a function with trait
+///   associated types has more, which C# infers from the dictionary arguments.
 /// - Returns one message per mismatch, and per mark that found no call or no
 ///   bound member.
 /// - Only run under `BJOLANG_CHECK_BINDING=1` (`DotNetInterop.DocId`).
@@ -364,20 +370,66 @@ let private checkBindings (compilation: CSharpCompilation) : string list =
                       | :? Syntax.ParenthesizedExpressionSyntax as parens -> Some parens.Expression
                       | _ -> None
 
+                  // `ID|T1|T2`: the member's identity, then the type
+                  // arguments of a generic method call, as C# types.
+                  let parts = expected.Split '|'
+                  let identity = parts[0]
+
                   match call with
                   | None -> yield $"binding check, generated line %d{line}: found no call or member access at the mark for %s{expected}"
                   | Some call ->
                       let info = model.GetSymbolInfo call
 
-                      let bound =
-                          match info.Symbol with
-                          | null -> None
-                          | symbol -> Option.ofObj (symbol.OriginalDefinition.GetDocumentationCommentId())
+                      let typeAt (text: string) =
+                          model.GetSpeculativeTypeInfo(
+                              call.SpanStart,
+                              SyntaxFactory.ParseTypeName text,
+                              SpeculativeBindingOption.BindAsTypeOrNamespace
+                          ).Type
 
-                      match bound with
-                      | Some id when id = expected -> ()
-                      | Some id -> yield $"binding check, generated line %d{line}: the checker resolved %s{expected}, Roslyn bound %s{id}"
-                      | None -> yield $"binding check, generated line %d{line}: Roslyn bound nothing for %s{expected} (%A{info.CandidateReason})" ]
+                      // `None` when the bound member is the expected one, else
+                      // how to name the one Roslyn bound.
+                      let mismatch (symbol: ISymbol) =
+                          match identity.Split ' ', symbol with
+                          | [| "local"; className; name; count |], (:? IMethodSymbol as m) ->
+                              if SymbolEqualityComparer.Default.Equals(m.ContainingType.OriginalDefinition, typeAt className)
+                                 && m.Name = name
+                                 && string m.Parameters.Length = count then
+                                  None
+                              else
+                                  Some $"%s{m.ContainingType.ToDisplayString()}.%s{m.Name} with %d{m.Parameters.Length} parameters"
+                          | _ ->
+                              match Option.ofObj (symbol.OriginalDefinition.GetDocumentationCommentId()) with
+                              | Some id when id = identity -> None
+                              | Some id -> Some id
+                              | None -> Some(symbol.ToDisplayString())
+
+                      match info.Symbol with
+                      | null -> yield $"binding check, generated line %d{line}: Roslyn bound nothing for %s{identity} (%A{info.CandidateReason})"
+                      | symbol ->
+                          match mismatch symbol, symbol with
+                          | Some bound, _ -> yield $"binding check, generated line %d{line}: the checker resolved %s{identity}, Roslyn bound %s{bound}"
+                          | None, (:? IMethodSymbol as m) when parts.Length > 1 ->
+                              let typeArgs = parts[1..]
+
+                              // Fewer is a function with trait associated
+                              // types, which C# infers from the dictionaries.
+                              if m.TypeArguments.Length < typeArgs.Length then
+                                  yield $"binding check, generated line %d{line}: the checker gave %d{typeArgs.Length} type arguments for %s{identity}, Roslyn bound %d{m.TypeArguments.Length}"
+                              else
+                                  for i in 0 .. typeArgs.Length - 1 do
+                                      let actual = m.TypeArguments[i]
+
+                                      // Identity, which ignores tuple element names:
+                                      // IL does not carry them.
+                                      let same =
+                                          match typeAt typeArgs[i] with
+                                          | null -> false
+                                          | expectedType -> compilation.ClassifyConversion(actual, expectedType).IsIdentity
+
+                                      if not same then
+                                          yield $"binding check, generated line %d{line}: type argument %d{i + 1} of %s{identity}: the checker resolved %s{typeArgs[i]}, Roslyn bound %s{actual.ToDisplayString()}"
+                          | None, _ -> () ]
 
 let emit (options: Options) (source: string) : Result =
     // Waited for, not raced. Both would otherwise JIT the same methods at once

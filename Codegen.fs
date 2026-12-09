@@ -280,6 +280,10 @@ type CodegenContext = {
     /// type parameters are collected from its type instead, so neither belongs
     /// here.
     ModuleFunctions: Set<Name>
+    /// The module functions compiled here, by module and name. Each has the
+    /// parameter count of its general entry, and of its keyword-free entry if
+    /// it has one (`needsKeywordFreeEntry`). Read by the binding check.
+    LocalFunctions: Map<string * Name, int * int option>
     /// The names that are C# methods: the builtins, the module functions
     /// compiled here, and the imports whose metadata says so. Any other may be
     /// a `def` holding a function, and a reference to that has to read the
@@ -5219,6 +5223,49 @@ and private generateApply
                 | None -> ""
             | _ -> ""
 
+        // The module function a call binds to, marked for the binding check:
+        // - an import, by the ID of the method reflection finds in its module;
+        // - a function compiled here, by its class, method name and parameter
+        //   count, which tells its two entries apart;
+        // - either followed by the type arguments C# is to read or infer.
+        let functionMark =
+            match target.Node with
+            | TIdent (name, tArgs) when DotNetInterop.DocId.checkBinding && ctx.Methods.Contains name ->
+                match Map.tryFind name ctx.GlobalBindings with
+                | Some(modName, member') when modName <> "" ->
+                    let clrName = Prelude.moduleClrMemberName (Naming.emittedTypeName (Name.text member'))
+
+                    let typeArgs =
+                        if not tArgs.IsEmpty then
+                            tArgs |> List.map typeArgToString
+                        else
+                            match ctx.SelfCall with
+                            | Some(selfName, selfParams) when selfName = name -> selfParams
+                            | _ -> []
+
+                    let identity =
+                        match Map.tryFind (modName, member') ctx.LocalFunctions with
+                        | Some(general, keywordFree) ->
+                            let count =
+                                match keywordFree with
+                                | Some count when kwArgs.IsEmpty -> count
+                                | _ -> general
+
+                            $"local %s{moduleClassOf modName} %s{clrName} %d{count}"
+                        | None ->
+                            match DotNetInterop.resolveModuleFunction modName clrName args.Length (not kwArgs.IsEmpty) with
+                            | Ok m -> DotNetInterop.DocId.ofMethod m
+                            | Error reason -> $"unresolved ({reason})"
+
+                    // A type's text may carry a comment, which would end the mark.
+                    let uncommented (t: string) =
+                        System.Text.RegularExpressions.Regex.Replace(t, @"/\*.*?\*/", "").Trim()
+
+                    let marked = identity :: List.map uncommented typeArgs |> String.concat "|"
+                    $"/*@bind %s{marked}*/"
+                | _ -> ""
+            | _ -> ""
+
         match target.Node with
         | TIdent (name, tArgs) ->
             if (Name.text name).Contains("::") && not tArgs.IsEmpty && not (isModuleQualified (Name.text name)) then
@@ -5347,6 +5394,7 @@ and private generateApply
 
         append ctx "("
         append ctx builtinMark
+        append ctx functionMark
         if kwArgs.IsEmpty && not (calleeDeclaresKeywords target args) then
             // Nothing can be left out, so nothing has to be named.
             for i, emit in List.indexed positionalEmitters do
@@ -10484,6 +10532,18 @@ let generateProgram
           UnionCases = unionCases
           GlobalBindings = globalBindings
           ModuleFunctions = moduleFunctions
+          LocalFunctions =
+            decls
+            |> collectDecls (function
+                | TModule (moduleName, innerDecls, _) ->
+                    innerDecls |> List.choose (function
+                        | TDefun (n, _, args, kwArgs, restArg, _, _, _, _) ->
+                            let positional = args.Length + (if restArg.IsSome then 1 else 0)
+                            let keywordFree = if needsKeywordFreeEntry kwArgs then Some positional else None
+                            Some((Name.text moduleName, n), (positional + kwArgs.Length, keywordFree))
+                        | _ -> None)
+                | _ -> [])
+            |> Map.ofList
           Methods =
             decls
             |> collectDecls (function
