@@ -3121,6 +3121,91 @@ let resolveBuiltin (name: string) (positional: HMType list) (named: string list)
 
         selectOverload $"the builtin '%s{name}'" "" byPosition positional |> snd
 
+/// The `Bjoml.Foreign.Of` overload that awaits a task of type `task`.
+///
+/// - The overloads take `Task`, `Task<T>`, `ValueTask` and `ValueTask<T>`;
+///   the one whose task parameter has `task`'s generic definition is chosen.
+/// - Returns an error when the runtime is not loaded or no overload fits.
+let resolveForeignOf (task: Type) : Result<MethodInfo, string> =
+    let shape (t: Type) =
+        (if t.IsGenericType then t.GetGenericTypeDefinition() else t).FullName
+
+    match tryResolveType "Bjoml.Foreign" with
+    | None -> Error "Bjoml.Foreign is not loaded"
+    | Some foreign ->
+        let fits =
+            foreign.GetMethods(BindingFlags.Public ||| BindingFlags.Static)
+            |> Array.filter (fun m ->
+                let ps = m.GetParameters()
+                m.Name = "Of" && ps.Length = 2 && shape ps[1].ParameterType = shape task)
+
+        match fits with
+        | [| m |] -> Ok m
+        | _ -> Error $"%d{fits.Length} overloads of Bjoml.Foreign.Of take a %s{task.FullName}"
+
+/// A public static method of `clrType`, for a call the checker builds with no
+/// resolved metadata (`TForeignStaticCall` with no `DotNetMethodMetadata`).
+///
+/// - `name` may carry type arguments, `M<A, B>`; their count is the method's
+///   generic arity.
+/// - The candidates take `argTypes.Length` parameters. Of several, the
+///   arguments choose as for a .NET call.
+/// - Returns an error when the type is not loaded or nothing fits.
+let resolveNamedStatic (clrType: string) (name: string) (argTypes: HMType list) : Result<MethodInfo, string> =
+    let baseName, arity =
+        match name.IndexOf '<' with
+        | -1 -> name, 0
+        | i ->
+            // One more than the commas outside any nested `<...>` or `(...)`.
+            let depthAt =
+                name.Substring(i + 1) |> Seq.scan (fun d c -> match c with '<' | '(' -> d + 1 | '>' | ')' -> d - 1 | _ -> d) 0
+
+            let topCommas =
+                Seq.zip (name.Substring(i + 1)) depthAt |> Seq.filter (fun (c, d) -> c = ',' && d = 0) |> Seq.length
+
+            name.Substring(0, i), topCommas + 1
+
+    match tryResolveType clrType with
+    | None -> Error $"%s{clrType} is not loaded"
+    | Some t ->
+        let candidates =
+            t.GetMethods(BindingFlags.Public ||| BindingFlags.Static)
+            |> Array.filter (fun m ->
+                m.Name = baseName
+                && m.GetGenericArguments().Length = arity
+                && m.GetParameters().Length = argTypes.Length)
+            |> Array.toList
+
+        match candidates with
+        | [ m ] -> Ok m
+        | [] -> Error $"%s{clrType} has no method %s{name} taking %d{argTypes.Length} arguments"
+        | several when arity > 0 -> Error $"%s{clrType} has %d{several.Length} generic methods %s{name}"
+        | several ->
+            Ok(selectOverload $"'%s{clrType}.%s{name}'" "" (several |> List.map (fun m -> m.GetParameters(), m)) argTypes |> snd)
+
+/// The `Bjolang.Runtime.Colour.Lift` overload that takes a delegate of the
+/// given shape: `System.Func` or `System.Action` (`delegateName`), with
+/// `arity` type arguments.
+let resolveLift (delegateName: string) (arity: int) : Result<MethodInfo, string> =
+    let wanted = if arity = 0 then delegateName else $"%s{delegateName}`%d{arity}"
+
+    match tryResolveType "Bjolang.Runtime.Colour" with
+    | None -> Error "Bjolang.Runtime.Colour is not loaded"
+    | Some colour ->
+        let fits =
+            colour.GetMethods(BindingFlags.Public ||| BindingFlags.Static)
+            |> Array.filter (fun m ->
+                let ps = m.GetParameters()
+
+                m.Name = "Lift"
+                && ps.Length = 1
+                && (let t = ps[0].ParameterType
+                    (if t.IsGenericType then t.GetGenericTypeDefinition() else t).FullName = wanted))
+
+        match fits with
+        | [| m |] -> Ok m
+        | _ -> Error $"%d{fits.Length} overloads of Colour.Lift take a %s{wanted}"
+
 /// The loaded assembly of each compiled module, by module key. `Pipeline`
 /// fills it as it reads imported modules.
 let moduleAssemblies =

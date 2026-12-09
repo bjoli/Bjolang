@@ -3722,7 +3722,14 @@ let rec generateExpr (ctx: CodegenContext) (expr: TypedExpr) : unit =
 
                 if Set.contains name ctx.Methods then
                     let ps = [ for i in 0 .. argTypes.Length - 1 -> $"fa{i}" ] |> String.concat ", "
-                    append ctx $"(({typeToString expr.Type})(({ps}) => {targetName}%s{explicitTyArgs}({ps})))"
+
+                    let mark =
+                        let passed =
+                            argTypes |> List.mapi (fun i t -> ({ Type = t; Range = expr.Range; Node = TIdent(Name.ofString $"fa{i}", []) }: TypedExpr))
+
+                        callMark ctx expr passed []
+
+                    append ctx $"(({typeToString expr.Type})(({ps}) => {targetName}%s{explicitTyArgs}(%s{mark}{ps})))"
                 else
                     append ctx $"(({typeToString expr.Type})({targetName}%s{explicitTyArgs}))"
             | _ ->
@@ -3802,7 +3809,7 @@ let rec generateExpr (ctx: CodegenContext) (expr: TypedExpr) : unit =
             | Some m -> isVoidType m.ReturnType
             | None -> false
 
-        if awaits then append ctx (if returnsVoid then "await Bjoml.Foreign.Of(Bjoml.FiberContext.Current, " else "(await Bjoml.Foreign.Of(Bjoml.FiberContext.Current, ")
+        if awaits then append ctx (if returnsVoid then $"await Bjoml.Foreign.Of(%s{foreignOfMark meta}Bjoml.FiberContext.Current, " else $"(await Bjoml.Foreign.Of(%s{foreignOfMark meta}Bjoml.FiberContext.Current, ")
 
         let emitters = prepareOperands ctx (target :: args)
         emitReceiver ctx target emitters.Head
@@ -3834,6 +3841,11 @@ let rec generateExpr (ctx: CodegenContext) (expr: TypedExpr) : unit =
     // is — `<int>` against `<T_a>` — and the JIT inlines the helper in both.
     | TClrMemberCall (traitName, methodName, implType, args) ->
         append ctx $"%s{clrHelperClassName traitName}.%s{sanitizeIdent methodName}<%s{typeToString implType}>("
+
+        // The trait's helper, at the implementor, for the binding check.
+        if DotNetInterop.DocId.checkBinding then
+            let method = (sanitizeIdent methodName).TrimStart '@'
+            append ctx $"/*@bind member %s{method} %s{clrHelperClassName traitName}|%s{markedType (typeToString implType)}*/"
 
         for i, emit in List.indexed (prepareOperands ctx args) do
             if i > 0 then append ctx ", "
@@ -3923,9 +3935,9 @@ let rec generateExpr (ctx: CodegenContext) (expr: TypedExpr) : unit =
             append ctx rest
         | None ->
 
-        if awaits then append ctx (if awaitsVoid then "await Bjoml.Foreign.Of(Bjoml.FiberContext.Current, " else "(await Bjoml.Foreign.Of(Bjoml.FiberContext.Current, ")
+        if awaits then append ctx (if awaitsVoid then $"await Bjoml.Foreign.Of(%s{foreignOfMark meta}Bjoml.FiberContext.Current, " else $"(await Bjoml.Foreign.Of(%s{foreignOfMark meta}Bjoml.FiberContext.Current, ")
 
-        append ctx $"%s{staticCallTarget clrType meta}.%s{methodName}(%s{bindMark meta}"
+        append ctx $"%s{staticCallTarget clrType meta}.%s{methodName}(%s{staticCallMark clrType methodName args meta}"
         for i, emit in List.indexed (prepareOperands ctx args) do
             if i > 0 then append ctx ", "
             emit ctx
@@ -3953,23 +3965,7 @@ let rec generateExpr (ctx: CodegenContext) (expr: TypedExpr) : unit =
         append ctx (sanitizeName mName)
         append ctx "("
 
-        // The trait's method on the dictionary's type, for the binding check:
-        // - a dictionary an impl's factory makes, or its singleton `Instance`,
-        //   has the impl class's type, unless it is moved to a temporary;
-        // - any other is the trait's interface. Only its definition is
-        //   compared: a dictionary parameter's constructed type is the one
-        //   it was declared with, and the call's type need not spell its
-        //   associated types the same way.
-        if DotNetInterop.DocId.checkBinding then
-            let method = (sanitizeName mName).TrimStart '@'
-
-            match dict.Node with
-            | TApply({ Node = TIdent(impl, tArgs) }, _, _)
-            | TIdent(impl, tArgs) when
-                (Name.text impl).Contains "::" && not (isModuleQualified (Name.text impl)) && not receiverHoisted
-                ->
-                append ctx $"/*@bind member %s{method} %s{markedType (implClassOf (Name.text impl) tArgs)}*/"
-            | _ -> append ctx $"/*@bind memberof %s{method} %s{markedType (typeToString iType)}*/"
+        append ctx (dictionaryCallMark dict receiverHoisted mName iType)
         for i, emit in List.indexed emitters.Tail do
             if i > 0 then append ctx ", "
             emit ctx
@@ -4051,7 +4047,7 @@ let rec generateExpr (ctx: CodegenContext) (expr: TypedExpr) : unit =
         append ctx closing
 
     | TRecordMake fields ->
-        append ctx $"new %s{typeToString expr.Type}("
+        append ctx $"new %s{typeToString expr.Type}(%s{constructorMark (typeToString expr.Type)}"
         for i, emit in List.indexed (prepareOperands ctx (fields |> List.map snd)) do
             if i > 0 then append ctx ", "
             emit ctx
@@ -4408,7 +4404,7 @@ and private generateGuardedCall (ctx: CodegenContext) (target: BlockTarget) (exp
     // `generateExpr`.
     // A .NET string or span answer converted, as on the unguarded path.
     let callText (meta: DotNetMethodMetadata) (call: string) =
-        let call = if meta.Await then $"(await Bjoml.Foreign.Of(Bjoml.FiberContext.Current, %s{call}))" else call
+        let call = if meta.Await then $"(await Bjoml.Foreign.Of(%s{foreignOfMark (Some meta)}Bjoml.FiberContext.Current, %s{call}))" else call
 
         match clrResultConversion meta.ReturnType with
         | Some(before, after) -> before + call + after
@@ -4586,6 +4582,112 @@ and private generateOutCall
     outValue
 
 /// The C# class of the module `modName`.
+/// The type arguments a C# name or type writes out, `M<A, B<C, D>>` to
+/// `[A; B<C, D>]`: the pieces between its first `<` and its last `>`, split at
+/// the commas outside any nested `<...>` or `(...)`. Empty for a name with
+/// none.
+and private writtenTypeArgs (text: string) : string list =
+    match text.IndexOf '<' with
+    | -1 -> []
+    | i ->
+        let inner = text.Substring(i + 1, text.LastIndexOf '>' - i - 1)
+        let pieces = ResizeArray<string>()
+        let mutable depth = 0
+        let mutable start = 0
+
+        for j in 0 .. inner.Length - 1 do
+            match inner[j] with
+            | '<' | '(' -> depth <- depth + 1
+            | '>' | ')' -> depth <- depth - 1
+            | ',' when depth = 0 ->
+                pieces.Add(inner.Substring(start, j - start).Trim())
+                start <- j + 1
+            | _ -> ()
+
+        pieces.Add(inner.Substring(start).Trim())
+        List.ofSeq pieces
+
+/// The binding check's mark for a `Colour.Lift` of a function whose C#
+/// delegate type is `delegateText`: the overload for its shape, at its type
+/// arguments.
+and private liftMark (delegateText: string) : string =
+    if not DotNetInterop.DocId.checkBinding then
+        ""
+    else
+        let typeArgs = writtenTypeArgs delegateText
+        let bare = match delegateText.IndexOf '<' with -1 -> delegateText | i -> delegateText.Substring(0, i)
+        let shape = if bare.EndsWith "Action" then "System.Action" else "System.Func"
+
+        let identity =
+            match DotNetInterop.resolveLift shape typeArgs.Length with
+            | Ok m -> DotNetInterop.DocId.ofMethod m
+            | Error reason -> $"unresolved (%s{reason})"
+
+        let marked = identity :: List.map markedType typeArgs |> String.concat "|"
+        $"/*@bind %s{marked}*/"
+
+/// The binding check's mark for a static call. A call the checker built with
+/// no resolved method is resolved here by its type, name and arguments, and
+/// marked with the type arguments its name writes out.
+and private staticCallMark (clrType: string) (methodName: string) (args: TypedExpr list) (meta: DotNetMethodMetadata option) : string =
+    match meta with
+    | Some _ -> bindMark meta
+    | None when DotNetInterop.DocId.checkBinding ->
+        let typeArgs = writtenTypeArgs methodName |> List.map markedType
+
+        let identity =
+            match DotNetInterop.resolveNamedStatic clrType methodName (args |> List.map (fun a -> a.Type)) with
+            | Ok m -> DotNetInterop.DocId.ofMethod m
+            | Error reason -> $"unresolved (%s{reason})"
+
+        let marked = identity :: typeArgs |> String.concat "|"
+        $"/*@bind %s{marked}*/"
+    | None -> ""
+
+/// The binding check's mark for the `Bjoml.Foreign.Of` that awaits an
+/// `#:async` call: the overload the task type of the resolved method
+/// chooses, and the awaited type for a generic one.
+and private foreignOfMark (meta: DotNetMethodMetadata option) : string =
+    if not DotNetInterop.DocId.checkBinding then
+        ""
+    else
+        let identity, typeArgs =
+            match meta with
+            | Some({ Member = Some(:? System.Reflection.MethodInfo as m) } as meta) ->
+                match DotNetInterop.resolveForeignOf m.ReturnType with
+                | Ok ofMethod when ofMethod.IsGenericMethodDefinition ->
+                    DotNetInterop.DocId.ofMethod ofMethod, [ markedType (typeToString meta.ReturnType) ]
+                | Ok ofMethod -> DotNetInterop.DocId.ofMethod ofMethod, []
+                | Error reason -> $"unresolved (%s{reason})", []
+            | _ -> "unresolved (no resolved method)", []
+
+        let marked = identity :: typeArgs |> String.concat "|"
+        $"/*@bind %s{marked}*/"
+
+/// The binding check's mark for a call of the trait method `methodName`
+/// through `dict`, a dictionary of type `iType`:
+/// - a dictionary an impl's factory makes, or its singleton `Instance`, has
+///   the impl class's type, unless it was moved to a temporary (`hoisted`);
+/// - any other is the trait's interface. Only its definition is compared: a
+///   dictionary parameter's constructed type is the one it was declared with,
+///   and the call's type need not spell its associated types the same way.
+and private dictionaryCallMark (dict: TypedExpr) (hoisted: bool) (methodName: Name) (iType: HMType) : string =
+    if not DotNetInterop.DocId.checkBinding then
+        ""
+    else
+        let method = (sanitizeName methodName).TrimStart '@'
+
+        match dict.Node with
+        | TApply({ Node = TIdent(impl, tArgs) }, _, _)
+        | TIdent(impl, tArgs) when (Name.text impl).Contains "::" && not (isModuleQualified (Name.text impl)) && not hoisted ->
+            $"/*@bind member %s{method} %s{markedType (implClassOf (Name.text impl) tArgs)}*/"
+        | _ -> $"/*@bind memberof %s{method} %s{markedType (typeToString iType)}*/"
+
+/// The binding check's mark for a constructor of the Bjolang type `typeText`
+/// (a record, or a union case's class). Empty unless `BJOLANG_CHECK_BINDING=1`.
+and private constructorMark (typeText: string) : string =
+    if DotNetInterop.DocId.checkBinding then $"/*@bind member .ctor %s{markedType typeText}*/" else ""
+
 /// The C# class a trait impl's `::` name calls into: the part before `::`,
 /// without a trailing `.Instance`, with the type arguments on its first
 /// portion, as `generateApply` writes `Impl<T>.Instance.method`.
@@ -4882,6 +4984,7 @@ and private liftedOperands
 
             fun c ->
                 append c "Bjolang.Runtime.Colour.Lift("
+                append c (liftMark (typeToString arg.Type))
 
                 match cast with
                 | Some t ->
@@ -4939,6 +5042,161 @@ and private inlineBuiltinFor
         else
             Some(parts, ""))
 
+/// The binding check's mark for a call of `target`, written after its `(`.
+/// Empty unless `BJOLANG_CHECK_BINDING=1`. `args` are the positional
+/// arguments, the rest array included.
+and private callMark (ctx: CodegenContext) (target: TypedExpr) (args: TypedExpr list) (kwArgs: (Name * TypedExpr) list) : string =
+    // The runtime method a builtin call binds to, marked for the binding
+    // check. A builtin is a prelude name that is still a method here: a
+    // keyword parameter in scope is not renamed, and rebinds it.
+    //
+    // An alias of a builtin is bound to it by name, and is no `Methods`
+    // entry. A renamed keyword local is bound to its `__kwl_` name, which
+    // is no builtin.
+    let builtinMark =
+        match target.Node with
+        | TIdent (name, _) when DotNetInterop.DocId.checkBinding ->
+            let builtin =
+                match Map.tryFind name ctx.GlobalBindings with
+                | Some("", member') when Prelude.builtinNames.Contains member' -> Some member'
+                | None when ctx.Methods.Contains name && Prelude.builtinNames.Contains name -> Some name
+                | None ->
+                    match Name.text name with
+                    | Naming.RuntimeMethod method -> Some(Name.ofString method)
+                    | _ -> None
+                | _ -> None
+
+            match builtin with
+            | Some member' ->
+                let named =
+                    (kwArgs |> List.map (fun (k, _) -> keywordParamName (Name.text k)))
+                    @ (if not kwArgs.IsEmpty && calleeHasRest ctx.FunMetas target args then [ restParamName ] else [])
+
+                let positional =
+                    if named.Length > kwArgs.Length then List.take (args.Length - 1) args else args
+
+                let m =
+                    DotNetInterop.resolveBuiltin
+                        (sanitizeIdent (Naming.emittedTypeName (Name.text member')))
+                        (positional |> List.map (fun a -> a.Type))
+                        named
+
+                $"/*@bind %s{DotNetInterop.DocId.ofMethod m}*/"
+            | None -> ""
+        | _ -> ""
+
+    // The module function a call binds to, marked for the binding check:
+    // - an import, by the ID of the method reflection finds in its module;
+    // - a function compiled here, by its class, method name and parameter
+    //   count, which tells its two entries apart;
+    // - either followed by the type arguments C# is to read or infer.
+    //
+    // - An alias is no `Methods` entry, and is a method if what it names
+    //   is: a function compiled here, or a method of its module's assembly.
+    //   Otherwise it names a field, and the call is a delegate's.
+    // - The suspending copy of an import is a module function too, found
+    //   through the function it copies, as `qualifiedName` finds it.
+    let moduleFunction =
+        match target.Node with
+        | TIdent (name, _) when DotNetInterop.DocId.checkBinding ->
+            let copied =
+                let text = Name.text name
+                Name.ofString(text.Substring(0, max 0 (text.Length - (Naming.suspendingCopy "").Length)))
+
+            let isMethod (modName, member') =
+                ctx.LocalFunctions.ContainsKey((modName, member'))
+                || (DotNetInterop.resolveModuleFunction
+                        modName
+                        (Prelude.moduleClrMemberName (Naming.emittedTypeName (Name.text member')))
+                        args.Length
+                        (not kwArgs.IsEmpty))
+                    .IsOk
+
+            // `Class::name`, from an inlined body: the module whose
+            // qualified class it is, compiled here or imported.
+            let qualified =
+                match Naming.splitModuleQualified (Name.text name) with
+                | Some(qualifier, member') ->
+                    Seq.append (ctx.LocalFunctions.Keys |> Seq.map fst) DotNetInterop.moduleAssemblies.Keys
+                    |> Seq.tryFind (fun modName -> Naming.qualifiedModuleClass modName = qualifier)
+                    |> Option.map (fun modName -> modName, Name.ofString member')
+                | None -> None
+
+            match Map.tryFind name ctx.GlobalBindings, Map.tryFind copied ctx.GlobalBindings with
+            | _ when qualified.IsSome && isMethod qualified.Value -> qualified
+            | Some(modName, member'), _ when modName <> "" && (ctx.Methods.Contains name || isMethod (modName, member')) ->
+                Some(modName, member')
+            | None, Some(modName, member') when Naming.isSuspendingCopy (Name.text name) && modName <> "" ->
+                Some(modName, Name.ofString(Naming.suspendingCopy (Name.text member')))
+            | _ -> None
+        | _ -> None
+
+    let functionMark =
+        match target.Node, moduleFunction with
+        | TIdent (name, tArgs), Some(modName, member') ->
+                let clrName = Prelude.moduleClrMemberName (Naming.emittedTypeName (Name.text member'))
+
+                let typeArgs =
+                    if not tArgs.IsEmpty then
+                        tArgs |> List.map typeArgToString
+                    else
+                        match ctx.SelfCall with
+                        | Some(selfName, selfParams) when selfName = name -> selfParams
+                        | _ -> []
+
+                let identity =
+                    match Map.tryFind (modName, member') ctx.LocalFunctions with
+                    | Some(general, keywordFree) ->
+                        let count =
+                            match keywordFree with
+                            | Some count when kwArgs.IsEmpty && args.Length = count -> count
+                            | _ -> general
+
+                        $"local %s{moduleClassOf modName} %s{clrName} %d{count}"
+                    | None ->
+                        match DotNetInterop.resolveModuleFunction modName clrName args.Length (not kwArgs.IsEmpty) with
+                        | Ok m -> DotNetInterop.DocId.ofMethod m
+                        | Error reason -> $"unresolved ({reason})"
+
+                let marked = identity :: List.map markedType typeArgs |> String.concat "|"
+                $"/*@bind %s{marked}*/"
+        | _ -> ""
+
+    // A call that is not of a method, marked for the binding check:
+    // - a C# local function, by its name, then its type arguments, found
+    //   by matching its declared type against the call's;
+    // - anything else is a delegate, and the call binds its `Invoke`.
+    let delegateMark =
+        if not DotNetInterop.DocId.checkBinding then
+            ""
+        else
+            match target.Node with
+            | TIdent _ when builtinMark <> "" || moduleFunction.IsSome -> ""
+            // A trait's landing pad or factory, `Impl.Instance::method` or
+            // `Impl::Make`: a method of the impl class, with the call's
+            // type arguments on the class, as the branch below writes it.
+            | TIdent (name, tArgs) when (Name.text name).Contains "::" && not (isModuleQualified (Name.text name)) ->
+                let text = Name.text name
+                let method = text.Substring(text.LastIndexOf "::" + 2)
+                $"/*@bind member %s{(sanitizeIdent method).TrimStart '@'} %s{markedType (implClassOf text tArgs)}*/"
+            | TIdent (name, _) when ctx.LocalMethods.ContainsKey name ->
+                let typeParams, declared = ctx.LocalMethods[name]
+                let bound = bindTypeVars Map.empty declared target.Type
+
+                let typeArgs =
+                    typeParams
+                    |> List.map (fun v ->
+                        match Map.tryFind v bound with
+                        | Some t -> markedType (typeArgToString t)
+                        | None -> "?")
+
+                let identity = $"localfun %s{(sanitizeName name).TrimStart '@'}"
+                let marked = identity :: typeArgs |> String.concat "|"
+                $"/*@bind %s{marked}*/"
+            | _ -> $"/*@bind invoke %s{markedType (typeToString target.Type)}*/"
+
+    builtinMark + functionMark + delegateMark
+
 and private generateApply
     (ctx: CodegenContext)
     (expr: TypedExpr)
@@ -4953,6 +5211,10 @@ and private generateApply
 
         if not args.IsEmpty then
             append ctx "("
+
+            // The case's factory on the union, for the binding check.
+            if DotNetInterop.DocId.checkBinding then
+                append ctx $"/*@bind member %s{(declaredTypeName name).TrimStart '@'} %s{markedType (typeToString expr.Type)}*/"
             for i, emit in List.indexed (prepareOperands ctx args |> liftedOperands target args) do
                 if i > 0 then append ctx ", "
                 emit ctx
@@ -4978,7 +5240,8 @@ and private generateApply
         //
         // In parentheses, because `emitReceiver` writes an application bare:
         // `(T)new T.Case(x).Range` casts the `Range`, not the case.
-        append ctx $"(({typeStr})new {typeStr}.{declaredTypeName name}("
+        let caseClass = $"{typeStr}.{declaredTypeName name}"
+        append ctx $"(({typeStr})new {caseClass}(%s{constructorMark caseClass}"
         for i, emit in List.indexed (prepareOperands ctx args |> liftedOperands target args) do
             if i > 0 then append ctx ", "
             emit ctx
@@ -5081,7 +5344,12 @@ and private generateApply
         ->
         let items = (smallChoice args).Value
         let emitters = prepareOperands ctx items
-        append ctx $"%s{qualifiedName ctx name}<%s{typeArgToString (eventElement expr.Type).Value}>("
+        let element = typeArgToString (eventElement expr.Type).Value
+        append ctx $"%s{qualifiedName ctx name}<%s{element}>("
+
+        if DotNetInterop.DocId.checkBinding then
+            let overload = DotNetInterop.resolveBuiltin "choose" (items |> List.map (fun i -> i.Type)) []
+            append ctx $"/*@bind %s{DotNetInterop.DocId.ofMethod overload}|%s{markedType element}*/"
 
         for i, emit in List.indexed emitters do
             if i > 0 then append ctx ", "
@@ -5258,154 +5526,7 @@ and private generateApply
 
         if isYieldPoint then append ctx "(await "
 
-        // The runtime method a builtin call binds to, marked for the binding
-        // check. A builtin is a prelude name that is still a method here: a
-        // keyword parameter in scope is not renamed, and rebinds it.
-        //
-        // An alias of a builtin is bound to it by name, and is no `Methods`
-        // entry. A renamed keyword local is bound to its `__kwl_` name, which
-        // is no builtin.
-        let builtinMark =
-            match target.Node with
-            | TIdent (name, _) when DotNetInterop.DocId.checkBinding ->
-                let builtin =
-                    match Map.tryFind name ctx.GlobalBindings with
-                    | Some("", member') when Prelude.builtinNames.Contains member' -> Some member'
-                    | None when ctx.Methods.Contains name && Prelude.builtinNames.Contains name -> Some name
-                    | None ->
-                        match Name.text name with
-                        | Naming.RuntimeMethod method -> Some(Name.ofString method)
-                        | _ -> None
-                    | _ -> None
-
-                match builtin with
-                | Some member' ->
-                    let named =
-                        (kwArgs |> List.map (fun (k, _) -> keywordParamName (Name.text k)))
-                        @ (if not kwArgs.IsEmpty && calleeHasRest ctx.FunMetas target args then [ restParamName ] else [])
-
-                    let positional =
-                        if named.Length > kwArgs.Length then List.take (args.Length - 1) args else args
-
-                    let m =
-                        DotNetInterop.resolveBuiltin
-                            (sanitizeIdent (Naming.emittedTypeName (Name.text member')))
-                            (positional |> List.map (fun a -> a.Type))
-                            named
-
-                    $"/*@bind %s{DotNetInterop.DocId.ofMethod m}*/"
-                | None -> ""
-            | _ -> ""
-
-        // The module function a call binds to, marked for the binding check:
-        // - an import, by the ID of the method reflection finds in its module;
-        // - a function compiled here, by its class, method name and parameter
-        //   count, which tells its two entries apart;
-        // - either followed by the type arguments C# is to read or infer.
-        //
-        // - An alias is no `Methods` entry, and is a method if what it names
-        //   is: a function compiled here, or a method of its module's assembly.
-        //   Otherwise it names a field, and the call is a delegate's.
-        // - The suspending copy of an import is a module function too, found
-        //   through the function it copies, as `qualifiedName` finds it.
-        let moduleFunction =
-            match target.Node with
-            | TIdent (name, _) when DotNetInterop.DocId.checkBinding ->
-                let copied =
-                    let text = Name.text name
-                    Name.ofString(text.Substring(0, max 0 (text.Length - (Naming.suspendingCopy "").Length)))
-
-                let isMethod (modName, member') =
-                    ctx.LocalFunctions.ContainsKey((modName, member'))
-                    || (DotNetInterop.resolveModuleFunction
-                            modName
-                            (Prelude.moduleClrMemberName (Naming.emittedTypeName (Name.text member')))
-                            args.Length
-                            (not kwArgs.IsEmpty))
-                        .IsOk
-
-                // `Class::name`, from an inlined body: the module whose
-                // qualified class it is, compiled here or imported.
-                let qualified =
-                    match Naming.splitModuleQualified (Name.text name) with
-                    | Some(qualifier, member') ->
-                        Seq.append (ctx.LocalFunctions.Keys |> Seq.map fst) DotNetInterop.moduleAssemblies.Keys
-                        |> Seq.tryFind (fun modName -> Naming.qualifiedModuleClass modName = qualifier)
-                        |> Option.map (fun modName -> modName, Name.ofString member')
-                    | None -> None
-
-                match Map.tryFind name ctx.GlobalBindings, Map.tryFind copied ctx.GlobalBindings with
-                | _ when qualified.IsSome && isMethod qualified.Value -> qualified
-                | Some(modName, member'), _ when modName <> "" && (ctx.Methods.Contains name || isMethod (modName, member')) ->
-                    Some(modName, member')
-                | None, Some(modName, member') when Naming.isSuspendingCopy (Name.text name) && modName <> "" ->
-                    Some(modName, Name.ofString(Naming.suspendingCopy (Name.text member')))
-                | _ -> None
-            | _ -> None
-
-        let functionMark =
-            match target.Node, moduleFunction with
-            | TIdent (name, tArgs), Some(modName, member') ->
-                    let clrName = Prelude.moduleClrMemberName (Naming.emittedTypeName (Name.text member'))
-
-                    let typeArgs =
-                        if not tArgs.IsEmpty then
-                            tArgs |> List.map typeArgToString
-                        else
-                            match ctx.SelfCall with
-                            | Some(selfName, selfParams) when selfName = name -> selfParams
-                            | _ -> []
-
-                    let identity =
-                        match Map.tryFind (modName, member') ctx.LocalFunctions with
-                        | Some(general, keywordFree) ->
-                            let count =
-                                match keywordFree with
-                                | Some count when kwArgs.IsEmpty -> count
-                                | _ -> general
-
-                            $"local %s{moduleClassOf modName} %s{clrName} %d{count}"
-                        | None ->
-                            match DotNetInterop.resolveModuleFunction modName clrName args.Length (not kwArgs.IsEmpty) with
-                            | Ok m -> DotNetInterop.DocId.ofMethod m
-                            | Error reason -> $"unresolved ({reason})"
-
-                    let marked = identity :: List.map markedType typeArgs |> String.concat "|"
-                    $"/*@bind %s{marked}*/"
-            | _ -> ""
-
-        // A call that is not of a method, marked for the binding check:
-        // - a C# local function, by its name, then its type arguments, found
-        //   by matching its declared type against the call's;
-        // - anything else is a delegate, and the call binds its `Invoke`.
-        let delegateMark =
-            if not DotNetInterop.DocId.checkBinding then
-                ""
-            else
-                match target.Node with
-                | TIdent _ when builtinMark <> "" || moduleFunction.IsSome -> ""
-                // A trait's landing pad or factory, `Impl.Instance::method` or
-                // `Impl::Make`: a method of the impl class, with the call's
-                // type arguments on the class, as the branch below writes it.
-                | TIdent (name, tArgs) when (Name.text name).Contains "::" && not (isModuleQualified (Name.text name)) ->
-                    let text = Name.text name
-                    let method = text.Substring(text.LastIndexOf "::" + 2)
-                    $"/*@bind member %s{(sanitizeIdent method).TrimStart '@'} %s{markedType (implClassOf text tArgs)}*/"
-                | TIdent (name, _) when ctx.LocalMethods.ContainsKey name ->
-                    let typeParams, declared = ctx.LocalMethods[name]
-                    let bound = bindTypeVars Map.empty declared target.Type
-
-                    let typeArgs =
-                        typeParams
-                        |> List.map (fun v ->
-                            match Map.tryFind v bound with
-                            | Some t -> markedType (typeArgToString t)
-                            | None -> "?")
-
-                    let identity = $"localfun %s{(sanitizeName name).TrimStart '@'}"
-                    let marked = identity :: typeArgs |> String.concat "|"
-                    $"/*@bind %s{marked}*/"
-                | _ -> $"/*@bind invoke %s{markedType (typeToString target.Type)}*/"
+        let bindMark = callMark ctx target args kwArgs
 
         match target.Node with
         | TIdent (name, tArgs) ->
@@ -5534,9 +5655,7 @@ and private generateApply
                 append ctx $"(({typeToString target.Type})(%s{text}))"
 
         append ctx "("
-        append ctx builtinMark
-        append ctx functionMark
-        append ctx delegateMark
+        append ctx bindMark
         if kwArgs.IsEmpty && not (calleeDeclaresKeywords target args) then
             // Nothing can be left out, so nothing has to be named.
             for i, emit in List.indexed positionalEmitters do
@@ -7495,7 +7614,8 @@ and private emitVectorLoop (ctx: CodegenContext) (v: VectorLoop) : unit =
     let cursor (slot: Name) = sanitizeName slot
     let call (dictionary: TypedExpr) (methodName: string) (args: string list) =
         let args = String.concat ", " args
-        $"{text dictionary}.{sanitizeIdent methodName}({args})"
+        let mark = dictionaryCallMark dictionary false (Name.ofString methodName) dictionary.Type
+        $"{text dictionary}.{sanitizeIdent methodName}(%s{mark}{args})"
     let values = v.Drivers |> List.map (fun _ -> freshName "__vvalues")
     let valid = v.Drivers |> List.map (fun _ -> freshName "__vvalid")
     let bits = v.Drivers |> List.map (fun _ -> freshName "__vbits")
