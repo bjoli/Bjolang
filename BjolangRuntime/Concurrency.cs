@@ -1664,11 +1664,20 @@ public static partial class BjolangRuntime {
         var finished = Bjo.Spawn<Unit>([NonUserCode] async () => {
             // Read inside the fiber rather than at the spawn: `Bjo.Spawn`
             // installs the captured environment before the body runs, so this
-            // is the token of the scope that asked for the stream.
-            await foreach (var item in source
-                               .WithCancellation(AmbientCancellation())
-                               .ConfigureAwait(false)) {
-                await chansubput(channel, item);
+            // is the scope that asked for the stream.
+            //
+            // Each step of the stream is awaited through `Foreign.Of`. A bare
+            // .NET await can resume on a pool thread without the fiber's
+            // environment, and the `chan-put` after it would then race no
+            // token: the pump would outlive its scope.
+            var context = FiberContext.Current;
+            var items = source.GetAsyncEnumerator(AmbientCancellation());
+
+            try {
+                while (await Foreign.Of(context, items.MoveNextAsync()))
+                    await chansubput(channel, items.Current);
+            } finally {
+                await Foreign.Of(context, items.DisposeAsync());
             }
 
             return default;
