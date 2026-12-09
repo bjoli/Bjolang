@@ -1144,15 +1144,15 @@ and private inferNode (env: Env) (expr: Expr) : HMType * TypedExpr =
 
             let clrTarget = receiverClrType where (Name.text name) targetType
 
-            let propType, typedTarget =
+            let (propType, resolved), typedTarget =
                 onStringOrClrString env.Registry targetType typedTarget (fun target ->
-                    DotNetInterop.resolveMemberRead where (Option.defaultValue clrTarget target) (Name.text propName) false)
+                    DotNetInterop.resolveMemberReadInfo where (Option.defaultValue clrTarget target) (Name.text propName) false)
 
             let read =
                 marshalResult
                     { Type = propType
                       Range = r
-                      Node = TDotPropertyGet(typedTarget, Name.text propName, propType) }
+                      Node = TDotPropertyGet(typedTarget, Name.text propName, propType, Some resolved) }
 
             read.Type, read
         | _ ->
@@ -1760,13 +1760,13 @@ and private inferStaticMember (env: Env) (name: Name) (r: Range) : HMType * Type
     let info = env.Registry.ClrClasses[alias]
     let where = Lexer.formatPos r
     let clrType = DotNetInterop.resolveType $" at %s{where}" info.ClrName
-    let memberType = DotNetInterop.resolveMemberRead where clrType memberName true
+    let memberType, resolved = DotNetInterop.resolveMemberReadInfo where clrType memberName true
 
     let read =
         marshalResult
             { Type = memberType
               Range = r
-              Node = TForeignStaticGet(info.ClrName, memberName, memberType) }
+              Node = TForeignStaticGet(info.ClrName, memberName, memberType, Some resolved) }
 
     read.Type, read
 
@@ -1818,11 +1818,11 @@ and private inferExternValue (env: Env) (name: Name) (r: Range) : HMType * Typed
             | ExternGet, [ recv ] ->
                 { Type = retType
                   Range = r
-                  Node = TDotPropertyGet(recv, info.MemberName, retType) }
+                  Node = TDotPropertyGet(recv, info.MemberName, retType, None) }
             | _, [ recv; value ] ->
                 { Type = TypeConstants.voidType
                   Range = r
-                  Node = TDotPropertySet(recv, info.MemberName, value) }
+                  Node = TDotPropertySet(recv, info.MemberName, value, None) }
             | _ ->
                 failwithf
                     $"Type Error at %s{where}: '%s{Name.text name}' names a member of the generic type '%s{info.ClrType}', which is used through its receiver."
@@ -1841,25 +1841,25 @@ and private inferExternValue (env: Env) (name: Name) (r: Range) : HMType * Typed
     // `TForeignStaticGet` emits the member access itself, so a property like
     // `DateTime.Now` still means "now" at each mention.
     | ExternGet when not info.IsInstance ->
-        let memberType = DotNetInterop.resolveMemberRead where clrType info.MemberName true
+        let memberType, resolved = DotNetInterop.resolveMemberReadInfo where clrType info.MemberName true
 
         let read =
             marshalExternResult info
                 { Type = memberType
                   Range = r
-                  Node = TForeignStaticGet(info.ClrType, info.MemberName, memberType) }
+                  Node = TForeignStaticGet(info.ClrType, info.MemberName, memberType, Some resolved) }
 
         read.Type, read
 
     | ExternGet ->
-        let memberType = DotNetInterop.resolveMemberRead where clrType info.MemberName false
+        let memberType, resolved = DotNetInterop.resolveMemberReadInfo where clrType info.MemberName false
         let recv = Gensym.fresh "__foreign"
 
         let body: TypedExpr =
             marshalExternResult info
                 { Type = memberType
                   Range = r
-                  Node = TDotPropertyGet(identOf recv receiverType, info.MemberName, memberType) }
+                  Node = TDotPropertyGet(identOf recv receiverType, info.MemberName, memberType, Some resolved) }
 
         let funType = tfun [ receiverType ] body.Type
 
@@ -1869,7 +1869,9 @@ and private inferExternValue (env: Env) (name: Name) (r: Range) : HMType * Typed
           Node = TLambda([ recv ], body) }
 
     | ExternSet ->
-        let clrMemberType = DotNetInterop.resolveMemberWrite where clrType info.MemberName (not info.IsInstance)
+        let clrMemberType, _, resolved =
+            DotNetInterop.resolveMemberWriteClr where clrType info.MemberName (not info.IsInstance)
+
         let value = Gensym.fresh "__foreign"
 
         // A .NET string member is set from a Bjolang string.
@@ -1884,9 +1886,9 @@ and private inferExternValue (env: Env) (name: Name) (r: Range) : HMType * Typed
 
                 [ recv; value ],
                 [ receiverType; memberType ],
-                TDotPropertySet(identOf recv receiverType, info.MemberName, valueExpr)
+                TDotPropertySet(identOf recv receiverType, info.MemberName, valueExpr, Some resolved)
             else
-                [ value ], [ memberType ], TForeignStaticSet(info.ClrType, info.MemberName, valueExpr)
+                [ value ], [ memberType ], TForeignStaticSet(info.ClrType, info.MemberName, valueExpr, Some resolved)
 
         let body: TypedExpr =
             { Type = TypeConstants.voidType
@@ -2674,12 +2676,12 @@ and private inferExternCall (env: Env) (name: Name) (args: Expr list) (r: Range)
             retType,
             { Type = retType
               Range = r
-              Node = TDotPropertyGet(recv, info.MemberName, retType) }
+              Node = TDotPropertyGet(recv, info.MemberName, retType, None) }
         | _, [ (_, recv); (_, value) ] ->
             TypeConstants.voidType,
             { Type = TypeConstants.voidType
               Range = r
-              Node = TDotPropertySet(recv, info.MemberName, value) }
+              Node = TDotPropertySet(recv, info.MemberName, value, None) }
         | _ ->
             failwithf
                 $"Type Error at %s{where}: '%s{Name.text name}' names a member of the generic type '%s{info.ClrType}', which is used through its receiver."
@@ -2700,14 +2702,14 @@ and private inferExternCall (env: Env) (name: Name) (args: Expr list) (r: Range)
             failwithf
                 $"Type Error at %s{where}: '%s{Name.text name}' reads a property, so it takes exactly one argument — the object to read it from — but was given %d{args.Length}."
 
-        let memberType = DotNetInterop.resolveMemberRead where clrType info.MemberName false
+        let memberType, resolved = DotNetInterop.resolveMemberReadInfo where clrType info.MemberName false
         checkDeclaredExtern where env.Registry info receiverType true [] memberType
 
         let read =
             marshalExternResult info
                 { Type = memberType
                   Range = r
-                  Node = TDotPropertyGet(receiver, info.MemberName, memberType) }
+                  Node = TDotPropertyGet(receiver, info.MemberName, memberType, Some resolved) }
 
         read.Type, read
 
@@ -2717,7 +2719,7 @@ and private inferExternCall (env: Env) (name: Name) (args: Expr list) (r: Range)
     // value.
     | ExternSet ->
         let typedArgs = args |> List.map (infer env)
-        let memberType, clrMemberType =
+        let memberType, clrMemberType, resolved =
             DotNetInterop.resolveMemberWriteClr where clrType info.MemberName (not info.IsInstance)
 
         let receiver, rest =
@@ -2740,8 +2742,8 @@ and private inferExternCall (env: Env) (name: Name) (args: Expr list) (r: Range)
 
         let node =
             match receiver with
-            | Some recv -> TDotPropertySet(recv, info.MemberName, value)
-            | None -> TForeignStaticSet(info.ClrType, info.MemberName, value)
+            | Some recv -> TDotPropertySet(recv, info.MemberName, value, Some resolved)
+            | None -> TForeignStaticSet(info.ClrType, info.MemberName, value, Some resolved)
 
         TypeConstants.voidType,
         { Type = TypeConstants.voidType

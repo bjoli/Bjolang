@@ -2095,6 +2095,13 @@ let private bindMarkOf (m: System.Reflection.MethodBase option) : string =
     | Some m when DotNetInterop.DocId.checkBinding -> $"/*@bind %s{DotNetInterop.DocId.ofMethod m}*/"
     | _ -> ""
 
+/// The mark of a property, field or event access, written before the
+/// member's name: `x./*@bind P:T.Name*/Name`.
+let private memberMark (m: System.Reflection.MemberInfo option) : string =
+    match m with
+    | Some m when DotNetInterop.DocId.checkBinding -> $"/*@bind %s{DotNetInterop.DocId.ofMember m}*/"
+    | _ -> ""
+
 let private bindMark (meta: DotNetMethodMetadata option) : string =
     bindMarkOf (meta |> Option.bind (fun m -> m.Member))
 
@@ -3774,13 +3781,13 @@ let rec generateExpr (ctx: CodegenContext) (expr: TypedExpr) : unit =
         if awaits then
             append ctx (if returnsVoid then ")" else "))")
 
-    | TDotPropertyGet (target, propName, _) ->
+    | TDotPropertyGet (target, propName, _, resolved) ->
         let emitters = prepareOperands ctx [ target ]
         emitReceiver ctx target emitters.Head
-        append ctx $".%s{propName}"
+        append ctx $".%s{memberMark resolved}%s{propName}"
 
-    | TForeignStaticGet (clrType, memberName, _) ->
-        append ctx $"%s{clrTypeSpelling clrType}.%s{memberName}"
+    | TForeignStaticGet (clrType, memberName, _, resolved) ->
+        append ctx $"%s{clrTypeSpelling clrType}.%s{memberMark resolved}%s{memberName}"
 
     // Through the trait's helper, with the implementor as its type argument.
     // The concrete case and the generic case differ only in what that argument
@@ -6102,7 +6109,7 @@ and generateBlock (ctx: CodegenContext) (target: BlockTarget) (expr: TypedExpr) 
 
     // A `#:set` import, applied. The left-hand side is a member access rather
     // than a name, and everything else is `set!`.
-    | TDotPropertySet (receiver, propName, value) ->
+    | TDotPropertySet (receiver, propName, value, resolved) ->
         // The receiver is evaluated before the value, as it is written. A
         // temporary only where the receiver needs statements of its own:
         // assigning to `w.Position` reads better than assigning to a member of
@@ -6118,11 +6125,11 @@ and generateBlock (ctx: CodegenContext) (target: BlockTarget) (expr: TypedExpr) 
                 emitReceiver inner receiver (fun c -> generateExpr c receiver)
                 scratch.ToString()
 
-        generateBindingValue ctx (Assign $"%s{lhs}.%s{propName}") value
+        generateBindingValue ctx (Assign $"%s{lhs}.%s{memberMark resolved}%s{propName}") value
         dischargeVoid ctx target
 
-    | TForeignStaticSet (clrType, memberName, value) ->
-        generateBindingValue ctx (Assign $"%s{clrTypeSpelling clrType}.%s{memberName}") value
+    | TForeignStaticSet (clrType, memberName, value, resolved) ->
+        generateBindingValue ctx (Assign $"%s{clrTypeSpelling clrType}.%s{memberMark resolved}%s{memberName}") value
         dischargeVoid ctx target
 
     // A `#:event` or `#:event-remove` import, applied. The receiver and the

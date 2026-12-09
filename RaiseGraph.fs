@@ -414,19 +414,19 @@ let private scanBody (registry: TraitRegistry) (tasks: bool) (body: TypedExpr) :
             args |> List.iter walk'
 
         // A constant of an enum, as `FileMode.Open`, raises nothing.
-        | TForeignStaticGet(clrType, _, _) when (resolve clrType |> Option.exists (fun t -> t.IsEnum)) -> ()
+        | TForeignStaticGet(clrType, _, _, _) when (resolve clrType |> Option.exists (fun t -> t.IsEnum)) -> ()
 
-        | TForeignStaticGet(clrType, memberName, _) -> property ctx (Some clrType) memberName ExternGet expr.Range
+        | TForeignStaticGet(clrType, memberName, _, _) -> property ctx (Some clrType) memberName ExternGet expr.Range
 
-        | TForeignStaticSet(clrType, memberName, value) ->
+        | TForeignStaticSet(clrType, memberName, value, _) ->
             property ctx (Some clrType) memberName ExternSet expr.Range
             walk' value
 
-        | TDotPropertyGet(receiver, memberName, _) ->
+        | TDotPropertyGet(receiver, memberName, _, _) ->
             property ctx None memberName ExternGet expr.Range
             walk' receiver
 
-        | TDotPropertySet(receiver, memberName, value) ->
+        | TDotPropertySet(receiver, memberName, value, _) ->
             property ctx None memberName ExternSet expr.Range
             walk' receiver
             walk' value

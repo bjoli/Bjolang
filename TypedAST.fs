@@ -1276,11 +1276,16 @@ and TExprNode =
     /// `(.Method target args...)` — an instance method call.
     | TDotMethodCall of TypedExpr * string * TypedExpr list * DotNetMethodMetadata option
     /// `(.-Property target)` — an instance property or field read.
-    | TDotPropertyGet of TypedExpr * string * HMType
+    ///
+    /// The last field of this and the next three nodes is the property or
+    /// field the checker resolved, as `DotNetMethodMetadata.Member`: `None`
+    /// where nothing was resolved by reflection (a member of a generic type
+    /// imported with a signature).
+    | TDotPropertyGet of TypedExpr * string * HMType * System.Reflection.MemberInfo option
     /// An instance property or field write, from a `#:set` import: the
     /// receiver, the member's name, and the value. Always void, exactly as
     /// `set!` is.
-    | TDotPropertySet of TypedExpr * string * TypedExpr
+    | TDotPropertySet of TypedExpr * string * TypedExpr * System.Reflection.MemberInfo option
     /// `(ClassName. args...)` — construction. The string is the *fully
     /// qualified* CLR name, not the alias, so the emitter needs no environment.
     | TNewObject of string * TypedExpr list * DotNetConstructorMetadata option
@@ -1300,10 +1305,10 @@ and TExprNode =
     | TClrMemberCall of string * string * HMType * TypedExpr list
     /// A static field or property read, as `Class.Member` — how an enum value
     /// such as `FileMode.Open` is written.
-    | TForeignStaticGet of string * string * HMType
+    | TForeignStaticGet of string * string * HMType * System.Reflection.MemberInfo option
     /// A static property or field write, from a `#:set` import: the declaring
     /// type, the member's name, and the value. Always void.
-    | TForeignStaticSet of string * string * TypedExpr
+    | TForeignStaticSet of string * string * TypedExpr * System.Reflection.MemberInfo option
     /// A `#:event` or `#:event-remove` import, applied: the receiver (None for
     /// a static event, which the declaring type names), the declaring type,
     /// the event's name, the event's delegate type, its number of

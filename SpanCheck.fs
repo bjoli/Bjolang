@@ -541,7 +541,7 @@ let private isOwnerType (registry: TraitRegistry) (t: HMType) : bool =
 /// The operands of a call, in the order they are evaluated.
 let private operands (e: TypedExpr) : TypedExpr list =
     match e.Node with
-    | TDotPropertyGet(receiver, _, _) -> [ receiver ]
+    | TDotPropertyGet(receiver, _, _, _) -> [ receiver ]
     | TDotMethodCall(receiver, _, args, _) -> receiver :: args
     | TForeignStaticCall(_, _, args, _) -> args
     | TApply({ Node = TIdent _ }, args, kwArgs) -> args @ List.map snd kwArgs

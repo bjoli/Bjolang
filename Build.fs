@@ -1495,7 +1495,10 @@ let compile (options: Options) (inputFilePath: string) : int =
                             // first attempt.
                             printfn "C# compilation reported:"
                             for e in errors do printfn "%s" e
-                            None
+
+                            // A failed binding check is the result: `csc`
+                            // does not check, so falling through would build.
+                            if DotNetInterop.DocId.checkBinding then Some 1 else None
                     with ex ->
                         // Roslyn missing, or a reference pack that is not
                         // where it should be. Environmental, so it falls

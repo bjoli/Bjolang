@@ -385,14 +385,14 @@ let mapChildren (f: TypedExpr -> TypedExpr) (expr: TypedExpr) : TypedExpr =
         let args' = mapListIfChanged f args
         if obj.ReferenceEquals(target', target) && obj.ReferenceEquals(args', args) then expr
         else { expr with Node = TDotMethodCall(target', name, args', meta) }
-    | TDotPropertyGet(target, name, t) ->
+    | TDotPropertyGet(target, name, t, m) ->
         let target' = f target
-        if obj.ReferenceEquals(target', target) then expr else { expr with Node = TDotPropertyGet(target', name, t) }
-    | TDotPropertySet(target, name, value) ->
+        if obj.ReferenceEquals(target', target) then expr else { expr with Node = TDotPropertyGet(target', name, t, m) }
+    | TDotPropertySet(target, name, value, m) ->
         let target' = f target
         let value' = f value
         if obj.ReferenceEquals(target', target) && obj.ReferenceEquals(value', value) then expr
-        else { expr with Node = TDotPropertySet(target', name, value') }
+        else { expr with Node = TDotPropertySet(target', name, value', m) }
     | TNewObject(clrName, args, meta) ->
         let args' = mapListIfChanged f args
         if obj.ReferenceEquals(args', args) then expr else { expr with Node = TNewObject(clrName, args', meta) }
@@ -402,9 +402,9 @@ let mapChildren (f: TypedExpr -> TypedExpr) (expr: TypedExpr) : TypedExpr =
     | TClrMemberCall(traitName, method, implType, args) ->
         let args' = mapListIfChanged f args
         if obj.ReferenceEquals(args', args) then expr else { expr with Node = TClrMemberCall(traitName, method, implType, args') }
-    | TForeignStaticSet(clrType, name, value) ->
+    | TForeignStaticSet(clrType, name, value, m) ->
         let value' = f value
-        if obj.ReferenceEquals(value', value) then expr else { expr with Node = TForeignStaticSet(clrType, name, value') }
+        if obj.ReferenceEquals(value', value) then expr else { expr with Node = TForeignStaticSet(clrType, name, value', m) }
     | TEventHandler(receiver, clrType, name, delegateType, arity, handler, add) ->
         let receiver' = mapOptionIfChanged f receiver
         let handler' = f handler
@@ -500,7 +500,7 @@ let iterChildren (f: TypedExpr -> unit) (expr: TypedExpr) : unit =
     | TTryFinally(value, body)
     | TWhen(value, body, _)
     | TTypeEq(value, body)
-    | TDotPropertySet(value, _, body) ->
+    | TDotPropertySet(value, _, body, _) ->
         f value
         f body
     | TLambda(_, body)
@@ -519,8 +519,8 @@ let iterChildren (f: TypedExpr -> unit) (expr: TypedExpr) : unit =
     | TCast(body, _)
     | TCaseCast(body, _, _)
     | TGetField(body, _)
-    | TDotPropertyGet(body, _, _)
-    | TForeignStaticSet(_, _, body) ->
+    | TDotPropertyGet(body, _, _, _)
+    | TForeignStaticSet(_, _, body, _) ->
         f body
     | TApply(target, args, kwArgs) ->
         f target
@@ -598,7 +598,7 @@ let existsChild (p: TypedExpr -> bool) (expr: TypedExpr) : bool =
     | TTryFinally(value, body)
     | TWhen(value, body, _)
     | TTypeEq(value, body)
-    | TDotPropertySet(value, _, body) ->
+    | TDotPropertySet(value, _, body, _) ->
         p value || p body
     | TLambda(_, body)
     | TSet(_, body)
@@ -616,8 +616,8 @@ let existsChild (p: TypedExpr -> bool) (expr: TypedExpr) : bool =
     | TCast(body, _)
     | TCaseCast(body, _, _)
     | TGetField(body, _)
-    | TDotPropertyGet(body, _, _)
-    | TForeignStaticSet(_, _, body) ->
+    | TDotPropertyGet(body, _, _, _)
+    | TForeignStaticSet(_, _, body, _) ->
         p body
     | TApply(target, args, kwArgs) ->
         p target || List.exists p args || List.exists (fun (_, e) -> p e) kwArgs

@@ -2888,10 +2888,10 @@ let resolveOpenReceiverMethod
 /// Resolves a member read — `(.-Name x)`, `Class.Member`, or a `#:get` import —
 /// as a property first, then a field, matching `resolveMemberWrite`.
 ///
-/// Both are read the same way in C#, so which one it turned out to be does not
-/// reach the code generator; only the type does. An enum member is a field, and
-/// its field type is the enum: `FileMode.Open` is a `FileMode`, not an `int`.
-let resolveMemberRead (where: string) (declaringType: Type) (name: string) (isStatic: bool) : HMType =
+/// - Returns the member's type and the property or field itself.
+/// - An enum member is a field, and its field type is the enum: `FileMode.Open`
+///   is a `FileMode`, not an `int`.
+let resolveMemberReadInfo (where: string) (declaringType: Type) (name: string) (isStatic: bool) : HMType * MemberInfo =
     // Only for an instance read: a task is a value someone holds, and `.Result`
     // on it is the sync-over-async that §7.5 has to make unreachable.
     if not isStatic then
@@ -2906,12 +2906,16 @@ let resolveMemberRead (where: string) (declaringType: Type) (name: string) (isSt
         | null ->
             failwithf
                 $"Type Error at %s{where}: '%s{declaringType.FullName}' has no public %s{kind} property or field named '%s{name}'."
-        | field -> mapClrType field.FieldType
+        | field -> mapClrType field.FieldType, (field :> MemberInfo)
     | prop ->
         if not prop.CanRead then
             failwithf $"Type Error at %s{where}: '%s{declaringType.FullName}.%s{name}' is write-only."
 
-        mapClrResultType prop.PropertyType
+        mapClrResultType prop.PropertyType, (prop :> MemberInfo)
+
+/// `resolveMemberReadInfo`, the member's type only.
+let resolveMemberRead (where: string) (declaringType: Type) (name: string) (isStatic: bool) : HMType =
+    resolveMemberReadInfo where declaringType name isStatic |> fst
 
 /// Resolves a `#:set` import — a writable property or field, static or not.
 ///
@@ -2920,9 +2924,9 @@ let resolveMemberRead (where: string) (declaringType: Type) (name: string) (isSt
 /// `const` are separate cases only in the message: knowing which one it is is
 /// the difference between looking for a setter and looking for another way.
 ///
-/// Returns the member's type, and the same type as .NET has it, for the
-/// conversion of the value written.
-let resolveMemberWriteClr (where: string) (declaringType: Type) (name: string) (isStatic: bool) : HMType * Type =
+/// Returns the member's type, the same type as .NET has it (for the conversion
+/// of the value written), and the property or field itself.
+let resolveMemberWriteClr (where: string) (declaringType: Type) (name: string) (isStatic: bool) : HMType * Type * MemberInfo =
     let flags = memberFlags isStatic
 
     match findProperty declaringType name flags with
@@ -2940,7 +2944,7 @@ let resolveMemberWriteClr (where: string) (declaringType: Type) (name: string) (
                 failwithf
                     $"Type Error at %s{where}: '%s{declaringType.FullName}.%s{name}' is a readonly field, so it can only be assigned by the type's own constructor. Import it with #:get."
 
-            mapClrType field.FieldType, field.FieldType
+            mapClrType field.FieldType, field.FieldType, (field :> MemberInfo)
     | prop ->
         if not prop.CanWrite then
             failwithf
@@ -2960,11 +2964,12 @@ let resolveMemberWriteClr (where: string) (declaringType: Type) (name: string) (
             failwithf
                 $"Type Error at %s{where}: '%s{declaringType.FullName}.%s{name}' is init-only, so it can only be assigned while the object is being constructed. Import it with #:get."
 
-        mapClrType prop.PropertyType, prop.PropertyType
+        mapClrType prop.PropertyType, prop.PropertyType, (prop :> MemberInfo)
 
 /// `resolveMemberWriteClr`, the member's type only.
 let resolveMemberWrite (where: string) (declaringType: Type) (name: string) (isStatic: bool) : HMType =
-    resolveMemberWriteClr where declaringType name isStatic |> fst
+    let t, _, _ = resolveMemberWriteClr where declaringType name isStatic
+    t
 
 /// Checks a `#:get` or `#:set` import of a property or field of a generic
 /// type definition against its declared signature.
@@ -3126,3 +3131,31 @@ module DocId =
             | _ -> ""
 
         "M:" + definitionName m.DeclaringType + "." + name + arity + parameters + conversion
+
+    /// A method as `ofMethod`; a property as `P:Type.Name`, a field as
+    /// `F:Type.Name` and an event as `E:Type.Name`, each on its type's
+    /// generic definition.
+    let ofMember (m: MemberInfo) : string =
+        match m with
+        | :? MethodBase as mb -> ofMethod mb
+        | _ ->
+            let m =
+                if m.DeclaringType.IsConstructedGenericType then
+                    m.DeclaringType.GetGenericTypeDefinition().GetMemberWithSameMetadataDefinitionAs m
+                else
+                    m
+
+            let prefix =
+                match m with
+                | :? PropertyInfo -> "P:"
+                | :? FieldInfo -> "F:"
+                | :? EventInfo -> "E:"
+                | _ -> invalidArg (nameof m) $"no documentation ID for %O{m.MemberType} '%s{m.Name}'"
+
+            let parameters =
+                match m with
+                | :? PropertyInfo as p when p.GetIndexParameters().Length > 0 ->
+                    "(" + String.Join(",", p.GetIndexParameters() |> Array.map (fun p -> signatureType p.ParameterType)) + ")"
+                | _ -> ""
+
+            prefix + definitionName m.DeclaringType + "." + m.Name.Replace('.', '#') + parameters

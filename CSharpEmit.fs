@@ -335,8 +335,10 @@ let private errorsOf (diagnostics: Diagnostic seq) =
 /// The binding check: each call `Codegen` marked `/*@bind ID*/` after its `(`
 /// is compared with the member Roslyn bound there.
 ///
-/// - The mark is the leading trivia of the first token of the argument list's
-///   contents, so the nearest argument list above it is the marked call's own.
+/// - A method or constructor mark (`M:`) follows the `(` of its call, so the
+///   nearest argument list above its token is the marked call's own.
+/// - A property, field or event mark follows the `.` of a member access,
+///   `x./*@bind P:T.Name*/Name`, so it is trailing trivia of the `.` token.
 /// - Returns one message per mismatch, and per mark that found no call or no
 ///   bound member.
 /// - Only run under `BJOLANG_CHECK_BINDING=1` (`DotNetInterop.DocId`).
@@ -352,12 +354,19 @@ let private checkBindings (compilation: CSharpCompilation) : string list =
                   let line = trivia.GetLocation().GetLineSpan().StartLinePosition.Line + 1
 
                   let call =
-                      trivia.Token.Parent.AncestorsAndSelf()
-                      |> Seq.tryFind (fun n -> n :? Syntax.ArgumentListSyntax)
-                      |> Option.map (fun list -> list.Parent)
+                      if expected.StartsWith("M:", StringComparison.Ordinal) then
+                          trivia.Token.Parent.AncestorsAndSelf()
+                          |> Seq.tryFind (fun n -> n :? Syntax.ArgumentListSyntax)
+                          |> Option.map (fun list -> list.Parent)
+                      else
+                          // Trailing trivia of the `.`, whose parent is the
+                          // member access.
+                          match trivia.Token.Parent with
+                          | :? Syntax.MemberAccessExpressionSyntax as access -> Some(access :> SyntaxNode)
+                          | _ -> None
 
                   match call with
-                  | None -> yield $"binding check, generated line %d{line}: no call around the mark for %s{expected}"
+                  | None -> yield $"binding check, generated line %d{line}: found no call or member access at the mark for %s{expected}"
                   | Some call ->
                       let info = model.GetSymbolInfo call
 
