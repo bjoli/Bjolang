@@ -332,6 +332,69 @@ let private errorsOf (diagnostics: Diagnostic seq) =
     |> Seq.map string
     |> List.ofSeq
 
+/// A type in the canonical form of the bindings log: its namespace, its
+/// enclosing types and its name without the arity, each with its own type
+/// arguments in braces; a type parameter by its name. Tuple element names are
+/// dropped.
+let rec private canonicalType (t: ITypeSymbol) : string =
+    match t with
+    | :? IArrayTypeSymbol as a ->
+        let rank = if a.Rank = 1 then "[]" else "[" + String.replicate (a.Rank - 1) "," + "]"
+        canonicalType a.ElementType + rank
+    | :? IPointerTypeSymbol as p -> canonicalType p.PointedAtType + "*"
+    | :? ITypeParameterSymbol as p -> p.Name
+    | :? INamedTypeSymbol as n ->
+        let n = if n.IsTupleType && not (isNull n.TupleUnderlyingType) then n.TupleUnderlyingType else n
+
+        let own =
+            if n.TypeArguments.IsEmpty then n.Name
+            else n.Name + "{" + String.Join(",", n.TypeArguments |> Seq.map canonicalType) + "}"
+
+        match n.ContainingType with
+        | null when n.ContainingNamespace.IsGlobalNamespace -> own
+        | null -> n.ContainingNamespace.ToDisplayString() + "." + own
+        | outer -> canonicalType outer + "." + own
+    | _ -> t.ToDisplayString()
+
+/// A bound member in the canonical form of the bindings log:
+/// - a predefined operator: `op NAME TYPE`, the type it is declared on;
+/// - a delegate's `Invoke`: `invoke TYPE`;
+/// - a C# local function: `localfun NAME`;
+/// - any other: its documentation-comment ID, then ` on TYPE` for a member of
+///   a constructed generic type;
+/// - either of the last two followed by ` <T1,...>`, a method's type
+///   arguments.
+let private canonicalMember (symbol: ISymbol) : string =
+    let typeArgs =
+        match symbol with
+        | :? IMethodSymbol as m when not m.TypeArguments.IsEmpty ->
+            " <" + String.Join(",", m.TypeArguments |> Seq.map canonicalType) + ">"
+        | _ -> ""
+
+    match symbol with
+    | :? IMethodSymbol as m when m.MethodKind = MethodKind.BuiltinOperator -> $"op %s{m.Name} %s{canonicalType m.ContainingType}"
+    | :? IMethodSymbol as m when m.MethodKind = MethodKind.DelegateInvoke -> $"invoke %s{canonicalType m.ContainingType}"
+    | :? IMethodSymbol as m when m.MethodKind = MethodKind.LocalFunction -> $"localfun %s{m.Name}%s{typeArgs}"
+    | _ ->
+        let id =
+            match symbol.OriginalDefinition.GetDocumentationCommentId() with
+            | null -> symbol.ToDisplayString()
+            | id -> id
+
+        let on =
+            match symbol.ContainingType with
+            | null -> ""
+            | t when t.IsGenericType -> " on " + canonicalType t
+            | _ -> ""
+
+        id + on + typeArgs
+
+/// Where `BJOLANG_BINDINGS_OUT` names a file, the binding check appends to it
+/// what Roslyn bound at each mark, for bjoc's binding pass to be compared
+/// with: `== ASSEMBLY`, then a line per mark in `canonicalMember`'s form,
+/// `implicit ...` for a conversion and `none` for a pattern with no member.
+let private bindingsOut = Option.ofObj (Environment.GetEnvironmentVariable "BJOLANG_BINDINGS_OUT")
+
 /// The binding check: each call `Codegen` marked `/*@bind ID*/` after its `(`
 /// is compared with the member Roslyn bound there.
 ///
@@ -372,7 +435,7 @@ let private errorsOf (diagnostics: Diagnostic seq) =
 /// - Returns one message per mismatch, and per mark that found no call or no
 ///   bound member.
 /// - Only run under `BJOLANG_CHECK_BINDING=1` (`DotNetInterop.DocId`).
-let private checkBindings (compilation: CSharpCompilation) : string list =
+let private checkBindingsIn (compilation: CSharpCompilation) (logged: ResizeArray<string>) : string list =
     [ for tree in compilation.SyntaxTrees do
           let model = compilation.GetSemanticModel(tree, false)
 
@@ -497,6 +560,18 @@ let private checkBindings (compilation: CSharpCompilation) : string list =
 
                       let conversion = model.GetConversion call
 
+                      if bindingsOut.IsSome then
+                          logged.Add(
+                              match bound with
+                              | _ when isConversion ->
+                                  match conversion.MethodSymbol with
+                                  | null when conversion.IsIdentity || (conversion.IsImplicit && conversion.IsReference) -> "implicit none"
+                                  | null -> $"implicit %A{conversion}"
+                                  | m -> "implicit " + canonicalMember m
+                              | null when identity = "none" -> "none"
+                              | null -> "unbound"
+                              | symbol -> canonicalMember symbol)
+
                       match bound with
                       | null when not isConversion && identity = "none" -> ()
                       | symbol when not isConversion && identity = "none" -> yield $"binding check, generated line %d{line}: the checker resolved no member, Roslyn bound %s{symbol.ToDisplayString()}"
@@ -528,6 +603,19 @@ let private checkBindings (compilation: CSharpCompilation) : string list =
                                       if not (sameType actual (typeAt typeArgs[i])) then
                                           yield $"binding check, generated line %d{line}: type argument %d{i + 1} of %s{identity}: the checker resolved %s{typeArgs[i]}, Roslyn bound %s{actual.ToDisplayString()}"
                           | None, _ -> () ]
+
+/// `checkBindingsIn`, and the bindings log where one is asked for.
+let private checkBindings (compilation: CSharpCompilation) : string list =
+    let logged = ResizeArray<string>()
+
+    let errors = checkBindingsIn compilation logged
+
+    match bindingsOut with
+    | Some path ->
+        lock typeof<Options> (fun () -> File.AppendAllLines(path, ("== " + compilation.AssemblyName) :: List.ofSeq logged))
+    | None -> ()
+
+    errors
 
 let emit (options: Options) (source: string) : Result =
     // Waited for, not raced. Both would otherwise JIT the same methods at once
