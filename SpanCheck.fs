@@ -595,7 +595,8 @@ let private keepAliveMeta: DotNetMethodMetadata =
       TypeArguments = []
       DeclaringTypeArguments = []
       Outs = None
-      Syntax = ByName }
+      Syntax = ByName
+      Member = Some(typeof<System.GC>.GetMethod("KeepAlive"))}
 
 /// `GC.KeepAlive` of each variable, one after the other, as a statement.
 let private keepAlive (r: Range) (variables: TypedExpr list) : TypedExpr =

@@ -524,7 +524,10 @@ let internal genericExternMeta
         match info.IsInstance, info.MemberName with
         | true, "get_Item" -> IndexerGet
         | true, "set_Item" -> IndexerSet
-        | _ -> ByName }
+        | _ -> ByName
+      // The import chose its overload against the declared signature, and the
+      // clause it is published in does not carry the method.
+      Member = None }
 
 /// A foreign call's node: an instance member keeps its receiver, a static one
 /// names the type it was declared on.
@@ -619,7 +622,8 @@ let internal metadataOf (resolved: DotNetInterop.ResolvedCall) (exceptions: stri
       Blocking = false
       UsesType = false
       Raises = Ast.Undeclared
-      Syntax = resolved.Syntax }
+      Syntax = resolved.Syntax
+      Member = resolved.Member }
 
 /// One use of a generic extern alias: its parameter types, its return type and
 /// its .NET type arguments, all instantiated at fresh metavariables.

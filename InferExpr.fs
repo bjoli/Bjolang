@@ -2501,7 +2501,8 @@ and private inferClassConstruct (env: Env) (name: Name) (args: Expr list) (r: Ra
         { ClrType = resolved.DeclaringType
           ParameterTypes = resolved.ParameterTypes
           Exceptions = info.CtorExceptions
-          Raises = info.Raises }
+          Raises = info.Raises
+          Member = DotNetInterop.constructorOf resolved }
 
     retType,
     { Type = retType
@@ -2540,11 +2541,11 @@ and private inferGenericConstruct
 
     let resultType = TCon(Name.ofString info.ClrName, typeArgs)
 
-    let paramTypes, clrParamTypes =
+    let paramTypes, clrParamTypes, ctor =
         match DotNetInterop.tryClrTypeOf resultType with
         | Some closed ->
             let resolved = DotNetInterop.resolveConstructor where closed argTypes
-            resolved.ParameterTypes, resolved.ClrParameterTypes
+            resolved.ParameterTypes, resolved.ClrParameterTypes, DotNetInterop.constructorOf resolved
         | None ->
             match fits with
             | [ ps ] ->
@@ -2556,8 +2557,9 @@ and private inferGenericConstruct
                     argTypes
                     paramTypes
 
-                // The parameters hold the type's own variables.
-                paramTypes, paramTypes |> List.map (fun _ -> None)
+                // The parameters hold the type's own variables. The constructor
+                // is chosen, but not at a closed type.
+                paramTypes, paramTypes |> List.map (fun _ -> None), None
             | _ ->
                 failwithf
                     $"Type Error at %s{where}: these arguments fit more than one constructor of '%s{DotNetInterop.showType resultType}', and its type arguments are not known here, so the constructor cannot be selected. Annotate the value, or the arguments."
@@ -2569,7 +2571,8 @@ and private inferGenericConstruct
         { ClrType = info.ClrName
           ParameterTypes = paramTypes
           Exceptions = []
-          Raises = info.Raises }
+          Raises = info.Raises
+          Member = ctor }
 
     resultType,
     { Type = resultType

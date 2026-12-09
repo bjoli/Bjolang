@@ -2287,7 +2287,13 @@ type ResolvedCall =
       DeclaringType: string
       Name: string
       IsStatic: bool
-      Syntax: CallSyntax }
+      Syntax: CallSyntax
+      /// The method or constructor this resolved to. For a writable `ref`
+      /// indexer's `set_Item` it is the `get_Item` the value is written
+      /// through; for a method of an open receiver it is the method of the
+      /// generic definition. `None` for a struct's parameterless `new T()`,
+      /// which metadata does not declare.
+      Member: MethodBase option }
 
 /// Methods are filtered down to the ones Bjolang can actually call.
 ///
@@ -2542,7 +2548,8 @@ and resolveMethodReturning
                       DeclaringType = t.FullName
                       Name = name
                       IsStatic = isStatic
-                      Syntax = IndexerSet }
+                      Syntax = IndexerSet
+                      Member = Some(m :> MethodBase) }
 
     match writableRefIndexer () with
     | Some resolved -> resolved
@@ -2586,7 +2593,8 @@ and resolveMethodReturning
       DeclaringType = t.FullName
       Name = name
       IsStatic = isStatic
-      Syntax = accessorSyntax where t m }
+      Syntax = accessorSyntax where t m
+      Member = Some(m :> MethodBase) }
 
 // ---------------------------------------------------------------------------
 // Awaiting .NET
@@ -2666,12 +2674,13 @@ let resolveConstructor (where: string) (targetType: Type) (argTypes: HMType list
     if candidates.IsEmpty && not structDefault then
         failwithf $"Type Error at %s{where}: '%s{targetType.FullName}' has no public constructor."
 
-    let ps =
+    let ps, ctor =
         if structDefault then
-            [||]
+            [||], None
         else
             try
-                selectOverload $"the constructor of '%s{targetType.FullName}'" where candidates argTypes |> fst
+                selectOverload $"the constructor of '%s{targetType.FullName}'" where candidates argTypes
+                |> fun (ps, c) -> ps, Some(c :> MethodBase)
             with ex ->
                 match targetType.GetConstructors instanceFlags |> Seq.cast<MethodBase> |> byrefNote with
                 | "" -> raise ex
@@ -2684,7 +2693,14 @@ let resolveConstructor (where: string) (targetType: Type) (argTypes: HMType list
       DeclaringType = targetType.FullName
       Name = ".ctor"
       Syntax = ByName
-      IsStatic = false }
+      IsStatic = false
+      Member = ctor }
+
+/// The constructor a `resolveConstructor` result resolved to, if it names one.
+let constructorOf (resolved: ResolvedCall) : ConstructorInfo option =
+    match resolved.Member with
+    | Some(:? ConstructorInfo as c) -> Some c
+    | _ -> None
 
 /// The constructors of a generic type definition that can take these
 /// arguments, and the type arguments they give.
@@ -2858,7 +2874,8 @@ let resolveOpenReceiverMethod
           DeclaringType = clrTypeName definition
           Name = name
           IsStatic = false
-          Syntax = ByName }
+          Syntax = ByName
+          Member = Some(m :> MethodBase) }
     | [] ->
         let shownArgs = argTypes |> showTypesTogether |> String.concat " "
 
@@ -3003,3 +3020,109 @@ let resolveGenericTypeMember
             failwithf
                 $"Type Error at %s{where}: the declared type %s{shown} of '%s{csharpTypeName t}.%s{name}' does not give the type parameter %s{(Name.text missing).TrimStart '''} of the type. Name the type in the signature, as (%s{name} (: ... (-> (MyType %%a) ...)))."
         | None -> typeParams |> List.map (fun p -> solution[p])
+
+/// Documentation-comment IDs of .NET members, in the form Roslyn's
+/// `ISymbol.GetDocumentationCommentId` writes for a symbol's
+/// `OriginalDefinition`: `M:System.Collections.Generic.List`1.Add(`0)`.
+///
+/// - Purpose: the C# backend marks each call it resolved with the ID of the
+///   member, and the binding check (`CSharpEmit`) compares it with the member
+///   Roslyn bound. A backend that writes IL references that member itself.
+/// - The ID is of the definition: a member of a constructed type is taken on
+///   its generic definition, and a generic method before instantiation.
+module DocId =
+    /// Set by `BJOLANG_CHECK_BINDING=1`: mark resolved calls in the generated
+    /// C#, compile in process, and reject a call Roslyn bound elsewhere.
+    let checkBinding: bool = Environment.GetEnvironmentVariable "BJOLANG_CHECK_BINDING" = "1"
+
+    /// A definition's name: namespace, enclosing types and arity marks.
+    let rec private definitionName (t: Type) : string =
+        if t.IsNested then definitionName t.DeclaringType + "." + t.Name
+        elif String.IsNullOrEmpty t.Namespace then t.Name
+        else t.Namespace + "." + t.Name
+
+    /// A type as it appears in a member's signature.
+    let rec signatureType (t: Type) : string =
+        if t.IsGenericParameter then
+            if isNull t.DeclaringMethod then $"`%d{t.GenericParameterPosition}"
+            else $"``%d{t.GenericParameterPosition}"
+        elif t.IsByRef then signatureType (t.GetElementType()) + "@"
+        elif t.IsPointer then signatureType (t.GetElementType()) + "*"
+        elif t.IsArray then
+            let element = signatureType (t.GetElementType())
+            if t.IsSZArray then element + "[]"
+            else element + "[" + String.Join(",", Array.create (t.GetArrayRank()) "0:") + "]"
+        elif t.IsGenericType then
+            // A generic definition in a signature stands for itself
+            // instantiated at its own parameters. The arguments are shared out
+            // over the enclosing types, each taking as many as it adds.
+            let args = t.GetGenericArguments()
+            let definition = if t.IsGenericTypeDefinition then t else t.GetGenericTypeDefinition()
+
+            let rec chain (d: Type) = if d.IsNested then chain d.DeclaringType @ [ d ] else [ d ]
+
+            let mutable taken = 0
+
+            let parts =
+                chain definition
+                |> List.map (fun d ->
+                    let total = d.GetGenericArguments().Length
+                    let own = total - taken
+                    let tick = d.Name.IndexOf '`'
+                    let bare = if tick >= 0 then d.Name.Substring(0, tick) else d.Name
+
+                    let text =
+                        if own > 0 then
+                            bare + "{" + String.Join(",", args[taken .. total - 1] |> Array.map signatureType) + "}"
+                        else
+                            bare
+
+                    taken <- total
+                    text)
+
+            let head = List.head parts
+            let ns = (List.head (chain definition)).Namespace
+            let head = if String.IsNullOrEmpty ns then head else ns + "." + head
+            String.Join(".", head :: List.tail parts)
+        else
+            definitionName t
+
+    /// The member as declared: on its generic type definition, before any
+    /// instantiation of its own.
+    let definitionOf (m: MethodBase) : MethodBase =
+        let m =
+            if m.DeclaringType.IsConstructedGenericType then
+                MethodBase.GetMethodFromHandle(m.MethodHandle, m.DeclaringType.GetGenericTypeDefinition().TypeHandle)
+            else
+                m
+
+        match m with
+        | :? MethodInfo as mi when mi.IsGenericMethod && not mi.IsGenericMethodDefinition -> mi.GetGenericMethodDefinition() :> MethodBase
+        | _ -> m
+
+    /// `M:Type.Name``arity(params)~Return`.
+    let ofMethod (m: MethodBase) : string =
+        let m = definitionOf m
+
+        let name =
+            match m.Name with
+            | ".ctor" -> "#ctor"
+            | ".cctor" -> "#cctor"
+            | n -> n.Replace('.', '#')
+
+        let arity =
+            match m with
+            | :? MethodInfo as mi when mi.IsGenericMethodDefinition -> $"``%d{mi.GetGenericArguments().Length}"
+            | _ -> ""
+
+        let ps = m.GetParameters()
+
+        let parameters =
+            if ps.Length = 0 then "" else "(" + String.Join(",", ps |> Array.map (fun p -> signatureType p.ParameterType)) + ")"
+
+        let conversion =
+            match m with
+            | :? MethodInfo as mi when m.Name = "op_Implicit" || m.Name = "op_Explicit" -> "~" + signatureType mi.ReturnType
+            | _ -> ""
+
+        "M:" + definitionName m.DeclaringType + "." + name + arity + parameters + conversion

@@ -226,7 +226,7 @@ let preferInProcess () : unit =
     prewarmStarted <- true
     prewarmed.Force() |> ignore
 
-let inProcessPreferred () : bool = preferred
+let inProcessPreferred () : bool = preferred || DotNetInterop.DocId.checkBinding
 
 /// Sets the choice `preferInProcess` made back to `value`. A server keeps the
 /// choice of each compile to that compile: a batch it ran must not change the
@@ -332,6 +332,45 @@ let private errorsOf (diagnostics: Diagnostic seq) =
     |> Seq.map string
     |> List.ofSeq
 
+/// The binding check: each call `Codegen` marked `/*@bind ID*/` after its `(`
+/// is compared with the member Roslyn bound there.
+///
+/// - The mark is the leading trivia of the first token of the argument list's
+///   contents, so the nearest argument list above it is the marked call's own.
+/// - Returns one message per mismatch, and per mark that found no call or no
+///   bound member.
+/// - Only run under `BJOLANG_CHECK_BINDING=1` (`DotNetInterop.DocId`).
+let private checkBindings (compilation: CSharpCompilation) : string list =
+    [ for tree in compilation.SyntaxTrees do
+          let model = compilation.GetSemanticModel(tree, false)
+
+          for trivia in tree.GetRoot().DescendantTrivia() do
+              let text = trivia.ToString()
+
+              if text.StartsWith("/*@bind ", StringComparison.Ordinal) then
+                  let expected = text.Substring(8, text.Length - 10)
+                  let line = trivia.GetLocation().GetLineSpan().StartLinePosition.Line + 1
+
+                  let call =
+                      trivia.Token.Parent.AncestorsAndSelf()
+                      |> Seq.tryFind (fun n -> n :? Syntax.ArgumentListSyntax)
+                      |> Option.map (fun list -> list.Parent)
+
+                  match call with
+                  | None -> yield $"binding check, generated line %d{line}: no call around the mark for %s{expected}"
+                  | Some call ->
+                      let info = model.GetSymbolInfo call
+
+                      let bound =
+                          match info.Symbol with
+                          | null -> None
+                          | symbol -> Option.ofObj (symbol.OriginalDefinition.GetDocumentationCommentId())
+
+                      match bound with
+                      | Some id when id = expected -> ()
+                      | Some id -> yield $"binding check, generated line %d{line}: the checker resolved %s{expected}, Roslyn bound %s{id}"
+                      | None -> yield $"binding check, generated line %d{line}: Roslyn bound nothing for %s{expected} (%A{info.CandidateReason})" ]
+
 let emit (options: Options) (source: string) : Result =
     // Waited for, not raced. Both would otherwise JIT the same methods at once
     // and contend over it, which is slower than either alone: a first emit
@@ -342,6 +381,12 @@ let emit (options: Options) (source: string) : Result =
 
     Timing.phase "roslyn: emit" (fun () ->
         let compilation = compilationOf options source
+
+        let bindingErrors =
+            if DotNetInterop.DocId.checkBinding then
+                Timing.phase "binding check" (fun () -> checkBindings compilation)
+            else
+                []
 
         use assemblyStream = new MemoryStream()
         use pdbStream = new MemoryStream()
@@ -360,7 +405,9 @@ let emit (options: Options) (source: string) : Result =
 
         System.Threading.Interlocked.Increment emitCount |> ignore
 
-        if result.Success then
+        if not bindingErrors.IsEmpty then
+            Failed bindingErrors
+        elif result.Success then
             Emitted(
                 assemblyStream.ToArray(),
                 if options.EmitPdb then Some(pdbStream.ToArray()) else None

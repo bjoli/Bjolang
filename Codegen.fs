@@ -2087,6 +2087,20 @@ let private foreignTypeArguments (meta: DotNetMethodMetadata option) =
         "<" + (m.TypeArguments |> List.map typeArgToString |> String.concat ", ") + ">"
     | _ -> ""
 
+/// The binding check's mark of a resolved member, written right after the `(`
+/// of its call. Empty unless `BJOLANG_CHECK_BINDING` is set; see
+/// `DotNetInterop.DocId`.
+let private bindMarkOf (m: System.Reflection.MethodBase option) : string =
+    match m with
+    | Some m when DotNetInterop.DocId.checkBinding -> $"/*@bind %s{DotNetInterop.DocId.ofMethod m}*/"
+    | _ -> ""
+
+let private bindMark (meta: DotNetMethodMetadata option) : string =
+    bindMarkOf (meta |> Option.bind (fun m -> m.Member))
+
+let private ctorMark (meta: DotNetConstructorMetadata option) : string =
+    bindMarkOf (meta |> Option.bind (fun m -> m.Member |> Option.map (fun c -> c :> System.Reflection.MethodBase)))
+
 /// The declaring type of a static call, as C# writes it: with the type
 /// arguments of a generic type, as in `System.ReadOnlyMemory<byte>`.
 let private staticCallTarget (clrType: string) (meta: DotNetMethodMetadata option) =
@@ -3745,7 +3759,7 @@ let rec generateExpr (ctx: CodegenContext) (expr: TypedExpr) : unit =
 
         let emitters = prepareOperands ctx (target :: args)
         emitReceiver ctx target emitters.Head
-        append ctx $".%s{methodName}("
+        append ctx $".%s{methodName}(%s{bindMark meta}"
 
         for i, emit in List.indexed emitters.Tail do
             if i > 0 then append ctx ", "
@@ -3780,14 +3794,14 @@ let rec generateExpr (ctx: CodegenContext) (expr: TypedExpr) : unit =
 
         append ctx ")"
 
-    | TNewObject (clrName, args, _) ->
+    | TNewObject (clrName, args, ctorMeta) ->
         // A generic type is written closed, as `System.ReadOnlyMemory<byte>`.
         let constructed =
             match expr.Type with
             | TCon(name, _ :: _) when Name.text name = clrName -> typeToString expr.Type
             | _ -> clrTypeSpelling clrName
 
-        append ctx $"new %s{constructed}("
+        append ctx $"new %s{constructed}(%s{ctorMark ctorMeta}"
         for i, emit in List.indexed (prepareOperands ctx args) do
             if i > 0 then append ctx ", "
             emit ctx
@@ -3864,7 +3878,7 @@ let rec generateExpr (ctx: CodegenContext) (expr: TypedExpr) : unit =
 
         if awaits then append ctx (if awaitsVoid then "await Bjoml.Foreign.Of(Bjoml.FiberContext.Current, " else "(await Bjoml.Foreign.Of(Bjoml.FiberContext.Current, ")
 
-        append ctx $"%s{staticCallTarget clrType meta}.%s{methodName}("
+        append ctx $"%s{staticCallTarget clrType meta}.%s{methodName}(%s{bindMark meta}"
         for i, emit in List.indexed (prepareOperands ctx args) do
             if i > 0 then append ctx ", "
             emit ctx
@@ -4358,7 +4372,7 @@ and private generateGuardedCall (ctx: CodegenContext) (target: BlockTarget) (exp
                 append c $"""%s{recv}[%s{String.concat ", " keys}] = %s{List.last rest}"""
             | ByName ->
                 let argList = String.concat ", " (withToken meta rest)
-                append c (callText meta $"%s{recv}.%s{methodName}(%s{argList})"))
+                append c (callText meta $"%s{recv}.%s{methodName}(%s{bindMark (Some meta)}%s{argList})"))
 
     | TForeignStaticCall (clrType, methodName, args, Some meta) ->
         let methodName = methodName + foreignTypeArguments (Some meta)
@@ -4368,13 +4382,13 @@ and private generateGuardedCall (ctx: CodegenContext) (target: BlockTarget) (exp
             | Some call when not meta.Await && not meta.AmbientToken -> append c call
             | _ ->
                 let argList = String.concat ", " (withToken meta names)
-                append c (callText meta $"%s{staticCallTarget clrType (Some meta)}.%s{methodName}(%s{argList})"))
+                append c (callText meta $"%s{staticCallTarget clrType (Some meta)}.%s{methodName}(%s{bindMark (Some meta)}%s{argList})"))
 
     // A constructor always produces a value and is never awaited.
     | TNewObject (clrName, args, Some meta) ->
         generateGuarded ctx target expr false meta.Exceptions args (fun c names ->
             let argList = String.concat ", " names
-            append c $"new %s{clrTypeSpelling clrName}(%s{argList})")
+            append c $"new %s{clrTypeSpelling clrName}(%s{ctorMark (Some meta)}%s{argList})")
 
     | _ -> codegenError expr.Range "internal error: not a guarded call"
 
@@ -4452,10 +4466,10 @@ and private generateOutCall
             match receiver with
             | Some target ->
                 emitReceiver c target emitters.Head
-                append c $".%s{methodName}("
+                append c $".%s{methodName}(%s{bindMark (Some meta)}"
                 writeArgs c emitters.Tail
             | None ->
-                append c $"%s{clrTypeSpelling clrType}.%s{methodName}("
+                append c $"%s{clrTypeSpelling clrType}.%s{methodName}(%s{bindMark (Some meta)}"
                 writeArgs c emitters
 
             append c ")"
@@ -4479,10 +4493,10 @@ and private generateOutCall
         let writeCall (c: CodegenContext) =
             match receiver with
             | Some _ ->
-                append c $"%s{fst temps.Head}.%s{methodName}("
+                append c $"%s{fst temps.Head}.%s{methodName}(%s{bindMark (Some meta)}"
                 writeArgs c tempEmitters.Tail
             | None ->
-                append c $"%s{clrTypeSpelling clrType}.%s{methodName}("
+                append c $"%s{clrTypeSpelling clrType}.%s{methodName}(%s{bindMark (Some meta)}"
                 writeArgs c tempEmitters
 
             append c ")"

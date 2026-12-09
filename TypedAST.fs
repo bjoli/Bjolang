@@ -1008,14 +1008,23 @@ type DotNetMethodMetadata =
       /// arguments. With these, `ReturnType` is still the method's own, and
       /// the call's value is what `Form` builds from it and the outs.
       Outs: ExternOuts option
-      Syntax: CallSyntax }
+      Syntax: CallSyntax
+      /// The .NET method the checker resolved the call to, as it reflected
+      /// it: constructed, at the call's instantiation. `None` where nothing
+      /// was resolved by reflection.
+      ///
+      /// The C# backend writes the call by name and Roslyn resolves it
+      /// again; this is the member a backend that writes IL references.
+      Member: System.Reflection.MethodBase option }
 
 type DotNetConstructorMetadata =
     { ClrType: string
       ParameterTypes: HMType list
       Exceptions: string list
       /// What the class import says its constructor can raise.
-      Raises: Ast.RaisesDecl }
+      Raises: Ast.RaisesDecl
+      /// The constructor the checker resolved, as `DotNetMethodMetadata.Member`.
+      Member: System.Reflection.ConstructorInfo option }
 
 /// One "this type implements that trait" demand: on a function's signature, on
 /// an impl's `(where ...)`, or on a dictionary parameter derived from either.
