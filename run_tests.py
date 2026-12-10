@@ -127,8 +127,11 @@ os.set_inheritable(lock_fd, False)
 # `build_compiler.sh` vet var kompilatorn ligger och bygger den när något den
 # är gjord av är nyare än den. Den skriver ingenting när kompilatorn är
 # aktuell, vilket är hur utskriften nedan vet om något byggdes.
-COMPILER_DLL = Path(subprocess.run(["./build_compiler.sh", "--path"],
-                                   capture_output=True, text=True, check=True).stdout.strip())
+# `BJOLANG_COMPILER`, when set, is the compiler the tests are built with
+# instead, such as bjoc, as it is for `bjo`.
+COMPILER_DLL = Path(os.environ.get("BJOLANG_COMPILER")
+                    or subprocess.run(["./build_compiler.sh", "--path"],
+                                      capture_output=True, text=True, check=True).stdout.strip())
 
 print_color(BLUE, "Checking if compiler needs rebuilding...")
 result = subprocess.run(["./build_compiler.sh"], capture_output=True, text=True)

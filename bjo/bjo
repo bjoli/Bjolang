@@ -43,9 +43,12 @@ export BJO_ROOT
 
 # Where the compiler is, and how it is built, is build_compiler.sh's to know.
 # Exported, so that bjo.bjo uses the same one rather than a path of its own.
+# - A `BJOLANG_COMPILER` that is already set is kept: bjo.bjo then builds
+#   programs with that compiler, such as bjoc. bjo itself is still built
+#   with this one.
 BUILD_COMPILER="$BJO_ROOT/build_compiler.sh"
 COMPILER_DLL="$("$BUILD_COMPILER" --path)"
-export BJOLANG_COMPILER="$COMPILER_DLL"
+export BJOLANG_COMPILER="${BJOLANG_COMPILER:-$COMPILER_DLL}"
 SOURCE="$BJO_DIR/bjo.bjo"
 EXE="$BJO_DIR/bjo.exe"
 
