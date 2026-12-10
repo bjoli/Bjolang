@@ -1,0 +1,85 @@
+;; Local functions that call each other or themselves outside tail
+;; position, in the shapes the IL backend lowers each a different way:
+;;
+;; - a group whose members return different types (a value type, a
+;;   reference type, nothing), one of them passed as a value;
+;; - an unannotated member whose loop matches the cases of a union, where
+;;   the element's type is still the loop's associated type;
+;; - a function that calls itself in tail position from the body of a
+;;   local function's loop, and the local function outside tail position;
+;; - a local function that stores to a variable of the function around it.
+
+(import (std prelude))
+(import (std simpletest))
+
+(type (: Arg (Union (: Plain string) (: Rest string) (: Keyed int Term)))
+      (: Term (Union (: Num int) (: Call (List Arg)))))
+
+(type (: Shape (Union (: Leaf int) (: Node (List Shape)) (: Box Shape))))
+
+;; Members of one group returning int, string and nothing.
+(: (-> (List int) string))
+(defun (describe xs)
+  (def/mutable seen 0)
+  (: (-> int int))
+  (defun (weight n) (if (< n 10) n (+ 1 (string-count (label (- n 10))))))
+  (: (-> int string))
+  (defun (label n) (note n) (if (< n 3) "small" (str "w" (displayed (weight (- n 1))))))
+  (: (-> int void))
+  (defun (note n) (set! seen (+ seen 1)) (when (> n 100) (println (label 0))))
+  (str (string-join (list->vec (list-map label xs)) " ") " " (displayed (weight 25)) " " (displayed seen)))
+
+;; `args-named?` has no annotation: its loop's element is matched as `Arg`.
+(: (-> string Term bool))
+(defun (mentions? name t)
+  (defun (named? n) (= n name))
+  (defun (args-named? args)
+    (loop (:for a args)
+          (:acc hit (oring (match a
+                             ((Plain n) (named? n))
+                             ((Rest n) (named? n))
+                             ((Keyed _ d) (go d)))))
+      => hit))
+  (defun (go t)
+    (match t
+      ((Num _) #f)
+      ((Call args) (args-named? args))))
+  (go t))
+
+;; `(same? x y)` for `Box` is a tail call of `same?` from the body that
+;; calls `all?`.
+(: (-> Shape Shape bool))
+(defun (same? a b)
+  (: (-> (List Shape) (List Shape) bool))
+  (defun (all? xs ys)
+    (match (Tuple xs ys)
+      ((Tuple Nil Nil) #t)
+      ((Tuple (Cons x xr) (Cons y yr)) (and (same? x y) (all? xr yr)))
+      (_ #f)))
+  (match (Tuple a b)
+    ((Tuple (Leaf m) (Leaf n)) (= m n))
+    ((Tuple (Node xs) (Node ys)) (all? xs ys))
+    ((Tuple (Box x) (Box y)) (same? x y))
+    (_ #f)))
+
+(: (-> (List int) int))
+(defun (total xs)
+  (def/mutable sum 0)
+  (: (-> (List int) void))
+  (defun (add ys)
+    (match ys
+      ((Cons y rest) (set! sum (+ sum y)) (add rest) (set! sum (+ sum 0)))
+      (Nil unit)))
+  (add xs)
+  sum)
+
+(defun (main)
+  (expect "a group of mixed results" (describe (list 1 5 30)) "small w4 w3 3 7")
+  (expect "a nested name" (mentions? "x" (Call (list (Plain "y") (Keyed 1 (Call (list (Rest "x"))))))) #t)
+  (expect "no such name" (mentions? "z" (Call (list (Plain "y") (Keyed 1 (Num 3))))) #f)
+  (expect "same nodes" (same? (Node (list (Leaf 1) (Node '()))) (Node (list (Leaf 1) (Node '())))) #t)
+  (expect "different leaves" (same? (Node (list (Leaf 1))) (Node (list (Leaf 2)))) #f)
+  (expect "same boxes" (same? (Box (Box (Leaf 3))) (Box (Box (Leaf 3)))) #t)
+  (expect "boxes of different nodes" (same? (Box (Node (list (Leaf 3)))) (Box (Node (list (Leaf 4))))) #f)
+  (expect "a store from a local function" (total (list 1 2 3)) 6)
+  0)
