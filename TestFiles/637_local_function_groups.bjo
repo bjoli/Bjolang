@@ -7,7 +7,9 @@
 ;;   the element's type is still the loop's associated type;
 ;; - a function that calls itself in tail position from the body of a
 ;;   local function's loop, and the local function outside tail position;
-;; - a local function that stores to a variable of the function around it.
+;; - a local function that stores to a variable of the function around it;
+;; - a tail call whose lambda argument names a parameter only as the record
+;;   `record-set` copies, which the call then gives a new value.
 
 (import (std prelude))
 (import (std simpletest))
@@ -16,6 +18,8 @@
       (: Term (Union (: Num int) (: Call (List Arg)))))
 
 (type (: Shape (Union (: Leaf int) (: Node (List Shape)) (: Box Shape))))
+
+(type (: Step (Record (: label string) (: depth int))))
 
 ;; Members of one group returning int, string and nothing.
 (: (-> (List int) string))
@@ -73,6 +77,20 @@
   (add xs)
   sum)
 
+;; The lambda must copy the `n` of its own pass, before `descend` stores
+;; the next one.
+(: (-> (List Step) string))
+(defun (chain steps)
+  (: (-> Step (List Step) (-> string string) string))
+  (defun (descend n rest wrap)
+    (match rest
+      ((Cons next more)
+       (descend next more (fun (g) (wrap (str (record-ref (record-set n (depth 1)) label) "/" g)))))
+      (Nil (wrap (record-ref n label)))))
+  (match steps
+    ((Cons first more) (descend first more (fun (g) g)))
+    (Nil "")))
+
 (defun (main)
   (expect "a group of mixed results" (describe (list 1 5 30)) "small w4 w3 3 7")
   (expect "a nested name" (mentions? "x" (Call (list (Plain "y") (Keyed 1 (Call (list (Rest "x"))))))) #t)
@@ -82,4 +100,7 @@
   (expect "same boxes" (same? (Box (Box (Leaf 3))) (Box (Box (Leaf 3)))) #t)
   (expect "boxes of different nodes" (same? (Box (Node (list (Leaf 3)))) (Box (Node (list (Leaf 4))))) #f)
   (expect "a store from a local function" (total (list 1 2 3)) 6)
+  (expect "a record-set of a parameter in a tail call's lambda"
+          (chain (list (Step (label "a") (depth 0)) (Step (label "b") (depth 0)) (Step (label "c") (depth 0))))
+          "a/b/c")
   0)
