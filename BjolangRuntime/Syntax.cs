@@ -52,6 +52,13 @@ public enum SyntaxOrigin
 /// Lines count from 1. Columns count code points from 0, and an end is
 /// exclusive.
 /// </para>
+/// <para>
+/// It is a class, not a struct. Every node of every tree the compiler builds
+/// holds a range, so as a 40-byte struct with two references it was copied
+/// field by field each time a node was built or taken apart. A reference is
+/// copied as one pointer. A range that nothing has set is <see cref="Unset"/>,
+/// never null.
+/// </para>
 /// </remarks>
 /// <param name="Module">The key of the module whose code this is. It survives a
 /// transformer so that a piece of the call site keeps its module when it lands
@@ -62,7 +69,7 @@ public enum SyntaxOrigin
 /// compiler's reader does not.</param>
 /// <param name="EndOffset">The byte offset just past the end, or -1.</param>
 [NonUserCode]
-public readonly record struct SrcRange(
+public sealed record SrcRange(
     string? File,
     int StartLine,
     int StartColumn,
@@ -72,6 +79,9 @@ public readonly record struct SrcRange(
     int StartOffset = -1,
     int EndOffset = -1)
 {
+    /// The range nothing has filled in yet. Every unset range is this one.
+    public static readonly SrcRange Unset = new(null, 0, 0, 0, 0);
+
     /// Whether the range has byte offsets.
     public bool HasOffsets => StartOffset >= 0;
 
@@ -101,7 +111,7 @@ public abstract record Syntax
 
     /// Where this came from. Unset on anything a transformer built; the expander
     /// fills those in with the macro call's range.
-    public SrcRange Range { get; init; }
+    public SrcRange Range { get; init; } = SrcRange.Unset;
 
     /// Whether hygiene renames identifiers under this node.
     public SyntaxOrigin Origin { get; init; }
