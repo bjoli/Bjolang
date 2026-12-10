@@ -1,0 +1,128 @@
+;; A `match` on a union of four cases or more switches on the case's tag
+;; rather than testing the case types in turn. These matches cover each form
+;; that switch takes, and check that every clause is entered exactly when it
+;; would be with tests in clause order:
+;;
+;; - a case whose one label binds its fields, read without a type test;
+;; - cases that share one section;
+;; - a case with several labels (a guard, a nested pattern), whose last label
+;;   matches the rest of the case;
+;; - a case whose labels can all fail, which goes on to the default;
+;; - a case no clause names, which goes to the default too;
+;; - a last clause that only its own case reaches (the implied default);
+;; - a union of fewer cases, which keeps the switch on the type.
+;;
+;; `Shape` has two cases that carry nothing. A union with only one stores it
+;; as `null` and keeps the switch on the type.
+;;
+;; `codegen/tagged_match.bjo` checks the C# for the same shapes.
+
+(import (std prelude))
+(import (std simpletest))
+
+(type (: Shape (Union Dot
+                      Blank
+                      (: Circle int)
+                      (: Rect int int)
+                      (: Tri int int int)
+                      (: Label string)
+                      (: Pair Shape Shape))))
+
+;; One label per case, fields bound; `Dot`, `Blank` and `Label` share the
+;; default.
+(: (-> Shape int))
+(defun (area s)
+  (match s
+    ((Circle r) (* 3 (* r r)))
+    ((Rect w h) (* w h))
+    ((Tri a b c) (+ a (+ b c)))
+    ((Pair x y) (+ (area x) (area y)))
+    (_ 0)))
+
+;; Cases that share a section, and a nested pattern before the label that
+;; settles the case.
+(: (-> Shape string))
+(defun (kind s)
+  (match s
+    ((or Dot Blank (Label _)) "flat")
+    ((Rect w h) #:when (= w h) "square")
+    ((Rect _ _) "rect")
+    ((Pair (Circle _) _) "pair-of-circle")
+    ((Pair _ _) "pair")
+    (_ "round")))
+
+;; Every label of `Circle` can fail: a circle they miss reaches the default.
+;; `Tri` and `Blank` have no clause and reach the default too. A `Pair` with
+;; `Blank` first takes its own clause; any other takes the next.
+(: (-> Shape string))
+(defun (small s)
+  (match s
+    ((Circle 0) "point")
+    ((Circle r) #:when (< r 3) "small circle")
+    ((Rect 1 1) "unit")
+    ((Rect w _) #:when (< w 2) "thin")
+    (Dot "dot")
+    ((Label t) t)
+    ((Pair Blank _) "blank pair")
+    ((Pair _ _) "pair")
+    (other "other")))
+
+;; The last clause names the one case the others leave: the implied default.
+(: (-> Shape int))
+(defun (fields s)
+  (match s
+    (Dot 0)
+    (Blank 0)
+    ((Circle _) 1)
+    ((Rect _ _) 2)
+    ((Tri _ _ _) 3)
+    ((Label _) 1)
+    ((Pair a b) (+ (fields a) (fields b)))))
+
+;; Three cases: below the threshold, still a switch on the type.
+(type (: Expr (Union (: Num int) (: Neg Expr) (: Add Expr Expr))))
+
+(: (-> Expr int))
+(defun (eval e)
+  (match e
+    ((Num n) n)
+    ((Neg x) (- 0 (eval x)))
+    ((Add x y) (+ (eval x) (eval y)))))
+
+(defun (main)
+  (expect "area of a circle" (area (Circle 2)) 12)
+  (expect "area of a rect" (area (Rect 3 4)) 12)
+  (expect "area of a triangle (sum)" (area (Tri 1 2 3)) 6)
+  (expect "area of a pair" (area (Pair (Rect 1 2) (Circle 1))) 5)
+  (expect "area of a dot (default)" (area Dot) 0)
+  (expect "area of a label (default)" (area (Label "x")) 0)
+
+  (expect "kind of a dot (shared section)" (kind Dot) "flat")
+  (expect "kind of a blank (shared section)" (kind Blank) "flat")
+  (expect "kind of a label (shared section)" (kind (Label "x")) "flat")
+  (expect "kind of a square (guard holds)" (kind (Rect 2 2)) "square")
+  (expect "kind of a rect (guard fails)" (kind (Rect 2 3)) "rect")
+  (expect "kind of a pair of circle (nested holds)" (kind (Pair (Circle 1) Dot)) "pair-of-circle")
+  (expect "kind of a pair (nested fails)" (kind (Pair Dot Dot)) "pair")
+  (expect "kind of a circle (default)" (kind (Circle 1)) "round")
+  (expect "kind of a triangle (default)" (kind (Tri 1 1 1)) "round")
+
+  (expect "small: point" (small (Circle 0)) "point")
+  (expect "small: small circle" (small (Circle 2)) "small circle")
+  (expect "small: big circle reaches the default" (small (Circle 5)) "other")
+  (expect "small: unit" (small (Rect 1 1)) "unit")
+  (expect "small: thin" (small (Rect 1 5)) "thin")
+  (expect "small: wide rect reaches the default" (small (Rect 5 5)) "other")
+  (expect "small: dot" (small Dot) "dot")
+  (expect "small: label binds its field" (small (Label "hi")) "hi")
+  (expect "small: blank pair" (small (Pair Blank Dot)) "blank pair")
+  (expect "small: pair" (small (Pair Dot Dot)) "pair")
+  (expect "small: triangle has no clause" (small (Tri 1 2 3)) "other")
+  (expect "small: blank has no clause" (small Blank) "other")
+
+  (expect "fields of a dot" (fields Dot) 0)
+  (expect "fields of a blank" (fields Blank) 0)
+  (expect "fields of a pair (implied default)" (fields (Pair (Rect 1 1) (Tri 1 1 1))) 5)
+
+  (expect "eval of a small union" (eval (Add (Num 5) (Neg (Num 2)))) 3)
+  0)

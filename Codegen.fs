@@ -2345,6 +2345,34 @@ let private structCaseTag (registry: TraitRegistry) (t: HMType) (name: Name) : i
         |> Option.bind (fun layout -> layout.Cases |> List.tryFindIndex (fun (n, _) -> n = name))
     | _ -> None
 
+/// The cases of the union `key`, in declaration order, when its case classes
+/// carry their index in that order as `__Tag`.
+///
+/// - Every union emitted as classes has the tag: not a struct union, not one
+///   with a case that is `null` at run time (`null` has no tag to read), and
+///   not a built-in union, whose classes the runtime declares.
+/// - `generateMatch` switches on the tag for a union of
+///   `taggedMatchMinCases` cases or more.
+let private taggedUnionCases (registry: TraitRegistry) (key: Name) : Name list option =
+    match Name.text key with
+    | "Option"
+    | "Result"
+    | "Syntax"
+    | "CancelReason"
+    | "List" -> None
+    | _ ->
+        match Map.tryFind key registry.Unions with
+        | Some(_, cases) when (structUnionLayout registry key).IsNone && (nullCaseOf registry key).IsNone ->
+            Some(cases |> List.map fst)
+        | _ -> None
+
+/// The fewest cases a union has for `generateMatch` to switch on the tag.
+///
+/// A switch on the tag costs a virtual call and a jump table whatever the
+/// number of cases. A switch on the type tests the cases in turn, and each
+/// test is a call to a runtime helper in ReadyToRun and Tier0 code.
+let private taggedMatchMinCases = 4
+
 /// The C# type of a union case, as a pattern on `pat`'s type names it.
 ///
 /// Cons and Nil are builtins backed by SchemeList.Cons<T> and SchemeList.Nil<T>,
@@ -7616,6 +7644,102 @@ and private generateMatch
         | TPOr alts -> alts
         | _ -> [ c.Pattern ]
 
+    let binderOnly (p: TypedPattern) =
+        match p.Node with
+        | TPIdent _
+        | TPWildcard -> true
+        | _ -> false
+
+    /// Whether the label `l` of the clause `c` matches every value of its case.
+    let settles (l: TypedPattern) (c: TMatchClause) =
+        c.Guard.IsNone
+        && (match l.Node with
+            | TPConstruct(_, args) -> List.forall isIrrefutablePattern args
+            | _ -> false)
+
+    /// Whether the label `l` of `c` matches every value of its case and only
+    /// binds its fields, so that it needs neither a type test nor a pattern.
+    let direct (l: TypedPattern) (c: TMatchClause) =
+        settles l c
+        && (match l.Node with
+            | TPConstruct(_, args) -> List.forall binderOnly args
+            | _ -> false)
+
+    // The sections of a switch on the case's tag (`taggedUnionCases`), or None
+    // to switch on the type.
+    //
+    // - Each section holds the labels of one case, in clause order, up to the
+    //   first that matches every value of the case: a later one is never
+    //   reached.
+    // - Cases whose section is the same single label, binding nothing, share
+    //   the section.
+    // - Taken only when every label is a case of the union, and when no clause
+    //   lands in two sections: its body would be emitted twice.
+    let taggedSections: (int list * (TypedPattern * TMatchClause) list) list option =
+        match NumericLiteral.settled matchTarget.Type with
+        | TCon(key, _) ->
+            match taggedUnionCases ctx.Registry key with
+            | Some names when names.Length >= taggedMatchMinCases ->
+                let labels =
+                    cases |> List.indexed |> List.collect (fun (i, c) -> labelsOf c |> List.map (fun l -> l, i, c))
+
+                let caseOf (l: TypedPattern) =
+                    match l.Node with
+                    | TPConstruct(n, _) when List.contains n names -> Some n
+                    | _ -> None
+
+                if not labels.IsEmpty && labels |> List.forall (fun (l, _, _) -> (caseOf l).IsSome) then
+                    let rec upToSettled acc labels =
+                        match labels with
+                        | [] -> List.rev acc
+                        | (l, i, c) :: rest ->
+                            if settles l c then List.rev ((l, i, c) :: acc) else upToSettled ((l, i, c) :: acc) rest
+
+                    let groups =
+                        names
+                        |> List.indexed
+                        |> List.choose (fun (k, n) ->
+                            match upToSettled [] (labels |> List.filter (fun (l, _, _) -> caseOf l = Some n)) with
+                            | [] -> None
+                            | group -> Some(k, group))
+
+                    // The clause a section can share with others, if any.
+                    let shared group =
+                        match group with
+                        | [ (l: TypedPattern, i, c) ] when
+                            settles l c
+                            && (match l.Node with
+                                | TPConstruct(_, args) -> args |> List.forall (fun a -> a.Node = TPWildcard)
+                                | _ -> false)
+                            ->
+                            Some i
+                        | _ -> None
+
+                    let sections =
+                        groups
+                        |> List.fold
+                            (fun acc (k, group) ->
+                                match shared group with
+                                | Some i when acc |> List.exists (fun (_, _, s) -> s = Some i) ->
+                                    acc |> List.map (fun (ks, g, s) -> if s = Some i then ks @ [ k ], g, s else ks, g, s)
+                                | s -> acc @ [ [ k ], group, s ])
+                            []
+
+                    let clauseUses =
+                        sections
+                        |> List.collect (fun (_, group, _) -> group |> List.map (fun (_, i, _) -> i) |> List.distinct)
+
+                    if List.length clauseUses = List.length (List.distinct clauseUses) then
+                        sections
+                        |> List.map (fun (ks, group, _) -> ks, group |> List.map (fun (l, _, c) -> l, c))
+                        |> Some
+                    else
+                        None
+                else
+                    None
+            | _ -> None
+        | _ -> None
+
     // A `char` is a `BjoChar`, so `TPChar` is the property pattern
     // `BjoChar { Value: 97 }` rather than a constant — which looks like it
     // should cost the jump table, and does not. Roslyn lowers a set of property
@@ -7624,18 +7748,20 @@ and private generateMatch
     // and produced the same IL, to the byte. Left alone on purpose.
 
     // `default:` carries no pattern, so an irrefutable `TPIdent` clause needs the
-    // scrutinee hoisted into a local that it can alias.
+    // scrutinee hoisted into a local that it can alias. A switch on the tag
+    // reads the scrutinee twice: for the tag, and for the case's fields.
     let needsTemp =
-        match irrefutableTail, impliedTail with
-        | Some c, _ ->
-            match c.Pattern.Node with
-            | TPIdent _ -> true
-            | _ -> false
-        | None, Some c ->
-            match c.Pattern.Node with
-            | TPConstruct(_, args) -> args |> List.exists (fun a -> a.Node <> TPWildcard)
-            | _ -> false
-        | None, None -> false
+        taggedSections.IsSome
+        || match irrefutableTail, impliedTail with
+           | Some c, _ ->
+               match c.Pattern.Node with
+               | TPIdent _ -> true
+               | _ -> false
+           | None, Some c ->
+               match c.Pattern.Node with
+               | TPConstruct(_, args) -> args |> List.exists (fun a -> a.Node <> TPWildcard)
+               | _ -> false
+           | None, None -> false
 
     let scrutinee =
         let steady =
@@ -7662,18 +7788,98 @@ and private generateMatch
 
     // A `goto case` binds to the nearest enclosing switch, so a jump from inside
     // this one has to route through the loop's discriminant instead.
-    let inner =
-        { ctx with
-            Loop = ctx.Loop |> Option.map (fun l -> { l with NestedSwitches = l.NestedSwitches + 1 }) }
+    let nested (c: CodegenContext) =
+        { c with
+            Loop = c.Loop |> Option.map (fun l -> { l with NestedSwitches = l.NestedSwitches + 1 }) }
 
-    let emitSwitch (armTarget: BlockTarget) =
-        // A `Return` target always terminates the section itself
-        // (return / continue / goto / throw), so a break would be unreachable.
-        let emitBreak cb =
-            match armTarget with
-            | Return -> ()
-            | _ -> indent cb; appendLine cb "break;"
+    let inner = nested ctx
 
+    // A `Return` target always terminates the section itself
+    // (return / continue / goto / throw), so a break would be unreachable.
+    let emitBreak (armTarget: BlockTarget) cb =
+        match armTarget with
+        | Return -> ()
+        | _ -> indent cb; appendLine cb "break;"
+
+    /// Binds the fields that `pattern`, a case with names or `_` for fields,
+    /// names, read from the scrutinee `tmp` as that case without a type test.
+    let bindCaseFields (cb: CodegenContext) (pattern: TypedPattern) (tmp: string) =
+        match pattern.Node with
+        | TPConstruct(name, [ { Node = TPIdent n } ]) when (optionField cb.UnionCases name).IsSome ->
+            let field = (optionField cb.UnionCases name).Value
+            let mark = scrutineeMark pattern ("field " + field)
+            indent cb
+            appendLine cb $"var %s{sanitizeName n} = %s{tmp}.%s{mark}%s{field};"
+        | TPConstruct(name, args) when (structCaseTag cb.Registry pattern.Type name).IsSome ->
+            for i, a in List.indexed args do
+                match a.Node with
+                | TPIdent n ->
+                    let mark = scrutineeMark pattern ("property " + structFieldName name i)
+                    indent cb
+                    appendLine cb $"var %s{sanitizeName n} = %s{tmp}.%s{mark}%s{structFieldName name i};"
+                | _ -> ()
+        | TPConstruct(name, args) when args |> List.exists (fun a -> a.Node <> TPWildcard) ->
+            let outs =
+                args
+                |> List.map (fun a ->
+                    match a.Node with
+                    | TPIdent n -> $"out var %s{sanitizeName n}"
+                    | _ -> "out _")
+                |> String.concat ", "
+
+            let caseType = caseTypeString cb pattern name
+            let deconstruct = patternMark $"member Deconstruct %s{markedType caseType}"
+            indent cb
+            appendLine cb $"System.Runtime.CompilerServices.Unsafe.As<%s{caseType}>(%s{unsafeAsMark caseType}%s{tmp}).Deconstruct(%s{deconstruct}%s{outs});"
+        | _ -> ()
+
+    /// Emits a `case` label per alternative of `label`, with the clause's guard.
+    let emitCaseLabel (c: CodegenContext) (label: TypedPattern) (clause: TMatchClause) =
+        indent c
+        append c "case "
+        // A label per alternative means a set of view names per
+        // alternative too, which is what the fresh list is for.
+        let views = ResizeArray()
+        // C# reads `case _:` as a constant named `_`, so a
+        // wildcard alternative is written as a discarded var.
+        match label.Node with
+        | TPWildcard -> append c "var _"
+        | _ -> generatePattern c views label
+        generateClauseGuard c views clause.Guard
+        appendLine c ":"
+
+    /// Emits the `default:` section, headed `header` (`default:`, and a label
+    /// when one jumps to it).
+    let emitDefault (c: CodegenContext) (armTarget: BlockTarget) (header: string) =
+        indent c
+        match irrefutableTail with
+        | Some clause ->
+            appendLine c $"%s{header} {{"
+            withIndent c (fun cb ->
+                match clause.Pattern.Node, scrutinee with
+                | TPIdent name, Some tmp ->
+                    indent cb; appendLine cb $"var %s{sanitizeName name} = %s{tmp};"
+                | _ -> ()
+                generateBlock cb armTarget clause.Body
+                emitBreak armTarget cb)
+            indent c; appendLine c "}"
+        | None ->
+        match impliedTail with
+        | Some clause ->
+            appendLine c $"%s{header} {{"
+            withIndent c (fun cb ->
+                // The value is of this case, so it is read as one without a
+                // second test.
+                match scrutinee with
+                | Some tmp -> bindCaseFields cb clause.Pattern tmp
+                | None -> ()
+                generateBlock cb armTarget clause.Body
+                emitBreak armTarget cb)
+            indent c; appendLine c "}"
+        | None ->
+            appendLine c $"%s{header} throw BjolangRuntime.MatchFailure(\"%s{Lexer.formatPos expr.Range}\");"
+
+    let emitTypeSwitch (armTarget: BlockTarget) =
         emitStatement ctx (fun c ->
             indent c
             append c "switch ("
@@ -7692,18 +7898,7 @@ and private generateMatch
                 // to the label it follows — and it is the same expression, so
                 // the arm is still entered exactly when the clause says.
                 for label in labelsOf clause do
-                    indent c
-                    append c "case "
-                    // A label per alternative means a set of view names per
-                    // alternative too, which is what the fresh list is for.
-                    let views = ResizeArray()
-                    // C# reads `case _:` as a constant named `_`, so a
-                    // wildcard alternative is written as a discarded var.
-                    match label.Node with
-                    | TPWildcard -> append c "var _"
-                    | _ -> generatePattern c views label
-                    generateClauseGuard c views clause.Guard
-                    appendLine c ":"
+                    emitCaseLabel c label clause
 
                 indent c
                 // Each section gets its own block so locals declared by different
@@ -7711,63 +7906,88 @@ and private generateMatch
                 appendLine c "{"
                 withIndent c (fun cb ->
                     generateBlock cb armTarget clause.Body
-                    emitBreak cb)
+                    emitBreak armTarget cb)
                 indent c; appendLine c "}"
 
-            indent c
-            match irrefutableTail with
-            | Some clause ->
-                appendLine c "default: {"
-                withIndent c (fun cb ->
-                    match clause.Pattern.Node, scrutinee with
-                    | TPIdent name, Some tmp ->
-                        indent cb; appendLine cb $"var %s{sanitizeName name} = %s{tmp};"
-                    | _ -> ()
-                    generateBlock cb armTarget clause.Body
-                    emitBreak cb)
-                indent c; appendLine c "}"
-            | None ->
-            match impliedTail with
-            | Some clause ->
-                appendLine c "default: {"
-                withIndent c (fun cb ->
-                    // The value is of this case, so it is read as one without a
-                    // second test.
-                    match clause.Pattern.Node, scrutinee with
-                    | TPConstruct(name, [ { Node = TPIdent n } ]), Some tmp when (optionField cb.UnionCases name).IsSome ->
-                        let field = (optionField cb.UnionCases name).Value
-                        let mark = scrutineeMark clause.Pattern ("field " + field)
-                        indent cb
-                        appendLine cb $"var %s{sanitizeName n} = %s{tmp}.%s{mark}%s{field};"
-                    | TPConstruct(name, args), Some tmp when (structCaseTag cb.Registry clause.Pattern.Type name).IsSome ->
-                        for i, a in List.indexed args do
-                            match a.Node with
-                            | TPIdent n ->
-                                let mark = scrutineeMark clause.Pattern ("property " + structFieldName name i)
-                                indent cb
-                                appendLine cb $"var %s{sanitizeName n} = %s{tmp}.%s{mark}%s{structFieldName name i};"
-                            | _ -> ()
-                    | TPConstruct(name, args), Some tmp ->
-                        let outs =
-                            args
-                            |> List.map (fun a ->
-                                match a.Node with
-                                | TPIdent n -> $"out var %s{sanitizeName n}"
-                                | _ -> "out _")
-                            |> String.concat ", "
-
-                        let caseType = caseTypeString cb clause.Pattern name
-                        let deconstruct = patternMark $"member Deconstruct %s{markedType caseType}"
-                        indent cb
-                        appendLine cb $"System.Runtime.CompilerServices.Unsafe.As<%s{caseType}>(%s{unsafeAsMark caseType}%s{tmp}).Deconstruct(%s{deconstruct}%s{outs});"
-                    | _ -> ()
-                    generateBlock cb armTarget clause.Body
-                    emitBreak cb)
-                indent c; appendLine c "}"
-            | None ->
-                appendLine c $"default: throw BjolangRuntime.MatchFailure(\"%s{Lexer.formatPos expr.Range}\");")
+            emitDefault c armTarget "default:")
 
         indent ctx; appendLine ctx "}"
+
+    // The switch on the tag: `switch (s.__Tag)`, a section per case.
+    //
+    // - A section whose one label only binds fields binds them with
+    //   `Unsafe.As`, as `default:` does for an implied last case.
+    // - Otherwise its labels go in a switch on the type inside the section,
+    //   whose `default:` is the last label when that only binds fields, or
+    //   else a jump to this switch's `default:`.
+    let emitTagSwitch (armTarget: BlockTarget) (tmp: string) sections =
+        let jumps = sections |> List.exists (fun (_, group) -> let l, c = List.last group in not (direct l c))
+        let noMatch = if jumps then Some(freshName "__nomatch") else None
+
+        emitStatement ctx (fun c ->
+            indent c
+            appendLine c $"switch (%s{tmp}.__Tag) {{")
+
+        withIndent inner (fun c ->
+            for tags, group in sections do
+                for k in tags do
+                    indent c
+                    appendLine c $"case %d{k}:"
+
+                indent c
+                appendLine c "{"
+                withIndent c (fun cb ->
+                    match group with
+                    | [ l, clause ] when direct l clause ->
+                        bindCaseFields cb l tmp
+                        generateBlock cb armTarget clause.Body
+                        emitBreak armTarget cb
+                    | _ ->
+                        indent cb
+                        appendLine cb $"switch (%s{tmp}) {{"
+                        withIndent (nested cb) (fun ci ->
+                            let last, lastClause = List.last group
+
+                            for l, clause in List.take (group.Length - 1) group do
+                                emitCaseLabel ci l clause
+                                indent ci; appendLine ci "{"
+                                withIndent ci (fun cb2 ->
+                                    generateBlock cb2 armTarget clause.Body
+                                    emitBreak armTarget cb2)
+                                indent ci; appendLine ci "}"
+
+                            if direct last lastClause then
+                                indent ci; appendLine ci "default: {"
+                                withIndent ci (fun cb2 ->
+                                    bindCaseFields cb2 last tmp
+                                    generateBlock cb2 armTarget lastClause.Body
+                                    emitBreak armTarget cb2)
+                                indent ci; appendLine ci "}"
+                            else
+                                emitCaseLabel ci last lastClause
+                                indent ci; appendLine ci "{"
+                                withIndent ci (fun cb2 ->
+                                    generateBlock cb2 armTarget lastClause.Body
+                                    emitBreak armTarget cb2)
+                                indent ci; appendLine ci "}"
+                                indent ci; appendLine ci $"default: goto %s{noMatch.Value};")
+                        indent cb; appendLine cb "}"
+                        emitBreak armTarget cb)
+                indent c; appendLine c "}"
+
+            let header =
+                match noMatch with
+                | Some label -> $"default: %s{label}:"
+                | None -> "default:"
+
+            emitDefault c armTarget header)
+
+        indent ctx; appendLine ctx "}"
+
+    let emitSwitch (armTarget: BlockTarget) =
+        match taggedSections, scrutinee with
+        | Some sections, Some tmp -> emitTagSwitch armTarget tmp sections
+        | _ -> emitTypeSwitch armTarget
 
     match target with
     | DeclareAndAssign (varType, varName) ->
@@ -9833,6 +10053,15 @@ let rec generateDecl (ctx: CodegenContext) (decl: TDecl) : unit =
                 let selfRef = $"%s{declaredTypeName td.Name}%s{tyArgsStr}"
                 let nullCase = nullCaseOf ctx.Registry td.Name
 
+                // Each case's index, which `generateMatch` switches on (see
+                // `taggedUnionCases`).
+                let tags = taggedUnionCases ctx.Registry td.Name
+
+                let tagMember (n: Name) =
+                    match tags |> Option.bind (List.tryFindIndex (fun c -> c = n)) with
+                    | Some k -> [ $"public override int __Tag => %d{k};" ]
+                    | None -> []
+
                 // `null` says nothing of its type, so the attribute is what
                 // lets the runtime print the case by its name.
                 match nullCase with
@@ -9869,6 +10098,10 @@ let rec generateDecl (ctx: CodegenContext) (decl: TDecl) : unit =
                     indent ctx
                     appendLine ctx $"private %s{declaredTypeName td.Name}() {{}}"
 
+                    if tags.IsSome then
+                        indent ctx
+                        appendLine ctx "public abstract int __Tag { get; }"
+
                     // A materialized `Ord`'s `CompareTo`, and `Eq`'s members
                     // when the union is classes. See `materializedMembers`. The
                     // dictionaries go here too, for both: the cases reach them
@@ -9890,7 +10123,7 @@ let rec generateDecl (ctx: CodegenContext) (decl: TDecl) : unit =
                             let toString = $"public override string ToString() => \"%s{escapeStringLiteral (shownCaseName n)}\";"
                             let parens = if ownsEquality then "" else "()"
                             append ctx $"public sealed %s{kind} %s{declaredTypeName n}%s{parens} : %s{declaredTypeName td.Name}%s{tyArgsStr}"
-                            appendTypeBody ctx (instance :: toString :: materialized (declaredTypeName n) caseTarget)
+                            appendTypeBody ctx (instance :: toString :: tagMember n @ materialized (declaredTypeName n) caseTarget)
                         | DataCase (n, ftypes, _) when ownsEquality ->
                             // What the record would have had, written out: the
                             // constructor, the properties, `Deconstruct` for the
@@ -9916,6 +10149,7 @@ let rec generateDecl (ctx: CodegenContext) (decl: TDecl) : unit =
                                 @ (pairs |> List.map (fun (t, item) -> $"public %s{t} %s{item} {{ get; }}"))
                                 @ [ $"public void Deconstruct(%s{outs}) {{ %s{reads} }}"
                                     $"public override string ToString() => \"%s{caseName} {{ \"%s{shown} + \" }}\";" ]
+                                @ tagMember n
 
                             indent ctx
                             append ctx $"public sealed class %s{caseName} : %s{declaredTypeName td.Name}%s{tyArgsStr}"
@@ -9942,7 +10176,7 @@ let rec generateDecl (ctx: CodegenContext) (decl: TDecl) : unit =
 
                                 $"protected override bool PrintMembers(System.Text.StringBuilder builder) {{ %s{fields} return true; }}"
 
-                            appendTypeBody ctx (printMembers :: materialized (declaredTypeName n) SealedCase)
+                            appendTypeBody ctx (printMembers :: tagMember n @ materialized (declaredTypeName n) SealedCase)
                 )
                 indent ctx
                 appendLine ctx "}"

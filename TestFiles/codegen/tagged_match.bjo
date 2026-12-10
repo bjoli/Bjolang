@@ -1,0 +1,69 @@
+;; What a `match` on a class union of four cases or more compiles to: a
+;; `switch` on the case's `__Tag`, not on its type.
+;;
+;; - The base class declares `public abstract int __Tag { get; }`. Each case
+;;   overrides it with its index in the declaration.
+;; - A case whose one label binds its fields reads them through
+;;   `Unsafe.As<Case>(tmp).Deconstruct(...)`, with no type test.
+;; - A case with several labels keeps a type switch inside its section. If
+;;   all of them can fail, the inner switch jumps to the outer default.
+;; - A union of fewer cases keeps the switch on the type.
+;;
+;; Each `EXPECT-CS` is an extended regex matched against a single line.
+;; `636_tagged_match.bjo` checks the results.
+
+(import (std prelude))
+
+;; EXPECT-CS: public abstract int __Tag \{ get; \}
+;; EXPECT-CS: public override int __Tag => 0;
+;; EXPECT-CS: public override int __Tag => 6;
+(type (: Shape (Union Dot
+                      Blank
+                      (: Circle int)
+                      (: Rect int int)
+                      (: Tri int int int)
+                      (: Label string)
+                      (: Pair Shape Shape))))
+
+;; One label per case: the fields are read without a type test.
+;; EXPECT-CS: switch \(s\.__Tag\)
+;; EXPECT-CS: Unsafe\.As<.*__Rect>\(s\)\.Deconstruct\(out var w, out var h\);
+;; EXPECT-NO-CS: case .*__Rect\(var w, var h\)
+(: (-> Shape int))
+(defun (area s)
+  (match s
+    ((Circle r) (* 3 (* r r)))
+    ((Rect w h) (* w h))
+    ((Tri a b c) (+ a (+ b c)))
+    ((Pair x y) (+ (area x) (area y)))
+    (_ 0)))
+
+;; Every label of `Circle` can fail, so its inner switch jumps to the default.
+;; EXPECT-CS: default: goto __nomatch__[0-9]+;
+;; EXPECT-CS: default: __nomatch__[0-9]+: \{
+(: (-> Shape string))
+(defun (small s)
+  (match s
+    ((Circle 0) "point")
+    ((Circle r) #:when (< r 3) "small circle")
+    ((Label t) t)
+    ((Pair _ _) "pair")
+    (other "other")))
+
+;; Three cases: below the threshold.
+;; EXPECT-NO-CS: switch \(e\.__Tag\)
+;; EXPECT-CS: switch \(e\) \{
+(type (: Expr (Union (: Num int) (: Neg Expr) (: Add Expr Expr))))
+
+(: (-> Expr int))
+(defun (eval e)
+  (match e
+    ((Num n) n)
+    ((Neg x) (- 0 (eval x)))
+    ((Add x y) (+ (eval x) (eval y)))))
+
+(defun (main)
+  (println (area (Rect 2 3)))
+  (println (small (Circle 5)))
+  (println (eval (Neg (Num 1))))
+  0)
