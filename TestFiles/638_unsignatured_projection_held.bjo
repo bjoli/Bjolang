@@ -1,0 +1,17 @@
+;; A top-level function without a signature whose body equates a projection
+;; with a type, while its implementor is still open.
+;;
+;; `ch` is `(assoc Iterable elem ?a)` for the parameter's type `?a`, and
+;; comparing it with a char defers `elem = char` until `?a` is known.
+;; Generalizing `?a` would make the implementor rigid, and the deferred
+;; equation could then never hold. The checker leaves `?a` alone instead, and
+;; the call in `main` decides it.
+(import (std prelude))
+(import (std simpletest))
+
+(defun (hash-positions arr)
+  {listing i (:for i (up-from 0)) (:for ch arr) (:when (= ch #\#))})
+
+(defun (main args)
+  (expect "the call decides the parameter's type" (hash-positions "a#b#") (list 1 3))
+  0)
