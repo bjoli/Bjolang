@@ -1713,6 +1713,10 @@ def run_name_order():
     # - In one directory for both modes: a module's C# namespace depends on
     #   its directory.
     # - BJOLANG_SERVE=0, so that no server of either mode is shared.
+    # - BJOC_GRAPH_WORKERS=1: bjoc builds the graph in one process. bjoc
+    #   hands some modules of the copy to the F# compiler, which rebuilds
+    #   their imports in place. With worker processes, which modules read an
+    #   import before and which after depends on timing.
     work = LOG_DIR / "name-order"
     shutil.rmtree(work, ignore_errors=True)
     outputs = (".out.cs", ".exe", ".dll", ".bjoi", ".pdb", ".runtimeconfig.json", ".deps.json", ".bjobuild")
@@ -1740,7 +1744,7 @@ def run_name_order():
                 f.unlink()
 
     def compile_all(mode):
-        env = dict(os.environ, BJOLANG_SERVE="0", BJOLANG_LIB=str((work / "lib").resolve()))
+        env = dict(os.environ, BJOLANG_SERVE="0", BJOC_GRAPH_WORKERS="1", BJOLANG_LIB=str((work / "lib").resolve()))
         env.pop("BJOLANG_NAME_ORDER", None)
         if mode:
             env["BJOLANG_NAME_ORDER"] = mode
