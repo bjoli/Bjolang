@@ -33,5 +33,10 @@ cd "$(dirname "${BASH_SOURCE[0]}")"
 # a module. build_compiler.sh can, and knows where the compiler is.
 ./build_compiler.sh
 
+# BJOLANG_COMPILER, as `bjo` takes it, builds the library instead: bjoc, the
+# compiler written in Bjolang, which hands what it cannot build to the
+# compiler above.
+compiler=${BJOLANG_COMPILER:-$(./build_compiler.sh --path)}
+
 echo "Building standard library..."
-exec dotnet "$(./build_compiler.sh --path)" --build-graph lib "$@"
+exec dotnet "$compiler" --build-graph lib "$@"
