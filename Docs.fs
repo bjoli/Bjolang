@@ -936,21 +936,31 @@ let private slice (lines: string[]) (r: Range) : string option =
 /// A source file's text, lines and tokens, read once per text: every doc in a
 /// module asks for its file, and tokenizing the file for each would cost a
 /// module of many docs seconds.
-let private sources = Collections.Generic.Dictionary<string, string * string[] * LexedToken[]>()
+///
+/// - Each entry keeps the file's write time and length when it was read. A
+///   compile server lives across edits, so an entry is used only while the
+///   file on disk still has both.
+/// - Text a host holds is compared with the entry's text instead.
+let private sources =
+    Collections.Generic.Dictionary<string, string * struct (DateTime * int64) * string[] * LexedToken[]>()
+
+let private sourceStamp (file: string) : struct (DateTime * int64) =
+    let info = IO.FileInfo file
+    struct (info.LastWriteTimeUtc, info.Length)
 
 let private sourceOf (file: string) : (string[] * LexedToken[]) option =
-    // Text a host holds changes under the same path, so it is kept with the
-    // text it was read from and read again when that differs.
     let held = Paths.sourceOverrides.Value.TryFind(IO.Path.GetFullPath file)
 
     match sources.TryGetValue file, held with
-    | (true, (_, lines, tokens)), None -> Some(lines, tokens)
-    | (true, (text, lines, tokens)), Some current when String.Equals(text, current) -> Some(lines, tokens)
+    | (true, (text, _, lines, tokens)), Some current when String.Equals(text, current) -> Some(lines, tokens)
+    | (true, (_, stamp, lines, tokens)), None when IO.File.Exists file && sourceStamp file = stamp ->
+        Some(lines, tokens)
     | _ when IO.File.Exists file ->
         try
+            let stamp = sourceStamp file
             let text = Paths.readSource file
             let lines, tokens = linesOf text, Array.ofList (Lexer.tokenize file text)
-            sources[file] <- (text, lines, tokens)
+            sources[file] <- (text, stamp, lines, tokens)
             Some(lines, tokens)
         with _ ->
             None
