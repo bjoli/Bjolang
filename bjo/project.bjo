@@ -200,20 +200,27 @@
 (: string)
 (def target-framework (str "net" (int->string (version-major clr-runtime-version)) ".0"))
 
-;; The compiler's directory, where the Bjolang runtime's assemblies are: a
-;; package's C# glue is compiled against them. The launcher exports the
-;; compiler's path as `BJOLANG_COMPILER`; without it, the compiler is where
-;; `build_compiler.sh` puts it.
+;; The F# compiler's directory, where the Bjolang runtime's assemblies are:
+;; a package's C# glue is compiled against them, and `Bjolang.dll` there
+;; precompiles NuGet packages.
+;; - The directory of `BJOLANG_COMPILER`, which the launcher exports, when
+;;   the runtime is there.
+;; - Otherwise `bin/compiler` in the installation, where `build_compiler.sh`
+;;   puts the compiler. `BJOLANG_COMPILER` may name another compiler, such
+;;   as bjoc, which has no runtime beside it.
 (: (-> string))
 (defun (compiler-dir)
+  (def installed
+    (path-combine (match (get-environment-variable "BJO_ROOT")
+                    ((Some dir) dir)
+                    (None (path-absolute (path-combine clr-base-dir ".."))))
+                  "bin"
+                  "compiler"))
   (match (get-environment-variable "BJOLANG_COMPILER")
-    ((Some path) (option-ref-or (parent-directory (path-absolute path)) "."))
-    (None
-     (path-combine (match (get-environment-variable "BJO_ROOT")
-                     ((Some dir) dir)
-                     (None (path-absolute (path-combine clr-base-dir ".."))))
-                   "bin"
-                   "compiler"))))
+    ((Some path)
+     (def dir (option-ref-or (parent-directory (path-absolute path)) "."))
+     (if (file-exists? (path-combine dir "BjolangRuntime.dll")) dir installed))
+    (None installed)))
 
 (: (-> Project string))
 (defun (project-lock-file p)
