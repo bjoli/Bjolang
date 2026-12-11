@@ -26,12 +26,13 @@
 # worker, and ReadyToRun saves the time a JIT-only compiler spends compiling
 # itself at each start. The compiler's output is the same either way.
 #
-# The image is composite: the compiler and the assemblies it ships with
-# (FSharp.Core, vendor/Map, the runtime library) are compiled together into
-# Bjolang.r2r.dll. ReadyToRun precompiles a generic method only inside one
-# version bubble, so without it every instantiation of FSharp.Core's or
-# vendor/Map's code over a `Name` (an int) is JIT-compiled at each start.
-# The .NET framework stays outside the image.
+# The image is composite: the compiler, FSharp.Core and vendor/Map are
+# compiled together into Bjolang.r2r.dll. ReadyToRun precompiles a generic
+# method only inside one version bubble, so without it every instantiation of
+# FSharp.Core's or vendor/Map's code over a `Name` (an int) is JIT-compiled at
+# each start. The .NET framework stays outside the image, and so do the
+# runtime assemblies, which programs load and `bjo publish` copies (see
+# Bjolang.fsproj).
 #
 # `dotnet build -c Release` still works and writes bin/Release/net11.0, which
 # is what an editor or a debugger uses. No tool runs that build.

@@ -232,4 +232,20 @@
         <ProjectReference Include="vendor/Map/Map.csproj" />
     </ItemGroup>
 
+    <ItemGroup>
+        <!-- The runtime assemblies stay out of the composite ReadyToRun image
+             (see build_compiler.sh). Each is precompiled on its own.
+
+             - Programs link the runtime from bin/compiler (`Paths.runtimeDir`).
+             - A component of a composite image loads only with
+               Bjolang.r2r.dll beside it. `bjo publish` copies the runtime
+               without it, and the runtime fails fast at load.
+             - A program would also map the compiler's whole image to load
+               the runtime. -->
+        <PublishReadyToRunCompositeExclusions Include="BjolangRuntime.dll" />
+        <PublishReadyToRunCompositeExclusions Include="SchemeList.dll" />
+        <PublishReadyToRunCompositeExclusions Include="BjoString.dll" />
+        <PublishReadyToRunCompositeExclusions Include="BjoRx.dll" />
+    </ItemGroup>
+
 </Project>
