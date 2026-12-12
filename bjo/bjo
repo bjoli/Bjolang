@@ -44,8 +44,8 @@ export BJO_ROOT
 # Where the compiler is, and how it is built, is build_compiler.sh's to know.
 # Exported, so that bjo.bjo uses the same one rather than a path of its own.
 # - A `BJOLANG_COMPILER` that is already set is kept: bjo.bjo then builds
-#   programs with that compiler, such as bjoc. bjo itself is still built
-#   with this one.
+#   programs with that compiler, such as bjoc, and bjo itself is built
+#   with it too.
 BUILD_COMPILER="$BJO_ROOT/build_compiler.sh"
 COMPILER_DLL="$("$BUILD_COMPILER" --path)"
 export BJOLANG_COMPILER="${BJOLANG_COMPILER:-$COMPILER_DLL}"
@@ -102,7 +102,7 @@ build_compiler() {
 # another installation breaks when that one moves.
 build_bjo() {
     [ "$QUIET" = 1 ] || echo "Building bjo..." >&2
-    BJOLANG_HOME="$BJO_ROOT" building dotnet "$COMPILER_DLL" --runtime tiered-pgo=false --runtime gc-server=true --runtime gc-dynamic-adaptation=true --runtime gc-concurrent=false "$SOURCE"
+    BJOLANG_HOME="$BJO_ROOT" building dotnet "$BJOLANG_COMPILER" --runtime tiered-pgo=false --runtime gc-server=true --runtime gc-dynamic-adaptation=true --runtime gc-concurrent=false "$SOURCE"
 }
 
 if [ "$1" = "rebjo" ]; then
