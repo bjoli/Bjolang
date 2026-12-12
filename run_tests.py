@@ -133,6 +133,21 @@ COMPILER_DLL = Path(os.environ.get("BJOLANG_COMPILER")
                     or subprocess.run(["./build_compiler.sh", "--path"],
                                       capture_output=True, text=True, check=True).stdout.strip())
 
+# Whether the compiler writes C# (`--emit-cs`, `--emit-cs-beside`): the F#
+# compiler does. bjoc writes IL, and rejects the flags as deprecated. Only
+# the codegen tests read the C#; the other checks compare the assemblies.
+EMITS_CS = COMPILER_DLL.name == "Bjolang.dll"
+
+
+def built_hashes(path):
+    """The MD5 of each of the `.exe`, `.dll` and `.pdb` built from `path`."""
+    built = {}
+    for ext in (".exe", ".dll", ".pdb"):
+        f = Path(path).with_suffix(ext)
+        if f.exists():
+            built[ext] = hashlib.md5(f.read_bytes()).hexdigest()
+    return built
+
 print_color(BLUE, "Checking if compiler needs rebuilding...")
 result = subprocess.run(["./build_compiler.sh"], capture_output=True, text=True)
 if result.returncode != 0:
@@ -189,9 +204,11 @@ def compile_one(bjo_file, lib=False, debug=False):
     if lib:
         cmd.append("--lib")
     if debug:
-        # The place the batch's --emit-cs-beside chooses, so that whoever
-        # reads the generated C# finds it in one place.
-        cmd += ["--debug", "--emit-cs", str(path.with_suffix(".out.cs"))]
+        cmd.append("--debug")
+        if EMITS_CS:
+            # The place the batch's --emit-cs-beside chooses, so that whoever
+            # reads the generated C# finds it in one place.
+            cmd += ["--emit-cs", str(path.with_suffix(".out.cs"))]
     cmd.append(str(path))
 
     res = subprocess.run(cmd, capture_output=True, text=True)
@@ -231,8 +248,10 @@ def batch_compile(files, lib=False, debug=False, if_stale=False, tag="batch", pr
     if lib:
         cmd.append("--lib")
     if debug:
-        # Each input's C# beside it, for the codegen tests to read.
-        cmd += ["--debug", "--emit-cs-beside"]
+        cmd.append("--debug")
+        if EMITS_CS:
+            # Each input's C# beside it, for the codegen tests to read.
+            cmd.append("--emit-cs-beside")
     if if_stale:
         cmd.append("--if-stale")
 
@@ -1336,6 +1355,9 @@ def run_codegen_tests():
             c_failed += 1
             c_failures.append(f"{cs_name}.bjo: did not compile")
             continue
+        # A compiler that writes no C# is checked only for compiling.
+        if not EMITS_CS:
+            continue
 
         cs_missing = None
         cs_present = None
@@ -1519,9 +1541,16 @@ def run_batch_matches_alone():
         shutil.copy(f, work / Path(f).name)
         copies.append(work / Path(f).name)
 
+    # The F# compiler's batch emits with Roslyn in process, which does not
+    # give a compile alone's bytes, so its C# is compared instead. bjoc's
+    # assemblies are compared.
+    emit_flags = ["--emit-cs-beside"] if EMITS_CS else []
+
     def emitted(path):
-        cs = path.with_suffix(".out.cs")
-        return cs.read_text() if cs.exists() else None
+        if EMITS_CS:
+            cs = path.with_suffix(".out.cs")
+            return cs.read_text() if cs.exists() else None
+        return built_hashes(path)
 
     def clean(path):
         for ext in (".out.cs", ".exe", ".dll", ".bjoi", ".pdb", ".runtimeconfig.json", ".deps.json", ".bjobuild"):
@@ -1532,7 +1561,7 @@ def run_batch_matches_alone():
     report = work / "batch.report"
     COMPILER_SLOTS.acquire(1)
     try:
-        subprocess.run(["dotnet", str(COMPILER_DLL), "--batch", "--emit-cs-beside", "--report", str(report)]
+        subprocess.run(["dotnet", str(COMPILER_DLL), "--batch", *emit_flags, "--report", str(report)]
                        + [str(c) for c in copies], capture_output=True, text=True)
     finally:
         COMPILER_SLOTS.release()
@@ -1550,7 +1579,7 @@ def run_batch_matches_alone():
     def alone(path):
         COMPILER_SLOTS.acquire(1)
         try:
-            res = subprocess.run(["dotnet", str(COMPILER_DLL), "--emit-cs-beside", str(path)],
+            res = subprocess.run(["dotnet", str(COMPILER_DLL), *emit_flags, str(path)],
                                  capture_output=True, text=True)
         finally:
             COMPILER_SLOTS.release()
@@ -1568,7 +1597,7 @@ def run_batch_matches_alone():
             b_failures.append(f"{name}: exit {batch_status.get(name)} in the batch, {status} alone")
         elif in_batch[name] != cs:
             b_failed += 1
-            b_failures.append(f"{name}: the batch's C# differs from the C# it compiles to alone")
+            b_failures.append(f"{name}: the batch's {'C#' if EMITS_CS else 'assemblies'} differ from what it compiles to alone")
 
     return "batchsame", b_total, b_failed, b_failures
 
@@ -1576,7 +1605,7 @@ def run_server_matches_alone():
     # A compile server (Serve.fs) runs many compiles in one process and keeps
     # the checked imports between them, as a batch does. Each compile must
     # still give what it gives in a process of its own: the same exit code,
-    # the same stdout and stderr, the same C# and the same assembly.
+    # the same stdout and stderr, and the same assemblies and PDB.
     # - The files compile one after another in one server, so that what one
     #   leaves behind reaches the next. A library and the program that
     #   imports it are among them, and so are error tests.
@@ -1603,7 +1632,7 @@ def run_server_matches_alone():
         shutil.copy(f, work / Path(f).name)
         copies.append(work / Path(f).name)
 
-    outputs = (".out.cs", ".exe", ".dll", ".bjoi", ".pdb", ".runtimeconfig.json", ".deps.json", ".bjobuild")
+    outputs = (".exe", ".dll", ".bjoi", ".pdb", ".runtimeconfig.json", ".deps.json", ".bjobuild")
 
     def clean():
         for c in copies:
@@ -1613,16 +1642,11 @@ def run_server_matches_alone():
     def compile_one(env, c):
         COMPILER_SLOTS.acquire(1)
         try:
-            res = subprocess.run(["dotnet", str(COMPILER_DLL), "--emit-cs-beside", str(c)],
+            res = subprocess.run(["dotnet", str(COMPILER_DLL), str(c)],
                                  env=env, capture_output=True, text=True)
         finally:
             COMPILER_SLOTS.release()
-        built = {}
-        for ext in (".out.cs", ".exe", ".dll"):
-            f = c.with_suffix(ext)
-            if f.exists():
-                built[ext] = hashlib.md5(f.read_bytes()).hexdigest()
-        return (res.returncode, res.stdout, res.stderr, built)
+        return (res.returncode, res.stdout, res.stderr, built_hashes(c))
 
     def compile_all(env):
         results = {}
@@ -1707,11 +1731,11 @@ def run_name_order():
     # - the libraries under lib/, by a graph build: each assembly, each .bjoi
     #   and what the build said;
     # - the error and warning tests and a sample of the numbered tests, in one
-    #   batch: each file's exit code, diagnostics and C#.
+    #   batch: each file's exit code, diagnostics and assemblies.
     # A difference is an output site that iterates names in id order. It
     # should sort them by text (Name.entriesByText, Name.sortByText).
-    # - In one directory for both modes: a module's C# namespace depends on
-    #   its directory.
+    # - In one directory for both modes: a module's namespace depends on its
+    #   directory.
     # - BJOLANG_SERVE=0, so that no server of either mode is shared.
     # - BJOC_GRAPH_WORKERS=1: bjoc builds the graph in one process. bjoc
     #   hands some modules of the copy to the F# compiler, which rebuilds
@@ -1719,7 +1743,7 @@ def run_name_order():
     #   import before and which after depends on timing.
     work = LOG_DIR / "name-order"
     shutil.rmtree(work, ignore_errors=True)
-    outputs = (".out.cs", ".exe", ".dll", ".bjoi", ".pdb", ".runtimeconfig.json", ".deps.json", ".bjobuild")
+    outputs = (".exe", ".dll", ".bjoi", ".pdb", ".runtimeconfig.json", ".deps.json", ".bjobuild")
     shutil.copytree("lib", work / "lib",
                      ignore=shutil.ignore_patterns(*["*" + ext for ext in outputs]))
     (work / "tests").mkdir()
@@ -1756,7 +1780,7 @@ def run_name_order():
             graph = subprocess.run(["dotnet", str(COMPILER_DLL), "--build-graph", str(work / "lib")],
                                    env=env, capture_output=True, text=True)
             report.unlink(missing_ok=True)
-            subprocess.run(["dotnet", str(COMPILER_DLL), "--batch", "--emit-cs-beside",
+            subprocess.run(["dotnet", str(COMPILER_DLL), "--batch",
                             "--files-from", str(list_file), "--report", str(report)],
                            env=env, capture_output=True, text=True)
         finally:
@@ -1768,21 +1792,29 @@ def run_name_order():
         for f in sorted((work / "lib").rglob("*")):
             if f.suffix in (".dll", ".bjoi"):
                 results[str(f.relative_to(work))] = hashlib.md5(f.read_bytes()).hexdigest()
+        reported = 0
         if report.exists():
             for line in report.read_text().splitlines():
                 if line.strip():
                     entry = json.loads(line)
                     results[Path(entry["file"]).name] = (entry["status"], entry["output"])
+                    reported += 1
         for c in copies:
-            cs = c.with_suffix(".out.cs")
-            results[c.name + " C#"] = cs.read_text() if cs.exists() else None
-        return results
+            results[c.name + " assemblies"] = built_hashes(c)
+        return results, reported
 
-    normal = compile_all(None)
-    scrambled = compile_all("scrambled")
+    normal, normal_reported = compile_all(None)
+    scrambled, scrambled_reported = compile_all("scrambled")
     clean()
 
     total, failed, failures = 0, 0, []
+    # A batch that stops early reports the same nothing in both modes, which
+    # would compare equal.
+    for mode, reported in (("normal", normal_reported), ("scrambled", scrambled_reported)):
+        total += 1
+        if reported != len(copies):
+            failed += 1
+            failures.append(f"the batch in {mode} order: reported {reported} of {len(copies)} files")
     for key in sorted(set(normal) | set(scrambled)):
         total += 1
         if normal.get(key) != scrambled.get(key):
