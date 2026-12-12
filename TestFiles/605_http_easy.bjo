@@ -41,6 +41,7 @@
   (reply-header!     (: System.Net.HttpListenerResponse.AddHeader (-> ServerResponse string string void)))
   (reply-stream      (: System.Net.HttpListenerResponse.OutputStream (-> ServerResponse Stream) #:get))
   (reply-done!       (: System.Net.HttpListenerResponse.Close (-> ServerResponse void)))
+  (keep-alive!       (: System.Net.HttpListenerResponse.KeepAlive (-> ServerResponse bool void) #:set))
   (stream-write!     (: System.IO.Stream.Write (-> Stream (Array byte) int int void)))
   (stream-flush!     (: System.IO.Stream.Flush (-> Stream void)))
   (sleep             (: System.Threading.Tasks.Task.Delay (-> int void) #:async)))
@@ -63,10 +64,18 @@
 
 ;; Answers one request. A client that has gone away makes the write raise,
 ;; which the timeout checks cause on purpose, so every failure is ignored.
+;;
+;; Each reply closes its connection (`Connection: close`). The timeout
+;; checks leave handlers that write after their client has gone. Under load
+;; such a late failure coincided with a later request on a kept-alive
+;; connection getting no answer ("invalid status line"), with either
+;; compiler's build. A connection per request leaves the client nothing to
+;; reuse.
 (: (-bjo-> Context void))
 (defbjo (handle ctx)
   (def req (context-request ctx))
   (def resp (context-response ctx))
+  (keep-alive! resp #f)
   (def path (request-path req))
   (def verb (request-verb req))
   (defun (reply! code content-type body)
@@ -377,7 +386,9 @@
   (expect (named "fetch-many runs the requests at the same time")
           (string-join (vec-map shown four) "|")
           "done|done|done|done")
-  (expect-true (named "in less time than one after another") (< (stopwatch-ms sw) 1500L))
+  ;; One after another takes at least 2000 ms, so any time under that shows
+  ;; they overlapped. The margin is for a loaded machine.
+  (expect-true (named "in less time than one after another") (< (stopwatch-ms sw) 1900L))
 
   (expect (named "#:parallel 0 raises")
           (match (try (fetch-many [(at "/hello")] #:parallel 0) #:catch (System.ArgumentException))
