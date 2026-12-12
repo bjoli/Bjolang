@@ -54,6 +54,11 @@ os.environ.setdefault("DOTNET_CLI_HOME", "/tmp")
 # A test that asks git for a password has gone wrong; it must not stop to ask.
 os.environ["GIT_TERMINAL_PROMPT"] = "0"
 
+# The installation the tests compile against: this tree, unless
+# BJOLANG_HOME names another. An installed bjoc otherwise uses the standard
+# library and runtime of its own install (install.sh in bjoc).
+os.environ.setdefault("BJOLANG_HOME", str(Path(__file__).resolve().parent))
+
 GIT = ["git", "-c", "user.name=bjo tests", "-c", "user.email=bjo@example.invalid",
        "-c", "commit.gpgsign=false", "-c", "init.defaultBranch=main"]
 

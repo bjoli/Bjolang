@@ -34,6 +34,11 @@ os.environ["DOTNET_CLI_TELEMETRY_OPTOUT"] = "1"
 os.environ["DOTNET_NOLOGO"] = "1"
 os.environ["DOTNET_CLI_HOME"] = "/tmp"
 
+# The installation the tests compile against: this tree, unless
+# BJOLANG_HOME names another. An installed bjoc otherwise uses the standard
+# library and runtime of its own install (install.sh in bjoc).
+os.environ.setdefault("BJOLANG_HOME", str(Path(__file__).resolve().parent))
+
 # Color definitions
 RED = '\033[0;31m'
 GREEN = '\033[0;32m'
