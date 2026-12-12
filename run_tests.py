@@ -1417,7 +1417,9 @@ def run_repl_tests():
             cleaned_lines = []
             for line in res.stdout.splitlines():
                 line = re.sub(r'^(bjo> |\.\.\.> )*', '', line)
-                if not re.match(r'^(Building imported module|$)', line):
+                # Sessions run at the same time, so one may wait for
+                # another's build of a shared import.
+                if not re.match(r'^(Building imported module|Waiting for another build of|$)', line):
                     cleaned_lines.append(line)
             out_text = "\n".join(cleaned_lines) + ("\n" if cleaned_lines else "")
             
