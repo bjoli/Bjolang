@@ -1,0 +1,19 @@
+;; A view's step that needs statements: a `let` inside it. The C# backend
+;; rejects it (errors/view_needs_statements.bjo), since C# has no statement
+;; position in a clause's `when`. IL has no such limit.
+;; BACKEND: il
+
+(: (-> int string))
+(defun (pick n)
+  (match n
+    ((:view (fun (x) (let ((doubled (* x 2))) (< 10 doubled))) #t) "big")
+    (_ "small")))
+
+(defun (main args)
+  (unless (= (pick 9) "big")
+    (println "FAILURE: (pick 9) should be big: 18 is more than 10"))
+  (unless (= (pick 4) "small")
+    (println "FAILURE: (pick 4) should be small: 8 is not more than 10"))
+  (println (pick 9))
+  (println (pick 4))
+  0)

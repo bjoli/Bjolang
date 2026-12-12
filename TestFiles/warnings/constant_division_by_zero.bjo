@@ -1,0 +1,8 @@
+;; A constant integer divided by zero always throws. IL compiles it, so bjoc
+;; warns where the C# backend rejects it (errors/constant_division_by_zero.bjo).
+;; BACKEND: il
+;; EXPECT-WARNING: an integer divided by the constant zero
+(defun (main args)
+  (println (/ 10 0))
+  (println (% 10 0))
+  0)

@@ -526,10 +526,32 @@ if SELECTED is not None:
     print_color(BLUE, f"--touching {', '.join(TOUCHING)}: {len(prefixes)} groups, "
                       f"{len(selected(all_error_files))} error, {len(selected(all_warning_files))} warning and "
                       f"{len(selected(all_codegen_files))} codegen tests.")
-error_files = selected(all_error_files)
-warning_files = selected(all_warning_files)
-raises_files = selected(all_raises_files)
-codegen_files = selected(all_codegen_files)
+def backend_of(path):
+    """The backend a test is for: `cs` or `il` from its `;; BACKEND:` line,
+    or None for a test of the language, which runs under both. A test whose
+    outcome is set by one backend (C# rejects a constant divided by zero,
+    IL does not) is written once for each."""
+    with open(path, errors="replace") as f:
+        for line in f:
+            m = re.match(r'^\s*;;\s*BACKEND:\s*(cs|il)\s*$', line)
+            if m:
+                return m.group(1)
+    return None
+
+
+def for_backend(files):
+    """The files of `files` that run under the compiler being tested."""
+    mine = "cs" if EMITS_CS else "il"
+    return [f for f in files if backend_of(f) in (None, mine)]
+
+
+bjo_files = for_backend(bjo_files)
+groups = {p: for_backend(fs) for p, fs in groups.items()}
+prefixes = [p for p in prefixes if groups[p]]
+error_files = for_backend(selected(all_error_files))
+warning_files = for_backend(selected(all_warning_files))
+raises_files = for_backend(selected(all_raises_files))
+codegen_files = for_backend(selected(all_codegen_files))
 
 # Hur länge ett testprogram får köra.
 #

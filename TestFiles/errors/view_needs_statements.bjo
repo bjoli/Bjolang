@@ -1,6 +1,8 @@
 ;; A view's step is emitted inside the clause's `when`, where C# has no
 ;; statement position — the same limit a `#:when` guard has, and reported the
 ;; same way. A `let` in the step is what runs into it.
+;; IL has no such limit: 639_view_step_statements.bjo is the IL test.
+;; BACKEND: cs
 ;;
 ;; EXPECT-ERROR: this view's step needs statements to evaluate
 

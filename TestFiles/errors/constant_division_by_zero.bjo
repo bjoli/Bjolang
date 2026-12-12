@@ -1,4 +1,6 @@
 ;; A constant divided by zero is refused by C# even inside unchecked (CS0020).
+;; IL has no such rule: warnings/constant_division_by_zero.bjo is the IL test.
+;; BACKEND: cs
 ;; EXPECT-ERROR: a constant integer divided by zero
 (defun (main args)
   (println (/ 10 0))
