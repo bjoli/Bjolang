@@ -35,6 +35,9 @@ namespace Bjolang.Runtime;
 /// - While `run/interactive` waits for a child (`EnterInteractive`), SIGINT
 ///   and SIGQUIT are the child's: the terminal sends them to the whole
 ///   process group. Here they are cancelled, and a SIGINT is not counted.
+///   With the `posix_spawn` backend they are also set to SIG_IGN during the
+///   wait, so one that is handled after the wait ended was never sent here
+///   (see `Interactive`).
 ///   At other times SIGQUIT keeps its default action.
 ///
 /// The grace period:

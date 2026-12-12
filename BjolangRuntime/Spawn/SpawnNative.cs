@@ -23,6 +23,7 @@ internal static unsafe partial class SpawnNative {
     internal const int O_CLOEXEC = 0x80000;
     internal const int F_DUPFD_CLOEXEC = 1030;
     internal const int WNOHANG = 1;
+    internal const int SIGINT = 2;
     internal const int SIGKILL = 9;
     internal const int SIGSTOP = 19;
     internal const int SIGCHLD = 17;
