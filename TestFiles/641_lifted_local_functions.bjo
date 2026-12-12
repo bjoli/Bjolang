@@ -1,0 +1,90 @@
+;; A local function that is not a join block becomes a static method that
+;; takes what it captures as arguments. These are the cases where passing
+;; the captured values could return the wrong value:
+;; - a captured variable that is stored to after the function is made;
+;; - a local function that calls another, and one used as a value;
+;; - a lambda, a sequence and an async function that capture one;
+;; - type variables of the enclosing function, and the function's own.
+(import (std prelude))
+(import (std simpletest))
+
+(: (-> int int int))
+(defun (scaled k n)
+  (: (-> int int))
+  (defun (times x) (* x k))
+  (+ (times n) (times (+ n 1))))
+
+;; The function reads the variable as it is at each call.
+(: (-> int))
+(defun (counted)
+  (def/mutable seen 0)
+  (: (-> int int))
+  (defun (bump by) (set! seen (+ seen by)) seen)
+  (ignore (bump 1))
+  (ignore (bump 10))
+  (set! seen (+ seen 100))
+  (+ (bump 1000) 0))
+
+;; One local function calls another, which captures a different variable.
+(: (-> int int int))
+(defun (nested a b)
+  (: (-> int int))
+  (defun (inner x) (+ x a))
+  (: (-> int int))
+  (defun (outer x) (* (inner x) b))
+  (+ (outer 1) (outer 2)))
+
+;; A local function as a value, and in a lambda.
+(: (-> int (List int) (List int)))
+(defun (shifted by xs)
+  (: (-> int int))
+  (defun (shift x) (+ x by))
+  (list-append (list-map shift xs) (list-map (fun (x) (shift (* x 10))) xs)))
+
+;; A sequence that calls a local function.
+(: (-> int (List int)))
+(defun (sequenced k)
+  (: (-> int int))
+  (defun (f x) (* x k))
+  (->list (seq (yield (f 1)) (yield (f 2)))))
+
+;; A type variable of the enclosing function, and the function's own.
+(: (-> %a (List %b) (List (Tuple %a %b))))
+(defun (paired a bs)
+  (: (-> %b (Tuple %a %b)))
+  (defun (pair b) (Tuple a b))
+  (list-map pair bs))
+
+(: (-> int (Tuple string int)))
+(defun (both k)
+  (: (-> (List %c) %c))
+  (defun (pick xs) (list-ref xs k))
+  (Tuple (pick (list "x" "y" "z")) (pick (list 1 2 3))))
+
+;; A local function inside a lambda, which captures the lambda's parameter
+;; and what the lambda captures.
+(: (-> int (List int) (List int)))
+(defun (in-lambda base xs)
+  (list-map (fun (x)
+              (: (-> int int))
+              (defun (plus y) (+ y x base))
+              (plus 1))
+            xs))
+
+;; An async local function.
+(: (-bjo-> int int))
+(defbjo (awaited k)
+  (defun (later x) (sync (timeout (milliseconds 1))) (* x k))
+  (+ (later 2) (later 3)))
+
+(defbjo (main)
+  (expect "a captured parameter" (scaled 3 4) 27)
+  (expect "a variable stored to" (counted) 1111)
+  (expect "one calls another" (nested 5 2) 26)
+  (expect "as a value and in a lambda" (shifted 1 (list 1 2)) (list 2 3 11 21))
+  (expect "in a sequence" (sequenced 4) (list 4 8))
+  (expect "type variables" (paired "a" (list 1 2)) (list (Tuple "a" 1) (Tuple "a" 2)))
+  (expect "its own type variable, at two types" (both 2) (Tuple "z" 3))
+  (expect "inside a lambda" (in-lambda 100 (list 1 2)) (list 102 103))
+  (expect "async" (awaited 10) 50)
+  0)
