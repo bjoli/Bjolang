@@ -97,9 +97,12 @@ build_compiler() {
 #   and with workstation GC the threads wait on the collector. Formatting the
 #   whole source tree takes half the time. Without dynamic adaptation it takes
 #   25% less again, for three times the peak memory.
+# bjo is part of this tree, so it is built against this tree's library and
+# runtime whatever installation BJOLANG_HOME names: a bjo linked against
+# another installation breaks when that one moves.
 build_bjo() {
     [ "$QUIET" = 1 ] || echo "Building bjo..." >&2
-    building dotnet "$COMPILER_DLL" --runtime tiered-pgo=false --runtime gc-server=true --runtime gc-dynamic-adaptation=true --runtime gc-concurrent=false "$SOURCE"
+    BJOLANG_HOME="$BJO_ROOT" building dotnet "$COMPILER_DLL" --runtime tiered-pgo=false --runtime gc-server=true --runtime gc-dynamic-adaptation=true --runtime gc-concurrent=false "$SOURCE"
 }
 
 if [ "$1" = "rebjo" ]; then
@@ -120,6 +123,7 @@ fi
 # project.bjo, resolve.bjo, git.bjo, lock.bjo, manifest.bjo — without anything
 # here knowing their names. It is a stat per entry over a list of a few dozen,
 # not the walk of the whole tree that asking the same about the compiler cost.
+# A missing assembly (`dep`) makes it stale too: bjo.exe cannot load it.
 bjo_is_stale() {
     local record="$BJO_DIR/bjo.bjobuild"
     [ -f "$record" ] || return 0
@@ -133,6 +137,9 @@ bjo_is_stale() {
                     *) path="$BJO_DIR/$value" ;;
                 esac
                 if [ -e "$path" ] && [ "$path" -nt "$EXE" ]; then
+                    return 0
+                fi
+                if [ "$key" = dep ] && [ ! -e "$path" ]; then
                     return 0
                 fi
                 ;;
