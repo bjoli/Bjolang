@@ -37,7 +37,7 @@
   project-frameworks-file write-frameworks
 
   ;; NuGet
-  project-nuget-dir project-nuget-lock-file target-framework compiler-dir
+  project-nuget-dir project-nuget-lock-file target-framework compiler-dir compiler-program
 
   ;; Sources
   sources-under
@@ -201,8 +201,7 @@
 (def target-framework (str "net" (int->string (version-major clr-runtime-version)) ".0"))
 
 ;; The F# compiler's directory, where the Bjolang runtime's assemblies are:
-;; a package's C# glue is compiled against them, and `Bjolang.dll` there
-;; precompiles NuGet packages.
+;; a package's C# glue is compiled against them.
 ;; - The directory of `BJOLANG_COMPILER`, which the launcher exports, when
 ;;   the runtime is there.
 ;; - Otherwise `bin/compiler` in the installation, where `build_compiler.sh`
@@ -221,6 +220,14 @@
      (def dir (option-ref-or (parent-directory (path-absolute path)) "."))
      (if (file-exists? (path-combine dir "BjolangRuntime.dll")) dir installed))
     (None installed)))
+
+;; The compiler that precompiles NuGet packages: `BJOLANG_COMPILER`, which
+;; may be bjoc, else `Bjolang.dll` in `compiler-dir`.
+(: (-> string))
+(defun (compiler-program)
+  (match (get-environment-variable "BJOLANG_COMPILER")
+    ((Some path) #:when (not (= path "")) (path-absolute path))
+    (_ (path-combine (compiler-dir) "Bjolang.dll"))))
 
 (: (-> Project string))
 (defun (project-lock-file p)

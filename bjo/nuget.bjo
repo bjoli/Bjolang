@@ -619,7 +619,7 @@
     (raise-err (file-write-text pending inputs))
     (def arguments
       (list->vec
-       (list (path-combine (compiler-dir) "Bjolang.dll") "--precompile-packages" dir pending)))
+       (list (compiler-program) "--precompile-packages" dir pending)))
     (match (run/output '(dotnet ,arguments))
       ((Err e) (Err (str "bjo: could not run the compiler: " (run-error-message e))))
       ((Ok (Tuple 0 out))
