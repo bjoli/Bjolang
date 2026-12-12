@@ -39,8 +39,10 @@ cd "$(dirname "${BASH_SOURCE[0]}")"
 compiler=${BJOLANG_COMPILER:-$(./build_compiler.sh --path)}
 
 # This tree's library, unless BJOLANG_HOME names another installation: an
-# installed bjoc otherwise uses the library of its own install.
+# installed bjoc otherwise uses the library of its own install. The library
+# built is the one the compiler resolves imports to, so a library is never
+# built against another's modules.
 export BJOLANG_HOME=${BJOLANG_HOME:-$PWD}
 
 echo "Building standard library..."
-exec dotnet "$compiler" --build-graph lib "$@"
+exec dotnet "$compiler" --build-graph "$BJOLANG_HOME/lib" "$@"
