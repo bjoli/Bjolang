@@ -89,6 +89,14 @@
     (if (= m 0) k (+ 1 (step))))
   (go n))
 
+;; A recursive local function that captures a variable and calls itself
+;; outside tail position, called directly and from a lambda.
+(: (-> int (List int) (List int)))
+(defun (scaled-fibs k xs)
+  (: (-> int int))
+  (defun (fib x) (if (< x 2) (* x k) (+ (fib (- x 1)) (fib (- x 2)))))
+  (Cons (fib 10) (list-map (fun (x) (fib x)) xs)))
+
 (defbjo (main)
   (expect "a captured parameter" (scaled 3 4) 27)
   (expect "a variable stored to" (counted) 1111)
@@ -100,4 +108,5 @@
   (expect "inside a lambda" (in-lambda 100 (list 1 2)) (list 102 103))
   (expect "async" (awaited 10) 50)
   (expect "inside a recursive local function, calling it" (counted-down 100 3) 103)
+  (expect "a recursive local function that captures" (scaled-fibs 2 (list 1 5)) (list 110 2 10))
   0)
