@@ -77,6 +77,18 @@
   (defun (later x) (sync (timeout (milliseconds 1))) (* x k))
   (+ (later 2) (later 3)))
 
+;; A recursive local function is a closure. A local function inside it that
+;; calls it back takes that closure as an argument, so the lifted method's
+;; signature names the closure's class.
+(: (-> int int int))
+(defun (counted-down k n)
+  (: (-> int int))
+  (defun (go m)
+    (: (-> int))
+    (defun (step) (go (- m 1)))
+    (if (= m 0) k (+ 1 (step))))
+  (go n))
+
 (defbjo (main)
   (expect "a captured parameter" (scaled 3 4) 27)
   (expect "a variable stored to" (counted) 1111)
@@ -87,4 +99,5 @@
   (expect "its own type variable, at two types" (both 2) (Tuple "z" 3))
   (expect "inside a lambda" (in-lambda 100 (list 1 2)) (list 102 103))
   (expect "async" (awaited 10) 50)
+  (expect "inside a recursive local function, calling it" (counted-down 100 3) 103)
   0)
