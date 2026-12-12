@@ -1,0 +1,61 @@
+;; A vec of literals is built once and shared by every evaluation. These are
+;; the cases where sharing could return the wrong value:
+;; - the same text at two element types, which must not share one field;
+;; - a vec of vecs, whose inner vecs are shared values too;
+;; - an empty vec in a generic function, which is not of ground type;
+;; - an element that reads a module-level `def`, which is not a literal;
+;; - writes through a shared vec, which must not change it.
+(import (std prelude))
+(import (std simpletest))
+
+(def offset 100)
+
+(: (-> (Vec int)))
+(defun (ints) [1 2 3])
+
+(: (-> (Vec long)))
+(defun (longs) [1 2 3])
+
+(: (-> (Vec double)))
+(defun (doubles) [1.0 2.0 3.0])
+
+(: (-> (Vec (Vec string))))
+(defun (grid) [["a" "b"] ["c"] []])
+
+(: (-> (Vec %a)))
+(defun (nothing) [])
+
+(: (-> (Vec int)))
+(defun (with-offset) [1 offset])
+
+(: (-> int string))
+(defun (pick i) (vec-ref ["zero" "one" "two"] i))
+
+(defun (main)
+  (expect "an int vec" (vec-ref (ints) 2) 3)
+  (expect "a long vec of the same text" (vec-ref (longs) 2) 3L)
+  (expect "a double vec" (vec-ref (doubles) 1) 2.0)
+
+  (expect "the outer vec" (vec-length (grid)) 3)
+  (expect "an inner vec" (vec-ref (vec-ref (grid) 0) 1) "b")
+  (expect "an empty inner vec" (vec-length (vec-ref (grid) 2)) 0)
+
+  (: (Vec string))
+  (def no-strings (nothing))
+  (: (Vec int))
+  (def no-ints (nothing))
+  (expect "an empty vec at one type" (vec-length (vec-add no-strings "x")) 1)
+  (expect "and at another" (vec-ref (vec-add no-ints 7) 0) 7)
+
+  (expect "an element that reads a def" (vec-ref (with-offset) 1) 100)
+
+  (def first (ints))
+  (def written (vec-set first 0 99))
+  (def added (vec-add first 4))
+  (expect "a set returns a new vec" (vec-ref written 0) 99)
+  (expect "an add returns a new vec" (vec-ref added 3) 4)
+  (expect "the shared vec is unchanged" (vec-ref (ints) 0) 1)
+  (expect "with its length" (vec-length (ints)) 3)
+
+  (expect "two evaluations of one literal" (string-append (pick 1) (pick 2)) "onetwo")
+  0)
