@@ -1209,12 +1209,14 @@
 ;; ---------------------------------------------------------------------------
 
 ;; The runtime the compiler links programs against, where the compiler finds
-;; it (`Paths.runtimeDir`): the compiler's own directory, whose copies are
-;; precompiled, or the Release build of BjolangRuntime when BJOLANG_NO_R2R
-;; turns the precompiled code off.
+;; it (`Paths.runtimeDir`):
+;; - `bin/compiler` in `compiler-home`, else in this tree: the precompiled
+;;   copies.
+;; - The Release build of BjolangRuntime when BJOLANG_NO_R2R turns the
+;;   precompiled code off, or there are none.
 (: string)
 (def runtime-dir
-  (let ((precompiled (path-combine root "bin" "compiler"))
+  (let ((precompiled (path-combine (option-ref-or (compiler-home) root) "bin" "compiler"))
         (off? (match (get-environment-variable "BJOLANG_NO_R2R")
                 ((Some v) (not (or (= v "") (= v "0"))))
                 (None #f))))

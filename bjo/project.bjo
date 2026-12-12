@@ -37,7 +37,7 @@
   project-frameworks-file write-frameworks
 
   ;; NuGet
-  project-nuget-dir project-nuget-lock-file target-framework compiler-dir compiler-program
+  project-nuget-dir project-nuget-lock-file target-framework compiler-home compiler-dir compiler-program
 
   ;; Sources
   sources-under
@@ -200,21 +200,45 @@
 (: string)
 (def target-framework (str "net" (int->string (version-major clr-runtime-version)) ".0"))
 
-;; The F# compiler's directory, where the Bjolang runtime's assemblies are:
-;; a package's C# glue is compiled against them.
+;; The installation the compiler uses, when it is not the tree bjo runs from
+;; (`installation` in bjoc's driver.bjo):
+;; - `BJOLANG_HOME`, when set.
+;; - Otherwise `home` beside `BJOLANG_COMPILER`, when it has `lib/std`: an
+;;   installed bjoc carries the library and runtime it was checked with.
+;; - Otherwise None: the tree bjo runs from (`BJO_ROOT`).
+(: (-> (Option string)))
+(defun (compiler-home)
+  (match (get-environment-variable "BJOLANG_HOME")
+    ((Some dir) #:when (not (= dir "")) (Some (path-absolute dir)))
+    (_
+     (match (get-environment-variable "BJOLANG_COMPILER")
+       ((Some path)
+        (def home (path-combine (option-ref-or (parent-directory (path-absolute path)) ".") "home"))
+        (if (directory-exists? (path-combine home "lib" "std")) (Some home) None))
+       (None None)))))
+
+;; The directory of the Bjolang runtime's assemblies: a package's C# glue is
+;; compiled against them.
 ;; - The directory of `BJOLANG_COMPILER`, which the launcher exports, when
-;;   the runtime is there.
-;; - Otherwise `bin/compiler` in the installation, where `build_compiler.sh`
-;;   puts the compiler. `BJOLANG_COMPILER` may name another compiler, such
-;;   as bjoc, which has no runtime beside it.
+;;   the runtime is there (the F# compiler).
+;; - Otherwise `bin/compiler` in `compiler-home`, when the runtime is there.
+;; - Otherwise `bin/compiler` in the tree bjo runs from, where
+;;   `build_compiler.sh` puts the compiler. `BJOLANG_COMPILER` may name
+;;   another compiler, such as bjoc, which has no runtime beside it.
 (: (-> string))
 (defun (compiler-dir)
-  (def installed
+  (def tree
     (path-combine (match (get-environment-variable "BJO_ROOT")
                     ((Some dir) dir)
                     (None (path-absolute (path-combine clr-base-dir ".."))))
                   "bin"
                   "compiler"))
+  (def installed
+    (match (compiler-home)
+      ((Some home)
+       (def dir (path-combine home "bin" "compiler"))
+       (if (file-exists? (path-combine dir "BjolangRuntime.dll")) dir tree))
+      (None tree)))
   (match (get-environment-variable "BJOLANG_COMPILER")
     ((Some path)
      (def dir (option-ref-or (parent-directory (path-absolute path)) "."))
@@ -282,8 +306,8 @@
     (list-append (match (get-environment-variable "BJOLANG_LIB")
                    ((Some dir) (Cons (path-absolute dir) Nil))
                    (None Nil))
-                 (match (get-environment-variable "BJOLANG_HOME")
-                   ((Some dir) (Cons (path-absolute (path-combine dir "lib")) Nil))
+                 (match (compiler-home)
+                   ((Some dir) (Cons (path-combine dir "lib") Nil))
                    (None Nil))))
   (list-append from-env
                (list-append (ancestor-libs clr-base-dir) (ancestor-libs (current-directory)))))
