@@ -1822,23 +1822,6 @@ public static partial class BjolangRuntime {
     }
 
     /// <summary>
-    /// Never called. It names the instantiations over `int` that every
-    /// program's start-up uses, so that this assembly's ReadyToRun image
-    /// holds their code and they are not JIT-compiled at each start.
-    /// </summary>
-    /// <remarks>
-    /// ReadyToRun precompiles a generic method's instantiation only where
-    /// the assembly that defines it uses that instantiation. The entry point
-    /// calls `RunMainSync&lt;int&gt;`, and the array literals of a program call
-    /// `makesubarray&lt;int&gt;`.
-    /// </remarks>
-    [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.NoInlining)]
-    private static void StartupInstantiations() {
-        _ = RunMainSync<int>(static () => 0);
-        _ = makesubarray<int>(0);
-    }
-
-    /// <summary>
     /// The entry point for an ordinary `main` that a host starts, such as an
     /// Android app, where the host and not `main` decides when the process
     /// ends.
