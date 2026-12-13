@@ -85,6 +85,8 @@
   ;; The way to build an `IArray` one element at a time: add to a vector, then
   ;; copy it once. `iarray-add` copies the whole array each time.
   (mutablevec->iarray       (: Bjolang.Runtime.IArrayModule.FromList (-> (MutableVec %a) (IArray %a)) #:no-raise))
+  ;; Copies the elements once, from the backing array straight into leaves.
+  (mutablevec->vec          (: Bjolang.Runtime.MutableVecModule.ToVec (-> (MutableVec %a) (Vec %a)) #:no-raise))
   ;; The elements where the vector keeps them. Valid until the vector grows.
   (clr-as-span              (: System.Runtime.InteropServices.CollectionsMarshal.AsSpan (-> (MutableVec %a) (Span %a)) #:no-raise))
   (clr-set-count            (: System.Runtime.InteropServices.CollectionsMarshal.SetCount (-> (MutableVec %a) int void) #:no-raise)))
@@ -220,19 +222,26 @@
 
 (: (-> (List %a) (MutableVec %a)))
 (defun (list->mutablevec xs)
-  (seq->mutablevec (list->seq xs)))
+  (def out (mutablevec))
+  (loop (:for x xs)
+        (:do (mutablevec-add! out x)))
+  out)
 
+;; Conses from the last element back, so each element is one cell and nothing
+;; else is allocated.
 (: (-> (MutableVec %a) (List %a)))
 (defun (mutablevec->list xs)
-  (->list (mutablevec->seq xs)))
+  (def last (- (mutablevec-length xs) 1))
+  (loop (:for i (up-from 0 #:to (mutablevec-length xs)))
+        (:acc out (folding '() (cons (mutablevec-ref xs (- last i)) out)))))
 
+;; Allocates the backing array once, at the vec's length.
 (: (-> (Vec %a) (MutableVec %a)))
 (defun (vec->mutablevec v)
-  (seq->mutablevec (vec->seq v)))
-
-(: (-> (MutableVec %a) (Vec %a)))
-(defun (mutablevec->vec xs)
-  (->vec (mutablevec->seq xs)))
+  (def out (mutablevec-with-capacity (vec-length v)))
+  (loop (:for x v)
+        (:do (mutablevec-add! out x)))
+  out)
 
 ;; ---------------------------------------------------------------------------
 ;; The traits
@@ -271,7 +280,13 @@
   (defun (iterable-current xs index)
     (mutablevec-ref xs index))
   (defun (iterable-next xs index)
-    (+ index 1)))
+    (+ index 1))
+  (defun (->vec xs)
+    (mutablevec->vec xs))
+  (defun (->list xs)
+    (mutablevec->list xs))
+  (defun (count xs)
+    (mutablevec-length xs)))
 
 ;; The elements are one .NET array, so a loop over them can be a vector loop.
 ;; Such a loop does not add to the vector, so the span stays valid.
