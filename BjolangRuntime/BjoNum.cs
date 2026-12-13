@@ -125,6 +125,8 @@ public static class BjoNum {
     /// - A negative number has an ASCII minus and the digits of its magnitude,
     ///   not the two's complement: -255 in base 16 is "-ff".
     /// - Raises `ArgumentOutOfRangeException` when `radix` is not 2 to 36.
+    /// - A power-of-two radix takes each digit with a shift and a mask, and
+    ///   radix 10 divides by a constant. Any other radix divides by a variable.
     public static Utf8String FormatRadix(long n, int radix, bool upper) {
         CheckRadix(radix);
         Span<byte> digits = stackalloc byte[65];
@@ -132,13 +134,30 @@ public static class BjoNum {
         // The magnitude as a ulong, which holds that of long.MinValue too.
         ulong magnitude = n < 0 ? (ulong)(-(n + 1)) + 1 : (ulong)n;
         byte letter = upper ? (byte)'A' : (byte)'a';
-        do {
-            int d = (int)(magnitude % (ulong)radix);
-            magnitude /= (ulong)radix;
-            digits[--at] = d < 10 ? (byte)('0' + d) : (byte)(letter + d - 10);
-        } while (magnitude != 0);
+        if (System.Numerics.BitOperations.IsPow2(radix)) {
+            int shift = System.Numerics.BitOperations.TrailingZeroCount(radix);
+            ulong mask = (ulong)radix - 1;
+            do {
+                int d = (int)(magnitude & mask);
+                magnitude >>= shift;
+                digits[--at] = d < 10 ? (byte)('0' + d) : (byte)(letter + d - 10);
+            } while (magnitude != 0);
+        } else if (radix == 10) {
+            do {
+                (magnitude, ulong d) = Math.DivRem(magnitude, 10UL);
+                digits[--at] = (byte)('0' + (int)d);
+            } while (magnitude != 0);
+        } else {
+            do {
+                (magnitude, ulong rem) = Math.DivRem(magnitude, (ulong)radix);
+                int d = (int)rem;
+                digits[--at] = d < 10 ? (byte)('0' + d) : (byte)(letter + d - 10);
+            } while (magnitude != 0);
+        }
         if (n < 0) digits[--at] = (byte)'-';
-        return Utf8String.FromUtf8(digits[at..]);
+        // The digits are ASCII, so they are wrapped without the UTF-8 check
+        // that FromUtf8 makes.
+        return new Utf8String(digits[at..].ToArray());
     }
 
     /// The number that `s` writes in base `radix`: `string->long` with
