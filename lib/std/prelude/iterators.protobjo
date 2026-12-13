@@ -66,8 +66,20 @@
                                         (: from int)
                                         (: to int))))
 
-(: in-array (-> (Array %a) (#:from int) (#:to int) (ArraySlice %a)))
-(defun (in-array arr #:from 0 #:to (array-length arr))
+;; `in-array` is a macro (in core.bjo, beside the other macros), which expands
+;; to one of these two:
+;; - `in-array/whole` without `#:from` or `#:to`. It returns the array itself,
+;;   so the loop uses the array's own `Iterable`. A slice would cost a call
+;;   and three field reads per iteration in IL. That is enough to make the JIT
+;;   decline to inline a function whose loop uses it.
+;; - `in-array/slice` with either keyword. It checks the bounds and returns an
+;;   `ArraySlice`.
+(: in-array/whole (-> (Array %a) (Array %a)) #:inline)
+(defun (in-array/whole arr)
+  arr)
+
+(: in-array/slice (-> (Array %a) (#:from int) (#:to int) (ArraySlice %a)))
+(defun (in-array/slice arr #:from 0 #:to (array-length arr))
   (check-slice "in-array" from to (array-length arr))
   (ArraySlice (items arr) (from from) (to to)))
 

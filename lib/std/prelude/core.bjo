@@ -58,7 +58,7 @@
   ;; Range
   range range-by
   ;; Written in iterators.protobjo, which this file includes.
-  in-array in-reverse-array in-vec in-reverse-vec
+  in-array/whole in-array/slice in-reverse-array in-vec in-reverse-vec
   over-list in-port up-from down-from
   int-max int-min
   ;; The cursors those walk with, named because an inlined impl body reaches them
@@ -3632,6 +3632,19 @@
              ,@body))))
     (bad
      (syntax-error bad "when-let takes one binding and a body: (when-let (name expr) body ...)"))))
+
+;; `(in-array arr)` and `(in-array arr #:from f #:to t)`
+;; - Without keywords: `(in-array/whole arr)`, the array itself, which a
+;;   `(:for ...)` walks as it walks `arr`.
+;; - With `#:from` or `#:to`: `(in-array/slice arr ...)`, a checked
+;;   `ArraySlice`.
+;; - Both are in iterators.protobjo.
+(def/macro (in-array form inject compare)
+  (syntax-match form
+    ((_ arr) #'(in-array/whole ,arr))
+    ((_ arr key rest ...) #'(in-array/slice ,arr ,key ,@rest))
+    (bad
+     (syntax-error bad "in-array takes an array and optional bounds: (in-array arr #:from f #:to t)"))))
 
 ;; `(some-> value step ...)` — `->`, stopping at the first `None`.
 ;;

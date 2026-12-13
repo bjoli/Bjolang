@@ -516,16 +516,45 @@
     """))
 
 (:doc in-array
-  (summary "Part of an array, to walk front to back in a loop.")
+  (summary "An array, or part of one, to walk front to back in a loop.")
+  (form (in-array arr))
+  (form (in-array arr #:from from #:to to))
+  (arg arr "The array.")
+  (arg from "The first index walked, included. Optional; 0 when left out.")
+  (arg to "The index the walk stops before, not included. Optional; the length when left out.")
+  (see in-array/whole in-array/slice in-reverse-array in-vec)
+  (example """
+    (loop (:for x (in-array a))            ; every element
+          (:do (displayln x)))
+    (loop (:for x (in-array a #:from 2))   ; from element 2 to the end
+          (:do (displayln x)))
+    """)
+  (reference """
+    A macro. Without @code{#:from} or @code{#:to}, it expands to
+    @code{(in-array/whole arr)}: the array itself, which a @code{(:for ...)}
+    walks exactly as it walks @code{arr}. With either keyword, it expands to
+    @code{(in-array/slice arr ...)}, which checks the bounds and returns an
+    @code{ArraySlice}.
+    """))
+
+(:doc in-array/whole
+  (summary "The array itself, checked to be an array; what (in-array arr) expands to.")
+  (arg arr "The array.")
+  (returns "@code{arr}.")
+  (see in-array)
+  (reference """
+    Inlined, so it costs nothing. A loop over the result uses the array's own
+    @code{Iterable}: an @code{int} index and @code{array-ref}, with no slice
+    value.
+    """))
+
+(:doc in-array/slice
+  (summary "Part of an array as a slice; what in-array expands to when given bounds.")
   (arg arr "The array.")
   (key #:from "The first index walked, included.")
   (key #:to "The index the walk stops before, not included.")
   (returns "A slice that a (:for ...) clause walks.")
-  (see in-reverse-array ArraySlice in-vec)
-  (example """
-    (loop (:for x (in-array a #:from 2))   ; from element 2 to the end
-          (:do (displayln x)))
-    """)
+  (see in-array ArraySlice)
   (reference """
     The slice is a small value holding the array and the bounds, and the
     walk is an @code{int} index and @code{array-ref}. The bounds are checked
