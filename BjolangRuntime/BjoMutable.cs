@@ -26,6 +26,8 @@ namespace Bjolang.Runtime;
 //   `Dictionary<K,V>`, and `AddOrExisting` takes a `ref` to the entry.
 // - The walks of the map and the set: a .NET struct enumerator in a heap cell,
 //   which a caller can hold and step.
+// - The conversion of a vector to a `Vec`, `MutableVecModule.ToVec`, which
+//   reads the `List<T>`'s backing array as a span.
 //
 // A partial answer is `bool TryXyz(..., out ...)`, the outs marked
 // `[MaybeNullWhen(false)]`, as in the rest of the runtime's interfaces.
@@ -281,6 +283,22 @@ public sealed class MutableMapEnumerator<K, V> where K : notnull {
             NullValue = slot.NullValue;
         }
     }
+}
+
+// ---------------------------------------------------------------------------
+// MutableVec — List<T>
+// ---------------------------------------------------------------------------
+
+/// The parts of `std/mutable/vec` that need the `List<T>`'s backing array.
+[NonUserCode]
+public static class MutableVecModule {
+    /// Returns a `Vec` with the elements of `items`, in order.
+    /// - Copies the elements once, straight into leaves: up to 32 elements
+    ///   become the vec's tail, and longer vectors are chunked by the builder.
+    /// - The result shares nothing with `items`, so later writes to `items`
+    ///   do not change it.
+    public static Rrb.RrbList<T> ToVec<T>(List<T> items) =>
+        Rrb.RrbBuilder<T>.FromSpan(CollectionsMarshal.AsSpan(items));
 }
 
 // ---------------------------------------------------------------------------
