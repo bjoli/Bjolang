@@ -75,8 +75,10 @@ public readonly struct VecBackCursor<T> {
     }
 
     // Apart from `Start`, so that the message does not make `Start` too large
-    // to inline at the start of each walk.
-    [DoesNotReturn, MethodImpl(MethodImplOptions.NoInlining)]
+    // to inline at the start of each walk. The JIT never inlines a method that
+    // only throws. Not NoInlining: the JIT then sees that the call does not
+    // return, and keeps the caller's variables in registers across it.
+    [DoesNotReturn]
     private static void NotARun(int last, int count, int length) =>
         throw new ArgumentOutOfRangeException(nameof(count), $"{count} down from {last} is not a run of a vec of {length}.");
 

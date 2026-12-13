@@ -475,9 +475,11 @@ public static partial class BjolangRuntime {
         return unit;
     }
 
-    // Out of line, so that the check the callers inline is a compare and a
-    // branch.
-    [MethodImpl(MethodImplOptions.NoInlining)]
+    // Kept out of line by the JIT, which never inlines a method that only
+    // throws, so the check the callers inline is a compare and a branch. Not
+    // NoInlining: the JIT then sees that the call does not return, and keeps
+    // the caller's variables in registers across it.
+    [System.Diagnostics.CodeAnalysis.DoesNotReturn]
     static void ThrowNotA(string who, string what, int code) =>
         throw new ArgumentOutOfRangeException("code", code, $"{who}: {code} is not a {what}.");
 
