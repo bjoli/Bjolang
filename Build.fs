@@ -1115,6 +1115,14 @@ let compile (options: Options) (inputFilePath: string) : int =
             // on the absolute paths of the tree it was built in. A Native AOT
             // executable has no assembly location; its table is found from
             // the process path, `main` -> `main.bjolinks`.
+            //
+            // Both resolvers handle `AppDomain.AssemblyResolve` rather than
+            // `AssemblyLoadContext.Resolving`. The runtime checks an assembly
+            // that a `Resolving` handler returns against the requested name
+            // with a culture-aware comparison, which starts ICU: about 6 ms of
+            // a program's start-up. It does not check one from
+            // `AssemblyResolve`. The handlers take the simple name, the text
+            // before the first comma of the full name.
             let publishedResolverCode =
                 """    private static bool InstallPublishedResolver() {
         var self = typeof(BjolangEntryPoint).Assembly.Location;
@@ -1132,8 +1140,12 @@ let compile (options: Options) (inputFilePath: string) : int =
             if (parts[0] == "link") managed[parts[1]] = full;
             else if (parts[0] == "native") native[parts[1]] = full;
         }
-        System.Runtime.Loader.AssemblyLoadContext.Default.Resolving += (context, name) =>
-            name.Name != null && managed.TryGetValue(name.Name, out var found) ? context.LoadFromAssemblyPath(found) : null;
+        System.AppDomain.CurrentDomain.AssemblyResolve += (sender, args) => {
+            var name = args.Name;
+            var comma = name.IndexOf(',');
+            if (comma >= 0) name = name.Substring(0, comma);
+            return managed.TryGetValue(name, out var found) ? System.Runtime.Loader.AssemblyLoadContext.Default.LoadFromAssemblyPath(found) : null;
+        };
         System.Runtime.Loader.AssemblyLoadContext.Default.ResolvingUnmanagedDll += (assembly, name) => {
             var key = System.Text.RegularExpressions.Regex.Replace(System.IO.Path.GetFileName(name), @"(\.dll|\.dylib|\.so(\.[0-9]+)*)$", "");
             if (key.StartsWith("lib", System.StringComparison.Ordinal)) key = key.Substring(3);
@@ -1162,19 +1174,23 @@ let compile (options: Options) (inputFilePath: string) : int =
                     publishedResolverCode +
                     "    private static void InstallAssemblyResolver() {\n" +
                     "        if (InstallPublishedResolver()) return;\n" +
-                    "        System.Runtime.Loader.AssemblyLoadContext.Default.Resolving += (context, name) => {\n" +
+                    "        System.AppDomain.CurrentDomain.AssemblyResolve += (sender, args) => {\n" +
+                    "            var context = System.Runtime.Loader.AssemblyLoadContext.Default;\n" +
+                    "            var name = args.Name;\n" +
+                    "            var comma = name.IndexOf(',');\n" +
+                    "            if (comma >= 0) name = name.Substring(0, comma);\n" +
                     "            var libOverride = System.Environment.GetEnvironmentVariable(\"BJOLANG_LIB\");\n" +
-                    "            if (!string.IsNullOrEmpty(libOverride) && name.Name != null && name.Name.StartsWith(\"" + rootPrefix + "\")) {\n" +
-                    "                var relative = name.Name.Substring(" + string rootPrefix.Length + ").Replace('.', System.IO.Path.DirectorySeparatorChar) + \".dll\";\n" +
+                    "            if (!string.IsNullOrEmpty(libOverride) && name.StartsWith(\"" + rootPrefix + "\", System.StringComparison.Ordinal)) {\n" +
+                    "                var relative = name.Substring(" + string rootPrefix.Length + ").Replace('.', System.IO.Path.DirectorySeparatorChar) + \".dll\";\n" +
                     "                var overridden = System.IO.Path.Combine(libOverride, relative);\n" +
                     "                if (System.IO.File.Exists(overridden)) return context.LoadFromAssemblyPath(overridden);\n" +
                     "            }\n" +
                     "            for (int i = 0; i < BjolangModuleNames.Length; i++) {\n" +
-                    "                if (BjolangModuleNames[i] == name.Name && System.IO.File.Exists(BjolangModulePaths[i]))\n" +
+                    "                if (BjolangModuleNames[i] == name && System.IO.File.Exists(BjolangModulePaths[i]))\n" +
                     "                    return context.LoadFromAssemblyPath(BjolangModulePaths[i]);\n" +
                     "            }\n" +
                     "            foreach (var dir in BjolangProbeDirs) {\n" +
-                    "                var candidate = System.IO.Path.Combine(dir, name.Name + \".dll\");\n" +
+                    "                var candidate = System.IO.Path.Combine(dir, name + \".dll\");\n" +
                     "                if (System.IO.File.Exists(candidate)) return context.LoadFromAssemblyPath(candidate);\n" +
                     "            }\n" +
                     "            return null;\n" +
