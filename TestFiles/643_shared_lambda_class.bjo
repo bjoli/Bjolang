@@ -1,0 +1,69 @@
+;; Lambdas that capture nothing and have no type parameters are methods of
+;; one class per module, each with its own cached delegate. These are the
+;; cases where that could call the wrong method or return the wrong value:
+;; - several such lambdas in one function and in different functions;
+;; - one lambda made many times, which reads its cached delegate;
+;; - a lambda in a lambda, and a recursive local function used as a value;
+;; - a lambda in a generic function, which keeps a class of its own;
+;; - a lambda that suspends, and one that captures, beside them.
+(import (std prelude))
+(import (std simpletest))
+
+(: (-> (-> int int) int int))
+(defun (apply-to f x) (f x))
+
+(: (-> int (List int)))
+(defun (several n)
+  (list (apply-to (fun (x) (+ x 1)) n)
+        (apply-to (fun (x) (* x 2)) n)
+        (apply-to (fun (x) (- x 3)) n)))
+
+(: (-> string string))
+(defun (other s)
+  (str ((fun (x) (str x "?")) s) (int->string (apply-to (fun (x) (* x 10)) 4))))
+
+;; Each call makes the same lambda: the second reads the cached delegate.
+(: (-> int int))
+(defun (again n) (apply-to (fun (x) (* x x)) n))
+
+(: (-> int int))
+(defun (nested n)
+  (apply-to (fun (x) (apply-to (fun (y) (+ y 100)) x)) n))
+
+(: (-> int int))
+(defun (recursive n)
+  (: (-> int int))
+  (defun (fact k) (if (= k 0) 1 (* k (fact (- k 1)))))
+  (apply-to fact n))
+
+(: (-> (List 'a) (List (Tuple 'a 'a))))
+(defun (pairs xs) (list-map (fun (x) (Tuple x x)) xs))
+
+(: (-> int int int))
+(defun (captured k n) (apply-to (fun (x) (+ x k)) n))
+
+(defbjo (slow-inc x)
+  (sync (timeout (milliseconds 1)))
+  (+ x 1))
+
+(: (-bjo-> (-bjo-> int int) int int))
+(defbjo (apply-later f x) (f x))
+
+(defbjo (suspending n)
+  (apply-later (fun (x) (slow-inc x)) n))
+
+(defun (main args)
+  (expect "several in one function" (several 6) (list 7 12 3))
+  (expect "in another function" (other "a") "a?40")
+  (expect "made twice, first" (again 3) 9)
+  (expect "made twice, second" (again 4) 16)
+  (expect "a lambda in a lambda" (nested 1) 101)
+  (expect "a recursive local function" (recursive 5) 120)
+  (expect "in a generic function" (pairs (list "x")) (list (Tuple "x" "x")))
+  (expect "one that captures" (captured 5 6) 11)
+  (expect "one that suspends"
+          (match (sync/blocking (promise-join (bjo (suspending 41))))
+            ((Ok v) v)
+            ((Err _) -1))
+          42)
+  0)
