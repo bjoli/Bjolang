@@ -1,0 +1,80 @@
+;; A match on a tuple made in place, `(match (Tuple a b) ...)`, stores each
+;; item in a local of its own and makes the tuple only where a pattern takes
+;; it whole. These are the cases where that could return the wrong value:
+;; - items with effects, which must run once each, in order;
+;; - a pattern that binds the whole tuple, or reads it after a test;
+;; - a guard, nested patterns, and a variable that a clause assigns;
+;; - 7 items, the most that are stored apart, and 8, which are not.
+(import (std prelude))
+(import (std simpletest))
+
+;; Each call of `next` adds its number to the log, so the order and the
+;; count of the items' evaluations show in the result.
+(: (-> int (Tuple (Tuple int int) (List int))))
+(defun (evaluated n)
+  (def/mutable log '())
+  (: (-> int int))
+  (defun (next k) (set! log (Cons k log)) (* k n))
+  (def r
+    (match (Tuple (next 1) (next 2))
+      ((Tuple 0 _) (Tuple -1 -1))
+      ((Tuple a b) #:when (> a 100) (Tuple b a))
+      (t t)))
+  (Tuple r (list-reverse log)))
+
+;; The whole tuple, bound after a test of its items failed.
+(: (-> int int (Tuple int int)))
+(defun (whole a b)
+  (match (Tuple a b)
+    ((Tuple 0 0) (Tuple 9 9))
+    (t t)))
+
+(: (-> (Option int) (Result string int) string))
+(defun (nested o r)
+  (match (Tuple o r)
+    ((Tuple (Some x) (Ok y)) #:when (= x y) "same")
+    ((Tuple (Some x) (Ok y)) (str (int->string x) "+" (int->string y)))
+    ((Tuple None (Err e)) e)
+    ((Tuple _ (Err _)) "error")
+    (_ "none")))
+
+;; A clause body that assigns the variable an item came from: the item
+;; keeps the value it had when the tuple was made.
+(: (-> int int))
+(defun (assigned n)
+  (def/mutable a n)
+  (match (Tuple a 1)
+    ((Tuple x 1)
+     (set! a 100)
+     (+ x a))
+    (_ 0)))
+
+(: (-> int int int int int int int string))
+(defun (seven a b c d e f g)
+  (match (Tuple a b c d e f g)
+    ((Tuple 1 2 3 4 5 6 7) "counted")
+    ((Tuple _ _ _ _ _ _ x) (int->string x))))
+
+(: (-> int int int int int int int int string))
+(defun (eight a b c d e f g h)
+  (match (Tuple a b c d e f g h)
+    ((Tuple 1 2 3 4 5 6 7 8) "counted")
+    ((Tuple _ _ _ _ _ _ _ x) (int->string x))))
+
+(defun (main args)
+  (expect "items run once each, in order" (evaluated 1) (Tuple (Tuple 1 2) (list 1 2)))
+  (expect "a guard on the items" (evaluated 200) (Tuple (Tuple 400 200) (list 1 2)))
+  (expect "a test of the first item" (evaluated 0) (Tuple (Tuple -1 -1) (list 1 2)))
+  (expect "the whole tuple" (whole 3 4) (Tuple 3 4))
+  (expect "the whole tuple, first clause" (whole 0 0) (Tuple 9 9))
+  (expect "nested, with a guard" (nested (Some 2) (Ok 2)) "same")
+  (expect "nested" (nested (Some 2) (Ok 3)) "2+3")
+  (expect "nested, an error's value" (nested None (Err "bad")) "bad")
+  (expect "nested, a wildcard" (nested (Some 1) (Err "bad")) "error")
+  (expect "nested, the last clause" (nested None (Ok 1)) "none")
+  (expect "an assigned parameter" (assigned 5) 105)
+  (expect "seven items" (seven 1 2 3 4 5 6 7) "counted")
+  (expect "seven items, the last" (seven 0 2 3 4 5 6 70) "70")
+  (expect "eight items" (eight 1 2 3 4 5 6 7 8) "counted")
+  (expect "eight items, the last" (eight 0 2 3 4 5 6 7 80) "80")
+  0)
