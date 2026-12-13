@@ -574,6 +574,29 @@
   (or (built-otherwise? rec wanted against file)
       (any? #(newer? & (record-ref rec output)) (record-ref rec inputs))))
 
+;; Whether paths `a` and `b` name one file.
+;; - Equal absolute paths do.
+;; - Otherwise compares device and inode, following symbolic links. bjoc
+;;   records the path its process runs from, which has every link resolved,
+;;   so `BJOLANG_COMPILER=bjoc/bin/main.exe` names a link to the same file.
+;; - Without inodes (Windows), only the paths are compared.
+(: (-> string string bool))
+(defun (same-file? a b)
+  (or (= (path-absolute a) (path-absolute b))
+      (match (file-identity a)
+        ((Some id) (= (Some id) (file-identity b)))
+        (None #f))))
+
+;; Whether the record links a `BjolangRuntime` other than the one in
+;; `compiler-dir`, which a build now would link. A record that links none,
+;; as an older one may, is not judged by it.
+(: (-> BuildRecord bool))
+(defun (other-runtime? rec)
+  (def current (path-combine (compiler-dir) "BjolangRuntime.dll"))
+  (loop (:for (Tuple name path) (record-ref rec links))
+        (:finish (and (= name "BjolangRuntime") (not (same-file? path current))) #t)
+    => #f))
+
 ;; Whether the record describes a build other than the one asked for, whatever
 ;; the timestamps say.
 (: (-> BuildRecord string Against string bool))
@@ -584,7 +607,10 @@
       ;; Built by another compiler than the one this would build it with, or by
       ;; one the record does not name.
       (= (record-ref rec compiler) "")
-      (not (= (path-absolute (record-ref rec compiler)) (path-absolute compiler-dll)))
+      (not (same-file? (record-ref rec compiler) compiler-dll))
+      ;; Built against another installation: the same compiler with another
+      ;; `BJOLANG_HOME` links another runtime and library.
+      (other-runtime? rec)
       ;; A changed declaration is a changed build: what a module may *name*
       ;; follows from it, so one built under another set has to be built again
       ;; — and told, if it now names something it may not.
