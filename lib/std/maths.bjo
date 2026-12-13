@@ -60,17 +60,17 @@
 ;; Todo: `min`/`max` over a sequence.
 
 ;; At any unit: the square of a length is an area.
-(: (-> (num %a %u) (num %a %u^2)) (where (Num %a)))
+(: (-> (num %a %u) (num %a %u^2)) (where (Num %a)) #:inline)
 (defun (sqr x)
   (* x x))
 
 ;; Not `INumber.IsPositive`, which holds for zero. At any unit: zero is a
 ;; number of every unit.
-(: (-> (num %a %u) bool) (where (Num %a)))
+(: (-> (num %a %u) bool) (where (Num %a)) #:inline)
 (defun (positive? x)
   (> x 0))
 
-(: (-> (num %a %u) bool) (where (Num %a)))
+(: (-> (num %a %u) bool) (where (Num %a)) #:inline)
 (defun (negative? x)
   (< x 0))
 
@@ -91,24 +91,24 @@
 (defun (out-of-range parameter why)
   (raise (cast Exception (ArgumentOutOfRangeException. parameter why))))
 
-(: (-> %a %a %a) (where (Integral %a)))
+(: (-> %a %a %a) (where (Integral %a)) #:inline)
 (defun (quotient a b)
   (/ a b))
 
-(: (-> %a %a %a) (where (Integral %a)))
+(: (-> %a %a %a) (where (Integral %a)) #:inline)
 (defun (remainder a b)
   (% a b))
 
 ;; The remainder moved into the divisor's sign: a nonzero remainder of the
 ;; other sign is one divisor away from it.
-(: (-> %a %a %a) (where (Integral %a)))
+(: (-> %a %a %a) (where (Integral %a)) #:inline)
 (defun (modulo a b)
   (def r (% a b))
   (if (and (not (zero? r)) (not (= (< r 0) (< b 0))))
       (+ r b)
       r))
 
-(: (-> %a %a (Tuple %a %a)) (where (Integral %a)))
+(: (-> %a %a (Tuple %a %a)) (where (Integral %a)) #:inline)
 (defun (quotient/remainder a b)
   (Tuple (/ a b) (% a b)))
 

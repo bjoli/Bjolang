@@ -48,6 +48,15 @@ public readonly record struct BjoChar : IComparable<BjoChar>, IComparisonOperato
     [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
     public static BjoChar FromRune(Rune r) => System.Runtime.CompilerServices.Unsafe.BitCast<Rune, BjoChar>(r);
 
+    /// <summary>A character literal: the code point is known valid when it is compiled.</summary>
+    /// <remarks>
+    /// The compiler emits this rather than the constructor. The constructor's
+    /// check and throw make it too large for the JIT to inline without a
+    /// profile, so code compiled without one called it at each literal.
+    /// </remarks>
+    [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
+    public static BjoChar FromValid(uint codePoint) => System.Runtime.CompilerServices.Unsafe.BitCast<uint, BjoChar>(codePoint);
+
     public Rune ToRune() => System.Runtime.CompilerServices.Unsafe.BitCast<uint, Rune>(Value);
 
     /// <summary>
