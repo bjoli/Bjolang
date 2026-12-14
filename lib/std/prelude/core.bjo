@@ -1467,20 +1467,22 @@
     (ListingReverseInto (seed seed))))
 
 ;; The map's own key comparer goes with it, so no `Eq' is asked for.
+;; - Writes through a transient of the seed, so the loop copies only the
+;;   trie nodes it changes, not the whole seed.
 (type (: (MappingInto %k %v) (Struct (: seed (Map %k %v)))))
 
 (impl (Collector (MappingInto %k %v))
   (type %elem (Tuple %k %v))
-  (type %acc (MapBuilder %k %v))
+  (type %acc (TransientMap %k %v))
   (type %out (Map %k %v))
   (defun (collector-init c)
-    (map->mapbuilder (record-ref c seed)))
+    (map->transientmap (record-ref c seed)))
   (defun (collector-step c acc kv)
     (def (k v) kv)
-    (mapbuilder-add! acc k v)
+    (transientmap-set! acc k v)
     acc)
   (defun (collector-finish c acc)
-    (mapbuilder->map acc)))
+    (transientmap->map acc)))
 
 (impl (CollectorInto (Mapping %k %v))
   (type %seed (Map %k %v))
