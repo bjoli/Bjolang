@@ -143,6 +143,11 @@ COMPILER_DLL = Path(os.environ.get("BJOLANG_COMPILER")
 # the codegen tests read the C#; the other checks compare the assemblies.
 EMITS_CS = COMPILER_DLL.name == "Bjolang.dll"
 
+# Whether the compiler reads `BJOLANG_NAME_ORDER=scrambled` (Name.fs): the F#
+# compiler does. bjoc does not, so for it the name-order check would compare
+# two identical builds of lib/, and is skipped.
+SCRAMBLES_NAMES = COMPILER_DLL.name == "Bjolang.dll"
+
 
 def built_hashes(path):
     """The MD5 of each of the `.exe`, `.dll` and `.pdb` built from `path`."""
@@ -2418,7 +2423,8 @@ if not PROGRAMS_ONLY:
     start_phase("Checking that a batch compiles each file as it compiles alone...", run_batch_matches_alone)
     if os.name != "nt":
         start_phase("Checking that a compile server compiles each file as it compiles alone...", run_server_matches_alone)
-    start_phase("Checking that output does not depend on the order names were interned in...", run_name_order)
+    if SCRAMBLES_NAMES:
+        start_phase("Checking that output does not depend on the order names were interned in...", run_name_order)
     start_phase("Checking that a changed dependency is rebuilt...", run_staleness)
     start_phase("Checking --check...", run_check_tests)
     start_phase("Checking debug symbols...", run_pdb_tests)
@@ -2696,6 +2702,8 @@ if serversame_total > 0:
     print(f"Server = alone:     {serversame_total - serversame_failed}/{serversame_total} files compile as they do alone")
 if nameorder_total > 0:
     print(f"Name order:         {nameorder_total - nameorder_failed}/{nameorder_total} outputs are the same in either order")
+elif not PROGRAMS_ONLY and not SCRAMBLES_NAMES:
+    print(f"Name order:         skipped, {COMPILER_DLL.name} does not read BJOLANG_NAME_ORDER")
 if stale_total > 0:
     print(f"Staleness:          {stale_total - stale_failed}/{stale_total} rebuilt as expected")
 if check_total > 0:
