@@ -28,7 +28,7 @@
   ArraySlice ReverseArraySlice VecSlice ReverseVecSlice
   VecBackCursor StringWalk ListTails PortReads UpFrom DownFrom
   Enumerated Zipped Cycled Pairwise Repeated Chained
-  Listing ListingReverse Vecing VecingSmall Arraying Mapping Stringing Summing Counting Folding
+  Listing ListingReverse Vecing VecingSmall Arraying Mapping MappingTransient Stringing Summing Counting Folding
   Maximizing Minimizing MaximizingPairs MinimizingPairs Tallying GroupingPairs
   VecingInto ListingInto ListingReverseInto MappingInto
   InputPort OutputPort Encoding Exception
@@ -1365,8 +1365,8 @@
   (defun (collector-finish c acc)
     (vecbuilder->vec acc)))
 
-;; Mapping.
-(type (: (Mapping %k %v) (Union mapping)))
+;; Mapping through a builder: what `(mapping kv)` expands to.
+(type (: (Mapping %k %v) (Union mapping/builder)))
 
 (impl (Collector (Mapping %k %v))
   (where (Eq %k))
@@ -1466,9 +1466,10 @@
   (defun (collector-into c seed)
     (ListingReverseInto (seed seed))))
 
-;; The map's own key comparer goes with it, so no `Eq' is asked for.
-;; - Writes through a transient of the seed, so the loop copies only the
-;;   trie nodes it changes, not the whole seed.
+;; Mapping into a map through a transient of it: what `(mapping kv #:into m)`
+;; expands to. The loop copies only the trie nodes it changes, not the whole
+;; seed, and the map's own key comparer goes with it, so no `Eq' is asked for.
+(type (: (MappingTransient %k %v) (Union mapping/transient)))
 (type (: (MappingInto %k %v) (Struct (: seed (Map %k %v)))))
 
 (impl (Collector (MappingInto %k %v))
@@ -1484,7 +1485,7 @@
   (defun (collector-finish c acc)
     (transientmap->map acc)))
 
-(impl (CollectorInto (Mapping %k %v))
+(impl (CollectorInto (MappingTransient %k %v))
   (type %seed (Map %k %v))
   (type %into (MappingInto %k %v))
   (defun (collector-into c seed)
@@ -1916,7 +1917,7 @@
 (: (-> %s (Map %k %v)) (where (Eq %k) (Iterable %s #:elem (Tuple %k %v))) #:inline)
 (defun (->map s)
   (loop (:for e s)
-        (:acc m (mapping e))))
+        (:acc m (mapping/builder e))))
 
 ;; ---------------------------------------------------------------------------
 ;; Adapters
@@ -3868,6 +3869,31 @@
    (fun (name args when)
      (match args
        ((Cons key (Cons x Nil)) (Some (acc-form name #'(grouping/pairs (Tuple ,key ,x)) when)))
+       (_ None)))))
+
+;; `(:acc m (mapping kv))`: the `(Tuple key value)` pairs `kv` evaluates to,
+;; in a map. A key collected twice keeps the last value.
+;;
+;; - `(mapping kv)` collects through a builder: `(mapping/builder kv)`.
+;; - `(mapping kv #:into m)` adds the pairs to the map `m` through a transient
+;;   of it: `(mapping/transient kv #:into m)`.
+(def/acc-clause (mapping form inject compare)
+  (: (-> Syntax bool))
+  (defun (into? k)
+    (match k
+      ((SKey kw) (= (keyword->string kw) "into"))
+      (_ #f)))
+  (expand-acc-clause
+   form
+   "mapping takes a (Tuple key value), and #:into a map to add to: (:acc m (mapping (Tuple k v))), \
+    or (:acc m (mapping (Tuple k v) #:into m0))"
+   (fun (name args when)
+     (match args
+       ((Cons kv Nil) (Some (acc-form name #'(mapping/builder ,kv) when)))
+       ((Cons kv (Cons k (Cons seed Nil))) #:when (into? k)
+        (Some (acc-form name #'(mapping/transient ,kv #:into ,seed) when)))
+       ((Cons k (Cons seed (Cons kv Nil))) #:when (into? k)
+        (Some (acc-form name #'(mapping/transient ,kv #:into ,seed) when)))
        (_ None)))))
 
 ;; The greatest or least value by Ord, or None. Of equal ones the first is kept.

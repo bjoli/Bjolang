@@ -10,9 +10,11 @@
 ;;     (let ((counting 7)) (int->string counting))
 ;;
 ;; reported `int` against `(prelude/Counting ?a)`, with no line number and
-;; nothing in it naming the collision. The prelude's lowercase cases are
+;; nothing in it naming the collision. The prelude's lowercase cases were
 ;; `listing`, `vecing`, `mapping`, `stringing`, `summing`, `counting` and
 ;; `folding`, so those seven words were unusable as variables in every program.
+;; (`mapping` is now a collector macro over the cases `mapping/builder` and
+;; `mapping/transient`.)
 ;;
 ;; Uppercase cases were never affected: an uppercase name is not a binder.
 (import (std prelude))
@@ -43,8 +45,8 @@
 
   ;; A `let`.
   (expect "a let binding"
-          (let ((mapping 7))
-            (+ mapping 1))
+          (let ((stringing 7))
+            (+ stringing 1))
           8)
 
   ;; A lambda parameter.

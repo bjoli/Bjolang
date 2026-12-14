@@ -290,6 +290,27 @@
     collector @code{(minimizing/pairs (Tuple key x))}.
     """))
 
+(:doc mapping
+  (summary "An accumulator of a map from (Tuple key value) pairs.")
+  (form (mapping kv #:into m))
+  (arg kv "A @code{(Tuple key value)}. Evaluated once a round.")
+  (arg m "Optional: the map the pairs are added to. Without it, the map starts empty.")
+  (see Mapping MappingTransient grouping list->map)
+  (example """
+    {mapping (Tuple w (string-length w)) (:for w words)}             ; each word's length
+    (loop (:for (Tuple k v) pairs) (:acc m (mapping (Tuple k v) #:into defaults)))
+    """)
+  (reference """
+    A key collected twice, or with @code{#:into} already in @code{m}, keeps the
+    last value.
+
+    @code{(mapping kv)} is @code{(mapping/builder kv)}, which collects through
+    a @code{MapBuilder}. @code{(mapping kv #:into m)} is
+    @code{(mapping/transient kv #:into m)}, which sets the pairs in a
+    @code{TransientMap} of @code{m} and so copies only the trie nodes it
+    changes, not the whole map.
+    """))
+
 (:doc grouping
   (summary "An accumulator of a map from each key to the list of its values, in the order they came.")
   (form (grouping key x))

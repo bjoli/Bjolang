@@ -100,36 +100,48 @@
     """))
 
 (:doc Mapping
-  (summary "The collector that gathers (key value) pairs into a map.")
+  (summary "The collector that gathers (key value) pairs into a map through a builder.")
   (tparam %k "The key type. Collecting asks for its Eq.")
   (tparam %v "The value type.")
-  (case mapping "The collector. Each element it is handed is a @code{(Tuple k v)}.")
-  (see list->map MapBuilder)
+  (case mapping/builder "The collector. Each element it is handed is a @code{(Tuple k v)}.")
+  (see mapping MappingTransient list->map MapBuilder)
   (example """
     (loop (:for (Tuple k v) pairs)
-          (:acc m (mapping (Tuple k (* v 2)))))
+          (:acc m (mapping (Tuple k (* v 2)))))   ; expands to mapping/builder
     """)
   (reference """
-    Accumulates through a @code{MapBuilder}, so a key collected twice keeps
-    the last value.
+    Written as @code{(mapping kv)}, which expands to it. Accumulates through a
+    @code{MapBuilder}, so a key collected twice keeps the last value.
+    """))
+
+(:doc MappingTransient
+  (summary "The collector of (mapping kv #:into m): adds a loop's pairs to a map through a transient.")
+  (tparam %k "The key type.")
+  (tparam %v "The value type.")
+  (case mapping/transient "The collector. It takes @code{#:into}, and makes a @code{MappingInto}.")
+  (see mapping Mapping MappingInto TransientMap)
+  (example """
+    (loop (:for (Tuple k v) pairs)
+          (:acc m (mapping (Tuple k v) #:into defaults)))   ; expands to mapping/transient
+    """)
+  (reference """
+    Written as @code{(mapping kv #:into m)}, which expands to it. The pairs are
+    set in a @code{TransientMap} of @code{m}, so the loop copies only the trie
+    nodes it changes, not the whole map. A key that is in the map already, or
+    is collected twice, keeps the last value.
     """))
 
 (:doc MappingInto
-  (summary "The collector of (mapping kv #:into m): adds a loop's pairs to a map.")
+  (summary "The collector a MappingTransient starts from a map: sets a loop's pairs in a transient of it.")
   (tparam %k "The key type.")
   (tparam %v "The value type.")
   (field seed "The map the loop starts from.")
-  (see Mapping collector-into)
-  (example """
-    (loop (:for (Tuple k v) pairs)
-          (:acc m (mapping (Tuple k v) #:into defaults)))
-    """)
+  (see MappingTransient collector-into)
   (reference """
-    The map's own key comparer is kept, so no @code{Eq} is asked for. A key
-    that is in the map already, or is collected twice, keeps the last value.
+    The map's own key comparer is kept, so no @code{Eq} is asked for.
 
-    Not written by hand: @code{loop} makes it from @code{mapping} with
-    @code{#:into}, through @code{collector-into}.
+    Not written by hand: @code{loop} makes it from @code{mapping/transient}
+    with @code{#:into}, through @code{collector-into}.
     """))
 
 ;; ---------------------------------------------------------------------------

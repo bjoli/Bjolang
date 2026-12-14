@@ -105,8 +105,8 @@
   ;; ---- a local def --------------------------------------------------------
   (expect "a local def over a constructor"
           (let ()
-            (def mapping "not the constructor")
-            mapping)
+            (def stringing "not the constructor")
+            stringing)
           "not the constructor")
 
   ;; ---- and/or/not --------------------------------------------------------
