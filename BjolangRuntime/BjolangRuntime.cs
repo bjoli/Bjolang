@@ -1104,6 +1104,22 @@ public static partial class BjolangRuntime {
         }
     }
 
+    /// Joins the elements of a list with <paramref name="separator"/> in a single output allocation.
+    /// - Copies the parts into a pooled array, so no vector or array is made for them.
+    public static Utf8String JoinList(SchemeList.SchemeList<Utf8String> parts, Utf8String separator) {
+        if (parts.IsEmpty) return default;
+        if (parts.Tail.IsEmpty) return parts.Head;
+        int count = parts.Length;
+        var rented = System.Buffers.ArrayPool<Utf8String>.Shared.Rent(count);
+        try {
+            int i = 0;
+            for (var p = parts; !p.IsEmpty; p = p.Tail) rented[i++] = p.Head;
+            return Utf8String.Join(separator, rented.AsSpan(0, count));
+        } finally {
+            System.Buffers.ArrayPool<Utf8String>.Shared.Return(rented, clearArray: true);
+        }
+    }
+
     /// Splits <paramref name="s"/> at the first occurrence of <paramref name="separator"/>.
     public static Option<(Utf8String, Utf8String)> SplitOnce(Utf8String s, Utf8String separator) =>
         s.TrySplitOnce(separator, out var before, out var after)

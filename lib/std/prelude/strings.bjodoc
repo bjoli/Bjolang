@@ -211,11 +211,22 @@
   (arg parts "The strings, in order.")
   (arg sep "What goes between two of them.")
   (returns "The parts with sep between each two. No parts is the empty string.")
-  (see string-split str)
+  (see string-split string-join-list str)
   (example """
     (string-join ["a" "b" "c"] ", ")   ; "a, b, c"
     """)
   (reference "Built through one builder, so it costs the length of the result."))
+
+(:doc string-join-list
+  (summary "The strings of a list joined with a separator between them.")
+  (arg parts "The strings, in order.")
+  (arg sep "What goes between two of them.")
+  (returns "The parts with sep between each two. No parts is the empty string.")
+  (see string-join str)
+  (example """
+    (string-join-list (list "a" "b" "c") ", ")   ; "a, b, c"
+    """)
+  (reference "The same as @code{(string-join (list->vec parts) sep)}, without making the vec."))
 
 (:doc string-copy
   (summary "Returns the string unchanged.")

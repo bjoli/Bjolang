@@ -143,7 +143,7 @@
   string-upcase string-downcase
   string-trim string-trim-left string-trim-right string-copy
   string-pad-left string-pad-right
-  string-split string-join
+  string-split string-join string-join-list
   string-split-once
   ;; Taking and dropping characters.
   string-take string-drop string-take-right string-drop-right
@@ -2980,7 +2980,8 @@
 ;; the vec without copying, and joins a vec in a single output allocation.
 (import/extern
   (clr-split (: BjolangRuntime.SplitToVec (-> string string (Vec string)) #:no-raise))
-  (clr-join  (: BjolangRuntime.JoinVec (-> (Vec string) string string) #:no-raise)))
+  (clr-join  (: BjolangRuntime.JoinVec (-> (Vec string) string string) #:no-raise))
+  (clr-join-list (: BjolangRuntime.JoinList (-> (List string) string string) #:no-raise)))
 
 (: (-> string string (Vec string)))
 (defun (string-split s sep)
@@ -2989,6 +2990,10 @@
 (: (-> (Vec string) string string))
 (defun (string-join parts sep)
   (clr-join parts sep))
+
+(: (-> (List string) string string))
+(defun (string-join-list parts sep)
+  (clr-join-list parts sep))
 
 ;; --- Conversions ---
 ;; ToString wrappers. Each is invariant, so each round-trips through the
