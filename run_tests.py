@@ -2351,12 +2351,15 @@ def run_pdb_tests():
                         if (re.search(r"__\d+$", n) or n.startswith("_")) and n != "bysubhowsubmuch"],
                    fields)
 
-        raw, output = build_and_read({"BJOLANG_RAW_PDB": "1"})
-        check_that("BJOLANG_RAW_PDB=1 leaves Roslyn's names",
-                   raw is not None and any("__" in v for k, v in raw if k == "shown"), output)
-        check_that("BJOLANG_RAW_PDB=1 leaves Roslyn's field names",
-                   raw is not None and "<>h__1" not in [v for k, v in raw if k == "field"]
-                   and any(re.fullmatch(r"<[^<>]*__\d+>5__\d+", v) for k, v in raw if k == "field"), output)
+        # BJOLANG_RAW_PDB keeps Roslyn's names, so only a compiler that
+        # writes C# has them.
+        if EMITS_CS:
+            raw, output = build_and_read({"BJOLANG_RAW_PDB": "1"})
+            check_that("BJOLANG_RAW_PDB=1 leaves Roslyn's names",
+                       raw is not None and any("__" in v for k, v in raw if k == "shown"), output)
+            check_that("BJOLANG_RAW_PDB=1 leaves Roslyn's field names",
+                       raw is not None and "<>h__1" not in [v for k, v in raw if k == "field"]
+                       and any(re.fullmatch(r"<[^<>]*__\d+>5__\d+", v) for k, v in raw if k == "field"), output)
 
     # The runtime is not the user's code: a step into a builtin steps over it,
     # under netcoredbg's rule for what counts. A runtime type or lambda without
