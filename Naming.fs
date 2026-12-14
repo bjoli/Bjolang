@@ -300,8 +300,9 @@ let private identSegment (s: string) =
 /// package is named after the package and its path below it, so the same source
 /// compiled from two different directories — a dependency fetched into two
 /// projects — is the same module with the same assembly name. For a file under
-/// no package we hash the directory's device and inode (its absolute path where
-/// there are none), which is unique but only on this machine.
+/// no package we hash the directory's filesystem ID and inode (its device and
+/// inode where there is no ID, its absolute path where there are none), which
+/// is unique but only on this machine.
 ///
 /// Note: This function requires an absolute file path, not just a module name.
 let moduleNamespace (path: string) : string =
@@ -341,12 +342,15 @@ let moduleNamespace (path: string) : string =
             | null | "" -> "root"
             | l -> identSegment l
 
-        // By device and inode where there are any, so that two spellings of
-        // one directory (a bind mount, a symlink) give one namespace.
+        // By the filesystem's ID and the inode where there are both, so that
+        // two spellings of one directory (a bind mount, a symlink) give one
+        // namespace, and so does every boot: a btrfs device number changes
+        // from boot to boot. By device and inode where there is no ID.
         let key =
-            match Paths.fileKey dir with
-            | Some(device, inode) -> $"%d{device}:%d{inode}"
-            | None -> dir
+            match Paths.fileKey dir, Bjolang.Runtime.FsListing.FilesystemId dir with
+            | Some(_, inode), [| id |] -> $"fs%d{id}:%d{inode}"
+            | Some(device, inode), _ -> $"%d{device}:%d{inode}"
+            | None, _ -> dir
 
         $"%s{moduleNamespaceRoot}.%s{leaf}_%s{shortHash key}"
 

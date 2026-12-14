@@ -113,6 +113,26 @@ public static unsafe class FsListing {
         return new long[] { BitConverter.ToUInt32(buf, 0), (long)BitConverter.ToUInt64(buf, 8) };
     }
 
+    [DllImport("libc", EntryPoint = "statfs", SetLastError = true)]
+    private static extern int statfs(string path, byte[] buf);
+
+    /// The ID of the filesystem that holds what `path` names (`f_fsid` of
+    /// `statfs`), following symbolic links. One `statfs`.
+    ///
+    /// - Unlike the device of `Identity`, it stays the same across boots
+    ///   where the filesystem derives it from its UUID, as btrfs and ext4
+    ///   do. A btrfs device number is given out at mount time.
+    /// - Returns `[id]`. Returns an empty array when `statfs` fails, when the
+    ///   ID is 0, and anywhere but 64-bit Linux, the only layout read here:
+    ///   `f_fsid` at 56.
+    public static long[] FilesystemId(string path) {
+        if (!OperatingSystem.IsLinux() || IntPtr.Size != 8 || path.Length == 0) return Array.Empty<long>();
+        var buf = new byte[512];
+        if (statfs(path, buf) != 0) return Array.Empty<long>();
+        long id = BitConverter.ToInt64(buf, 56);
+        return id == 0 ? Array.Empty<long>() : new long[] { id };
+    }
+
     private static FsListed[] ListLibc(byte[] dir) {
         var terminated = new byte[dir.Length + 1];
         Array.Copy(dir, terminated, dir.Length);

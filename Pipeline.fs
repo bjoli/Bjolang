@@ -2440,7 +2440,18 @@ let private upToDateAgainst (resolve: ImportSpec -> Result<string, string>) (bjo
                     && File.Exists(Path.Combine(Path.GetDirectoryName dep, "BjolangRuntime.dll")))
             | None -> false
 
+        // The `.dll` holds the module this path names now. A module's key
+        // can change while its sources do not: the namespace of a file under
+        // no package hashes its directory's identity (`moduleNamespace`).
+        // An importer would then look for the module under the new key.
+        let sameKey =
+            try
+                Reflection.AssemblyName.GetAssemblyName(dllPath).Name = Naming.assemblyName bjoPath
+            with _ ->
+                false
+
         compilerBuilt <= built
+        && sameKey
         && not runtimeMoved
         && runtimeBuilt <= built
         && declarationsWritten <= built
