@@ -329,6 +329,22 @@ def test_no_dependencies(work, c):
     with_args = run_bjo(app, "run", ".", "a", "b")
     c.says("bjo run . passes arguments to the program", with_args, "a,b")
 
+    # A deleted import .dll, record and all, is built again: the program's
+    # record names it, and a missing one is not current.
+    duo = work / "duo"
+    duo.mkdir(parents=True)
+    run_bjo(duo, "init")
+    write(duo / "src" / "util.bjo",
+          '(import (std prelude))\n(export word)\n(: word (-> string))\n(defun (word) "kept")\n')
+    write(duo / "src" / "main.bjo",
+          '(import (std prelude))\n(import (duo util))\n(defun (main) (println (word)) 0)\n')
+    c.says("a program with an import runs", run_bjo(duo, "run"), "kept")
+    (duo / "src" / "util.dll").unlink()
+    (duo / "src" / "util.bjobuild").unlink()
+    gone = run_bjo(duo, "run")
+    c.says("a deleted import .dll is built again", gone, "kept")
+    c.that("and is there afterwards", (duo / "src" / "util.dll").exists(), said(gone))
+
 
 # --- 15. a library project --------------------------------------------------
 

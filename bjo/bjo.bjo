@@ -160,8 +160,9 @@
 ;; ---------------------------------------------------------------------------
 
 ;; A file's last write, in ticks. A file that is not there is as old as anything
-;; can be, so a dependency that has been deleted is not newer than the artefact
-;; and does not force a rebuild that would fail for the same reason.
+;; can be, so a source that has been deleted is not newer than the artefact
+;; and does not force a rebuild that would fail for the same reason. A deleted
+;; import `.dll` is judged by `dep-missing?` instead.
 (: (-> string long))
 (defun (mtime path)
   (if (file-exists? path)
@@ -273,7 +274,10 @@
                              ;; `(digest . path)`.
                              (: interface-of (List (Tuple string string)))
                              ;; The `source` lines alone.
-                             (: sources (List string)))))
+                             (: sources (List string))
+                             ;; The `dep` lines alone: the `.dll` of each module
+                             ;; it imports.
+                             (: deps (List string)))))
 
 (: (-> string string))
 (defun (record-file file)
@@ -406,6 +410,7 @@
                                        interface)))
           (:acc interface-of (listing (pair-of value)) #:when (= key "interface-of"))
           (:acc sources (listing value) #:when (= key "source"))
+          (:acc deps (listing value) #:when (= key "dep"))
       => (if (= artefact "")
              None
              (Some (BuildRecord (mode mode)
@@ -424,7 +429,8 @@
                                 (written written)
                                 (interface interface)
                                 (interface-of interface-of)
-                                (sources sources)))))))
+                                (sources sources)
+                                (deps deps)))))))
 
 ;; ---------------------------------------------------------------------------
 ;; Compiling
@@ -572,7 +578,16 @@
   (def (Some rec) (read-record file)
     :leave-with #t)
   (or (built-otherwise? rec wanted against file)
+      (dep-missing? rec)
       (any? #(newer? & (record-ref rec output)) (record-ref rec inputs))))
+
+;; Whether the `.dll` of a module the record's artefact imports is gone.
+;; - Unlike a deleted source, it makes the artefact stale: a graph build
+;;   makes the `.dll` again.
+;; - The same rule as the launcher script's `bjo_is_stale`.
+(: (-> BuildRecord bool))
+(defun (dep-missing? rec)
+  (any? #(not (file-exists? &)) (record-ref rec deps)))
 
 ;; Whether paths `a` and `b` name one file.
 ;; - Equal absolute paths do.
@@ -675,6 +690,7 @@
       => out))
   (and (not (record-ref against aot))
        (not (built-otherwise? rec wanted against file))
+       (not (dep-missing? rec))
        (file-exists? artefact)
        (= (record-ref rec written) (mtime artefact))
        (all? (fun (input) (or (not (newer? input artefact)) (any? #(= & input) excused)))
@@ -747,6 +763,7 @@
         (artefact (record-ref rec output))
         (self (path-absolute file)))
   (or (not (file-exists? artefact))
+      (dep-missing? rec)
       (any? #(and (not (= (path-absolute &) self)) (newer? & artefact)) (record-ref rec inputs))))
 
 ;; Compiles `file` if it needs it, and answers the record the build left — which
