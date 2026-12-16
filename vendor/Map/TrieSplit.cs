@@ -29,9 +29,6 @@ namespace Map;
 //   one new node at that level. A new node that holds one entry and no children is put in
 //   its parent's data, as removal would put it, so no part has a one-entry leaf below the
 //   root.
-//
-// The split runs once for each call of in-parallel, so its code would stay unoptimised under
-// tiered compilation: AggressiveOptimization compiles it optimised at the first call.
 [NonUserCode]
 internal static class TrieSplit<TK, TV>
 {
@@ -46,7 +43,6 @@ internal static class TrieSplit<TK, TV>
         public bool IsData;
     }
 
-    [MethodImpl(MethodImplOptions.AggressiveOptimization)]
     public static NodeBase?[] Split(NodeBase? root, int count, int k)
     {
         if (root == null || k <= 1 || count <= 1) return [root];
@@ -101,7 +97,6 @@ internal static class TrieSplit<TK, TV>
 
     // The entries a child that is not a collision node is taken to hold, and how many such
     // children there are.
-    [MethodImpl(MethodImplOptions.AggressiveOptimization)]
     private static double ChildWeight(List<Unit> units, int count, out int children)
     {
         children = 0;
@@ -123,7 +118,6 @@ internal static class TrieSplit<TK, TV>
             : NodeOps.GetDataArray<TK, TV>(u.Node)![u.Index];
 
     // The units of one node, in iteration order: its data, then its children.
-    [MethodImpl(MethodImplOptions.AggressiveOptimization)]
     private static void AddUnitsOf(NodeBase node, int depth, ulong path, List<Unit> units)
     {
         var flags = NodeOps.GetFlags(node.Meta);
@@ -154,7 +148,6 @@ internal static class TrieSplit<TK, TV>
 
     // A new node at `depth` for units[from..to), which all lie at or below it on one path.
     // When it would hold one entry and no children, the entry, for the parent's data.
-    [MethodImpl(MethodImplOptions.AggressiveOptimization)]
     private static (NodeBase? Node, DataSlot<TK, TV> Slot) Build(List<Unit> units, int from, int to, int depth,
         Scratch?[] scratch)
     {
@@ -225,7 +218,6 @@ internal static class TrieSplit<TK, TV>
     }
 
     // The entries under a node. A walk of every node: the count of a part made by Split.
-    [MethodImpl(MethodImplOptions.AggressiveOptimization)]
     public static int CountTree(NodeBase node)
     {
         var flags = NodeOps.GetFlags(node.Meta);

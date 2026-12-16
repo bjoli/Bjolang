@@ -732,7 +732,6 @@ public class RrbBuilder<T>
     // Appends pending leaves under `node`, which must be editable. Returns the
     // node, or a relaxed copy of it when a dense node would otherwise get a
     // part-full child before another child or a relaxed child.
-    [MethodImpl(MethodImplOptions.AggressiveOptimization)]
     private InternalNode<T> FillRightSpine(InternalNode<T> node, int shift, ref int globalCursor)
     {
         // 1. FILL EXISTING LAST CHILD
